@@ -1,0 +1,27 @@
+{
+  "name": "cat-box-jam-web-mvp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "《猫猫钻纸箱》纯 Web 可玩验证版 (HTML5 Canvas 2D + Web Audio + 20 关双 Bot 题库)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "vitest run",
+    "verify:levels": "node scripts/verify-levels.ts",
+    "test:e2e": "pnpm build && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
