@@ -8,6 +8,15 @@ importers:
 
   .:
     devDependencies:
+      '@cat-box-jam/core':
+        specifier: workspace:*
+        version: link:packages/core
+      '@cat-box-jam/render':
+        specifier: workspace:*
+        version: link:packages/render
+      '@cat-box-jam/session':
+        specifier: workspace:*
+        version: link:packages/session
       '@playwright/test':
         specifier: ^1.52.0
         version: 1.65.1
@@ -20,6 +29,44 @@ importers:
       vitest:
         specifier: ^3.0.8
         version: 3.2.7
+
+  apps/h5:
+    dependencies:
+      '@cat-box-jam/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@cat-box-jam/render':
+        specifier: workspace:*
+        version: link:../../packages/render
+      '@cat-box-jam/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+
+  apps/wechat-game:
+    dependencies:
+      '@cat-box-jam/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@cat-box-jam/render':
+        specifier: workspace:*
+        version: link:../../packages/render
+      '@cat-box-jam/session':
+        specifier: workspace:*
+        version: link:../../packages/session
+
+  packages/core: {}
+
+  packages/render:
+    dependencies:
+      '@cat-box-jam/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/session:
+    dependencies:
+      '@cat-box-jam/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

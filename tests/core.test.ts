@@ -1,25 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_AD_DURATION_MS, RewardedAdGate } from '../src/core/ad-gate.ts';
-import { CONTAINER_SKINS, isContainerUnlocked } from '../src/core/containers.ts';
 import {
   applyPreUnlockSixthSlot,
   applyRevive,
-  canPreUnlockSixthSlot,
-  createGameState,
-  getAvailableReviveOptions,
-  isWarningState,
-  MAX_REVIVES_PER_LEVEL,
-  tapCat,
-} from '../src/core/engine.ts';
-import { getDailyLevel, MAIN_LEVELS } from '../src/core/levels.ts';
-import {
   applyVerifiedRevive,
+  canPreUnlockSixthSlot,
+  CONTAINER_SKINS,
+  createGameState,
+  DEFAULT_AD_DURATION_MS,
+  getAvailableReviveOptions,
+  getDailyLevel,
+  getMainLevel,
+  isContainerUnlocked,
   isStateSolvable,
+  isWarningState,
+  MAIN_LEVELS,
+  MAX_REVIVES_PER_LEVEL,
+  RewardedAdGate,
   solveLevelAStar,
   solveStateAStar,
-} from '../src/core/solver.ts';
-import { TelemetryRecorder } from '../src/core/telemetry.ts';
-import type { GameState, LevelDefinition } from '../src/core/types.ts';
+  tapCat,
+  TelemetryRecorder,
+  type GameState,
+  type LevelDefinition,
+} from '@cat-box-jam/core';
+import { resolveStampBadge } from '@cat-box-jam/render';
 
 function makeBaseTestLevel(): LevelDefinition {
   return {
@@ -443,7 +447,7 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
   });
 
   it('4/5 预警支持预解锁第 6 垫，Lv.4 首死限免仅生效 1 次，精准吸猫仅差 1 只封箱时动态出现，单关最多复活 2 次', () => {
-    const lv4 = structuredClone(MAIN_LEVELS.find((l) => l.levelNumber === 4)!);
+    const lv4 = getMainLevel(4);
     expect(lv4.firstDeadEndFreeRevive).toBe(true);
 
     // 用可控盘面精确验证精准吸猫动态出现条件与单关 2 次复活上限
@@ -504,13 +508,19 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
     expect(getAvailableReviveOptions(fakeThirdDeadEnd)).toEqual([]);
     expect(applyRevive(fakeThirdDeadEnd, 'return_two').changed).toBe(false);
 
-    // 验证 4/5 预警主动预解锁第 6 垫
+    // 验证 0/5 常规态拒绝预解锁第 6 垫，仅 4/5 预警态允许预解锁
     let warnSt = createGameState(makeBaseTestLevel());
+    expect(canPreUnlockSixthSlot(warnSt)).toBe(false);
+    const rejectedAtZero = applyPreUnlockSixthSlot(warnSt);
+    expect(rejectedAtZero.changed).toBe(false);
+    expect(rejectedAtZero.state.maxSlots).toBe(5);
+
     for (const id of ['c-1', 'c-2', 'c-3', 's-1']) {
       warnSt = tapCat(warnSt, id).state;
     }
     expect(canPreUnlockSixthSlot(warnSt)).toBe(true);
     const unlocked = applyPreUnlockSixthSlot(warnSt);
+    expect(unlocked.changed).toBe(true);
     expect(unlocked.state.maxSlots).toBe(6);
   });
 
@@ -621,5 +631,88 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
     for (const lv of MAIN_LEVELS) {
       expect(solveLevelAStar(lv).solvable).toBe(true);
     }
+  });
+
+  it('旧内核无 structuredClone 环境下，首关读取、状态求解与埋点持久化均可正常运行', () => {
+    const originalStructuredClone = globalThis.structuredClone;
+    try {
+      (globalThis as unknown as { structuredClone?: unknown }).structuredClone = undefined;
+      const lv1 = getMainLevel(1);
+      expect(lv1.levelNumber).toBe(1);
+
+      const solved = solveLevelAStar(lv1);
+      expect(solved.solvable).toBe(true);
+
+      const recorder = new TelemetryRecorder();
+      recorder.startAttempt(lv1.id);
+      recorder.recordMoveCount(solved.winningMoves.length);
+      const snapshot = recorder.getData();
+      expect(snapshot.attemptsByLevel[lv1.id]).toBe(1);
+      expect(new TelemetryRecorder(snapshot).getAttemptCount(lv1.id)).toBe(1);
+    } finally {
+      (globalThis as unknown as { structuredClone: typeof structuredClone }).structuredClone =
+        originalStructuredClone;
+    }
+  });
+
+  it('Lv.10 真实末步回归：4/5 极限反杀连续入箱双封箱，面单印章正确优先命中极限卡点王', () => {
+    const lv10 = getMainLevel(10);
+    const solved = solveLevelAStar(lv10);
+    expect(solved.solvable).toBe(true);
+
+    let st = createGameState(lv10);
+    let reachedWarning = false;
+    let clutchEscaped = false;
+    let lastEvents: ReturnType<typeof tapCat>['events'] = [];
+
+    for (const catId of solved.winningMoves) {
+      const res = tapCat(st, catId);
+      expect(res.changed).toBe(true);
+      st = res.state;
+      lastEvents = res.events;
+
+      if (
+        !reachedWarning &&
+        !clutchEscaped &&
+        st.revivesUsed === 0 &&
+        st.maxSlots === 5 &&
+        (res.events.some((e) => e.type === 'warning_triggered') || isWarningState(st))
+      ) {
+        reachedWarning = true;
+      }
+      if (
+        reachedWarning &&
+        !clutchEscaped &&
+        st.revivesUsed === 0 &&
+        (st.status === 'playing' || st.status === 'won') &&
+        st.slots.length <= 2
+      ) {
+        clutchEscaped = true;
+      }
+    }
+
+    expect(st.status).toBe('won');
+    expect(reachedWarning).toBe(true);
+    expect(clutchEscaped).toBe(true);
+
+    const enteredInLastStep = lastEvents.filter((e) => e.type === 'cat_entered_box');
+    const sealedInLastStep = lastEvents.filter((e) => e.type === 'box_sealed');
+    expect(enteredInLastStep.length).toBeGreaterThanOrEqual(2);
+    expect(sealedInLastStep.length).toBeGreaterThanOrEqual(2);
+
+    // 即使全局零撞击，普通主线极限反杀应优先颁发「极限卡点王」
+    const stamp = resolveStampBadge({
+      level: lv10,
+      moveCount: st.moveCount,
+      attemptCount: 1,
+      revivesUsed: 0,
+      containerSkin: 'standard_carton',
+      completedDateText: '2026-11-27',
+      blockedCount: 0,
+      clutchEscape: clutchEscaped,
+      isDaily: false,
+    });
+    expect(stamp.title).toBe('极限卡点王');
+    expect(stamp.subtitle).toBe('CLUTCH MASTER');
   });
 });

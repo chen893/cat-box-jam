@@ -1,0 +1,11 @@
+{
+  "name": "@cat-box-jam/h5",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@cat-box-jam/core": "workspace:*",
+    "@cat-box-jam/render": "workspace:*",
+    "@cat-box-jam/session": "workspace:*"
+  }
+}

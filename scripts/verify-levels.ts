@@ -1,7 +1,11 @@
-import { getTierWinRateBounds } from '../src/core/generator.ts';
-import { getDailyLevel, MAIN_LEVELS } from '../src/core/levels.ts';
-import { simulateGreedyBot, solveLevelAStar } from '../src/core/solver.ts';
-import type { LevelDefinition } from '../src/core/types.ts';
+import {
+  getDailyLevel,
+  getTierWinRateBounds,
+  MAIN_LEVELS,
+  simulateGreedyBot,
+  solveLevelAStar,
+  type LevelDefinition,
+} from '@cat-box-jam/core';
 
 const GREEDY_RUNS_PER_LEVEL = 320;
 const DAILY_SEEDS = ['2026-11-26', '2026-11-27', '2026-11-28'] as const;

@@ -1,0 +1,13 @@
+{
+  "compileType": "game",
+  "libVersion": "2.32.3",
+  "appid": "touristappid",
+  "projectname": "cat-box-jam-wechat-game",
+  "setting": {
+    "urlCheck": true,
+    "es6": false,
+    "enhance": false,
+    "postcss": false,
+    "minified": false
+  }
+}
