@@ -1,0 +1,233 @@
+import { describe, expect, it, vi } from 'vitest';
+import { LOUNGE_CATS } from '@cat-box-jam/core';
+import {
+  PetCatRenderer,
+  type BoardCanvasHost,
+  type CanvasLike,
+} from '@cat-box-jam/render';
+
+function createStubCanvas(): CanvasLike {
+  const ctx = new Proxy(
+    {
+      measureText: () => ({ width: 40 }),
+      createLinearGradient: () => ({ addColorStop: () => {} }),
+      createRadialGradient: () => ({ addColorStop: () => {} }),
+    },
+    {
+      get(target, prop) {
+        if (prop in target) {
+          return target[prop as keyof typeof target];
+        }
+        return () => {};
+      },
+    }
+  ) as unknown as CanvasRenderingContext2D;
+
+  return {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+  };
+}
+
+function createStubHost(): BoardCanvasHost {
+  let nowMs = 1000;
+  return {
+    getLogicalSize: () => ({ width: 390, height: 420 }),
+    getDevicePixelRatio: () => 2,
+    clientToCanvasLogical: (x, y) => ({ x, y }),
+    createOffscreenCanvas: () => null,
+    now: () => {
+      nowMs += 16;
+      return nowMs;
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    isHidden: () => false,
+    onVisibilityChange: () => () => {},
+  };
+}
+
+describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', () => {
+  it('头顶压耳 → 脊背波浪 → 臀部翘高与问号尾 → 连撸满槽液化高潮 → 松手补蹭收敛', () => {
+    const onFurBrush = vi.fn();
+    const onPurrIntensity = vi.fn();
+    const onBlissStep = vi.fn();
+    const onClimaxMeow = vi.fn();
+    const onNuzzle = vi.fn();
+
+    const renderer = new PetCatRenderer(createStubCanvas(), createStubHost(), {
+      onFurBrush,
+      onPurrIntensity,
+      onBlissStep,
+      onClimaxMeow,
+      onNuzzle,
+    });
+
+    // 1. 待机态：躯干长宽比严格 <= 1.5:1（绝无香肠拉长）
+    renderer.renderFrame(1 / 60);
+    const idleSnap = renderer.getStateSnapshot();
+    expect(idleSnap.bodyAspectRatio).toBeLessThanOrEqual(1.5);
+    expect(idleSnap.bliss01).toBe(0);
+    expect(idleSnap.climaxActive).toBe(false);
+
+    const zone = renderer.getStrokeZoneLogical();
+
+    // 2. 摸头顶：双耳惬意后压
+    renderer.handlePointerDown(zone.headX, zone.spineY);
+    for (let i = 0; i < 12; i++) {
+      renderer.handlePointerMove(zone.headX + i * 2, zone.spineY);
+      renderer.renderFrame(1 / 60);
+    }
+    const headSnap = renderer.getStateSnapshot();
+    expect(headSnap.earPress01).toBeGreaterThan(0.35);
+
+    // 3. 横撸滑过脊背直达臀部：屁股弹性翘高 + 尾巴竖成问号 + 顺毛音效触发
+    for (let step = 1; step <= 24; step++) {
+      const t = step / 24;
+      const x = zone.headX + (zone.rumpX - zone.headX) * t;
+      renderer.handlePointerMove(x, zone.spineY);
+      renderer.renderFrame(1 / 60);
+    }
+    const rumpSnap = renderer.getStateSnapshot();
+    expect(rumpSnap.rumpLiftPx).toBeGreaterThan(3);
+    expect(rumpSnap.tailAlert01).toBeGreaterThan(0.4);
+    expect(rumpSnap.bliss01).toBeGreaterThan(0.25);
+    expect(onFurBrush).toHaveBeenCalled();
+
+    // 4. 继续左右往返顺毛至 ~2.5s：稳定触发满槽高潮 + 麻薯摊软液化 + 短喵
+    for (let pass = 0; pass < 4; pass++) {
+      const reverse = pass % 2 === 1;
+      for (let step = 0; step <= 18; step++) {
+        const t = reverse ? 1 - step / 18 : step / 18;
+        const x = zone.headX + (zone.rumpX - zone.headX) * t;
+        renderer.handlePointerMove(x, zone.spineY);
+        renderer.renderFrame(1 / 30);
+      }
+    }
+    const climaxSnap = renderer.getStateSnapshot();
+    expect(climaxSnap.climaxActive).toBe(true);
+    expect(climaxSnap.climaxCount).toBe(1);
+    expect(climaxSnap.melt01).toBeGreaterThan(0.65);
+    expect(onClimaxMeow).toHaveBeenCalledTimes(1);
+    expect(onBlissStep).toHaveBeenCalled();
+    expect(
+      onPurrIntensity.mock.calls.some((call) => Number(call[0]) >= 0.65)
+    ).toBe(true);
+
+    // 5. 松手瞬间触发意犹未尽补蹭（含补蹭鼻息回调），并在 0.6s 后平滑收敛归零
+    renderer.handlePointerUp();
+    expect(renderer.getStateSnapshot().nuzzleActive).toBe(true);
+    expect(onNuzzle).toHaveBeenCalledTimes(1);
+    for (let i = 0; i < 45; i++) {
+      renderer.renderFrame(1 / 60);
+    }
+    const settledSnap = renderer.getStateSnapshot();
+    expect(settledSnap.nuzzleActive).toBe(false);
+    expect(settledSnap.earPress01).toBeLessThan(0.1);
+    expect(settledSnap.rumpLiftPx).toBeLessThan(1.5);
+
+    // 离开撸猫室（stop）时呼噜声必定归零防泄露
+    renderer.stop();
+    const lastPurrCall = onPurrIntensity.mock.calls[onPurrIntensity.mock.calls.length - 1];
+    expect(lastPurrCall?.[0]).toBe(0);
+  });
+
+  it('全部 13 种花色渲染与极端 dt / NaN 触控输入下零崩溃、零 NaN 失控', () => {
+    const renderer = new PetCatRenderer(createStubCanvas(), createStubHost());
+
+    for (const cat of LOUNGE_CATS) {
+      renderer.setCat(cat.id);
+      renderer.renderFrame(1 / 60);
+      const snap = renderer.getStateSnapshot();
+      expect(snap.catId).toBe(cat.id);
+      expect(snap.bodyAspectRatio).toBeLessThanOrEqual(1.5);
+    }
+
+    // 注入非法坐标与超大/零/负 dt
+    renderer.handlePointerDown(Number.NaN, Number.POSITIVE_INFINITY);
+    renderer.handlePointerMove(Number.NaN, -10000);
+    renderer.renderFrame(0);
+    renderer.renderFrame(-0.5);
+    renderer.renderFrame(10);
+    renderer.handlePointerUp();
+
+    const snap = renderer.getStateSnapshot();
+    expect(Number.isFinite(snap.bliss01)).toBe(true);
+    expect(Number.isFinite(snap.melt01)).toBe(true);
+    expect(Number.isFinite(snap.earPress01)).toBe(true);
+    expect(Number.isFinite(snap.rumpLiftPx)).toBe(true);
+    expect(Number.isFinite(snap.tailAlert01)).toBe(true);
+    expect(Number.isFinite(snap.bodyAspectRatio)).toBe(true);
+  });
+
+  it('注入厚涂毛绒分层位图后自动切换 28 条带弹簧形变模式并覆盖全 13 只花色', () => {
+    const drawImageSpy = vi.fn();
+    const ctx = new Proxy(
+      {
+        drawImage: drawImageSpy,
+        measureText: () => ({ width: 40 }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+      },
+      {
+        get(target, prop) {
+          if (prop in target) {
+            return target[prop as keyof typeof target];
+          }
+          return () => {};
+        },
+      }
+    ) as unknown as CanvasRenderingContext2D;
+
+    const canvas: CanvasLike = {
+      width: 0,
+      height: 0,
+      getContext: () => ctx,
+    };
+
+    const host: BoardCanvasHost = {
+      ...createStubHost(),
+      createOffscreenCanvas: (w, h) => ({
+        width: w,
+        height: h,
+        getContext: () => ctx,
+      }),
+    };
+
+    const fakeImg = (w: number, h: number): CanvasImageSource =>
+      ({ naturalWidth: w, naturalHeight: h, width: w, height: h, complete: true }) as unknown as CanvasImageSource;
+
+    const renderer = new PetCatRenderer(canvas, host);
+    expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(false);
+
+    renderer.setAssets({
+      bg: fakeImg(640, 853),
+      hand: fakeImg(460, 482),
+      cats: {
+        orange_tabby: fakeImg(600, 600),
+        cow_cat: fakeImg(600, 600),
+        void_cat: fakeImg(600, 600),
+        calico_cat: fakeImg(600, 600),
+        siamese_cat: fakeImg(600, 600),
+        ragdoll_cat: fakeImg(600, 600),
+      },
+    });
+
+    const zone = renderer.getStrokeZoneLogical();
+    renderer.handlePointerDown(zone.headX, zone.spineY);
+    renderer.handlePointerMove(zone.rumpX, zone.spineY);
+    renderer.renderFrame(1 / 60);
+
+    expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(true);
+    // 至少包含背景(1) + 28 条带猫咪网格(28) + 针织手掌(1) = 30 次 drawImage
+    expect(drawImageSpy.mock.calls.length).toBeGreaterThanOrEqual(30);
+
+    // 遍历全部 13 只花色（含 7 只离屏色阶映射花色），全部命中厚涂模式且零异常
+    for (const cat of LOUNGE_CATS) {
+      renderer.setCat(cat.id);
+      renderer.renderFrame(1 / 60);
+      expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(true);
+    }
+  });
+});

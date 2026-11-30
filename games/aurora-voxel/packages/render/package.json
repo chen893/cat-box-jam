@@ -1,0 +1,13 @@
+{
+  "name": "@aurora-voxel/render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@aurora-voxel/core": "workspace:*",
+    "three": "0.162.0"
+  }
+}

@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg4" cx="50%" cy="46%" r="65%">
+      <stop offset="0%" stop-color="#EBF7F0"/>
+      <stop offset="60%" stop-color="#C9E9D8"/>
+      <stop offset="100%" stop-color="#9BD3B7"/>
+    </radialGradient>
+    <linearGradient id="boxTop4" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E5BC84"/>
+      <stop offset="100%" stop-color="#C49052"/>
+    </linearGradient>
+    <linearGradient id="catBody4" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFD089"/>
+      <stop offset="55%" stop-color="#F6AE52"/>
+      <stop offset="100%" stop-color="#E2913A"/>
+    </linearGradient>
+    <linearGradient id="vest4" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F28232"/>
+      <stop offset="100%" stop-color="#D15D12"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 清新薄荷奶绿满幅背景（突出暖橘吐司猫 + 瓦楞纸箱） -->
+  <rect width="512" height="512" fill="url(#bg4)"/>
+
+  <!-- 柔和底盘阴影 -->
+  <ellipse cx="256" cy="396" rx="140" ry="22" fill="#2A5440" opacity="0.16"/>
+
+  <!-- 左侧：张大口的立式瓦楞纸箱（朝右迎接钻猫） -->
+  <g>
+    <!-- 后侧外翻箱盖 -->
+    <polygon points="222,140 278,108 286,162 228,186" fill="#E8C089" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+    <polygon points="222,366 278,398 286,344 228,320" fill="#D5A467" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+
+    <!-- 纸箱主体 -->
+    <rect x="96" y="142" width="144" height="224" rx="22" fill="url(#boxTop4)" stroke="#5E3C1F" stroke-width="11"/>
+    <!-- 竖向暖橘胶带 -->
+    <rect x="132" y="147.5" width="46" height="213" fill="#E87424"/>
+    <line x1="178" y1="147.5" x2="178" y2="360.5" stroke="#A64609" stroke-width="4"/>
+
+    <!-- 纸箱右侧暗口 -->
+    <rect x="196" y="158" width="44" height="192" rx="12" fill="#321F10" stroke="#5E3C1F" stroke-width="8"/>
+  </g>
+
+  <!-- 溜出动感速度线（右侧） -->
+  <line x1="398" y1="210" x2="424" y2="210" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" opacity="0.85"/>
+  <line x1="406" y1="256" x2="436" y2="256" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" opacity="0.85"/>
+  <line x1="398" y1="302" x2="424" y2="302" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" opacity="0.85"/>
+
+  <!-- 游戏标志性“穿针织肚兜的吐司大橘猫”正一头冲进纸箱 -->
+  <g>
+    <!-- 翘起的虎斑长尾 -->
+    <path d="M360 254 C394 252 404 218 384 198" fill="none" stroke="#3A281E" stroke-width="28" stroke-linecap="round"/>
+    <path d="M360 254 C394 252 404 218 384 198" fill="none" stroke="#F4A84B" stroke-width="14" stroke-linecap="round"/>
+
+    <!-- 吐司圆润猫身（略微拉长蓄力感） -->
+    <rect x="184" y="196" width="192" height="118" rx="58" fill="url(#catBody4)" stroke="#3A281E" stroke-width="11"/>
+
+    <!-- 圆润后掠小猫耳（自然贴合俯视吐司猫轮廓） -->
+    <path d="M214 202 Q232 170 256 196 Z" fill="#F6AE52" stroke="#3A281E" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M222 198 Q234 180 248 196 Z" fill="#FF9EBB"/>
+    <path d="M214 308 Q232 340 256 314 Z" fill="#F6AE52" stroke="#3A281E" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M222 312 Q234 330 248 314 Z" fill="#FF9EBB"/>
+
+    <!-- 额头三条短虎斑（俯视朝左） -->
+    <line x1="230" y1="242" x2="244" y2="244" stroke="#CC6D1B" stroke-width="6" stroke-linecap="round"/>
+    <line x1="228" y1="255" x2="245" y2="255" stroke="#CC6D1B" stroke-width="6.5" stroke-linecap="round"/>
+    <line x1="230" y1="268" x2="244" y2="266" stroke="#CC6D1B" stroke-width="6" stroke-linecap="round"/>
+
+    <!-- 背上穿的标志性纯色针织肚兜 + 虚线走线 + 纯白小鱼图标 -->
+    <rect x="252" y="202" width="84" height="106" rx="18" fill="url(#vest4)" stroke="#3A281E" stroke-width="7"/>
+    <rect x="261" y="211" width="66" height="88" rx="12" fill="none" stroke="#FFD6AE" stroke-width="3" stroke-dasharray="7 6" opacity="0.8"/>
+    <g transform="translate(294 255)">
+      <ellipse cx="-5" cy="0" rx="18" ry="11" fill="#FFFFFF"/>
+      <polygon points="9,0 24,-11 21,0 24,11" fill="#FFFFFF"/>
+      <circle cx="-13" cy="-2" r="2.4" fill="#E06D1B"/>
+    </g>
+
+    <!-- 猫眼（专注盯着纸箱暗口） -->
+    <circle cx="218" cy="236" r="11" fill="#FFF099" stroke="#3A281E" stroke-width="3.5"/>
+    <circle cx="215" cy="236" r="6.5" fill="#1E140E"/>
+    <circle cx="212" cy="233" r="2.5" fill="#FFFFFF"/>
+
+    <circle cx="218" cy="274" r="11" fill="#FFF099" stroke="#3A281E" stroke-width="3.5"/>
+    <circle cx="215" cy="274" r="6.5" fill="#1E140E"/>
+    <circle cx="212" cy="271" r="2.5" fill="#FFFFFF"/>
+
+    <!-- 小粉鼻 -->
+    <circle cx="200" cy="255" r="5" fill="#FF7396"/>
+  </g>
+</svg>

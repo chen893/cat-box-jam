@@ -1,0 +1,1578 @@
+import {
+  ACESFilmicToneMapping,
+  AdditiveBlending,
+  BoxGeometry,
+  CircleGeometry,
+  Color,
+  CylinderGeometry,
+  DirectionalLight,
+  DoubleSide,
+  DynamicDrawUsage,
+  Group,
+  HemisphereLight,
+  InstancedMesh,
+  Mesh,
+  MeshBasicMaterial,
+  NormalBlending,
+  Object3D,
+  PCFSoftShadowMap,
+  PerspectiveCamera,
+  PlaneGeometry,
+  RingGeometry,
+  Scene,
+  SphereGeometry,
+  SRGBColorSpace,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import {
+  RARITY_META,
+  type AuroraWorld,
+  type AutoTargetInfo,
+  type EnemyKind,
+  type PickupKind,
+  type ProjectileKind,
+  type PropKind,
+  type SimEvent,
+  type WeaponId,
+} from '@aurora-voxel/core';
+import { createArchipelagoScene, type ArchipelagoScene } from './archipelago-mesh.ts';
+import { FxSystem } from './fx.ts';
+import {
+  createPlayerVisual,
+  getBakedModelLibrary,
+  type PlayerVisual,
+} from './models.ts';
+import { createContactShadowTexture, createSkyBackdrop, createSoftGlowTexture, type SkyBackdrop } from './sky.ts';
+import { createStylizedVoxelMaterial } from './voxel-baker.ts';
+
+export interface RenderHost {
+  canvas: HTMLCanvasElement;
+  getWidth(): number;
+  getHeight(): number;
+  getDpr(): number;
+  getClientRect?(): { left: number; top: number; width: number; height: number };
+}
+
+export interface RenderStats {
+  calls: number;
+  triangles: number;
+  activeDebris: number;
+  pixelRatio: number;
+  geometries: number;
+  textures: number;
+}
+
+export type CameraViewMode = 'lobby' | 'armory' | 'combat';
+
+export interface DragPreviewState {
+  kind: 'none' | 'aim' | 'slash' | 'grenade';
+  dirX: number;
+  dirZ: number;
+  targetX: number;
+  targetZ: number;
+}
+
+interface PropWobbleState {
+  wobbleAngleX: number;
+  wobbleAngleZ: number;
+  wobbleVelX: number;
+  wobbleVelZ: number;
+  baseTiltX: number;
+  baseTiltZ: number;
+}
+
+const MAX_ENEMIES_PER_KIND = 20;
+const MAX_PROPS_PER_KIND = 64;
+const MAX_PROJ_PER_KIND = 72;
+const ENEMY_KINDS: readonly EnemyKind[] = ['roller', 'prism', 'sentinel', 'sniper', 'bomber', 'boss'];
+const PROP_KINDS: readonly PropKind[] = ['jar', 'pillar', 'parapet', 'brazier'];
+const PICKUP_KINDS: readonly PickupKind[] = ['stardust', 'heal', 'chest', 'loot'];
+const WEAPON_IDS: readonly WeaponId[] = ['pistol', 'shotgun', 'railgun'];
+const PROJ_KINDS: readonly ProjectileKind[] = [
+  'player_spark',
+  'player_overcharge',
+  'player_rail',
+  'player_missile',
+  'enemy_orb',
+  'enemy_parryable',
+  'enemy_sniper',
+  'reflected_siege',
+  'grenade',
+];
+
+export class AuroraRenderer {
+  private readonly host: RenderHost;
+  private readonly renderer: WebGLRenderer;
+  private readonly scene: Scene;
+  private readonly camera: PerspectiveCamera;
+  private readonly keyLight: DirectionalLight;
+  private readonly sky: SkyBackdrop;
+  private archipelago: ArchipelagoScene;
+  private readonly fx: FxSystem;
+  private readonly playerVisual: PlayerVisual;
+  private readonly shadowTex = createContactShadowTexture();
+  private readonly glowTex = createSoftGlowTexture();
+
+  // Batched InstancedMeshes for Props across ALL 4 islands
+  private readonly propInst: Record<PropKind, InstancedMesh>;
+  private readonly propShadowInst: InstancedMesh;
+  private readonly propWobbles = new Map<number, PropWobbleState>();
+
+  // Batched InstancedMeshes for all 6 Enemy kinds
+  private readonly enemyInst: Record<EnemyKind, InstancedMesh>;
+  private readonly enemyShadowInst: InstancedMesh;
+  private readonly enemyTelegraphInst: InstancedMesh;
+  private readonly enemyHpBgInst: InstancedMesh;
+  private readonly enemyHpFillInst: InstancedMesh;
+
+  // Batched InstancedMeshes for all 9 Projectile kinds
+  private readonly projInst: Record<ProjectileKind, InstancedMesh>;
+  private readonly projShadowInst: InstancedMesh;
+  private readonly projParryRingInst: InstancedMesh;
+  private readonly projParryGlowInst: InstancedMesh;
+
+  // Batched Sculpted Voxel Floor Pickups (Stardust Crystal, Emerald Heal Vial, Ornate Star Chest, Rarity Loot!)
+  private readonly pickupInst: Record<PickupKind, InstancedMesh>;
+  private readonly pickupRingInst: InstancedMesh;
+  private readonly lootBeamInst: InstancedMesh;
+  private readonly chestBeacon: Mesh;
+  private readonly chestBeaconMat: MeshBasicMaterial;
+
+  // Grenade landing blast ring & Hero Parry/Overdrive aura ring
+  private readonly grenadeRing: Mesh;
+  private readonly grenadeRingMat: MeshBasicMaterial;
+  private readonly heroAuraRing: Mesh;
+  private readonly heroAuraMat: MeshBasicMaterial;
+
+  // Auto-target reticle
+  private readonly targetReticle: Mesh;
+  private readonly targetReticleMat: MeshBasicMaterial;
+
+  // Pre-allocated scratch objects
+  private readonly dummy = new Object3D();
+  private readonly tmpCol = new Color();
+  private readonly tmpVec = new Vector3();
+  private readonly unitScale = new Vector3(1, 1, 1);
+
+  // Seamless 3-Mode Cinematic Follow-Camera ('lobby' | 'armory' 3D Turntable | 'combat' 38deg Isometric!)
+  private readonly camLookAt = new Vector3(0, 0.85, 3.5);
+  private readonly camCurOffset = new Vector3(0, 9.2, 13.8);
+  private readonly camDesiredOffset = new Vector3(0, 14.5, 18.4);
+  private readonly armoryTurntable: Group;
+  private readonly armoryTurntableRing: Mesh;
+  private armoryYaw = 1.05;
+  private baseFov = 29.0;
+  private trauma = 0;
+  private camKickX = 0;
+  private camKickZ = 0;
+  private fovOffset = 0;
+  private gunRecoil = 0;
+  private dashGhostTimer = 0;
+  private onStardustArrived?: () => void;
+
+  constructor(host: RenderHost, world: AuroraWorld, onStardustArrived?: () => void) {
+    this.host = host;
+    this.onStardustArrived = onStardustArrived;
+
+    this.renderer = new WebGLRenderer({
+      canvas: host.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    const dpr = Math.min(host.getDpr(), 1.5);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(host.getWidth(), host.getHeight(), false);
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+
+    this.scene = new Scene();
+    this.scene.background = new Color(0x0b1020);
+
+    this.camera = new PerspectiveCamera(28.5, host.getWidth() / Math.max(1, host.getHeight()), 2.0, 520);
+    this.camera.position.set(0, 34.5, 30.5);
+    this.camera.lookAt(0, 0, 2.5);
+
+    const hemi = new HemisphereLight(0xc2d8ff, 0x263252, 0.94);
+    this.scene.add(hemi);
+
+    this.keyLight = new DirectionalLight(0xfff1d6, 1.38);
+    this.keyLight.position.set(-16, 28, 15);
+    this.keyLight.castShadow = true;
+    const shadowRes = host.getWidth() < 900 ? 512 : 1024;
+    this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
+    this.keyLight.shadow.camera.left = -26;
+    this.keyLight.shadow.camera.right = 26;
+    this.keyLight.shadow.camera.top = 26;
+    this.keyLight.shadow.camera.bottom = -26;
+    this.keyLight.shadow.camera.near = 6;
+    this.keyLight.shadow.camera.far = 75;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.normalBias = 0.045;
+    this.scene.add(this.keyLight);
+    this.scene.add(this.keyLight.target);
+
+    const rimLight = new DirectionalLight(0x4df0e6, 0.45);
+    rimLight.position.set(20, 14, -22);
+    this.scene.add(rimLight);
+
+    this.sky = createSkyBackdrop(world.getActiveZone().theme);
+    this.scene.add(this.sky.group);
+
+    this.archipelago = createArchipelagoScene(world.map);
+    this.scene.add(this.archipelago.group);
+
+    this.fx = new FxSystem(world.map, this.glowTex);
+    this.scene.add(this.fx.group);
+
+    this.playerVisual = createPlayerVisual(this.shadowTex);
+    this.playerVisual.root.scale.setScalar(1.18);
+    this.scene.add(this.playerVisual.root);
+    this.updateResponsiveCameraProfile();
+
+    const lib = getBakedModelLibrary();
+    const sharedVoxelMat = createStylizedVoxelMaterial();
+
+    // 1. Batched Props
+    const makePropInst = (kind: PropKind): InstancedMesh => {
+      const inst = new InstancedMesh(lib.props[kind], sharedVoxelMat, MAX_PROPS_PER_KIND);
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.frustumCulled = false;
+      inst.count = 0;
+      inst.instanceMatrix.setUsage(DynamicDrawUsage);
+      this.scene.add(inst);
+      return inst;
+    };
+    this.propInst = {
+      jar: makePropInst('jar'),
+      pillar: makePropInst('pillar'),
+      parapet: makePropInst('parapet'),
+      brazier: makePropInst('brazier'),
+    };
+
+    const totalPropSlots = MAX_PROPS_PER_KIND * 3;
+    this.propShadowInst = new InstancedMesh(
+      new PlaneGeometry(1.6, 1.6).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.52 }),
+      totalPropSlots,
+    );
+    this.propShadowInst.frustumCulled = false;
+    this.propShadowInst.count = 0;
+    this.propShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.propShadowInst);
+
+    // 2. Batched Enemies (6 kinds!)
+    const makeEnemyInst = (kind: EnemyKind): InstancedMesh => {
+      const inst = new InstancedMesh(
+        lib.enemies[kind],
+        sharedVoxelMat,
+        kind === 'boss' ? 2 : MAX_ENEMIES_PER_KIND,
+      );
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.frustumCulled = false;
+      inst.count = 0;
+      inst.instanceMatrix.setUsage(DynamicDrawUsage);
+      this.scene.add(inst);
+      return inst;
+    };
+    this.enemyInst = {
+      roller: makeEnemyInst('roller'),
+      prism: makeEnemyInst('prism'),
+      sentinel: makeEnemyInst('sentinel'),
+      sniper: makeEnemyInst('sniper'),
+      bomber: makeEnemyInst('bomber'),
+      boss: makeEnemyInst('boss'),
+    };
+
+    const totalEnemySlots = MAX_ENEMIES_PER_KIND * 5 + 2;
+    this.enemyShadowInst = new InstancedMesh(
+      new PlaneGeometry(1.4, 1.4).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.6 }),
+      totalEnemySlots,
+    );
+    this.enemyShadowInst.frustumCulled = false;
+    this.enemyShadowInst.count = 0;
+    this.enemyShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.enemyShadowInst);
+
+    this.enemyTelegraphInst = new InstancedMesh(
+      new RingGeometry(0.76, 1.08, 24).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, side: DoubleSide, depthWrite: false }),
+      MAX_ENEMIES_PER_KIND * 2,
+    );
+    this.enemyTelegraphInst.frustumCulled = false;
+    this.enemyTelegraphInst.count = 0;
+    this.enemyTelegraphInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.enemyTelegraphInst);
+
+    this.enemyHpBgInst = new InstancedMesh(
+      new PlaneGeometry(1.0, 0.13),
+      new MeshBasicMaterial({ color: 0x0b1020, side: DoubleSide }),
+      totalEnemySlots,
+    );
+    this.enemyHpBgInst.frustumCulled = false;
+    this.enemyHpBgInst.count = 0;
+    this.enemyHpBgInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.enemyHpBgInst);
+
+    this.enemyHpFillInst = new InstancedMesh(
+      new PlaneGeometry(0.92, 0.075),
+      new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide }),
+      totalEnemySlots,
+    );
+    this.enemyHpFillInst.frustumCulled = false;
+    this.enemyHpFillInst.count = 0;
+    this.enemyHpFillInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.enemyHpFillInst);
+
+    // 3. Batched Projectiles (9 kinds!)
+    const makeProjInst = (
+      geo: BoxGeometry | SphereGeometry | ReturnType<typeof getBakedModelLibrary>['missile'],
+      colorHex: number,
+      useVoxelMat = false,
+      additive = false,
+    ): InstancedMesh => {
+      const mat = useVoxelMat
+        ? createStylizedVoxelMaterial({ emissiveHex: 0x2ceaa3, emissiveIntensity: 0.55 })
+        : new MeshBasicMaterial({
+            color: colorHex,
+            transparent: additive,
+            opacity: additive ? 0.92 : 1.0,
+            blending: additive ? AdditiveBlending : NormalBlending,
+          });
+      const inst = new InstancedMesh(geo, mat, MAX_PROJ_PER_KIND);
+      inst.frustumCulled = false;
+      inst.count = 0;
+      inst.instanceMatrix.setUsage(DynamicDrawUsage);
+      this.scene.add(inst);
+      return inst;
+    };
+
+    this.projInst = {
+      player_spark: makeProjInst(new BoxGeometry(0.16, 0.16, 1.45), 0x6df7f0),
+      player_overcharge: makeProjInst(new BoxGeometry(0.24, 0.24, 1.9), 0xffe066),
+      player_rail: makeProjInst(new BoxGeometry(0.22, 0.22, 3.6), 0x9ffffc),
+      player_missile: makeProjInst(lib.missile, 0xffffff, true),
+      enemy_orb: makeProjInst(new SphereGeometry(0.3, 10, 10), 0xff3e6c),
+      enemy_parryable: makeProjInst(new SphereGeometry(0.46, 12, 12), 0xffe066),
+      enemy_sniper: makeProjInst(new BoxGeometry(0.18, 0.18, 3.2), 0xff2a5f),
+      reflected_siege: makeProjInst(new SphereGeometry(0.64, 12, 12), 0x4df0e6),
+      grenade: makeProjInst(new SphereGeometry(0.32, 10, 10), 0xf5b952),
+    };
+
+    this.projShadowInst = new InstancedMesh(
+      new CircleGeometry(0.38, 10).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ color: 0x0b1020, transparent: true, opacity: 0.4, depthWrite: false }),
+      MAX_PROJ_PER_KIND * 3,
+    );
+    this.projShadowInst.frustumCulled = false;
+    this.projShadowInst.count = 0;
+    this.projShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.projShadowInst);
+
+    this.projParryRingInst = new InstancedMesh(
+      new RingGeometry(0.58, 0.70, 22).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.56,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+      MAX_PROJ_PER_KIND,
+    );
+    this.projParryRingInst.frustumCulled = false;
+    this.projParryRingInst.count = 0;
+    this.projParryRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.projParryRingInst);
+
+    this.projParryGlowInst = new InstancedMesh(
+      new PlaneGeometry(1.75, 1.75),
+      new MeshBasicMaterial({
+        map: this.glowTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.82,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+      MAX_PROJ_PER_KIND,
+    );
+    this.projParryGlowInst.frustumCulled = false;
+    this.projParryGlowInst.count = 0;
+    this.projParryGlowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.projParryGlowInst);
+
+    this.targetReticleMat = new MeshBasicMaterial({
+      color: 0x4df0e6,
+      transparent: true,
+      opacity: 0.85,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.targetReticle = new Mesh(new RingGeometry(0.75, 0.92, 4).rotateX(-Math.PI / 2), this.targetReticleMat);
+    this.targetReticle.position.y = 0.06;
+    this.targetReticle.visible = false;
+    this.scene.add(this.targetReticle);
+
+    // 4. Batched Sculpted Voxel Floor Pickups (Stardust Crystal, Emerald Heal Vial, Ornate Star Chest, Rarity Loot!)
+    const makePickupInst = (kind: PickupKind, emissiveHex: number, emissiveIntensity: number): InstancedMesh => {
+      const mat = createStylizedVoxelMaterial({ emissiveHex, emissiveIntensity });
+      const inst = new InstancedMesh(lib.pickups[kind], mat, kind === 'chest' ? 12 : 36);
+      inst.castShadow = true;
+      inst.frustumCulled = false;
+      inst.count = 0;
+      inst.instanceMatrix.setUsage(DynamicDrawUsage);
+      this.scene.add(inst);
+      return inst;
+    };
+    this.pickupInst = {
+      stardust: makePickupInst('stardust', 0xf5a63d, 0.45),
+      heal: makePickupInst('heal', 0x2ceaa3, 0.52),
+      chest: makePickupInst('chest', 0xf5c676, 0.35),
+      loot: makePickupInst('loot', 0x444c66, 0.25),
+    };
+
+    this.pickupRingInst = new InstancedMesh(
+      new RingGeometry(0.56, 0.68, 24).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.56,
+        side: DoubleSide,
+        depthWrite: false,
+      }),
+      48,
+    );
+    this.pickupRingInst.frustumCulled = false;
+    this.pickupRingInst.count = 0;
+    this.pickupRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.pickupRingInst);
+
+    // Batched Vertical Rarity Loot Beams (Blue / Purple / Gold pillars over high-value drops!)
+    this.lootBeamInst = new InstancedMesh(
+      new CylinderGeometry(0.14, 0.42, 5.4, 10, 1, true),
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.26,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+      24,
+    );
+    this.lootBeamInst.frustumCulled = false;
+    this.lootBeamInst.count = 0;
+    this.lootBeamInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.lootBeamInst);
+
+    // Soft additive vertical light beacon rising from Ornate Star Chest!
+    this.chestBeaconMat = new MeshBasicMaterial({
+      color: 0xffe066,
+      transparent: true,
+      opacity: 0.13,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.chestBeacon = new Mesh(new CylinderGeometry(0.32, 0.72, 6.2, 12, 1, true), this.chestBeaconMat);
+    this.chestBeacon.visible = false;
+    this.scene.add(this.chestBeacon);
+
+    // 5. Grenade Landing Blast Ring & Hero Parry/Overdrive Aura
+    this.grenadeRingMat = new MeshBasicMaterial({
+      color: 0xf5b952,
+      transparent: true,
+      opacity: 0.72,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.grenadeRing = new Mesh(new RingGeometry(0.88, 1.0, 28).rotateX(-Math.PI / 2), this.grenadeRingMat);
+    this.grenadeRing.position.y = 0.07;
+    this.grenadeRing.visible = false;
+    this.scene.add(this.grenadeRing);
+
+    this.heroAuraMat = new MeshBasicMaterial({
+      color: 0x4df0e6,
+      transparent: true,
+      opacity: 0.85,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.heroAuraRing = new Mesh(new RingGeometry(1.15, 1.42, 24).rotateX(-Math.PI / 2), this.heroAuraMat);
+    this.heroAuraRing.position.y = 0.09;
+    this.heroAuraRing.visible = false;
+    this.scene.add(this.heroAuraRing);
+
+    // 6. Sculpted 3D Armory Showcase Turntable Ring (visible in Lobby & Armory Close-Up!)
+    this.armoryTurntable = new Group();
+    const ttOuter = new Mesh(
+      new RingGeometry(1.38, 1.56, 32).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0xf5c676,
+        transparent: true,
+        opacity: 0.78,
+        side: DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    const ttInner = new Mesh(
+      new RingGeometry(1.02, 1.14, 6).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0x4df0e6,
+        transparent: true,
+        opacity: 0.56,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const ttDisc = new Mesh(
+      new CircleGeometry(1.42, 24).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0x1e384a,
+        transparent: true,
+        opacity: 0.28,
+        side: DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    ttOuter.position.y = 0.06;
+    ttInner.position.y = 0.07;
+    ttDisc.position.y = 0.04;
+    this.armoryTurntableRing = ttInner;
+    this.armoryTurntable.add(ttDisc, ttOuter, ttInner);
+    this.armoryTurntable.visible = false;
+    this.scene.add(this.armoryTurntable);
+
+    this.syncPropWobbleMap(world);
+  }
+
+  /** Rebuild archipelago cleanly on run restart or Depth Tier +1 descent (never recreates WebGLRenderer!) */
+  rebuildWorld(world: AuroraWorld): void {
+    this.scene.remove(this.archipelago.group);
+    this.archipelago.dispose();
+
+    this.archipelago = createArchipelagoScene(world.map);
+    this.scene.add(this.archipelago.group);
+
+    this.sky.setTheme(world.getActiveZone().theme);
+    this.fx.setMap(world.map, world.unlockedStage);
+
+    this.syncPropWobbleMap(world);
+    this.camLookAt.set(world.player.x, 0, world.player.z);
+    this.trauma = 0;
+    this.camKickX = 0;
+    this.camKickZ = 0;
+    this.fovOffset = 0;
+  }
+
+  private syncPropWobbleMap(world: AuroraWorld): void {
+    this.propWobbles.clear();
+    for (let i = 0; i < world.props.length; i++) {
+      const prop = world.props[i]!;
+      this.propWobbles.set(prop.id, {
+        wobbleAngleX: 0,
+        wobbleAngleZ: 0,
+        wobbleVelX: 0,
+        wobbleVelZ: 0,
+        baseTiltX: 0,
+        baseTiltZ: 0,
+      });
+    }
+  }
+
+  private updateResponsiveCameraProfile(): void {
+    const w = this.host.getWidth();
+    const h = Math.max(1, this.host.getHeight());
+    const isPortrait = h > w;
+    const isMobile = Math.min(w, h) < 560 || w < 960;
+
+    if (isPortrait) {
+      // Mobile Portrait: 39deg Brawl-Stars isometric relief
+      this.camDesiredOffset.set(0, 18.5, 21.8);
+      this.baseFov = 32.0;
+    } else if (isMobile) {
+      // Mobile Landscape: 38deg Golden Isometric Camera (releases full 3D hero, pillar & Boss verticality!)
+      this.camDesiredOffset.set(0, 14.5, 18.4);
+      this.baseFov = 29.0;
+    } else {
+      // Desktop: lush 38.5deg architectural diorama framing
+      this.camDesiredOffset.set(0, 18.2, 22.8);
+      this.baseFov = 28.0;
+    }
+  }
+
+  rotateArmoryHero(deltaRad: number): void {
+    this.armoryYaw += deltaRad;
+  }
+
+  resetArmoryYaw(): void {
+    this.armoryYaw = 1.05;
+  }
+
+  triggerShowcaseSwap(world: AuroraWorld, colorHex = 0xffe066): void {
+    const p = world.player;
+    this.gunRecoil = 1.65;
+    this.fx.spawnParryStarburst(p.x, 1.15, p.z, colorHex);
+    this.fx.spawnShockRing(p.x, 0.14, p.z, colorHex, 2.8, 0.34);
+  }
+
+  resize(): void {
+    const w = this.host.getWidth();
+    const h = Math.max(1, this.host.getHeight());
+    this.updateResponsiveCameraProfile();
+    this.camera.aspect = w / h;
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(this.host.getDpr(), 1.5));
+    this.renderer.setSize(w, h, false);
+  }
+
+  projectToScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    this.tmpVec.set(x, y, z).project(this.camera);
+    const w = this.host.getWidth();
+    const h = this.host.getHeight();
+    return {
+      x: (this.tmpVec.x * 0.5 + 0.5) * w,
+      y: (-this.tmpVec.y * 0.5 + 0.5) * h,
+      visible: this.tmpVec.z >= -1 && this.tmpVec.z <= 1,
+    };
+  }
+
+  screenToGroundDirection(clientX: number, clientY: number, playerX: number, playerZ: number): { x: number; y: number } {
+    const rect = this.host.getClientRect
+      ? this.host.getClientRect()
+      : { left: 0, top: 0, width: this.host.getWidth(), height: this.host.getHeight() };
+    const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    const rayOrigin = this.camera.position;
+    this.tmpVec.set(ndcX, ndcY, 0.5).unproject(this.camera).sub(rayOrigin).normalize();
+    if (Math.abs(this.tmpVec.y) < 0.0001) return { x: 0, y: -1 };
+    const t = (0.75 - rayOrigin.y) / this.tmpVec.y;
+    const gx = rayOrigin.x + this.tmpVec.x * t;
+    const gz = rayOrigin.z + this.tmpVec.z * t;
+    const dx = gx - playerX;
+    const dz = gz - playerZ;
+    const len = Math.hypot(dx, dz) || 1;
+    return { x: dx / len, y: dz / len };
+  }
+
+  private addTrauma(amount: number, kickX = 0, kickZ = 0): void {
+    this.trauma = Math.min(1.0, this.trauma + amount);
+    this.camKickX += kickX;
+    this.camKickZ += kickZ;
+  }
+
+  consumeEvents(events: readonly SimEvent[], world: AuroraWorld): void {
+    for (let i = 0; i < events.length; i++) {
+      const ev = events[i]!;
+      if (ev.type === 'depth_descended') {
+        this.rebuildWorld(world);
+      } else if (ev.type === 'zone_entered') {
+        this.sky.setTheme(ev.theme);
+      } else if (ev.type === 'bridge_unlocked') {
+        this.fx.setUnlockedStage(world.unlockedStage);
+        this.fx.spawnParryStarburst(ev.x, 1.3, ev.z, 0x4df0e6);
+        this.addTrauma(0.24, 0, 0);
+      } else if (ev.type === 'weapon_evolved') {
+        this.fx.spawnParryStarburst(world.player.x, 1.2, world.player.z, 0xffe066);
+        this.fx.spawnShockRing(world.player.x, 0.18, world.player.z, 0x4df0e6, 3.8, 0.32);
+        this.addTrauma(0.22, 0, 0);
+      } else if (ev.type === 'shot') {
+        // CIVILIZED MOBILE CAMERA BUDGET: ZERO full-screen shake on regular shots!
+        // Sell impact via local gun recoil + crisp muzzle flash + tiny directional kick only on heavy weapons!
+        this.gunRecoil = ev.weapon === 'shotgun' || ev.weapon === 'railgun' ? 1.55 : ev.overcharge ? 1.25 : 0.92;
+        this.fx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.dirX, ev.dirZ, ev.overcharge);
+        if (ev.weapon === 'shotgun' || ev.weapon === 'railgun') {
+          this.camKickX = Math.max(-0.08, Math.min(0.08, this.camKickX - ev.dirX * 0.05));
+          this.camKickZ = Math.max(-0.08, Math.min(0.08, this.camKickZ - ev.dirZ * 0.05));
+        }
+      } else if (ev.type === 'slash') {
+        this.fx.spawnSweepingSlash(ev.x, ev.z, ev.angle, ev.heavy, ev.range);
+        const dx = Math.cos(ev.angle);
+        const dz = Math.sin(ev.angle);
+        if (ev.heavy) {
+          this.camKickX = Math.max(-0.1, Math.min(0.1, this.camKickX + dx * 0.07));
+          this.camKickZ = Math.max(-0.1, Math.min(0.1, this.camKickZ + dz * 0.07));
+        }
+      } else if (ev.type === 'lightning_arc') {
+        this.fx.spawnLightningArc(ev.x1, ev.y1, ev.z1, ev.x2, ev.y2, ev.z2);
+      } else if (ev.type === 'rail_beam') {
+        this.fx.spawnRailBeam(ev.x1, ev.y1, ev.z1, ev.x2, ev.y2, ev.z2);
+      } else if (ev.type === 'pickup_collected') {
+        const col = ev.kind === 'heal' ? 0x3df5b0 : 0xffe066;
+        this.fx.spawnShockRing(ev.x, 0.25, ev.z, col, 1.35, 0.2);
+        this.fx.spawnDirectionalSparks(ev.x, 0.65, ev.z, 0, 0, col, 6, 3.14);
+        if (ev.kind === 'stardust') this.onStardustArrived?.();
+      } else if (ev.type === 'overdrive_triggered') {
+        this.fx.spawnParryStarburst(ev.x, 1.0, ev.z, 0xffe066);
+        this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0xffe066, 4.8, 0.34);
+        this.addTrauma(0.28, 0, 0);
+      } else if (ev.type === 'chest_opened') {
+        this.fx.spawnParryStarburst(ev.x, 1.1, ev.z, 0xffe066);
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0x4df0e6, 3.6, 0.3);
+        this.addTrauma(0.22, 0, 0);
+      } else if (ev.type === 'prop_hit') {
+        this.fx.spawnPropDebris(ev.x, ev.z, ev.kind, ev.dirX, ev.dirZ, 4, 0.78);
+        this.fx.spawnDirectionalSparks(ev.x, 0.7, ev.z, -ev.dirX, -ev.dirZ, 0xf5c676, 4);
+        const pw = this.propWobbles.get(ev.propId);
+        if (pw) {
+          pw.wobbleVelZ -= ev.dirX * 9.5;
+          pw.wobbleVelX += ev.dirZ * 9.5;
+          const tiltMag = ev.stage === 2 ? 0.18 : ev.stage === 1 ? 0.09 : 0;
+          pw.baseTiltZ = -ev.dirX * tiltMag;
+          pw.baseTiltX = ev.dirZ * tiltMag;
+        }
+      } else if (ev.type === 'prop_shattered') {
+        const count = ev.kind === 'pillar' || ev.kind === 'parapet' ? 18 : 13;
+        this.fx.spawnPropDebris(ev.x, ev.z, ev.kind, ev.dirX, ev.dirZ, count, ev.power);
+        this.fx.spawnShockRing(ev.x, 0.16, ev.z, 0xf5c676, 1.9, 0.2);
+      } else if (ev.type === 'enemy_hit') {
+        this.fx.spawnDirectionalSparks(
+          ev.x,
+          ev.y,
+          ev.z,
+          -ev.dirX,
+          -ev.dirZ,
+          ev.crit ? 0xffe066 : 0x4df0e6,
+          ev.heavy ? 9 : 5,
+        );
+      } else if (ev.type === 'wall_slam') {
+        this.fx.spawnShockRing(ev.x, ev.y, ev.z, 0xffae34, 2.4, 0.22, { x: ev.nx, z: ev.nz });
+        this.fx.spawnDirectionalSparks(ev.x, ev.y, ev.z, ev.nx, ev.nz, 0xffe066, 10, 1.1);
+        this.addTrauma(0.18, -ev.nx * 0.08, -ev.nz * 0.08);
+      } else if (ev.type === 'parry_success') {
+        this.fx.spawnParryStarburst(ev.x, ev.y, ev.z, 0xffe066);
+        this.addTrauma(0.42, -ev.dirX * 0.14, -ev.dirZ * 0.14);
+        this.fovOffset = -1.3;
+      } else if (ev.type === 'enemy_knocked_off') {
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0x4df0e6, 2.7, 0.28);
+      } else if (ev.type === 'abyss_kill') {
+        this.fx.spawnAbyssFirework(ev.x, ev.y, ev.z, world.player.x, world.player.z, this.onStardustArrived);
+        this.addTrauma(0.24, 0, 0.06);
+      } else if (ev.type === 'enemy_killed') {
+        this.fx.spawnEnemyGibs(ev.x, ev.y, ev.z, ev.kind, ev.dirX, ev.dirZ);
+        this.fx.spawnShockRing(ev.x, 0.16, ev.z, ev.kind === 'boss' ? 0xffe066 : 0xf5c676, ev.kind === 'boss' ? 6.5 : 2.2, 0.28);
+        if (ev.kind === 'boss') this.addTrauma(0.55, 0, 0.12);
+      } else if (ev.type === 'grenade_explode') {
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0xf5b952, ev.radius * 1.15, 0.32);
+        this.fx.spawnShockRing(ev.x, 0.26, ev.z, 0x4df0e6, ev.radius * 0.82, 0.24);
+        this.fx.spawnDirectionalSparks(ev.x, 0.65, ev.z, 1, 0, 0xffe066, 18, 3.14);
+        this.addTrauma(0.42, 0, 0.1);
+      } else if (ev.type === 'black_hole_open') {
+        this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0x9b5cff, ev.radius * 0.8, 0.26);
+        this.addTrauma(0.18, 0, 0.04);
+      } else if (ev.type === 'boss_slam') {
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0xff3e6c, ev.radius * 1.15, 0.36);
+        this.fx.spawnShockRing(ev.x, 0.26, ev.z, 0xffe066, ev.radius * 0.78, 0.26);
+        this.fx.spawnDirectionalSparks(ev.x, 0.6, ev.z, 1, 0, 0xffae34, 22, 3.14);
+        this.addTrauma(0.55, 0, 0.14);
+      } else if (ev.type === 'player_damaged') {
+        if (!ev.shielded) this.addTrauma(0.32, 0, 0.08);
+      } else if (ev.type === 'boss_phase2' || ev.type === 'boss_stunned' || ev.type === 'revive_triggered') {
+        const col = ev.type === 'boss_phase2' ? 0xff3e6c : ev.type === 'revive_triggered' ? 0x4df0e6 : 0xffe066;
+        this.fx.spawnParryStarburst(ev.x, 1.2, ev.z, col);
+        this.addTrauma(0.38, 0, 0.08);
+      } else if (ev.type === 'loot_dropped') {
+        const col = RARITY_META[ev.item.rarity].colorInt;
+        this.fx.spawnDirectionalSparks(ev.x, 0.7, ev.z, 0, 0, col, ev.item.rarity === 'legendary' ? 14 : 7, 3.14);
+      } else if (ev.type === 'loot_collected') {
+        const col = RARITY_META[ev.item.rarity].colorInt;
+        this.fx.spawnShockRing(ev.x, 0.16, ev.z, col, 2.2, 0.24);
+      } else if (ev.type === 'portal_activated') {
+        this.fx.spawnParryStarburst(ev.x, 1.4, ev.z, 0x3df5b0);
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0x3df5b0, 4.8, 0.42);
+      } else if (ev.type === 'emergency_revive_used') {
+        this.fx.spawnParryStarburst(ev.x, 1.4, ev.z, 0xffe066);
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0xffe066, 6.2, 0.36);
+        this.addTrauma(0.32, 0, 0.06);
+      }
+    }
+  }
+
+  render(
+    world: AuroraWorld,
+    dt: number,
+    autoTarget: AutoTargetInfo | null = null,
+    dragPreview: DragPreviewState | null = null,
+    viewMode: CameraViewMode = 'combat',
+  ): void {
+    const isTitlePreview = viewMode !== 'combat';
+    const isArmoryShowcase = viewMode === 'armory';
+    const t = world.simTime;
+    const p = world.player;
+    const hitstopped = world.isHitstopped();
+    const fxDt = hitstopped ? dt * 0.12 : dt;
+
+    this.archipelago.update(
+      t,
+      world.unlockedStage,
+      world.craters,
+      world.map,
+      world.extractingPortalStage,
+      Math.min(1, world.extractionTimer / 3.0),
+    );
+    this.fx.setUnlockedStage(world.unlockedStage);
+    this.fx.syncBlackHoles(world.blackHoles, t);
+    this.fx.syncSniperLasers(world.enemies, t);
+    this.fx.update(fxDt, p.x, p.z);
+
+    if (autoTarget && viewMode === 'combat' && (world.phase === 'combat' || world.phase === 'bridge_open')) {
+      this.targetReticle.visible = true;
+      this.targetReticle.position.set(autoTarget.x, 0.08, autoTarget.z);
+      this.targetReticle.rotation.y = t * 2.8;
+      this.targetReticleMat.color.setHex(autoTarget.kind === 'brazier' ? 0xffae34 : 0x4df0e6);
+    } else {
+      this.targetReticle.visible = false;
+    }
+
+    // 1. Player Visual + 3D Showcase Turntable
+    this.playerVisual.root.position.set(p.x, p.y, p.z);
+    const faceAngle = isArmoryShowcase
+      ? this.armoryYaw + Math.sin(t * 0.7) * 0.08
+      : isTitlePreview
+        ? 0.42 + Math.sin(t * 0.55) * 0.14
+        : Math.atan2(p.facingX, p.facingZ);
+    this.playerVisual.body.rotation.y = faceAngle;
+    this.playerVisual.body.position.y = isTitlePreview
+      ? Math.sin(t * 2.2) * 0.035
+      : Math.abs(Math.sin(p.walkCycle)) * 0.11;
+
+    this.armoryTurntable.visible = isTitlePreview;
+    if (isTitlePreview) {
+      this.armoryTurntable.position.set(p.x, 0, p.z);
+      this.armoryTurntableRing.rotation.y = t * (isArmoryShowcase ? 0.9 : 0.45);
+    }
+    this.playerVisual.aimRing.visible = !isTitlePreview;
+
+    this.gunRecoil *= Math.pow(0.00015, dt);
+    this.playerVisual.gunPivot.position.z = 0.22 - this.gunRecoil * 0.26;
+    this.playerVisual.gunPivot.rotation.x = -this.gunRecoil * 0.32;
+    this.playerVisual.body.rotation.x = -this.gunRecoil * 0.05;
+
+    // Sync REAL 3D Weapon Model + T1/T2/T3 Evolution Gem in hero's hand!
+    const activeWpn = p.weapon;
+    const wpnTier = p.weaponTiers[activeWpn];
+    for (let i = 0; i < WEAPON_IDS.length; i++) {
+      const wid = WEAPON_IDS[i]!;
+      this.playerVisual.gunMeshes[wid].visible = wid === activeWpn;
+    }
+    const shotgunTrim = activeWpn === 'shotgun' ? 0.84 : 1.0;
+    const wpnScale = (wpnTier >= 3 ? 1.24 : wpnTier === 2 ? 1.15 : 1.06) * shotgunTrim;
+    this.playerVisual.gunPivot.scale.setScalar(wpnScale);
+    if (wpnTier >= 2) {
+      this.playerVisual.gunTierGem.visible = true;
+      this.playerVisual.gunTierGem.rotation.set(t * 2.4, t * 4.2, 0);
+      this.playerVisual.gunTierGem.position.y = 0.34 + Math.sin(t * 6.0) * 0.05;
+      this.playerVisual.gunTierGemMat.color.setHex(wpnTier >= 3 ? 0xd98cff : 0xffe066);
+      this.playerVisual.gunTierGem.scale.setScalar(wpnTier >= 3 ? 1.35 : 1.0);
+    } else {
+      this.playerVisual.gunTierGem.visible = false;
+    }
+
+    if (p.dashTimer > 0) {
+      this.playerVisual.body.scale.set(0.84, 1.2, 0.84);
+      this.playerVisual.body.rotation.z = 0.22;
+      this.dashGhostTimer -= dt;
+      if (this.dashGhostTimer <= 0) {
+        this.dashGhostTimer = 0.032;
+        this.fx.spawnAfterimage(p.x, p.y, p.z, faceAngle);
+      }
+    } else {
+      this.playerVisual.body.scale.lerp(this.unitScale, Math.min(1, dt * 15));
+      this.playerVisual.body.rotation.z *= Math.pow(0.01, dt);
+    }
+    this.playerVisual.bodyMat.userData.uFlash.value = p.hitFlash > 0 ? 0.9 : 0;
+
+    if (p.slashAnimTimer > 0) {
+      const dur = p.slashHeavy ? 0.24 : 0.2;
+      const prog = Math.min(1, 1 - p.slashAnimTimer / dur);
+      const ease = 1 - Math.pow(2, -10 * prog);
+      this.playerVisual.swordPivot.rotation.y = -2.1 + ease * 4.0;
+      this.playerVisual.swordPivot.scale.setScalar(p.slashHeavy ? 1.48 : 1.24);
+    } else {
+      this.playerVisual.swordPivot.rotation.y = 0.28 + Math.sin(t * 3.2) * 0.08;
+      this.playerVisual.swordPivot.scale.setScalar(1.0);
+    }
+
+    // Manual Drag Previews (Attack aim laser OR Dash-Slash cone!)
+    const isDragAim = dragPreview?.kind === 'aim';
+    const isDragSlash = dragPreview?.kind === 'slash';
+    if (isDragAim || isDragSlash) {
+      this.playerVisual.aimRing.rotation.y = Math.atan2(dragPreview.dirX, dragPreview.dirZ);
+    } else {
+      this.playerVisual.aimRing.rotation.y = Math.atan2(p.aimX, p.aimZ);
+    }
+    this.playerVisual.aimLine.visible = isDragAim;
+    this.playerVisual.chargeOuter.visible = isDragSlash;
+    this.playerVisual.chargeFill.visible = isDragSlash;
+
+    // 3D Foot Compass Pointer orbiting hero directly toward the Unlocked Bridge (or Island 4 Extraction Portal!)
+    if (world.phase === 'bridge_open') {
+      const bridge = world.map.bridges.find((b) => b.fromStage === world.stageIndex);
+      if (bridge) {
+        const bdx = bridge.x1 + (bridge.x2 - bridge.x1) * 0.35 - p.x;
+        const bdz = bridge.z1 + (bridge.z2 - bridge.z1) * 0.35 - p.z;
+        this.playerVisual.bridgeCompass.visible = true;
+        this.playerVisual.bridgeCompass.rotation.y = Math.atan2(bdx, bdz);
+        const pulse = 1.0 + Math.sin(t * 7.5) * 0.14;
+        this.playerVisual.bridgeCompass.scale.setScalar(pulse);
+      } else {
+        const portal = world.getActiveZone().portal;
+        if (portal.active) {
+          this.playerVisual.bridgeCompass.visible = true;
+          this.playerVisual.bridgeCompass.rotation.y = Math.atan2(portal.x - p.x, portal.z - p.z);
+          this.playerVisual.bridgeCompass.scale.setScalar(1.0 + Math.sin(t * 8.0) * 0.16);
+        } else {
+          this.playerVisual.bridgeCompass.visible = false;
+        }
+      }
+    } else {
+      this.playerVisual.bridgeCompass.visible = false;
+    }
+
+    if (p.parryWindowTimer > 0) {
+      this.heroAuraRing.visible = true;
+      this.heroAuraRing.position.set(p.x, 0.1, p.z);
+      this.heroAuraRing.rotation.y = t * 10;
+      this.heroAuraRing.scale.setScalar(1.85);
+      this.heroAuraMat.color.setHex(0x4df0e6);
+      this.heroAuraMat.opacity = 0.82;
+    } else if (p.overdriveTimer > 0) {
+      this.heroAuraRing.visible = true;
+      this.heroAuraRing.position.set(p.x, 0.09, p.z);
+      this.heroAuraRing.rotation.y = t * 6.5;
+      this.heroAuraRing.scale.setScalar(1.3 + Math.sin(t * 18) * 0.12);
+      this.heroAuraMat.color.setHex(0xffe066);
+      this.heroAuraMat.opacity = 0.72;
+    } else {
+      this.heroAuraRing.visible = false;
+    }
+
+    // 2. Batched Props (all 4 islands!)
+    const propCounts: Record<PropKind, number> = { jar: 0, pillar: 0, parapet: 0, brazier: 0 };
+    let propShadowCount = 0;
+
+    for (let i = 0; i < world.props.length; i++) {
+      const prop = world.props[i]!;
+      if (!prop.alive) continue;
+      const kind = prop.kind;
+      const idx = propCounts[kind];
+      if (idx >= MAX_PROPS_PER_KIND) continue;
+      propCounts[kind]++;
+
+      let pw = this.propWobbles.get(prop.id);
+      if (!pw) {
+        pw = { wobbleAngleX: 0, wobbleAngleZ: 0, wobbleVelX: 0, wobbleVelZ: 0, baseTiltX: 0, baseTiltZ: 0 };
+        this.propWobbles.set(prop.id, pw);
+      }
+      pw.wobbleVelX += (-190 * pw.wobbleAngleX - 14 * pw.wobbleVelX) * dt;
+      pw.wobbleVelZ += (-190 * pw.wobbleAngleZ - 14 * pw.wobbleVelZ) * dt;
+      pw.wobbleAngleX += pw.wobbleVelX * dt;
+      pw.wobbleAngleZ += pw.wobbleVelZ * dt;
+
+      let jx = 0;
+      let jz = 0;
+      if (hitstopped && prop.hitFlash > 0) {
+        const j = Math.sin(t * 280 + prop.id) * 0.09;
+        jx = -prop.hitDirZ * j;
+        jz = prop.hitDirX * j;
+      }
+
+      const dmgSquash = prop.damageStage === 2 ? 0.92 : prop.damageStage === 1 ? 0.96 : 1.0;
+      this.dummy.position.set(prop.x + jx, 0, prop.z + jz);
+      this.dummy.rotation.set(pw.baseTiltX + pw.wobbleAngleX, prop.rotationY, pw.baseTiltZ + pw.wobbleAngleZ);
+      this.dummy.scale.set(1 / Math.sqrt(dmgSquash), dmgSquash, 1 / Math.sqrt(dmgSquash));
+      this.dummy.updateMatrix();
+      this.propInst[kind].setMatrixAt(idx, this.dummy.matrix);
+
+      const criticalPulse =
+        prop.damageStage === 2 && (kind === 'brazier' || kind === 'parapet') && Math.sin(t * 24) > 0;
+      if (prop.hitFlash > 0) this.tmpCol.setRGB(2.4, 2.35, 2.2);
+      else if (criticalPulse) this.tmpCol.setRGB(1.7, 1.18, 0.88);
+      else if (prop.damageStage === 2) this.tmpCol.setRGB(0.86, 0.82, 0.78);
+      else this.tmpCol.setRGB(1, 1, 1);
+      this.propInst[kind].setColorAt(idx, this.tmpCol);
+
+      if (propShadowCount < MAX_PROPS_PER_KIND * 3) {
+        const shScale = kind === 'pillar' ? 1.18 : kind === 'parapet' ? 1.12 : 0.92;
+        this.dummy.position.set(prop.x, 0.02, prop.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(shScale, 1, shScale);
+        this.dummy.updateMatrix();
+        this.propShadowInst.setMatrixAt(propShadowCount++, this.dummy.matrix);
+      }
+    }
+
+    for (let i = 0; i < PROP_KINDS.length; i++) {
+      const kind = PROP_KINDS[i]!;
+      const inst = this.propInst[kind];
+      inst.count = propCounts[kind];
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    }
+    this.propShadowInst.count = propShadowCount;
+    this.propShadowInst.instanceMatrix.needsUpdate = true;
+
+    // 3. Batched Enemies (6 kinds!)
+    const enemyCounts: Record<EnemyKind, number> = {
+      roller: 0,
+      prism: 0,
+      sentinel: 0,
+      sniper: 0,
+      bomber: 0,
+      boss: 0,
+    };
+    let shadowCount = 0;
+    let telegraphCount = 0;
+    let hpCount = 0;
+    let bossSlamActive = false;
+
+    for (let i = 0; i < world.enemies.length; i++) {
+      if (isTitlePreview) break; // Clean diorama title stage: never freeze purple spawn rings over props!
+      const e = world.enemies[i]!;
+      if (!e.alive) continue;
+      const kind = e.kind;
+      const maxForKind = kind === 'boss' ? 2 : MAX_ENEMIES_PER_KIND;
+      const idx = enemyCounts[kind];
+      if (idx >= maxForKind) continue;
+      enemyCounts[kind]++;
+
+      let jx = 0;
+      let jz = 0;
+      if (hitstopped && e.hitFlash > 0) {
+        const j = Math.sin(t * 310 + e.id * 7) * 0.16;
+        jx = -e.hitDirZ * j;
+        jz = e.hitDirX * j;
+      }
+
+      const bob = e.falling || e.y > 0.05 || e.spawnTimer > 0 ? 0 : Math.abs(Math.sin(e.walkCycle)) * (kind === 'boss' ? 0.16 : 0.1);
+      const baseScale = kind === 'boss' ? 1.12 : e.isElite ? 1.3 : 1.0;
+      const spawnProg = e.spawnTimer > 0 ? Math.max(0.12, 1 - e.spawnTimer / Math.max(0.05, e.spawnDuration)) : 1.0;
+      this.dummy.position.set(e.x + jx, e.y + bob, e.z + jz);
+
+      if (e.falling) {
+        this.dummy.rotation.set(e.fallTimer * e.fallSpinX, Math.atan2(e.facingX, e.facingZ), e.fallTimer * e.fallSpinZ);
+        this.dummy.scale.setScalar(baseScale * Math.max(0.26, 1 - e.fallTimer * 0.72));
+        if (Math.floor(e.fallTimer * 24) !== Math.floor((e.fallTimer - dt) * 24)) {
+          this.fx.spawnDirectionalSparks(e.x, e.y + 0.3, e.z, 0, 0, 0x4df0e6, 1, 3.14);
+        }
+      } else if (e.spawnTimer > 0) {
+        this.dummy.rotation.set(0, Math.atan2(e.facingX, e.facingZ) + (1 - spawnProg) * 3.1, 0);
+        this.dummy.scale.set(baseScale * spawnProg, baseScale * (0.25 + spawnProg * 0.75), baseScale * spawnProg);
+      } else {
+        const airTilt = e.y > 0.05 ? Math.min(0.45, e.y * 0.25) : 0;
+        const stunnedKneel = kind === 'boss' && e.stunTimer > 0;
+        const windupCrouch = e.chargeState === 'windup';
+        const bomberSwell = kind === 'bomber' && e.bomberFuse > 0 ? 1 + (1 - e.bomberFuse / 0.56) * 0.38 : 1.0;
+        const sx = baseScale * bomberSwell * (e.hitFlash > 0 ? 1.14 : windupCrouch ? 1.18 : 1.0);
+        const sy = baseScale * bomberSwell * (stunnedKneel ? 0.8 : windupCrouch ? 0.78 : e.hitFlash > 0 ? 0.88 : 1.0);
+        const sz = baseScale * bomberSwell * (e.hitFlash > 0 ? 1.14 : windupCrouch ? 1.18 : 1.0);
+        this.dummy.rotation.set(stunnedKneel ? 0.22 : -airTilt, Math.atan2(e.facingX, e.facingZ), 0);
+        this.dummy.scale.set(sx, sy, sz);
+      }
+      this.dummy.updateMatrix();
+      this.enemyInst[kind].setMatrixAt(idx, this.dummy.matrix);
+
+      if (e.spawnTimer > 0) {
+        this.tmpCol.setRGB(1.4, 2.2, 2.6);
+      } else if (e.hitFlash > 0) {
+        this.tmpCol.setRGB(3.0, 2.95, 2.8);
+      } else if (kind === 'boss' && e.stunTimer > 0) {
+        const pulse = 1.1 + Math.sin(t * 18) * 0.35;
+        this.tmpCol.setRGB(1.4 * pulse, 1.3 * pulse, 0.7);
+      } else if (kind === 'boss' && e.bossPhase2Triggered) {
+        this.tmpCol.setRGB(1.4, 0.8, 0.8);
+      } else if (kind === 'bomber' && e.bomberFuse > 0) {
+        const fl = Math.sin(t * 48) > 0 ? 2.8 : 1.4;
+        this.tmpCol.setRGB(fl, fl * 0.75, 0.45);
+      } else if (e.chargeState === 'windup') {
+        const pFlash = Math.sin(t * 36) > 0 ? 2.1 : 1.35;
+        this.tmpCol.setRGB(pFlash, 0.65, 0.72);
+      } else if (e.isElite) {
+        this.tmpCol.setRGB(1.22, 1.12, 0.85);
+      } else {
+        this.tmpCol.setRGB(1, 1, 1);
+      }
+      this.enemyInst[kind].setColorAt(idx, this.tmpCol);
+
+      if (!e.falling) {
+        const shScale =
+          (kind === 'boss' ? 3.4 : e.isElite ? 1.65 : kind === 'sentinel' ? 1.35 : 1.0) *
+          Math.max(0.35, 1 - e.y * 0.18);
+        this.dummy.position.set(e.x, 0.025, e.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(shScale, 1, shScale);
+        this.dummy.updateMatrix();
+        this.enemyShadowInst.setMatrixAt(shadowCount++, this.dummy.matrix);
+
+        if (e.spawnTimer > 0 && telegraphCount < MAX_ENEMIES_PER_KIND * 2) {
+          // Crisp summoning rune circle warning before enemy materializes!
+          const prog = 1 - e.spawnTimer / Math.max(0.05, e.spawnDuration);
+          const ringScale = (kind === 'boss' ? 3.2 : 1.45) * (1.35 - prog * 0.45);
+          this.dummy.position.set(e.x, 0.08, e.z);
+          this.dummy.rotation.set(0, t * 4, 0);
+          this.dummy.scale.setScalar(ringScale);
+          this.dummy.updateMatrix();
+          this.enemyTelegraphInst.setMatrixAt(telegraphCount, this.dummy.matrix);
+          this.enemyTelegraphInst.setColorAt(telegraphCount, this.tmpCol.setHex(0xb68aff));
+          telegraphCount++;
+        } else if (kind === 'boss' && e.bossTelegraphKind === 'slam' && e.telegraphTimer > 0) {
+          bossSlamActive = true;
+          const prog = 1 - e.telegraphTimer / Math.max(0.01, e.telegraphDuration);
+          this.fx.syncBossSlamWarning(e.x, e.z, 6.2, prog, true);
+        } else if (e.telegraphTimer > 0 && kind !== 'sniper' && telegraphCount < MAX_ENEMIES_PER_KIND * 2) {
+          const ringScale =
+            (kind === 'boss' ? 2.8 : kind === 'bomber' ? 3.2 : e.isElite ? 1.45 : 1.05) *
+            (1.0 + Math.sin(t * 28) * 0.16);
+          this.dummy.position.set(e.x, 0.08, e.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.setScalar(ringScale);
+          this.dummy.updateMatrix();
+          this.enemyTelegraphInst.setMatrixAt(telegraphCount, this.dummy.matrix);
+          const teleCol =
+            e.chargeState === 'windup' ||
+            kind === 'bomber' ||
+            (kind === 'boss' && (e.bossTelegraphKind === 'fan' || e.bossTelegraphKind === 'ring_storm'))
+              ? 0xff3e6c
+              : 0xffe066;
+          this.enemyTelegraphInst.setColorAt(telegraphCount, this.tmpCol.setHex(teleCol));
+          telegraphCount++;
+        }
+
+        if (kind !== 'boss' && e.hp < e.maxHp) {
+          const barY = e.y + (e.isElite ? 2.5 : kind === 'sniper' ? 2.3 : kind === 'sentinel' ? 2.15 : 1.55);
+          const ratio = Math.max(0.03, e.hp / e.maxHp);
+          const barW = e.isElite ? 1.5 : kind === 'sentinel' ? 1.25 : 0.95;
+          this.dummy.position.set(e.x, barY, e.z);
+          this.dummy.rotation.set(-0.82, 0, 0);
+          this.dummy.scale.set(barW, 1, 1);
+          this.dummy.updateMatrix();
+          this.enemyHpBgInst.setMatrixAt(hpCount, this.dummy.matrix);
+
+          // Left-aligned fill offset so HP drains cleanly right-to-left instead of shrinking from both sides!
+          const leftShift = -barW * 0.92 * (1 - ratio) * 0.5;
+          this.dummy.position.set(e.x + leftShift, barY + 0.01, e.z + 0.01);
+          this.dummy.scale.set(barW * ratio, 1, 1);
+          this.dummy.updateMatrix();
+          this.enemyHpFillInst.setMatrixAt(hpCount, this.dummy.matrix);
+          this.enemyHpFillInst.setColorAt(
+            hpCount,
+            this.tmpCol.setHex(kind === 'sentinel' ? 0xf5c676 : kind === 'sniper' ? 0xb68aff : 0xff3e6c),
+          );
+          hpCount++;
+        }
+      }
+    }
+
+    if (!bossSlamActive) {
+      this.fx.syncBossSlamWarning(0, 0, 6.2, 0, false);
+    }
+
+    for (let i = 0; i < ENEMY_KINDS.length; i++) {
+      const kind = ENEMY_KINDS[i]!;
+      const inst = this.enemyInst[kind];
+      inst.count = enemyCounts[kind];
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    }
+    this.enemyShadowInst.count = shadowCount;
+    this.enemyShadowInst.instanceMatrix.needsUpdate = true;
+    this.enemyTelegraphInst.count = telegraphCount;
+    this.enemyTelegraphInst.instanceMatrix.needsUpdate = true;
+    if (this.enemyTelegraphInst.instanceColor) this.enemyTelegraphInst.instanceColor.needsUpdate = true;
+    this.enemyHpBgInst.count = hpCount;
+    this.enemyHpBgInst.instanceMatrix.needsUpdate = true;
+    this.enemyHpFillInst.count = hpCount;
+    this.enemyHpFillInst.instanceMatrix.needsUpdate = true;
+    if (this.enemyHpFillInst.instanceColor) this.enemyHpFillInst.instanceColor.needsUpdate = true;
+
+    // 4. Batched Projectiles (9 kinds!)
+    const projCounts: Record<ProjectileKind, number> = {
+      player_spark: 0,
+      player_overcharge: 0,
+      player_rail: 0,
+      player_missile: 0,
+      enemy_orb: 0,
+      enemy_parryable: 0,
+      enemy_sniper: 0,
+      reflected_siege: 0,
+      grenade: 0,
+    };
+    let projShadowCount = 0;
+    let parryRingCount = 0;
+    let activeGrenadeX = 0;
+    let activeGrenadeZ = 0;
+    let hasActiveGrenade = false;
+
+    for (let i = 0; i < world.projectiles.length; i++) {
+      const proj = world.projectiles[i]!;
+      if (!proj.alive) continue;
+      const kind = proj.kind;
+      if (kind === 'grenade' && proj.targetX !== undefined && proj.targetZ !== undefined) {
+        hasActiveGrenade = true;
+        activeGrenadeX = proj.targetX;
+        activeGrenadeZ = proj.targetZ;
+      }
+      const idx = projCounts[kind];
+      if (idx >= MAX_PROJ_PER_KIND) continue;
+      projCounts[kind]++;
+
+      this.dummy.position.set(proj.x, proj.y, proj.z);
+      if (
+        kind === 'player_spark' ||
+        kind === 'player_overcharge' ||
+        kind === 'player_rail' ||
+        kind === 'player_missile' ||
+        kind === 'enemy_sniper'
+      ) {
+        this.dummy.rotation.set(0, Math.atan2(proj.vx, proj.vz), 0);
+      } else {
+        this.dummy.rotation.set(t * 4, t * 7.5 + proj.id, 0);
+      }
+      const sc = kind === 'enemy_parryable' ? 1.0 + Math.sin(t * 22) * 0.12 : 1.0;
+      this.dummy.scale.setScalar(sc);
+      this.dummy.updateMatrix();
+      this.projInst[kind].setMatrixAt(idx, this.dummy.matrix);
+
+      if (projShadowCount < MAX_PROJ_PER_KIND * 3) {
+        const shS = Math.max(0.45, proj.radius * 2.2);
+        this.dummy.position.set(proj.x, 0.04, proj.z);
+        this.dummy.rotation.set(0, 0, 0);
+        this.dummy.scale.set(shS, 1, shS);
+        this.dummy.updateMatrix();
+        this.projShadowInst.setMatrixAt(projShadowCount++, this.dummy.matrix);
+      }
+
+      if ((kind === 'enemy_parryable' || kind === 'reflected_siege') && parryRingCount < MAX_PROJ_PER_KIND) {
+        const rS = (kind === 'reflected_siege' ? 1.3 : 1.05) + Math.sin(t * 20) * 0.08;
+        this.dummy.position.set(proj.x, 0.08, proj.z);
+        this.dummy.rotation.set(0, t * 4, 0);
+        this.dummy.scale.setScalar(rS);
+        this.dummy.updateMatrix();
+        this.projParryRingInst.setMatrixAt(parryRingCount, this.dummy.matrix);
+        const colHex = kind === 'reflected_siege' ? 0x4df0e6 : 0xffc94d;
+        this.projParryRingInst.setColorAt(parryRingCount, this.tmpCol.setHex(colHex));
+
+        // Luminous additive radial bloom halo centered on the golden parry orb!
+        this.dummy.position.set(proj.x, proj.y, proj.z);
+        this.dummy.rotation.set(-0.68, 0, t * 2.2);
+        const gS = (kind === 'reflected_siege' ? 1.38 : 1.12) + Math.sin(t * 18 + proj.id) * 0.14;
+        this.dummy.scale.setScalar(gS);
+        this.dummy.updateMatrix();
+        this.projParryGlowInst.setMatrixAt(parryRingCount, this.dummy.matrix);
+        this.projParryGlowInst.setColorAt(parryRingCount, this.tmpCol.setHex(colHex));
+        parryRingCount++;
+      }
+    }
+
+    for (let i = 0; i < PROJ_KINDS.length; i++) {
+      const kind = PROJ_KINDS[i]!;
+      const inst = this.projInst[kind];
+      inst.count = projCounts[kind];
+      inst.instanceMatrix.needsUpdate = true;
+    }
+    this.projShadowInst.count = projShadowCount;
+    this.projShadowInst.instanceMatrix.needsUpdate = true;
+    this.projParryRingInst.count = parryRingCount;
+    this.projParryRingInst.instanceMatrix.needsUpdate = true;
+    if (this.projParryRingInst.instanceColor) this.projParryRingInst.instanceColor.needsUpdate = true;
+    this.projParryGlowInst.count = parryRingCount;
+    this.projParryGlowInst.instanceMatrix.needsUpdate = true;
+    if (this.projParryGlowInst.instanceColor) this.projParryGlowInst.instanceColor.needsUpdate = true;
+
+    // 4b. Grenade Ground Blast Ring (live drag preview OR flying grenade landing point!)
+    if (dragPreview?.kind === 'grenade') {
+      this.grenadeRing.visible = true;
+      this.grenadeRing.position.set(dragPreview.targetX, 0.08, dragPreview.targetZ);
+      const pulse = 4.45 + Math.sin(t * 16) * 0.16;
+      this.grenadeRing.scale.set(pulse, 1, pulse);
+      this.grenadeRingMat.color.setHex(world.hasUpgrade('black_hole_grenade') ? 0x9b5cff : 0xf5b952);
+    } else if (hasActiveGrenade) {
+      this.grenadeRing.visible = true;
+      this.grenadeRing.position.set(activeGrenadeX, 0.08, activeGrenadeZ);
+      const pulse = 4.35 + Math.sin(t * 22) * 0.18;
+      this.grenadeRing.scale.set(pulse, 1, pulse);
+      this.grenadeRingMat.color.setHex(world.hasUpgrade('black_hole_grenade') ? 0x9b5cff : 0xf5b952);
+    } else {
+      this.grenadeRing.visible = false;
+    }
+
+    // 4c. Batched Sculpted Voxel Pickups (Stardust, Heal, Supply Chest + Rarity Loot Drops & Pillars!)
+    const pickupCounts: Record<PickupKind, number> = { stardust: 0, heal: 0, chest: 0, loot: 0 };
+    let pickupRingCount = 0;
+    let lootBeamCount = 0;
+    let chestBeaconActive = false;
+
+    for (let i = 0; i < world.pickups.length; i++) {
+      const item = world.pickups[i]!;
+      if (!item.alive) continue;
+      const k = item.kind;
+      const limit = k === 'chest' ? 12 : 36;
+      const idx = pickupCounts[k];
+      if (idx >= limit) continue;
+      pickupCounts[k]++;
+
+      const isChest = k === 'chest';
+      const isHeal = k === 'heal';
+      const isLoot = k === 'loot';
+      const hover = isChest
+        ? Math.max(0.05, item.y - 0.35) + Math.sin(t * 3.5) * 0.08
+        : item.y + Math.sin(t * 5.2 + item.id) * 0.12;
+      const rarityInt = item.rarity ? RARITY_META[item.rarity].colorInt : 0xffe066;
+      const sc = isChest
+        ? 1.18
+        : isLoot
+          ? item.rarity === 'legendary'
+            ? 1.38
+            : item.rarity === 'epic'
+              ? 1.24
+              : 1.08
+          : isHeal
+            ? 1.12
+            : 1.05;
+      this.dummy.position.set(item.x, hover, item.z);
+      this.dummy.rotation.set(0, t * (isChest ? 1.1 : 3.2) + item.id, 0);
+      this.dummy.scale.setScalar(sc);
+      this.dummy.updateMatrix();
+      this.pickupInst[k].setMatrixAt(idx, this.dummy.matrix);
+      if (isLoot) {
+        this.pickupInst.loot.setColorAt(idx, this.tmpCol.setHex(rarityInt));
+      }
+
+      if (isChest && !chestBeaconActive) {
+        chestBeaconActive = true;
+        this.chestBeacon.visible = true;
+        this.chestBeacon.position.set(item.x, 3.1, item.z);
+        this.chestBeacon.rotation.y = t * 1.4;
+        this.chestBeaconMat.opacity = 0.11 + Math.sin(t * 4.2) * 0.04;
+      }
+
+      if (isLoot && item.rarity && item.rarity !== 'common' && lootBeamCount < 24) {
+        const beamH =
+          item.rarity === 'legendary' ? 1.35 : item.rarity === 'epic' ? 1.08 : item.rarity === 'rare' ? 0.78 : 0.45;
+        this.dummy.position.set(item.x, 2.7 * beamH, item.z);
+        this.dummy.rotation.set(0, t * 1.8 + item.id, 0);
+        this.dummy.scale.set(item.rarity === 'legendary' ? 1.3 : 1.0, beamH, item.rarity === 'legendary' ? 1.3 : 1.0);
+        this.dummy.updateMatrix();
+        this.lootBeamInst.setMatrixAt(lootBeamCount, this.dummy.matrix);
+        this.lootBeamInst.setColorAt(lootBeamCount, this.tmpCol.setHex(rarityInt));
+        lootBeamCount++;
+      }
+
+      if ((isHeal || isChest || isLoot) && pickupRingCount < 48) {
+        const rs = (isChest ? 2.15 : isLoot ? 1.42 : 1.08) + Math.sin(t * 7 + item.id) * 0.1;
+        this.dummy.position.set(item.x, 0.06, item.z);
+        this.dummy.rotation.set(0, t * 2.2, 0);
+        this.dummy.scale.setScalar(rs);
+        this.dummy.updateMatrix();
+        this.pickupRingInst.setMatrixAt(pickupRingCount, this.dummy.matrix);
+        this.pickupRingInst.setColorAt(
+          pickupRingCount,
+          this.tmpCol.setHex(isChest ? 0xffe066 : isLoot ? rarityInt : 0x3df5b0),
+        );
+        pickupRingCount++;
+      }
+    }
+    if (!chestBeaconActive) this.chestBeacon.visible = false;
+
+    for (let i = 0; i < PICKUP_KINDS.length; i++) {
+      const k = PICKUP_KINDS[i]!;
+      this.pickupInst[k].count = pickupCounts[k];
+      this.pickupInst[k].instanceMatrix.needsUpdate = true;
+      if (this.pickupInst[k].instanceColor) this.pickupInst[k].instanceColor!.needsUpdate = true;
+    }
+    this.pickupRingInst.count = pickupRingCount;
+    this.pickupRingInst.instanceMatrix.needsUpdate = true;
+    if (this.pickupRingInst.instanceColor) this.pickupRingInst.instanceColor.needsUpdate = true;
+    this.lootBeamInst.count = lootBeamCount;
+    this.lootBeamInst.instanceMatrix.needsUpdate = true;
+    if (this.lootBeamInst.instanceColor) this.lootBeamInst.instanceColor.needsUpdate = true;
+
+    // 5. Seamless 3-Mode Cinematic Camera: Lobby Hero Courtyard <-> 3D Armory Close-Up Turntable <-> 38deg Combat!
+    const isPortrait = this.host.getHeight() > this.host.getWidth();
+    let targetLookX = p.x;
+    let targetLookY = 0;
+    let targetLookZ = p.z;
+    let targetOffX = this.camDesiredOffset.x;
+    let targetOffY = this.camDesiredOffset.y;
+    let targetOffZ = this.camDesiredOffset.z;
+    let modeFov = this.baseFov;
+
+    if (isArmoryShowcase) {
+      // Flattering Full-Body 3/4 3D Hero Turntable Showcase (gun side-profile clear, full turntable visible!)
+      if (isPortrait) {
+        targetLookX = p.x;
+        targetLookY = 0.65;
+        targetLookZ = p.z + 1.0;
+        targetOffX = 0;
+        targetOffY = 4.2;
+        targetOffZ = 9.2;
+      } else {
+        targetLookX = p.x + 2.05;
+        targetLookY = 0.92;
+        targetLookZ = p.z;
+        targetOffX = -0.35;
+        targetOffY = 3.55;
+        targetOffZ = 8.8;
+      }
+      modeFov = 27.5;
+    } else if (isTitlePreview) {
+      // Heroic Courtyard Base Lobby Framing (close enough to admire hero + sculpted portal + temple flagstones!)
+      targetLookX = p.x;
+      targetLookY = 0.72;
+      targetLookZ = p.z - 0.35;
+      targetOffX = 0;
+      targetOffY = isPortrait ? 12.2 : 9.4;
+      targetOffZ = isPortrait ? 15.8 : 13.6;
+      modeFov = isPortrait ? 31.0 : 28.5;
+    } else {
+      const velMag = Math.hypot(p.vx, p.vz);
+      const lookBiasX = velMag > 0.4 ? (p.vx / Math.max(9.4, velMag)) * 0.62 : 0;
+      const lookBiasZ = velMag > 0.4 ? (p.vz / Math.max(9.4, velMag)) * 0.52 : 0;
+      targetLookX = p.x + lookBiasX;
+      targetLookY = 0;
+      targetLookZ = p.z + lookBiasZ;
+
+      // Smart Boss Arena Framing: keep towering Boss majestically visible in upper frame even while dodging south!
+      let liveBoss: { x: number; z: number } | null = null;
+      for (let i = 0; i < world.enemies.length; i++) {
+        const e = world.enemies[i]!;
+        if (e.alive && e.kind === 'boss') {
+          liveBoss = e;
+          break;
+        }
+      }
+      if (liveBoss) {
+        targetLookX = targetLookX * 0.74 + liveBoss.x * 0.26;
+        targetLookZ = targetLookZ * 0.74 + liveBoss.z * 0.26;
+        targetOffY *= 1.14;
+        targetOffZ *= 1.14;
+      }
+    }
+
+    const camBlend = Math.min(1, dt * (isTitlePreview ? 6.5 : 7.8));
+    this.camLookAt.x += (targetLookX - this.camLookAt.x) * camBlend;
+    this.camLookAt.y += (targetLookY - this.camLookAt.y) * camBlend;
+    this.camLookAt.z += (targetLookZ - this.camLookAt.z) * camBlend;
+    this.camCurOffset.x += (targetOffX - this.camCurOffset.x) * camBlend;
+    this.camCurOffset.y += (targetOffY - this.camCurOffset.y) * camBlend;
+    this.camCurOffset.z += (targetOffZ - this.camCurOffset.z) * camBlend;
+
+    this.sky.update(t, this.camLookAt.x, this.camLookAt.z);
+
+    // Move directional shadow light smoothly with player so shadows stay crisp on ALL 4 islands & bridges!
+    this.keyLight.position.set(this.camLookAt.x - 16, 28, this.camLookAt.z + 15);
+    this.keyLight.target.position.set(this.camLookAt.x, 0, this.camLookAt.z);
+
+    // Smooth low-frequency damped micro-shake, strictly capped <= 0.24m (NO 62Hz full-screen nausea!)
+    this.trauma = Math.max(0, this.trauma - dt * 3.4);
+    this.camKickX *= Math.pow(0.0002, dt);
+    this.camKickZ *= Math.pow(0.0002, dt);
+
+    const shakeMag = isTitlePreview ? 0 : Math.min(0.24, this.trauma * this.trauma * 0.28);
+    const nX = (Math.sin(t * 19.5) * 0.65 + Math.sin(t * 31.0 + 1.4) * 0.35) * shakeMag;
+    const nZ = (Math.cos(t * 21.0 + 0.7) * 0.65 + Math.cos(t * 29.0 + 2.1) * 0.35) * shakeMag;
+    const totalOffX = nX + (isTitlePreview ? 0 : this.camKickX);
+    const totalOffZ = nZ + (isTitlePreview ? 0 : this.camKickZ);
+
+    const desiredFov = modeFov + (isTitlePreview ? 0 : this.fovOffset);
+    this.fovOffset *= Math.pow(0.004, dt);
+    if (Math.abs(this.camera.fov - desiredFov) > 0.02) {
+      this.camera.fov += (desiredFov - this.camera.fov) * Math.min(1, dt * 10);
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.camera.position.set(
+      this.camLookAt.x + this.camCurOffset.x + totalOffX,
+      this.camLookAt.y + this.camCurOffset.y,
+      this.camLookAt.z + this.camCurOffset.z + totalOffZ,
+    );
+    this.camera.lookAt(this.camLookAt.x + totalOffX, this.camLookAt.y, this.camLookAt.z + totalOffZ);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  getStats(): RenderStats {
+    return {
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      activeDebris: this.fx.getActiveDebrisCount(),
+      pixelRatio: this.renderer.getPixelRatio(),
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+    };
+  }
+
+  dispose(): void {
+    this.sky.dispose();
+    this.archipelago.dispose();
+    this.fx.dispose();
+    for (const k of PROP_KINDS) this.propInst[k].dispose();
+    this.propShadowInst.geometry.dispose();
+    (this.propShadowInst.material as MeshBasicMaterial).dispose();
+    this.propShadowInst.dispose();
+    for (const k of ENEMY_KINDS) this.enemyInst[k].dispose();
+    this.enemyShadowInst.geometry.dispose();
+    (this.enemyShadowInst.material as MeshBasicMaterial).dispose();
+    this.enemyShadowInst.dispose();
+    this.enemyTelegraphInst.geometry.dispose();
+    (this.enemyTelegraphInst.material as MeshBasicMaterial).dispose();
+    this.enemyTelegraphInst.dispose();
+    this.enemyHpBgInst.geometry.dispose();
+    (this.enemyHpBgInst.material as MeshBasicMaterial).dispose();
+    this.enemyHpBgInst.dispose();
+    this.enemyHpFillInst.geometry.dispose();
+    (this.enemyHpFillInst.material as MeshBasicMaterial).dispose();
+    this.enemyHpFillInst.dispose();
+    for (const k of PROJ_KINDS) {
+      if (k !== 'player_missile') this.projInst[k].geometry.dispose();
+      (this.projInst[k].material as MeshBasicMaterial).dispose();
+      this.projInst[k].dispose();
+    }
+    this.projShadowInst.geometry.dispose();
+    (this.projShadowInst.material as MeshBasicMaterial).dispose();
+    this.projShadowInst.dispose();
+    this.projParryRingInst.geometry.dispose();
+    (this.projParryRingInst.material as MeshBasicMaterial).dispose();
+    this.projParryRingInst.dispose();
+    this.projParryGlowInst.geometry.dispose();
+    (this.projParryGlowInst.material as MeshBasicMaterial).dispose();
+    this.projParryGlowInst.dispose();
+    this.targetReticle.geometry.dispose();
+    this.targetReticleMat.dispose();
+    for (const k of PICKUP_KINDS) {
+      (this.pickupInst[k].material as MeshBasicMaterial).dispose();
+      this.pickupInst[k].dispose();
+    }
+    this.pickupRingInst.geometry.dispose();
+    (this.pickupRingInst.material as MeshBasicMaterial).dispose();
+    this.pickupRingInst.dispose();
+    this.lootBeamInst.geometry.dispose();
+    (this.lootBeamInst.material as MeshBasicMaterial).dispose();
+    this.lootBeamInst.dispose();
+    this.chestBeacon.geometry.dispose();
+    this.chestBeaconMat.dispose();
+    this.grenadeRing.geometry.dispose();
+    this.grenadeRingMat.dispose();
+    this.heroAuraRing.geometry.dispose();
+    this.heroAuraMat.dispose();
+    this.shadowTex.dispose();
+    this.glowTex.dispose();
+    this.renderer.renderLists.dispose();
+    this.renderer.dispose();
+  }
+}

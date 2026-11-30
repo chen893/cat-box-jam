@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>猫猫钻纸箱</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="hud-bar">
+        <div class="hud-left-group">
+          <button
+            type="button"
+            id="btn-open-lounge"
+            class="hud-icon-btn hud-home-btn"
+            aria-label="返回猫猫钻纸箱主页"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M4.5 11.2L12 4.8l7.5 6.4v8.1a1.5 1.5 0 0 1-1.5 1.5h-12a1.5 1.5 0 0 1-1.5-1.5v-8.1z"
+                fill="#FCE6C5"
+              />
+              <path d="M9.5 20.8v-5.6a2.5 2.5 0 0 1 5 0v5.6" fill="#E8A968" />
+              <path d="M7.8 8.3l1.1-3.1 2.2 1.8M16.2 8.3l-1.1-3.1-2.2 1.8" />
+            </svg>
+            <span id="hud-lounge-dot" class="hud-dot" hidden></span>
+          </button>
+
+          <div class="hud-level-readout" aria-live="polite">
+            <span id="hud-mode-badge" class="mode-tag">主线</span>
+            <strong id="hud-level-title">Lv.1</strong>
+          </div>
+        </div>
+
+        <div class="hud-actions" role="toolbar" aria-label="局内工具栏">
+          <button
+            type="button"
+            id="btn-replay-guide"
+            class="hud-icon-btn"
+            aria-label="提示下一步"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z"
+                fill="#FFE49E"
+              />
+              <path d="M12 7v2.5M9.5 10l2.5 1.5L14.5 10" stroke="#C65A00" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="btn-restart"
+            class="hud-icon-btn"
+            aria-label="重玩本关"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="20"
+              height="20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4.5 11a7.5 7.5 0 1 1 2.1 5.3" />
+              <path d="M4.2 6.2v5h5" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            id="btn-toggle-sound"
+            class="hud-icon-btn"
+            aria-label="音效开关"
+          >
+            <span id="sound-icon" class="svg-slot" aria-hidden="true"></span>
+          </button>
+        </div>
+      </header>
+
+      <section class="stage-wrap" id="puzzle-stage-wrap" aria-label="猫猫钻纸箱游戏棋盘">
+        <canvas
+          id="game-canvas"
+          aria-label="点击前方无阻挡的猫咪装入同色纸箱"
+        ></canvas>
+        <div id="hud-confirm-toast" class="hud-confirm-toast" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <!-- 方案 A · 无框极简绘本主页：整屏连续暖米纸面 + 无框大字标 + 正面探头纸箱萌猫 + 轻盈底栏 -->
+      <section
+        id="home-hub-view"
+        class="home-hub-view"
+        aria-label="猫猫钻纸箱主页"
+        hidden
+      >
+        <div class="hub-topbar">
+          <button
+            type="button"
+            id="btn-hub-archive"
+            class="hub-archive-link"
+            aria-label="打开驿站档案与战绩"
+          >
+            <svg
+              viewBox="0 0 20 20"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="10" cy="8.5" r="5" fill="#F8D27C" />
+              <path d="M7.2 12.6L6 18l4-2 4 2-1.2-5.4" fill="#E89A54" />
+            </svg>
+            <span id="hub-rank-pill" class="hub-rank-pill">实习打包员</span>
+            <span class="hub-archive-sep" aria-hidden="true">·</span>
+            <span id="hub-archive-progress" class="hub-archive-progress">0/20</span>
+          </button>
+
+          <div class="hub-top-actions">
+            <button
+              type="button"
+              id="btn-hub-containers"
+              class="hub-circle-btn"
+              aria-label="切换装猫容器"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 9.5L12 5l8 4.5v8L12 22l-8-4.5v-8z" fill="#E8C291" />
+                <path d="M4 9.5l8 4.5 8-4.5M12 14v8" />
+              </svg>
+              <span id="hud-skin-dot" class="hud-dot" hidden></span>
+            </button>
+            <button
+              type="button"
+              id="btn-hub-sound"
+              class="hub-circle-btn"
+              aria-label="音效开关"
+            >
+              <span id="hub-sound-icon" class="svg-slot" aria-hidden="true"></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hub-hero-header">
+          <span class="hub-eyebrow">喵急送驿站</span>
+          <h1 class="hub-title">猫猫钻纸箱</h1>
+          <p class="hub-subtitle">单手轻点解谜 · 按序封箱发车</p>
+        </div>
+
+        <div class="hub-mascot-stage">
+          <canvas
+            id="lounge-canvas"
+            aria-label="趴在瓦楞纸箱里的探头小猫，轻点可互动"
+          ></canvas>
+        </div>
+
+        <div class="hub-action-cluster">
+          <button type="button" id="btn-hub-play" class="btn-primary hub-play-btn">
+            <span class="hub-play-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+                <path d="M4.2 2.8a1 1 0 0 1 1.52-.85l7.2 4.5a1 1 0 0 1 0 1.7l-7.2 4.5a1 1 0 0 1-1.52-.85v-9z" />
+              </svg>
+            </span>
+            <span id="hub-play-label">继续打包 Lv.1</span>
+          </button>
+
+          <nav class="hub-nav-row" aria-label="主页功能入口">
+            <button type="button" id="btn-hub-levels" class="hub-nav-item">
+              <span class="hub-nav-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="4" y="4" width="6.5" height="6.5" rx="1.8" fill="#F6E4C8" />
+                  <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.8" fill="#F6E4C8" />
+                  <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.8" fill="#F6E4C8" />
+                  <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.8" fill="#F6E4C8" />
+                </svg>
+              </span>
+              <span class="hub-nav-label">选关</span>
+            </button>
+
+            <button type="button" id="btn-hub-daily" class="hub-nav-item">
+              <span class="hub-nav-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3.5" y="5" width="17" height="15.5" rx="3.2" fill="#FCE8CC" />
+                  <path d="M8 3.2v3.2M16 3.2v3.2M3.5 9.8h17" />
+                  <path d="M12 12.2l1.1 2.2 2.4.3-1.7 1.7.4 2.4-2.2-1.2-2.2 1.2.4-2.4-1.7-1.7 2.4-.3L12 12.2z" fill="#E06D1B" stroke="none" />
+                </svg>
+              </span>
+              <span class="hub-nav-label">每日残局</span>
+            </button>
+
+            <button type="button" id="btn-hub-cats" class="hub-nav-item">
+              <span class="hub-nav-circle" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <ellipse cx="12" cy="15.2" rx="5.1" ry="4" fill="#F9C58D" />
+                  <circle cx="6.7" cy="10.4" r="2.0" fill="#FF9EBB" />
+                  <circle cx="10.2" cy="7.6" r="2.0" fill="#FF9EBB" />
+                  <circle cx="14.1" cy="7.6" r="2.0" fill="#FF9EBB" />
+                  <circle cx="17.4" cy="10.4" r="2.0" fill="#FF9EBB" />
+                </svg>
+                <span id="hub-cats-dot" class="hud-dot" hidden></span>
+              </span>
+              <span class="hub-nav-label">撸猫</span>
+            </button>
+          </nav>
+        </div>
+      </section>
+
+      <!-- 独立纯净「撸猫」页（彻底无纸箱、无开局催促、无边框堆叠，整屏专注横向顺毛解压） -->
+      <section
+        id="pet-room-view"
+        class="pet-room-view"
+        aria-label="猫咪解压撸猫空间"
+        hidden
+      >
+        <div class="pet-room-topbar">
+          <button
+            type="button"
+            id="btn-pet-back"
+            class="pet-back-link"
+            aria-label="返回主页"
+          >
+            <span id="pet-back-icon" class="svg-slot" aria-hidden="true"></span>
+            <span>返回</span>
+          </button>
+
+          <button
+            type="button"
+            id="btn-pet-sound"
+            class="hub-circle-btn"
+            aria-label="音效开关"
+          >
+            <span id="pet-sound-icon" class="svg-slot" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <div class="pet-room-heading">
+          <h2 id="pet-room-name" class="pet-room-name">大橘</h2>
+          <p id="pet-room-tagline" class="pet-room-tagline">十个橘猫九个胖，还有一个压塌箱</p>
+        </div>
+
+        <div class="pet-canvas-stage">
+          <canvas
+            id="pet-canvas"
+            aria-label="左右顺毛抚摸这只大福小猫，从头顶滑向臀部体验波浪与液化撒娇"
+          ></canvas>
+        </div>
+
+        <div class="pet-rail-wrap">
+          <div
+            id="pet-cat-rail"
+            class="pet-cat-rail"
+            role="tablist"
+            aria-label="切换已解锁的 13 只猫咪"
+          ></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 1. 死局复活弹窗（极简视觉化呈现，严格限 2 项策略与单关 2 次上限） -->
+    <dialog id="deadend-dialog" closedby="none" aria-labelledby="deadend-title">
+      <div class="modal-card deadend-card">
+        <div class="modal-pill-row">
+          <span class="modal-eyebrow" id="deadend-progress-tag">进度 80%</span>
+          <span class="chance-pill" id="deadend-chance-pill">救场 2/2</span>
+        </div>
+        <h1 id="deadend-title">猫垫已满</h1>
+        <div id="deadend-blame-note" class="blame-sticky-note">
+          <span class="blame-paw-icon" id="deadend-blame-paw" aria-hidden="true"></span>
+          <span>占座的是我们，站长可以再试一次</span>
+        </div>
+        <div id="revive-options-list" class="revive-options"></div>
+        <div class="modal-footer-row">
+          <button type="button" id="btn-deadend-retry" class="btn-secondary full-btn">
+            重玩本关
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 2. 3 秒模拟激励视频弹窗（极简播放器风，中途放弃严禁发奖） -->
+    <dialog id="ad-dialog" closedby="none" aria-labelledby="ad-title">
+      <div class="modal-card ad-card">
+        <div class="ad-top-bar">
+          <span class="ad-badge">激励视频</span>
+          <span id="ad-countdown-pill" class="ad-timer-pill">3.0s</span>
+        </div>
+
+        <div class="ad-stage-visual" aria-hidden="true">
+          <svg
+            viewBox="0 0 120 72"
+            width="120"
+            height="72"
+            fill="none"
+            stroke="#2B211B"
+            stroke-width="2.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect x="24" y="24" width="72" height="38" rx="6" fill="#D8A76B" />
+            <path d="M24 26l-9-11h24l4 11M96 26l9-11H81l-4 11" fill="#E8C28E" />
+            <rect x="24" y="38" width="72" height="9" fill="#E06D1B" stroke="none" />
+            <circle cx="48" cy="31" r="2.6" fill="#FFF099" stroke="none" />
+            <circle cx="58" cy="31" r="2.6" fill="#FFF099" stroke="none" />
+            <path d="M40 16l6 7M80 16l-6 7" stroke="#E06D1B" />
+          </svg>
+          <h1 id="ad-title">喵急送特快专车</h1>
+        </div>
+
+        <div class="ad-progress-track" aria-hidden="true">
+          <div id="ad-progress-fill" class="ad-progress-fill"></div>
+        </div>
+
+        <div class="modal-footer-row ad-actions-row">
+          <button type="button" id="btn-ad-abort" class="btn-secondary" autofocus>
+            放弃
+          </button>
+          <button type="button" id="btn-ad-claim" class="btn-primary" disabled>
+            3s 后领奖
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 3. 通关结算与 3:4《猫快递面单》晒单弹窗 -->
+    <dialog id="victory-dialog" closedby="closerequest" aria-labelledby="victory-title">
+      <div class="modal-card victory-card">
+        <button type="button" id="victory-unlock-toast" class="unlock-toast" hidden></button>
+        <div class="victory-header-stack">
+          <h1 id="victory-title">封箱发车</h1>
+          <div id="victory-rank-strip" class="victory-rank-strip">
+            <strong id="victory-rank-title">实习打包员</strong>
+            <span id="victory-rank-next">距晋升差 2 关</span>
+          </div>
+        </div>
+        <div class="receipt-preview-frame">
+          <img
+            id="receipt-poster-img"
+            alt="3:4 热敏纸风格猫快递面单"
+            width="360"
+            height="480"
+          />
+        </div>
+        <div class="modal-footer-row split-row">
+          <a
+            id="btn-download-receipt"
+            class="btn-secondary link-btn"
+            download="cat-express-receipt.png"
+            href="#"
+          >
+            保存面单
+          </a>
+          <button type="button" id="btn-next-level" class="btn-primary" autofocus>
+            下一关
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 4. 「万物长猫」奇葩容器图鉴弹窗 -->
+    <dialog id="containers-dialog" closedby="any" aria-labelledby="containers-title">
+      <div class="modal-card">
+        <div class="modal-header-bar">
+          <h1 id="containers-title">万物长猫</h1>
+          <form method="dialog">
+            <button value="close" class="icon-close-btn" aria-label="关闭容器图鉴" autofocus>
+              <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M4 4l10 10M14 4L4 14" />
+              </svg>
+            </button>
+          </form>
+        </div>
+        <div id="containers-list" class="skin-list"></div>
+      </div>
+    </dialog>
+
+    <!-- 5. 20 关选关与每日残局弹窗 -->
+    <dialog id="levels-dialog" closedby="any" aria-labelledby="levels-title">
+      <div class="modal-card">
+        <div class="modal-header-bar">
+          <h1 id="levels-title">选择关卡</h1>
+          <form method="dialog">
+            <button value="close" class="icon-close-btn" aria-label="关闭选关" autofocus>
+              <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M4 4l10 10M14 4L4 14" />
+              </svg>
+            </button>
+          </form>
+        </div>
+        <div class="daily-banner-box">
+          <strong id="daily-card-title">今日残局</strong>
+          <button type="button" id="btn-launch-daily" class="btn-primary compact-btn">
+            挑战
+          </button>
+        </div>
+        <div class="levels-meta-row">
+          <span id="levels-current-label" class="levels-current-label">当前：Lv.1</span>
+          <div class="levels-legend" aria-label="关卡难度图例">
+            <span class="legend-chip"><span class="legend-dot crux" aria-hidden="true"></span>加急高压</span>
+            <span class="legend-chip"><span class="legend-dot done" aria-hidden="true"></span>已通关</span>
+          </div>
+        </div>
+        <div id="levels-grid" class="levels-grid"></div>
+      </div>
+    </dialog>
+
+    <!-- 6. 喵急送驿站档案 + 低调折叠诊断数据弹窗 -->
+    <dialog id="telemetry-dialog" closedby="any" aria-labelledby="telemetry-title">
+      <div class="modal-card">
+        <div class="modal-header-bar">
+          <h1 id="telemetry-title">驿站档案</h1>
+          <form method="dialog">
+            <button value="close" class="icon-close-btn" aria-label="关闭驿站档案" autofocus>
+              <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M4 4l10 10M14 4L4 14" />
+              </svg>
+            </button>
+          </form>
+        </div>
+
+        <div class="station-rank-bar">
+          <span id="station-rank-icon" class="station-rank-icon" aria-hidden="true"></span>
+          <div class="station-rank-copy">
+            <span class="station-rank-eyebrow">当前驿站职级</span>
+            <strong id="station-rank-title" class="station-rank-title">实习打包员</strong>
+          </div>
+          <span id="station-rank-next" class="station-rank-next">距晋升还差 3 关</span>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-tile">
+            <span class="stat-label">主线进度</span>
+            <strong id="stat-cleared-count" class="stat-value">0/20</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">累计步数</span>
+            <strong id="stat-total-moves" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">救场次数</span>
+            <strong id="stat-total-revives" class="stat-value">0</strong>
+          </div>
+        </div>
+
+        <details id="telemetry-details" class="telemetry-details">
+          <summary>诊断数据 (JSON)</summary>
+          <pre
+            id="telemetry-json-preview"
+            class="telemetry-pre"
+            tabindex="0"
+            role="region"
+            aria-label="埋点 JSON 数据"
+          ></pre>
+          <div class="modal-footer-row">
+            <button type="button" id="btn-export-telemetry" class="btn-secondary full-btn">
+              导出 JSON
+            </button>
+          </div>
+        </details>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

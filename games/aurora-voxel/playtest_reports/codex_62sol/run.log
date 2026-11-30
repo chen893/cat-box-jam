@@ -1,0 +1,843 @@
+OpenAI Codex v0.170.0
+--------
+workdir: /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+model: gpt-6.2-sol
+provider: openai
+approval: never
+sandbox: danger-full-access
+reasoning effort: xhigh
+reasoning summaries: none
+session id: 01a22baf-6d42-7f70-80b2-4d25a5881522
+--------
+user
+你是一名挑剔的**微信小游戏横版资深玩家 + 发行评测官**。现在有一款正在开发中的 3D 横版游戏本地预览地址：`http://localhost:5174/`。
+
+**铁律（必须遵守）：**
+1. **禁止读取任何项目源代码、禁止调用 `window.__auroraDebug` 或任何内部调试后门**，完全以“第一次刷到这款小游戏的真实玩家”视角，在浏览器中把视口设为手机横屏 **`844×390`**，亲手完成多局全流程游玩体验（至少玩到首屏探索、战前整备/界面交互、开战、战斗与搜刮/探索推进、结算，以及返回后再开新局的完整循环；开始前可先清空 `localStorage` 确保从零开始体验新手第一局）。
+2. **应对实时战斗的正确测试方法**：这是实时 60fps 动作游戏，请善用局内**暂停功能（快捷键 `P` 或右上角暂停按钮）**，采用「取消暂停 → 发送 2~4 秒真实的连续键鼠/触控事件序列（如移动走位、瞄准射击、技能按键） → 暂停 → 截图观察战局并决定下一段操作」的方式推进真实游玩，切勿因为思考间隔长而站桩暴毙误判难度。
+3. **边玩边截图**：请将关键节点（首屏第一眼、战前整备/界面交互、刚开战、战斗与核心机制过程、中后期关卡/难点、结算画面、返回后再开局，以及任何让你困惑、出戏或惊艳的瞬间）保存为真实截图（PNG/JPG）到 `/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/codex_62sol/screenshots/`，并在报告中用相对路径（如 `./codex_62sol/screenshots/01_lobby.png`）按时间线嵌入引用。
+4. **严禁客套、严禁鼓励式彩虹屁**：觉得无聊、看不懂、难操作、像 Demo、像自嗨，请直接说实话并贴对应截图佐证。同时请将**“可实锤的界面/玩法/机制/平衡/卖相问题”**与**“受限于代理操作延迟、需真人手机手搓复核的微操手感项”**分开标注。
+
+**请将全流程体验汇总写入文件 `/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/report_codex_62sol.md`，重点回答：**
+1. **第一眼印象与全流程实录**：按时间线还原每一步你在做什么、心里在想什么（哪一秒吸引你、哪一秒困惑、哪一秒想直接关闭？配对应截图）。
+2. **离“微信小游戏横版真实上线”还差多远？**（给出明确阶段判断与量化评分，并对比真实线上微信小游戏竞品说明核心差距）。
+3. **体验不好的地方 & 疑似“自嗨产物”**：哪些界面、引导、美术、操作或机制，看起来是开发者自嗨、但普通玩家根本不买账或用不到？
+4. **核心缺失与游戏平衡机制问题**：战斗手感、武器/成长区分度、难度曲线、风险收益、留存动力上，有哪些致命缺口或失衡？（分开标注“实锤问题”与“需真人手搓复核项”）。
+5. **如果由你拍板，上线前最该先解决哪 3 个问题？**（按真实影响与 ROI 排序）。
+
+注意：如果你使用浏览器工具操作，请务必使用你自己的独立浏览器/无头 Chromium（不要关闭或干扰用户本机已打开的其他浏览器窗口），完成后确保所有截图和 Markdown 报告均已落盘且可读。
+
+codex
+我会从独立浏览器会话里以 844×390 横屏开局，用暂停切分实战操作并逐段截图。我会用 Chrome DevTools 和实际验收相关技能，全程只依据玩家可见的画面与交互。
+exec
+/bin/zsh -lc 'cat /Users/chen/.agents/skills/chrome-devtools/SKILL.md /Users/chen/.agents/skills/principle-prove-it-works/SKILL.md' in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 0ms:
+---
+name: chrome-devtools
+description: Uses Chrome DevTools via MCP for efficient debugging, troubleshooting and browser automation. Use when debugging web pages, automating browser interactions, analyzing performance, or inspecting network requests. This skill does not apply to `--slim` mode (MCP configuration).
+---
+
+## Core Concepts
+
+**Browser lifecycle**: Browser starts automatically on first tool call using a persistent Chrome profile. Configure via CLI args in the MCP server configuration: `npx chrome-devtools-mcp@latest --help`.
+Addional tooling can be enabled by providing the following flags:
+
+- For extension tooling, use the `--categoryExtensions` flag.
+- For memory tooling, use the `--memoryDebugging` flag.
+
+**Page targeting**: Page-scoped tools require a `pageId` parameter to target a specific page. Use `list_pages` to see available pages and their IDs (e.g. `pageId: 1`), or use the ID returned when creating a page with `new_page`. When running automated screenshots or scripted UI checks against a shared persistent Chrome profile, always open the test tab in the background via `new_page({ url, background: true })`, target that returned `pageId`, and close it with `close_page` afterward so live user clicks in foreground tabs cannot race with captures and corrupt screenshots.
+Note: For `evaluate_script`, `pageId` is required when targeting pages. However, when `--categoryExtensions` is enabled, `pageId` is optional so you can pass `serviceWorkerId` instead to evaluate inside an extension background service worker.
+**Element interaction**: Use `take_snapshot` to get page structure with element `uid`s. Each element has a unique `uid` for interaction. If an element isn't found, take a fresh snapshot - the element may have been removed or the page changed.
+
+## Workflow Patterns
+
+### Before interacting with a page
+
+1. Navigate: `navigate_page` or `new_page` (for automated screenshots or scripted checks on a shared browser profile, pass `background: true` to `new_page`, target that `pageId`, and call `close_page` when done)
+2. Wait: `wait_for` to ensure content is loaded if you know what you look for.
+3. Snapshot: `take_snapshot` with `pageId` to understand page structure
+4. Interact: Use element `uid`s from snapshot for `click`, `fill`, etc., passing the corresponding `pageId`.
+
+### Efficient data retrieval
+
+- Use `filePath` parameter for large outputs (screenshots, snapshots, traces)
+- Use pagination (`pageIdx`, `pageSize`) and filtering (`types`) to minimize data
+- Set `includeSnapshot: false` on input actions unless you need updated page state
+
+### Tool selection
+
+- **Automation/interaction**: `take_snapshot` (text-based, faster, better for automation)
+- **Visual inspection**: `take_screenshot` (when user needs to see visual state)
+- **CSS & Styling inspection**: Use `get_css_styles` to inspect matched rules, cascade, and CSS variables. Treat the output as authoritative and complete.
+- **Additional details**: Use `evaluate_script` for runtime DOM/JS data not available via `get_css_styles` or `take_snapshot`.
+
+### Parallel execution
+
+You can send multiple tool calls in parallel, but maintain correct order: navigate → wait → snapshot → interact.
+
+### Testing an extension
+
+> **Before proceeding**: Extension tools (`install_extension`, `list_extensions`, etc.) are only available when the MCP server is started with the `--categoryExtensions` flag. If these tools are not in your tool list, stop and ask the user to update their MCP server configuration:
+>
+> ```json
+> {
+>   "mcpServers": {
+>     "chrome-devtools": {
+>       "command": "npx",
+>       "args": ["chrome-devtools-mcp@latest", "--categoryExtensions"]
+>     }
+>   }
+> }
+> ```
+>
+> After updating, the user must restart the MCP server (or their AI client) for the change to take effect.
+
+1. **Install**: Use `install_extension` with the path to the unpacked extension.
+2. **Identify**: Get the extension ID from the response or by calling `list_extensions`.
+3. **Trigger Action**: Use `trigger_extension_action` to open the popup or side panel if applicable.
+4. **Verify Service Worker**: Use `evaluate_script` with `serviceWorkerId` (omitting `pageId` and `args`) to check extension state or trigger background actions. When evaluating in a page, pass `pageId` (omitting `serviceWorkerId`).
+5. **Verify Page Behavior**: Navigate to a page where the extension operates and use `take_snapshot` to check if content scripts injected elements or modified the page correctly.
+
+## Troubleshooting
+
+If `chrome-devtools-mcp` is insufficient, guide users to use Chrome DevTools UI:
+
+- https://developer.chrome.com/docs/devtools
+- https://developer.chrome.com/docs/devtools/ai-assistance
+
+If there are errors launching `chrome-devtools-mcp` or Chrome, refer to https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/main/docs/troubleshooting.md.
+---
+name: principle-prove-it-works
+description: "Apply after completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'"
+disable-model-invocation: true
+---
+
+# Prove It Works
+
+Verify every task output by checking the real thing directly. Do not infer from proxies, self-reports, or "it compiles."
+
+**Why:** Unverified work has unknown correctness. Indirect verification (file mtimes, output freshness, agent self-reports, cached screenshots) feels cheaper than direct observation. Acting on a wrong inference costs far more than checking the source.
+
+Check the real thing, not a proxy:
+- Check process liveness directly, not indirectly through derived state
+- Read the actual value, not a cached or derived representation
+- When verification fails, suspect the observation method before suspecting the system
+- Any edit made to satisfy a review or verification gate invalidates that gate until re-verified on the new output
+
+## Script the check when you can
+
+The strongest proof is a deterministic script that re-runs the same comparison, not a one-time eyeball. Write the script, run it, and keep its output as an artifact a reviewer can re-run instead of trusting your word.
+
+When a verification script flags multiple anomaly frames or clusters, inspect every flagged cluster before claiming zero defects. If any flagged cluster was not inspected, state that boundary explicitly instead of generalizing from a sample.
+
+Keep the artifact visible for the human. Commit it only for large or complex work where the trail has to be auditable later, like a big port or migration (the **show-me-your-work** skill).
+
+exec
+/bin/zsh -lc "pwd && ls -la && curl -s -o /dev/null -w '%{http_code}\\n' http://localhost:5174/" in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 0ms:
+/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+total 8
+drwxr-xr-x@  5 chen  staff   160 Nov 30 16:59 .
+drwxr-xr-x@ 16 chen  staff   512 Nov 30 16:58 ..
+-rw-r--r--@  1 chen  staff  3329 Nov 30 16:59 PROMPT_CODEX.txt
+drwxr-xr-x@  4 chen  staff   128 Nov 30 17:00 codex_62sol
+drwxr-xr-x@  3 chen  staff    96 Nov 30 16:58 subagent
+200
+
+mcp: cua_repl/js started
+mcp: cua_repl/js (failed)
+codex
+::browser-complete{title="未能打开内置浏览器"}
+web search: 
+exec
+/bin/zsh -lc 'ls -la codex_62sol codex_62sol/screenshots && ls -d /Applications/*Chrom* "$HOME"/Library/Caches/ms-playwright/* 2>/dev/null && node -v' in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 0ms:
+codex_62sol:
+total 24
+drwxr-xr-x@ 4 chen  staff    128 Nov 30 17:00 .
+drwxr-xr-x@ 5 chen  staff    160 Nov 30 16:59 ..
+-rw-r--r--@ 1 chen  staff  11390 Nov 30 17:01 run.log
+drwxr-xr-x@ 2 chen  staff     64 Nov 30 16:58 screenshots
+
+codex_62sol/screenshots:
+total 0
+drwxr-xr-x@ 2 chen  staff   64 Nov 30 16:58 .
+drwxr-xr-x@ 4 chen  staff  128 Nov 30 17:00 ..
+/Applications/Google Chrome.app
+/Users/chen/Library/Caches/ms-playwright/b
+/Users/chen/Library/Caches/ms-playwright/chromium-1169
+/Users/chen/Library/Caches/ms-playwright/chromium-1217
+/Users/chen/Library/Caches/ms-playwright/chromium-1223
+/Users/chen/Library/Caches/ms-playwright/chromium-1228
+/Users/chen/Library/Caches/ms-playwright/chromium-1254
+/Users/chen/Library/Caches/ms-playwright/chromium-1255
+/Users/chen/Library/Caches/ms-playwright/chromium_headless_shell-1169
+/Users/chen/Library/Caches/ms-playwright/chromium_headless_shell-1217
+/Users/chen/Library/Caches/ms-playwright/chromium_headless_shell-1223
+/Users/chen/Library/Caches/ms-playwright/chromium_headless_shell-1228
+/Users/chen/Library/Caches/ms-playwright/chromium_headless_shell-1254
+/Users/chen/Library/Caches/ms-playwright/chromium_headless_shell-1255
+/Users/chen/Library/Caches/ms-playwright/daemon
+/Users/chen/Library/Caches/ms-playwright/ffmpeg-1011
+/Users/chen/Library/Caches/ms-playwright/ffmpeg-1013
+v26.5.0
+
+web search: 微信小游戏 向僵尸开炮 官方 游戏 局内技能 玩法 微信小游戏 ...
+exec
+/bin/zsh -lc 'npm root -g && ls "$HOME/Library/Caches/ms-playwright/chromium_headless_shell-1255" && ls -d /tmp/*playwright* /opt/homebrew/lib/node_modules/* "$HOME"/.npm/_npx/*/node_modules/playwright* 2>/dev/null | head -35' in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 285ms:
+/opt/homebrew/lib/node_modules
+DEPENDENCIES_VALIDATED
+INSTALLATION_COMPLETE
+chrome-headless-shell-mac-arm64
+zsh:1: no matches found: /tmp/*playwright*
+
+exec
+/bin/zsh -lc 'find "$HOME/.npm/_npx" /opt/homebrew/lib/node_modules -maxdepth 4 -type d '"\\( -name playwright -o -name playwright-core -o -name puppeteer-core \\) 2>/dev/null | head -25" in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 351ms:
+/Users/chen/.npm/_npx/705bc6b22212b352/node_modules/playwright-core
+/Users/chen/.npm/_npx/705bc6b22212b352/node_modules/playwright
+/Users/chen/.npm/_npx/5e2e484947874241/node_modules/playwright-core
+/Users/chen/.npm/_npx/5e2e484947874241/node_modules/playwright
+/Users/chen/.npm/_npx/aa1f6563a672b75d/node_modules/playwright-core
+/Users/chen/.npm/_npx/aa1f6563a672b75d/node_modules/playwright
+/Users/chen/.npm/_npx/c61c9351a0dbcfa7/node_modules/playwright-core
+/Users/chen/.npm/_npx/c61c9351a0dbcfa7/node_modules/playwright
+/Users/chen/.npm/_npx/0f94ee7615faf582/node_modules/puppeteer-core
+/Users/chen/.npm/_npx/e41f203b7505f1fb/node_modules/playwright-core
+/Users/chen/.npm/_npx/e41f203b7505f1fb/node_modules/playwright
+
+mcp: node_repl/js started
+mcp: node_repl/js (failed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+codex
+第一局已经实测了双指走射、切枪、搜箱和保险箱。两格保险箱装满后，第一道门依然关闭，门口没有显示剩余条件。我正在回扫第一岛，验证清场后如何推进。
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+codex
+第一局已进入第三岛。双铳、散弹和磁轨枪打出了可见的弹道差异。第二岛也出现了更直接的代价，绕坑失误后血量从 124 掉到 80。我会继续向第四岛推进，再用高一档难度验证撤离和回营回报。
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+codex
+第一局已击倒赤铜巨像并满载撤离，46 血带回 8 件物品。首领血条右侧被战利品 HUD 遮住，关掉小地图后仍然存在。我会从结算进仓库，确认奖励如何兑现，再开高危局。
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+web search: 
+web search: 微信小游戏 横版 动作 游戏 勇闯女巫塔 元气骑士 微信小游戏 官方 横屏 微信公开课 ...
+mcp: node_repl/js started
+web search: 
+mcp: node_repl/js (completed)
+web search: 生存33天 官方 微信小游戏 巨人网络 官网 生存33天 搜打撤 撤离 自动战斗 职业 ...
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+codex
+高危局已从首岛安全撤离。绝命局则主动走了失败分支，结算明确保住估值 298 的两件物品，另外两件估值 254。补测时，我从坑边主动往里推也没有掉血，所以会把第二岛的失血和“坠渊”飘字分开记录。
+mcp: node_repl/js started
+web search: 
+mcp: node_repl/js (completed)
+web search: site:37.com 生存33天 微信小游戏 搜刮 撤离 三七 2025 2026 ...
+web search: 
+web search: 迷你枪战精英 微信 小游戏 官网 萌星 自动开火 双摇杆 目前 ...
+codex
+三条路线的结算都已截图，回仓也核对了入库结果。我会用这些实录给出发行评分和上线优先级，并把实机可见的问题、平衡推断和需要真人手机复核的手感分别写清楚。
+mcp: node_repl/js started
+exec
+/bin/zsh -lc 'du -sh codex_62sol/screenshots && ls -1 codex_62sol/screenshots | wc -l && test ! -e report_codex_62sol.md' in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 0ms:
+ 21M	codex_62sol/screenshots
+     100
+
+mcp: node_repl/js (failed)
+mcp: node_repl/js started
+mcp: node_repl/js (completed)
+apply patch
+patch: completed
+/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/report_codex_62sol.md
+diff --git a/games/aurora-voxel/playtest_reports/report_codex_62sol.md b/games/aurora-voxel/playtest_reports/report_codex_62sol.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca14c9983f3f0f0dcfb9c47d37d48f49e90adc1b
+--- /dev/null
++++ b/games/aurora-voxel/playtest_reports/report_codex_62sol.md
+@@ -0,0 +1,166 @@
++# 《星穹浮窑》微信小游戏发行试玩报告
++
++2026-11-30 · `http://localhost:5174/` · 844×390 横屏
++
++**发行判断：53/100，闭门试玩原型。现在不适合公开买量。** 第一局确实打到了第四岛，击倒赤铜巨像并活着带走装备。第二局我主动提早撤，第三局专门验证了阵亡和复活。真正有张力的是背着金装、血量见底时找绿光的最后一段。前面的体验像是在调试一套装备系统：刚进门先读战力、倍率、合成和保险箱，进战斗又要自己猜门为什么不开。
++
++本次采用全新的独立无头 Chromium 会话，从战力 309、星尘 120 的初始状态开始。实战用浏览器多点触控模拟左摇杆、右手开火、切枪和技能，基本按「继续 → 2–4 秒连续输入 → 抓帧 → `P` 暂停」推进。截图为浏览器原图。全程只看玩家画面和界面文案，未读取项目源码或调用内部调试入口。下文的秒数是局内活动时间约数，排除暂停读图时间，首屏的秒数仅表示阅读顺序。
++
++| 路线 | 带入战力 | 结果 | 带回星尘 | 入库估值 | 击败敌军 |
++|---|---:|---|---:|---:|---:|
++| 外围勘探 1.0× | 309 | 4/4 赤铜巨坛，46 血撤离，8 件入库 | +2,989 | 4,896 | 51 |
++| 高危深潜 1.5× | 451 | 1/4 启明前哨，124 血撤离，3 件入库 | +360 | 389 | 9 |
++| 绝命金库 2.2× | 451 | 2/4 熔釉双桥堡主动试败，保住 2 件，丢失 2 件 | +209 | 298 | 20 |
++
++## 1. 全流程实录
++
++### 第一眼与整备
++
++**首屏第 0–3 秒。** 第 1 秒我先看角色的青光和旁边的水面，接着才看见「浮岛搜打撤」。第 3 秒我能找到右下角的「背装出征」，但无法判断「绝命金库 2.2×」乘的是敌人强度、物资还是结算奖励。首屏被石砖、矮柱和小摆件铺满。作为刷到它的玩家，我大概会因为角色停一下，却很难凭这张图跟朋友说这是哪款游戏。镜头是斜俯视，角色在平面上向四周跑，实际是横屏俯视射击。
++
++![首屏原图，初始战力 309](./codex_62sol/screenshots/01_lobby.png)
++
++**进仓库。** 上面一排是已装装备，下面一排又是同样的三张卡。扫一眼能读到双铳「连射高机动」、散弹「破崖重击」，但选枪所需的射程、范围和升级变化看不到。换工坊标签后，能读到阵亡保全、扩容和三个升级。我还没见过一个敌人，界面已经让我理解两套遗留物规则和一组加点。于是保留默认装备，直接选最低档。
++
++![战前装备，已装备栏与永久仓库](./codex_62sol/screenshots/02_warehouse.png)
++![工坊、保险箱和三项升级](./codex_62sol/screenshots/04_workshop.png)
++
++### 第一局 · 从启明前哨打到赤铜巨坛
++
++**约 0–5 秒，摸出走射和搜箱。** 左下写「拖动移动」，右下最大键画了一把枪。我一只手把摇杆往上推，另一只手按住枪键，枪口能朝场上的敌人开火。接着往发光金箱靠，没按交互键也捡到了超载棱镜核，顶部提示值 92、已入保险箱。这是第一次凭动作和反馈弄清规则。
++
++![开战第一屏，右手区主要依靠图标](./codex_62sol/screenshots/07_opening_hud.png)
++![双指移动和开火，粉色弹丸横过场地](./codex_62sol/screenshots/08_touch_move_fire.png)
++![首件物资进入保险箱](./codex_62sol/screenshots/09_first_chest.png)
++
++**约 8–14 秒，第一次想关。** 我捡到稀有散弹，保险箱到了 2/2，沿箭头走到桥口。粉红门挡住我，再推两秒也过不去。只看到开局时笼统的「搜箱清敌开撤离门」，门边没有剩余敌人、增援波次或开门条件。小地图显示点和连线，但我没能把它直接翻译成该回哪边。回扫才发现有敌人在屏幕下沿，转身后的普通掉落也开始进入背包。
++
++![手动打开的小地图](./codex_62sol/screenshots/10_map.png)
++![贴住粉红门，仍无剩余条件](./codex_62sol/screenshots/13_gate_without_hint.png)
++![保险箱已满后拾取凡品，估值仍在增加](./codex_62sol/screenshots/14_sweep_spawn.png)
++
++**约 24–32 秒，第一次出现「再赌一岛」的选择。** 双铳走射清掉剩余敌人，弹出赐福。我选 T2 裂穹散弹炮，能看出近距离宽扇弹道，右下换枪钮也变成了「手枪」。随后提示绿光可以当场撤，也能跨桥继续。我进了第二岛。这一刻才明白同一张图有两种离场方向，两条路线的后果差很多。
++
++![首岛赐福，武器进化和两张技能牌](./codex_62sol/screenshots/18_first_gate_open.png)
++![撤离或过桥的文字在赐福后出现](./codex_62sol/screenshots/19_stage_one_post_blessing.png)
++![过桥进入 2/4 熔釉双桥堡](./codex_62sol/screenshots/20_cross_to_second_island.png)
++
++**约 35–70 秒，第二岛最容易掉节奏。** 中心大坑明确改变走位。绕第一圈时看到粉色弹道、瞄准线和「坠渊」飘字，血从 124 掉到 80，当时无法说出是哪一击。继续贴外沿扫箱，紫色极光窑心值 348，即使显示 2/2，仍提示「已入保险箱」。我直到结算才看清保底和普通包各是什么。为找最后的敌人和光柱我多绕了一圈，打到第三次看见同样的箱和路灯后，感觉像在清场收尾。
++
++![双桥堡的坑、弹幕与 80 血](./codex_62sol/screenshots/22_lava_and_loot.png)
++![2/2 时更值钱的物品仍可进保险箱](./codex_62sol/screenshots/23_supply_chest.png)
++![二岛赐福解锁穿透磁轨枪](./codex_62sol/screenshots/34_second_gate_choice.png)
++
++**约 79–113 秒，磁轨连穿是最早让我愿意再试的武器。** 第三岛是更窄的圆环，磁轨的长直线和散弹的宽扇有明显区别，能隔着开阔处打进一条线上的敌群。贴箱捡到估值 850 的传世天穹玺时，我头一次真想数一下包里有多少能带回家。过载、命中、敌人炸开和拾取同时发生时，白环和方块碎片会盖住脚边的坑沿。第三次赐福我选了磁轨 T2，卡上写命中必触发连锁电弧。
++
++![裂隙星环的窄边与自外圈射入的弹道](./codex_62sol/screenshots/36_third_island_railgun.png)
++![第三岛捡到估值 850 的物资](./codex_62sol/screenshots/41_third_ring_chest_payout.png)
++![多层爆炸反馈叠在人物与坑沿上](./codex_62sol/screenshots/46_third_gate_prep.png)
++
++**约 120–139 秒，终于有能当宣传图的一幕，也出了最硬的界面问题。** 赤铜巨像抬手，地上是大粉圈，一串粉弹扫过来。转到侧面持续用磁轨输出，能读出它进了狂暴。关小地图后，首领条右侧仍被保险箱和估值条覆盖，弹反进度也没有清晰的位置。四岛前我没找到当场教我弹反的提示。实战弹反计数一直是 0/2，我仍用走射把它打倒。血从进场的 123 掉到击倒时的 46。这里有真的战斗压力，也明显比前几个砖地绕圈有看头。
++
++![小地图关闭后，首领 HUD 依然重叠](./codex_62sol/screenshots/51_boss_header_overlap.png)
++![巨像近身预警圈和磁轨射击](./codex_62sol/screenshots/52_boss_barrage_and_risk.png)
++![46 血击倒巨像，场上出现多处掉落](./codex_62sol/screenshots/56_boss_down.png)
++
++**约 140–147 秒，读完三秒才松手。** 按绿箭头找到平台，先看到「站 3 秒」，踩实后头顶和屏幕上方同时读条。成功界面列出 8 件永久入库、星尘 +2,989、估值 4,896。此时我想立刻把磁轨装到下一局。局内星尘 2,809 与结算 2,989 相差 180，界面没给明细。
++
++![踩实绿光区域后进入撤离读条](./codex_62sol/screenshots/59_extraction_countdown.png)
++![第一局四岛满载撤离结算](./codex_62sol/screenshots/60_run1_settlement.png)
++
++### 回仓与第二局 · 高危深潜，首岛主动撤
++
++**结算后的两次点击。** 点「仓库三合一」打开仓库，按钮显示「暂无3合1」，背景一度还是刚才的终岛撤离台。点传世棱镜磁轨后，战力从 309 到 451，旧主枪双铳移到副手。点出售古董，星尘从 3,109 到 4,307，天穹玺和极光窑心离开仓库。能实际装上新枪，比结算单上的「传世」这两个字更有兑现感。后来试拖动预览，转的是连枪带人的整套模型。
++
++![结算进仓后，三合一无可用配方，背景仍是终岛](./codex_62sol/screenshots/61_return_warehouse.png)
++![传世磁轨装备成功，主副武器同时变化](./codex_62sol/screenshots/62_railgun_equip.png)
++![售出古董后，币数和件数实际更新](./codex_62sol/screenshots/63_antique_sale.png)
++
++**高危开局到约 22 秒。** 回营选 1.5× 后再出征，装备确实从第一秒就带进来了，显示 T3，约 2 秒就看到「增援来袭」。开出赐福时仍满血。我用了一次重随，选「每 3 射 +2 飞弹」验证养成，再沿绿光去首岛撤离。第一次横过平台走过头，停在边上没有读条，回踩才触发。满血带回 3 件、估值 389、星尘 +360。它是一个真实可用的短局策略，奖励明显少于首局冲底。两局装备、路线和掉落都不同，差值无法归因于难度档位。
++
++![回到营地，以战力 451 选择高危深潜](./codex_62sol/screenshots/64_run2_camp_high_risk.png)
++![第二局开战，传世磁轨直接是 T3](./codex_62sol/screenshots/65_run2_opening.png)
++![使用一次重随，三张卡更新](./codex_62sol/screenshots/70_run2_reroll.png)
++![高危首岛撤离读条](./codex_62sol/screenshots/73_run2_early_extract_countdown.png)
++![高危局安全撤离结算](./codex_62sol/screenshots/74_run2_early_settlement.png)
++
++### 第三条路线 · 绝命金库，验证输掉会怎样
++
++**再开局。** 第二局结算点「再次出征」会直接回到 1/4 战场，保留装备。短暂验证后我从暂停菜单返回营地，重新选择 2.2×，继续使用战力 451 的装备。绝命局首岛 1/2 保险箱时已经开出赐福，填满保险箱显然无需作为撤离条件。选飓风斩波后我继续过桥，两格保底和普通物资都攒齐，估值到 552。
++
++![第二局结算后直接重开，可用暂停返回营地](./codex_62sol/screenshots/75_redeploy_entry.png)
++![在营地改选绝命金库 2.2×](./codex_62sol/screenshots/79_run3_camp_lethal.png)
++![首岛 1/2 时已出现开门赐福](./codex_62sol/screenshots/84_run3_loot_choice.png)
++![进入失败分支前，包内总估值 552](./codex_62sol/screenshots/90_run3_high_value_before_failure.png)
++
++**约 30–40 秒，主动试败。** 我先从双桥堡大坑右边向坑内推，实测该方向上被挡住，97 血没变。第一局同岛的掉血无法归为我自己坠渊。随后切回初始双铳，主动穿过粉圈和敌群，走完败局。结算把 552 分为保全 298 和待救／失落 254，带回星尘 +209。点「空投复活」实际回到了此前场地，满 124 血外加 30 盾，背包恢复显示 552。预览中点下后直接复活，没有出现广告界面。复活观察后未及时暂停，又被击倒，第二次不再给空投选项。这次额外死亡不用于判断常规难度。
++
++![尝试向坑内走后仍是 97 血，近处有敌方粉圈](./codex_62sol/screenshots/91_run3_deliberate_pit_test.png)
++![主动穿进敌方近身区域，这是试败操作](./codex_62sol/screenshots/93_run3_commit_to_danger.png)
++![败局，保全 298／普通背包 254](./codex_62sol/screenshots/94_run3_low_hp.png)
++![空投后回到战场，124 血、30 盾](./codex_62sol/screenshots/96_airdrop_click.png)
++
++**最终回仓与回档。** 仓库从 12 件到 14 件、星尘从 4,667 到 4,876，和保底结算相符。背景竟保留了阵亡地点、粉色弹丸和发白的人物，与静态仓库叠在一起。花 220 把保险箱升到三格，再刷新页面，装备、战力、余额 4,656 和三格保险箱都保留，难度回到默认档。
++
++![实际保全入库，左侧仍是败局战场](./codex_62sol/screenshots/99_run3_confirm_bank.png)
++![付 220 扩容后显示保险箱 3/3 已满](./codex_62sol/screenshots/100_insurance_upgrade.png)
++![同一独立会话刷新后，永久装备和三格保险箱仍在](./codex_62sol/screenshots/101_persistence_reload.png)
++
++## 2. 离微信小游戏上线还有多远
++
++| 评项 | 得分 | 扣分原因 |
++|---|---:|---|
++| 首屏和首局认知 | 8/20 | 开局要猜倍率、右手按钮和门槛，第一次卡门发生在玩法刚建立时 |
++| 战斗和关卡 | 15/25 | 三把武器打得出差异、巨像有阶段，前面三岛重复扫敌，弹反和过载的触发难读 |
++| 搜打撤闭环 | 13/20 | 早撤、深入、败局和保底都有效，撤前难核算已保和在险的价值 |
++| 成长和再开动力 | 8/15 | 首局回仓就能明显变强，但合成入口空转，下一步目标需要玩家自己找 |
++| 卖相与横屏可读性 | 9/20 | 剪影和首领有记忆点，常驻画面像灰砖方盒试验场，Boss HUD 硬重叠 |
++| **合计** | **53/100** | **适合小范围定向测试。先解决首局读懂、战场读清和第二局为什么开，再谈灰度。** |
++
++这是单一测试会话的发行评审分。微信客户端的首包、冷启动、安全区、不同机型帧率、前后台恢复和真广告回调均未实测，当前没有微信提审结论。另有一个立项判断：按现作继续，更贴切的品类是**横屏俯视 3D 搜打撤**。如果「横版」特指侧视卷轴，这个差距在镜头与关卡结构，换 HUD 无法解决。
++
++### 线上微信小游戏对照
++
++竞品比较使用公开实机与发行资料，范围是玩法表达和发行体验。
++
++| 对照 | 在该作中看什么 | 本作差距 |
++|---|---|---|
++| 《生存33天》 · 搜打撤与复玩 | 地形、搜救、迷你空间和不同撤离场景改变搜索与撤退过程。幸存者职业和营地建设给搜来的资源一个明确去处。 | 《星穹浮窑》有局部路线差异和短撤选择，前几岛还是箱体、敌群、桥门的重复。撤离后缺一个明确项目告诉我再去哪里、带什么回来。 [发行方公开玩法](https://www.taptap.cn/moment/755519228605369094) · [公开实机与流程拆解](https://news.17173.com/content/12122025/051946593.shtml) · [三七互娱半年度报告](https://static.cninfo.com.cn/finalpage/2026-08-26/1225502267.PDF) |
++| 《向僵尸开炮》 · 技能成长表达 | 官方技能展示能直接看出触发条件和结果，例如同一敌人被电磁穿刺命中两次生成等离子场。制作人也公开说明了局外轻成长如何承接局内随机。 | 本作的磁轨进化卡已经有相近的清晰度。弹反、过载和两个小技能却缺同等级的操作说明和触发反馈，普通玩家看见名词也学不会复现。 [官方技能展示](https://xjskp.scgame.com.cn/) · [微信公开课制作人分享](https://www.sohu.com/a/850515690_121984121) |
++| 《迷你枪战精英》 · 横屏射击界面 | 微信版本公开玩法列出一键开镜、腰射和自动开火选项，允许调整键位和灵敏度。方块美术同样是卖点。 | 本作在默认方案里连右手键的用途都要试。开火模式的预期、切枪后的武器身份、技能触发结果应先可读，再讨论更多键位设置。 [微信版公开页面与操作资料](https://wanxiaoyouxi.cn/game/mi-ni-qiang-zhan-jing-ying/) · [开发商商店页](https://apps.apple.com/cn/app/%E8%BF%B7%E4%BD%A0%E6%9E%AA%E6%88%98%E7%B2%BE%E8%8B%B1/id1551614000) |
++
++## 3. 实锤问题与手搓复核项
++
++### 玩家界面和实际操作可证实
++
++| 影响 | 问题 | 实测证据与判断 |
++|---|---|---|
++| 高 | 开门规则和剩余进度缺失 | 图 13，贴门两秒无条件反馈。图 18，清场后才通过奖励弹窗宣布开门。图 84，1/2 也能开门。「搜箱清敌」适合描述玩法，不能代替当下任务。 |
++| 高 | 首领 HUD 遮挡，技能入口难读 | 图 51，关闭地图后资源条仍叠在巨像条右侧。图 07、81，右手青色和金色按钮没有动作名，点金色按钮后可见冷却秒数，玩家仍要猜用途。图 70 甚至用「弹反满盾」解释另一个技能。弹反 0/2 也能击倒巨像，系统对玩家既不透明，也缺少必须学会它的时刻。 |
++| 高 | 搜刮结算清楚，战中决策信息不足 | 图 23 在 2/2 时高价值物仍提示进箱，HUD 不展示被挤出的那件东西，也没有安全估值／在险估值拆分。图 94 才完整告知 298 安全、254 在险。按钮写「保住 254」，实际是复活原地、仍需撤离，二者应当在点击前说清。 |
++| 中高 | 永久成长第一跳太大，后续里程碑太弱 | 首局默认档一趟入库 8 件，其中回仓能直接装上传世磁轨。主枪一换战力 309→451，高危首岛更快结算且仍满血。短撤与冲底差异真实，但样本同时变了武器、路线和随机掉落，尚不能判定高危敌人自己偏弱。优先检验的是高档增援的压力是否被一件 T3 长期压掉，以及多快让蓝紫装失去意义。 |
++| 中 | 仓库精力花在玩家用不到的地方 | 「360° 旋转查看 3D 枪械」拖得动，但转一圈仍不知道枪的有效距离或换掉了谁。结算推「仓库三合一」，进仓却连怎么凑条件也没讲。战力数字精确到个位，难度却连乘什么都没写。普通玩家要的是「我为什么要换这把枪、下局去哪」，此刻的层级像给开发者展示系统齐全。 |
++| 中 | 视觉符号太挤，卖相重心出现得太晚 | 大部分时间是灰砖、青柱和同风格小积木；可捡箱、普通摆件、敌人都是色块堆叠。图 46 的过载白环、碎屑和地面边界抢对比度。图 52 的巨像剪影、大范围威胁和弹道是整份截图里较容易一眼读懂的战斗。首屏缺类似构图，浮岛也缺能记住的自然生态或明确轮廓。 |
++| 中 | 仓库继承结算场景，破坏回营反馈 | 图 61、99，进同一仓库界面却分别看到终岛撤离台和阵亡弹幕。图 99 在等待半秒后仍可见。玩家会怀疑自己还在战场，或把仓库换装当成覆盖在战斗上的工具面板。 |
++
++### 平衡与留存的发行判断
++
++- **武器已有区分，实战决策窄。** 双铳能边走边稳定扫，散弹能贴近打宽扇，磁轨能做直线穿透。当前验证过的强策略是长按射击键绕外沿，碰到危险就拉开。关内给磁轨进化后，我几乎没有切回初始枪的理由。值得检验的平衡点是各枪有没有明确擅长的敌阵和地形，而非面板上的稀有度差。
++- **重复感比纯粹难度更早出现。** 二岛有大坑、三岛有环形路线、四岛有巨像狂暴，确实在加压。实际历程中，最烦的是绕过已走过的路径寻找画面外的残敌，最紧张的是巨像后低血量带货走向撤离点。绝命的试败刻意提高了暴露时间，记录只证明保底规则，不能作为绝命档通关率证据。
++- **风险规则存在，边际收益藏起来了。** 保底能稳定兑现，普通包仍会丢。结算前看不到「再跨一座桥会把哪几件东西放在风险里」，也看不到下一岛的可兑现收益下限。保险箱扩满只花 220，早于首局成功收益很多，安全边际可能很快变宽。上线前应分开检查新手保底、第三格的解锁节奏和高危重复刷取收益。
++- **再开动力目前主要来自试一次新枪。** 换上磁轨、看到 T3 出征是本次最明确的局外回报。此后难度依旧是无解释的倍率条，仓库没有给我一个可见的下一件装备目标。一次测试无法预测次留，只能判断现在缺少一个具体的回来理由。
++
++### 需真人手机手搓复核
++
++- 左手摇杆在斜桥、环岛窄边和撤离点上的死区、回中及短距离纠偏。首岛曾一推就越过撤离点，模拟触点无法代表真实手指的短幅拖拽。
++- 两拇指持续走射时，能否自然地切枪、冲刺或点金色技能。代理可发三指事件，不能借此判断正常握持的负担、指腹遮挡、误触率或长按疲劳。
++- 自动瞄准的抢目标、玩家能否主动优先瞄准红圈敌人，以及贴身散弹的命中反馈、后坐力和弹反窗口。分段暂停会改变反应节奏，录到弹道和伤害数字也不足以评价整段手感。
++- 微信真机的音效、震动反馈、画面帧时间、低端机卡顿和触控到画面的延迟。本次没有可用于这些指标的真机样本。
++
++## 4. 上线前只排这三项
++
++| 排序 | 改什么 | 为什么先做、怎么验收 |
++|---:|---|---|
++| **1** | **让首岛在 20 秒内教会搜、打、撤。** 首屏用醒目的动作入口。首战安排一次双指走射、一次靠近拾取、一个可见的清场进度。门锁旁直接写条件，开门后把「现在带货撤」与「继续过桥」落在场上两个明确方向。给难度倍率加上具体对象。 | **影响最高，改动集中。** 先用 10 名从没玩过的微信玩家试，至少 8 人能在 20 秒内完成首箱，并能在第一次到闭门时说出下一步。 |
++| **2** | **把横屏战场上最该看到的信息留出来。** 先修首领条和资源条排布，稳定危险圈、爆炸、物资和可走边界的视觉层级。给两个技能键提供短动作名和实际反馈。首岛安排一次低风险弹反练习，第四岛再要求读预警。首屏用一个能认出浮岛形状的战斗构图。 | **同一批工作改善战斗、公平感和卖相。** 844×390 开关地图和进入 Boss 两阶段都零遮挡。真机新手能指认两个技能键与主要危险提示，再测弹反成功率和拇指负担。 |
++| **3** | **把风险、选枪和下一趟目标串起来。** 局中直接显示保底值和在险值，清楚反馈自动换保的物品。复活按钮写明原地复活及还需撤离。回仓突出本趟最有用的换装，以及一件可追踪的下局目标。拿相同武器和路线复跑三档后再调掉率与敌群，检验早金装是否把多档压力一起压平。 | **闭环已运行，优先让玩家看得见自己做的决定。** 新手在不看结算的情况下能说明现在死掉会丢什么。完成首撤后能立即说出下一趟打算追哪件东西。三档对照至少记录开门时间、承伤和实际入库价值。 |
+
+apply patch
+patch: completed
+/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/report_codex_62sol.md
+diff --git a/games/aurora-voxel/playtest_reports/report_codex_62sol.md b/games/aurora-voxel/playtest_reports/report_codex_62sol.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..f29880114b0023d48feb7a4fa2e164e785482268
+--- /dev/null
++++ b/games/aurora-voxel/playtest_reports/report_codex_62sol.md
+@@ -0,0 +1,168 @@
++# 《星穹浮窑》微信小游戏发行试玩报告
++
++2026-11-30 · `http://localhost:5174/` · 844×390 横屏
++
++**发行评分 53/100，闭门试玩原型。现在不适合公开买量。** 第一局打到了第四岛，击倒赤铜巨像并活着带走装备。第二局我主动提早撤，第三局专门验证了阵亡和复活。真正有张力的是背着金装、血量见底时找绿光的最后一段。前面的体验像是在调试一套装备系统。刚进门先读战力、倍率、合成和保险箱，进战斗又要自己猜门为什么不开。
++
++本次采用全新的独立无头 Chromium 会话，从战力 309、星尘 120 的初始状态开始。实战用浏览器多点触控模拟左摇杆、右手开火、切枪和技能，基本按「继续 → 2–4 秒连续输入 → 抓帧 → `P` 暂停」推进。截图为浏览器原图。全程只看玩家画面和界面文案，未读取项目源码或调用内部调试入口。下文的秒数是局内活动时间约数，排除暂停读图时间，首屏的秒数仅表示阅读顺序。
++
++| 路线 | 带入战力 | 结果 | 带回星尘 | 入库估值 | 击败敌军 |
++|---|---:|---|---:|---:|---:|
++| 外围勘探 1.0× | 309 | 4/4 赤铜巨坛，46 血撤离，8 件入库 | +2,989 | 4,896 | 51 |
++| 高危深潜 1.5× | 451 | 1/4 启明前哨，124 血撤离，3 件入库 | +360 | 389 | 9 |
++| 绝命金库 2.2× | 451 | 2/4 熔釉双桥堡主动试败，保住 2 件，丢失 2 件 | +209 | 298 | 20 |
++
++## 1. 全流程实录
++
++### 第一眼与整备
++
++**首屏第 0–3 秒。** 第 1 秒我先看角色的青光和旁边的水面，接着才看见「浮岛搜打撤」。第 3 秒我能找到右下角的「背装出征」，但无法判断「绝命金库 2.2×」乘的是敌人强度、物资还是结算奖励。首屏被石砖、矮柱和小摆件铺满。作为刷到它的玩家，我大概会因为角色停一下，却很难凭这张图跟朋友说这是哪款游戏。镜头是斜俯视，角色在平面上向四周跑，实际是横屏俯视射击。
++
++![首屏原图，初始战力 309](./codex_62sol/screenshots/01_lobby.png)
++
++**进仓库。** 上面一排是已装装备，下面一排又是同样的三张卡。扫一眼能读到双铳「连射高机动」、散弹「破崖重击」，但选枪所需的射程、范围和升级变化看不到。换工坊标签后，能读到阵亡保全、扩容和三个升级。我还没见过一个敌人，界面已经在讲死亡保底和局外养成。于是保留默认装备，直接选最低档。
++
++![战前装备，已装备栏与永久仓库](./codex_62sol/screenshots/02_warehouse.png)
++![工坊、保险箱和三项升级](./codex_62sol/screenshots/04_workshop.png)
++
++### 第一局 · 从启明前哨打到赤铜巨坛
++
++**约 0–5 秒，摸出走射和搜箱。** 左下写「拖动移动」，右下最大键画了一把枪。我一只手把摇杆往上推，另一只手按住枪键，枪口能朝场上的敌人开火。接着往发光金箱靠，没按交互键也捡到了超载棱镜核，顶部提示值 92、已入保险箱。这是第一次凭动作和反馈弄清规则。
++
++![开战第一屏，右手区主要依靠图标](./codex_62sol/screenshots/07_opening_hud.png)
++![双指移动和开火，粉色弹丸横过场地](./codex_62sol/screenshots/08_touch_move_fire.png)
++![首件物资进入保险箱](./codex_62sol/screenshots/09_first_chest.png)
++
++**约 8–14 秒，第一次想关。** 我捡到稀有散弹，保险箱到了 2/2，沿箭头走到桥口。粉红门挡住我，再推两秒也过不去。只看到开局时笼统的「搜箱清敌开撤离门」，门边没有剩余敌人、增援波次或开门条件。小地图显示点和连线，我没看出该回哪边。回扫才发现有敌人在屏幕下沿，转身后的普通掉落也开始进入背包。
++
++![手动打开的小地图](./codex_62sol/screenshots/10_map.png)
++![贴住粉红门，仍无剩余条件](./codex_62sol/screenshots/13_gate_without_hint.png)
++![保险箱已满后拾取凡品，估值仍在增加](./codex_62sol/screenshots/14_sweep_spawn.png)
++
++**约 24–32 秒，第一次出现「再赌一岛」的选择。** 双铳走射清掉剩余敌人，弹出赐福。我选 T2 裂穹散弹炮，能看出近距离宽扇弹道，右下换枪钮也变成了「手枪」。随后提示绿光可以当场撤，也能跨桥继续。我进了第二岛。这一刻才明白同一张图有两种离场方向，两条路线的后果差很多。
++
++![首岛赐福，武器进化和两张技能牌](./codex_62sol/screenshots/18_first_gate_open.png)
++![撤离或过桥的文字在赐福后出现](./codex_62sol/screenshots/19_stage_one_post_blessing.png)
++![过桥进入 2/4 熔釉双桥堡](./codex_62sol/screenshots/20_cross_to_second_island.png)
++
++**约 35–70 秒，第二岛最容易掉节奏。** 中心大坑明确改变走位。绕第一圈时看到粉色弹道、瞄准线和「坠渊」飘字，血从 124 掉到 80，当时无法说出是哪一击。继续贴外沿扫箱，紫色极光窑心值 348，即使显示 2/2，仍提示「已入保险箱」。我直到结算才看清保底和普通包各是什么。为找最后的敌人和光柱我多绕了一圈，打到第三次看见同样的箱和路灯后，感觉像在清场收尾。
++
++![双桥堡的坑、弹幕与 80 血](./codex_62sol/screenshots/22_lava_and_loot.png)
++![2/2 时更值钱的物品仍可进保险箱](./codex_62sol/screenshots/23_supply_chest.png)
++![二岛赐福解锁穿透磁轨枪](./codex_62sol/screenshots/34_second_gate_choice.png)
++
++**约 79–113 秒，磁轨连穿是最早让我愿意再试的武器。** 第三岛是更窄的圆环，磁轨的长直线和散弹的宽扇有明显区别，能隔着开阔处打进一条线上的敌群。贴箱捡到估值 850 的传世天穹玺时，我头一次真想数一下包里有多少能带回家。过载、命中、敌人炸开和拾取同时发生时，白环和方块碎片会盖住脚边的坑沿。第三次赐福我选了磁轨 T2，卡上写命中必触发连锁电弧。
++
++![裂隙星环的窄边与自外圈射入的弹道](./codex_62sol/screenshots/36_third_island_railgun.png)
++![第三岛捡到估值 850 的物资](./codex_62sol/screenshots/41_third_ring_chest_payout.png)
++![多层爆炸反馈叠在人物与坑沿上](./codex_62sol/screenshots/46_third_gate_prep.png)
++
++**约 120–139 秒，终于有能当宣传图的一幕，也出了最硬的界面问题。** 赤铜巨像抬手，地上是大粉圈，一串粉弹扫过来。转到侧面持续用磁轨输出，能读出它进了狂暴。关小地图后，首领条右侧仍被保险箱和估值条覆盖，弹反进度也没有清晰的位置。四岛前我没找到当场教我弹反的提示。实战弹反计数一直是 0/2，我仍用走射把它打倒。血从进场的 123 掉到击倒时的 46。这里有真的战斗压力，也明显比前几个砖地绕圈有看头。
++
++![小地图关闭后，首领 HUD 依然重叠](./codex_62sol/screenshots/51_boss_header_overlap.png)
++![巨像近身预警圈和磁轨射击](./codex_62sol/screenshots/52_boss_barrage_and_risk.png)
++![46 血击倒巨像，场上出现多处掉落](./codex_62sol/screenshots/56_boss_down.png)
++
++**约 140–147 秒，读完三秒才松手。** 按绿箭头找到平台，先看到「站 3 秒」，踩实后头顶和屏幕上方同时读条。成功界面列出 8 件永久入库、星尘 +2,989、估值 4,896。此时我想立刻把磁轨装到下一局。局内星尘 2,809 与结算 2,989 相差 180，界面没给明细。
++
++![踩实绿光区域后进入撤离读条](./codex_62sol/screenshots/59_extraction_countdown.png)
++![第一局四岛满载撤离结算](./codex_62sol/screenshots/60_run1_settlement.png)
++
++### 回仓与第二局 · 高危深潜，首岛主动撤
++
++**结算后换装和变现。** 点「仓库三合一」打开仓库，按钮显示「暂无3合1」，背景一度还是刚才的终岛撤离台。点传世棱镜磁轨后，战力从 309 到 451，旧主枪双铳移到副手。点出售古董，星尘从 3,109 到 4,307，天穹玺和极光窑心离开仓库。能实际装上新枪，比结算单上的「传世」这两个字更有兑现感。
++
++![结算进仓后，三合一无可用配方，背景仍是终岛](./codex_62sol/screenshots/61_return_warehouse.png)
++![传世磁轨装备成功，主副武器同时变化](./codex_62sol/screenshots/62_railgun_equip.png)
++![售出古董后，币数和件数实际更新](./codex_62sol/screenshots/63_antique_sale.png)
++
++**高危开局到约 22 秒。** 回营选 1.5× 后再出征，装备确实从第一秒就带进来了，显示 T3，约 2 秒就看到「增援来袭」。开出赐福时仍满血。我用了一次重随，选「每 3 射 +2 飞弹」验证养成，再沿绿光去首岛撤离。第一次横过平台走过头，停在边上没有读条，回踩才触发。满血带回 3 件、估值 389、星尘 +360。它是一个真实可用的短局策略，奖励明显少于首局冲底。两局装备、路线和掉落都不同，差值无法归因于难度档位。
++
++![回到营地，以战力 451 选择高危深潜](./codex_62sol/screenshots/64_run2_camp_high_risk.png)
++![第二局开战，传世磁轨直接是 T3](./codex_62sol/screenshots/65_run2_opening.png)
++![使用一次重随，三张卡更新](./codex_62sol/screenshots/70_run2_reroll.png)
++![高危首岛撤离读条](./codex_62sol/screenshots/73_run2_early_extract_countdown.png)
++![高危局安全撤离结算](./codex_62sol/screenshots/74_run2_early_settlement.png)
++
++### 第三条路线 · 绝命金库，验证输掉会怎样
++
++**再开局。** 第二局结算点「再次出征」会直接回到 1/4 战场，保留装备。短暂验证后我从暂停菜单返回营地，再进仓试拖动 3D 预览，转的是连枪带人的整套模型。回营改选 2.2×，继续使用战力 451 的装备。绝命局首岛 1/2 保险箱时已经开出赐福，填满保险箱显然无需作为撤离条件。选飓风斩波后我继续过桥，两格保底和普通物资都攒齐，估值到 552。
++
++![第二局结算后直接重开，可用暂停返回营地](./codex_62sol/screenshots/75_redeploy_entry.png)
++![拖动 3D 预览，人物和枪一起转到背面](./codex_62sol/screenshots/78_armory_drag.png)
++![在营地改选绝命金库 2.2×](./codex_62sol/screenshots/79_run3_camp_lethal.png)
++![点金色技能键后出现冷却秒数](./codex_62sol/screenshots/81_run3_loot_and_skill_icon.png)
++![首岛 1/2 时已出现开门赐福](./codex_62sol/screenshots/84_run3_loot_choice.png)
++![进入失败分支前，包内总估值 552](./codex_62sol/screenshots/90_run3_high_value_before_failure.png)
++
++**约 30–40 秒，主动试败。** 我先从双桥堡大坑右边向坑内推，实测该方向上被挡住，97 血没变。第一局同岛的掉血无法归为我自己坠渊。随后切回初始双铳，主动穿过粉圈和敌群，走完败局。结算把 552 分为保全 298 和待救／失落 254，带回星尘 +209。点「空投复活」实际回到了此前场地，满 124 血外加 30 盾，背包恢复显示 552。预览中点下后直接复活，没有出现广告界面。复活观察后未及时暂停，又被击倒，第二次不再给空投选项。这次额外死亡不用于判断常规难度。
++
++![尝试向坑内走后仍是 97 血，近处有敌方粉圈](./codex_62sol/screenshots/91_run3_deliberate_pit_test.png)
++![主动穿进敌方近身区域，这是试败操作](./codex_62sol/screenshots/93_run3_commit_to_danger.png)
++![败局，保全 298／普通背包 254](./codex_62sol/screenshots/95_run3_failure_settlement.png)
++![空投后回到战场，124 血、30 盾](./codex_62sol/screenshots/96_airdrop_click.png)
++
++**最终回仓与回档。** 仓库从 12 件到 14 件、星尘从 4,667 到 4,876，和保底结算相符。背景竟保留了阵亡地点、粉色弹丸和发白的人物，与静态仓库叠在一起。花 220 把保险箱升到三格，再刷新页面，装备、战力、余额 4,656 和三格保险箱都保留，难度回到默认档。
++
++![实际保全入库，左侧仍是败局战场](./codex_62sol/screenshots/99_run3_confirm_bank.png)
++![付 220 扩容后显示保险箱 3/3 已满](./codex_62sol/screenshots/100_insurance_upgrade.png)
++![同一独立会话刷新后，永久装备和三格保险箱仍在](./codex_62sol/screenshots/101_persistence_reload.png)
++
++## 2. 离微信小游戏上线还有多远
++
++| 评项 | 得分 | 扣分原因 |
++|---|---:|---|
++| 首屏和首局认知 | 8/20 | 开局要猜倍率、右手按钮和门槛，第一次卡门发生在玩法刚建立时 |
++| 战斗和关卡 | 15/25 | 三把武器打得出差异、巨像有阶段，前面三岛重复扫敌，弹反和过载的触发难读 |
++| 搜打撤闭环 | 13/20 | 早撤、深入、败局和保底都有效，撤前难核算已保和在险的价值 |
++| 成长和再开动力 | 8/15 | 首局回仓就能明显变强，但合成入口空转，下一步目标需要玩家自己找 |
++| 卖相与横屏可读性 | 9/20 | 剪影和首领有记忆点，常驻画面像灰砖方盒试验场，Boss HUD 硬重叠 |
++| **合计** | **53/100** | **适合小范围定向测试。先解决首局读懂、战场读清和第二局为什么开，再谈灰度。** |
++
++这是单一测试会话的发行评审分。微信客户端的首包、冷启动、安全区、不同机型帧率、前后台恢复和真广告回调均未实测，当前没有微信提审结论。按现作继续，更贴切的品类是**横屏俯视 3D 搜打撤**。如果「横版」特指侧视卷轴，镜头与关卡结构都需要重做。
++
++### 线上微信小游戏对照
++
++竞品比较使用公开实机与发行资料，范围是玩法表达和发行体验。
++
++| 对照 | 在该作中看什么 | 本作差距 |
++|---|---|---|
++| 《生存33天》 · 搜打撤与复玩 | 地形、搜救、迷你空间和不同撤离场景改变搜索与撤退过程。幸存者职业和营地建设给搜来的资源一个明确去处。 | 《星穹浮窑》有局部路线差异和短撤选择，前几岛还是箱体、敌群、桥门的重复。撤离后缺一个明确项目告诉我再去哪里、带什么回来。 [发行方公开玩法](https://www.taptap.cn/moment/755519228605369094) · [公开实机与流程拆解](https://news.17173.com/content/12122025/051946593.shtml) · [三七互娱半年度报告](https://static.cninfo.com.cn/finalpage/2026-08-26/1225502267.PDF) |
++| 《向僵尸开炮》 · 技能成长表达 | 官方技能展示能直接看出触发条件和结果，例如同一敌人被电磁穿刺命中两次生成等离子场。制作人也公开说明了局外轻成长如何承接局内随机。 | 本作的磁轨进化卡已经有相近的清晰度。弹反、过载和两个小技能却缺同等级的操作说明和触发反馈，普通玩家看见名词也学不会复现。 [官方技能展示](https://xjskp.scgame.com.cn/) · [微信公开课制作人分享](https://www.sohu.com/a/850515690_121984121) |
++| 《迷你枪战精英》 · 横屏射击界面 | 微信版本公开玩法列出一键开镜、腰射和自动开火选项，允许调整键位和灵敏度。方块美术同样是卖点。 | 本作在默认方案里连右手键的用途都要试。开火模式的预期、切枪后的武器身份、技能触发结果应先可读，再讨论更多键位设置。 [微信版公开页面与操作资料](https://wanxiaoyouxi.cn/game/mi-ni-qiang-zhan-jing-ying/) · [开发商商店页](https://apps.apple.com/cn/app/%E8%BF%B7%E4%BD%A0%E6%9E%AA%E6%88%98%E7%B2%BE%E8%8B%B1/id1551614000) |
++
++## 3. 实锤问题与手搓复核项
++
++### 玩家界面和实际操作可证实
++
++| 影响 | 问题 | 实测证据与判断 |
++|---|---|---|
++| 高 | 开门规则和剩余进度缺失 | 图 13，贴门两秒无条件反馈。图 18，清场后才通过奖励弹窗宣布开门。图 84，1/2 也能开门。「搜箱清敌」适合描述玩法，不能代替当下任务。 |
++| 高 | 首领 HUD 遮挡，技能入口难读 | 图 51，关闭地图后资源条仍叠在巨像条右侧。图 07、81，右手青色和金色按钮没有动作名，点金色按钮后可见冷却秒数，玩家仍要猜用途。图 70 甚至用「弹反满盾」解释另一个技能。弹反 0/2 也能击倒巨像，系统对玩家既不透明，也缺少必须学会它的时刻。 |
++| 高 | 搜刮结算清楚，战中决策信息不足 | 图 23 在 2/2 时高价值物仍提示进箱，HUD 不展示被挤出的那件东西，也没有安全估值／在险估值拆分。图 95 才完整告知 298 安全、254 在险。按钮写「保住 254」，实际是复活原地、仍需撤离，二者应当在点击前说清。 |
++| 中高 | 永久成长第一跳太大，后续里程碑太弱 | 首局默认档一趟入库 8 件，其中回仓能直接装上传世磁轨。主枪一换战力 309→451，高危首岛更快结算且仍满血。短撤与冲底差异真实，但样本同时变了武器、路线和随机掉落，尚不能判定高危敌人自己偏弱。优先检验的是高档增援的压力是否被一件 T3 长期压掉，以及多快让蓝紫装失去意义。 |
++| 中 | 仓库精力花在玩家用不到的地方 | 「360° 旋转查看 3D 枪械」拖得动，但转一圈仍不知道枪的有效距离或换掉了谁。结算推「仓库三合一」，进仓却连怎么凑条件也没讲。战力数字精确到个位，难度却连乘什么都没写。普通玩家要的是「我为什么要换这把枪、下局去哪」，此刻的层级像给开发者展示系统齐全。 |
++| 中 | 视觉符号太挤，卖相重心出现得太晚 | 大部分时间是灰砖、青柱和同风格小积木；可捡箱、普通摆件、敌人都是色块堆叠。图 46 的过载白环、碎屑和地面边界抢对比度。图 52 的巨像剪影、大范围威胁和弹道是整份截图里较容易一眼读懂的战斗。首屏缺类似构图，浮岛也缺能记住的自然生态或明确轮廓。 |
++| 中 | 仓库继承结算场景，破坏回营反馈 | 图 61、99，进同一仓库界面却分别看到终岛撤离台和阵亡弹幕。图 99 在等待半秒后仍可见。玩家会怀疑自己还在战场，或把仓库换装当成覆盖在战斗上的工具面板。 |
++
++### 平衡与留存的发行判断
++
++- **武器已有区分，实战决策窄。** 双铳能边走边稳定扫，散弹能贴近打宽扇，磁轨能做直线穿透。当前验证过的强策略是长按射击键绕外沿，碰到危险就拉开。关内给磁轨进化后，我几乎没有切回初始枪的理由。值得检验的平衡点是各枪有没有明确擅长的敌阵和地形，而非面板上的稀有度差。
++- **重复感比纯粹难度更早出现。** 二岛有大坑、三岛有环形路线、四岛有巨像狂暴，确实在加压。实际历程中，最烦的是绕过已走过的路径寻找画面外的残敌，最紧张的是巨像后低血量带货走向撤离点。绝命的试败刻意提高了暴露时间，记录只证明保底规则，不能作为绝命档通关率证据。
++- **风险规则存在，边际收益藏起来了。** 保底能稳定兑现，普通包仍会丢。结算前看不到「再跨一座桥会把哪几件东西放在风险里」，也看不到下一岛的可兑现收益下限。保险箱扩满只花 220，早于首局成功收益很多，安全边际可能很快变宽。上线前应分开检查新手保底、第三格的解锁节奏和高危重复刷取收益。
++- **再开动力目前主要来自试一次新枪。** 换上磁轨、看到 T3 出征是本次最明确的局外回报。此后难度依旧是无解释的倍率条，仓库没有给我一个可见的下一件装备目标。一次测试无法预测次留，只能判断现在缺少一个具体的回来理由。
++
++### 需真人手机手搓复核
++
++- 左手摇杆在斜桥、环岛窄边和撤离点上的死区、回中及短距离纠偏。首岛曾一推就越过撤离点，模拟触点无法代表真实手指的短幅拖拽。
++- 两拇指持续走射时，能否自然地切枪、冲刺或点金色技能。代理可发三指事件，不能借此判断正常握持的负担、指腹遮挡、误触率或长按疲劳。
++- 自动瞄准的抢目标、玩家能否主动优先瞄准红圈敌人，以及贴身散弹的命中反馈、后坐力和弹反窗口。分段暂停会改变反应节奏，录到弹道和伤害数字也不足以评价整段手感。
++- 微信真机的音效、震动反馈、画面帧时间、低端机卡顿和触控到画面的延迟。本次没有可用于这些指标的真机样本。
++
++## 4. 上线前只排这三项
++
++| 排序 | 改什么 | 为什么先做、怎么验收 |
++|---:|---|---|
++| **1** | **让首岛在 20 秒内教会搜、打、撤。** 首屏用醒目的动作入口。首战安排一次双指走射、一次靠近拾取、一个可见的清场进度。门锁旁直接写条件，开门后把「现在带货撤」与「继续过桥」落在场上两个明确方向。给难度倍率加上具体对象。 | **影响最高，改动集中。** 先用 10 名从没玩过的微信玩家试，至少 8 人能在 20 秒内完成首箱，并能在第一次到闭门时说出下一步。 |
++| **2** | **把横屏战场上最该看到的信息留出来。** 先修首领条和资源条排布，稳定危险圈、爆炸、物资和可走边界的视觉层级。给两个技能键提供短动作名和实际反馈。首岛安排一次低风险弹反练习，第四岛再要求读预警。首屏用一个能认出浮岛形状的战斗构图。 | **同一批工作改善战斗、公平感和卖相。** 844×390 开关地图和进入 Boss 两阶段都零遮挡。真机新手能指认两个技能键与主要危险提示，再测弹反成功率和拇指负担。 |
++| **3** | **把风险、选枪和下一趟目标串起来。** 局中直接显示保底值和在险值，清楚反馈自动换保的物品。复活按钮写明原地复活及还需撤离。回仓突出本趟最有用的换装，以及一件可追踪的下局目标。拿相同武器和路线复跑三档后再调掉率与敌群，检验早金装是否把多档压力一起压平。 | **闭环已运行，优先让玩家看得见自己做的决定。** 新手在不看结算的情况下能说明现在死掉会丢什么。完成首撤后能立即说出下一趟打算追哪件东西。三档对照至少记录开门时间、承伤和实际入库价值。 |
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+import re
+import struct
+import subprocess
+from pathlib import Path
+
+report = Path('report_codex_62sol.md')
+body = report.read_text(encoding='utf-8')
+refs = re.findall(r'"'!'"\\[["'^'"\\]]+\\]\\((\\./codex_62sol/screenshots/["'^)]+'"\\.png)\\)', body)
+assert refs and len(refs) == len(set(refs)), '截图引用为空或重复'
+numbers = [int(Path(p).name.split('_')[0]) for p in refs]
+assert numbers == sorted(numbers), '截图顺序与实录不符'
+for ref in refs:
+    p = Path(ref)
+    with p.open('rb') as f:
+        assert f.read(16) == b'\\x89PNG\\r\\n\\x1a\\n\\x00\\x00\\x00\\rIHDR', ref
+        assert struct.unpack('>II', f.read(8)) == (844, 390), ref
+    assert p.stat().st_size > 10000, ref
+decoded = subprocess.check_output(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', *refs], text=True)
+assert decoded.count('pixelWidth: 844') == decoded.count('pixelHeight: 390') == len(refs)
+assert sum([8, 15, 13, 8, 9]) == 53
+assert '2,989' in body and '+360' in body and '+209' in body
+print(f'报告 {report.stat().st_size:,} 字节，{len(refs)} 张内嵌截图，链接存在、按时间排序且全部可解码为 844×390。')
+print(f'截图目录共 {len(list(Path(\"codex_62sol/screenshots\").glob(\"*.png\")))} 张现场原图。')
+PY
+sed -n '1,19p' report_codex_62sol.md
+stat -f '%N %z bytes' report_codex_62sol.md" in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 19ms:
+报告 22,379 字节，44 张内嵌截图，链接存在、按时间排序且全部可解码为 844×390。
+截图目录共 101 张现场原图。
+# 《星穹浮窑》微信小游戏发行试玩报告
+
+2026-11-30 · `http://localhost:5174/` · 844×390 横屏
+
+**发行评分 53/100，闭门试玩原型。现在不适合公开买量。** 第一局打到了第四岛，击倒赤铜巨像并活着带走装备。第二局我主动提早撤，第三局专门验证了阵亡和复活。真正有张力的是背着金装、血量见底时找绿光的最后一段。前面的体验像是在调试一套装备系统。刚进门先读战力、倍率、合成和保险箱，进战斗又要自己猜门为什么不开。
+
+本次采用全新的独立无头 Chromium 会话，从战力 309、星尘 120 的初始状态开始。实战用浏览器多点触控模拟左摇杆、右手开火、切枪和技能，基本按「继续 → 2–4 秒连续输入 → 抓帧 → `P` 暂停」推进。截图为浏览器原图。全程只看玩家画面和界面文案，未读取项目源码或调用内部调试入口。下文的秒数是局内活动时间约数，排除暂停读图时间，首屏的秒数仅表示阅读顺序。
+
+| 路线 | 带入战力 | 结果 | 带回星尘 | 入库估值 | 击败敌军 |
+|---|---:|---|---:|---:|---:|
+| 外围勘探 1.0× | 309 | 4/4 赤铜巨坛，46 血撤离，8 件入库 | +2,989 | 4,896 | 51 |
+| 高危深潜 1.5× | 451 | 1/4 启明前哨，124 血撤离，3 件入库 | +360 | 389 | 9 |
+| 绝命金库 2.2× | 451 | 2/4 熔釉双桥堡主动试败，保住 2 件，丢失 2 件 | +209 | 298 | 20 |
+
+## 1. 全流程实录
+
+### 第一眼与整备
+
+**首屏第 0–3 秒。** 第 1 秒我先看角色的青光和旁边的水面，接着才看见「浮岛搜打撤」。第 3 秒我能找到右下角的「背装出征」，但无法判断「绝命金库 2.2×」乘的是敌人强度、物资还是结算奖励。首屏被石砖、矮柱和小摆件铺满。作为刷到它的玩家，我大概会因为角色停一下，却很难凭这张图跟朋友说这是哪款游戏。镜头是斜俯视，角色在平面上向四周跑，实际是横屏俯视射击。
+report_codex_62sol.md 22379 bytes
+
+exec
+/bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+import struct
+import zlib
+
+shots = sorted(Path('codex_62sol/screenshots').glob('*.png'))
+for shot in shots:
+    data = shot.read_bytes()
+    assert data[:8] == b'\\x89PNG\\r\\n\\x1a\\n', shot
+    assert struct.unpack_from('>II', data, 16) == (844, 390), shot
+    offset = 8
+    image_data = bytearray()
+    found_end = False
+    while offset < len(data):
+        size, kind = struct.unpack_from('>I4s', data, offset)
+        chunk_end = offset + 8 + size
+        assert zlib.crc32(data[offset + 4:chunk_end]) == struct.unpack_from('>I', data, chunk_end)[0], shot
+        if kind == b'IDAT':
+            image_data.extend(data[offset + 8:chunk_end])
+        if kind == b'IEND':
+            found_end = True
+        offset = chunk_end + 4
+    assert found_end and offset == len(data) and zlib.decompress(image_data), shot
+print(f'{len(shots)} 张 PNG 均已落盘，分辨率为 844×390，像素数据解压及校验通过。')
+PY" in /Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports
+ succeeded in 124ms:
+101 张 PNG 均已落盘，分辨率为 844×390，像素数据解压及校验通过。
+
+codex
+[《星穹浮窑》发行试玩报告](/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/report_codex_62sol.md)已落盘。报告按时间线嵌入 44 张实战截图，[截图目录](/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/codex_62sol/screenshots/)内 101 张 844×390 PNG 均已校验可读。
+
+**发行评分 53/100。现阶段适合闭门试玩，公开买量应暂缓。** 默认档击倒第四岛首领后以 46 血撤离，带回 8 件物品。高危档完成首岛早撤，绝命档主动试败，核对了保险箱、背包损失和空投复活。
+
+上线前按影响排序先做三件事：
+
+1. **让首岛教会搜、打、撤。** 贴到锁门时，玩家应该知道还差什么。
+2. **修横屏战斗可读性。** 首领血条被资源条遮挡，技能按钮用途和弹反触发也需要交代。
+3. **把在险物资和下一局目标摆出来。** 过桥前就该知道死了会丢什么，回仓后就该知道下一趟值得追什么。
+
+内置浏览器不可用，本次使用独立无头 Chromium 模拟多点触控。复活后有一次未及时暂停的额外死亡，已从难度判断中剔除。报告将实锤问题与需要真人手机复核的微操手感分开标注。
+tokens used
+187,855
+[《星穹浮窑》发行试玩报告](/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/report_codex_62sol.md)已落盘。报告按时间线嵌入 44 张实战截图，[截图目录](/Users/chen/Documents/ChatGPT/微信游戏/games/aurora-voxel/playtest_reports/codex_62sol/screenshots/)内 101 张 844×390 PNG 均已校验可读。
+
+**发行评分 53/100。现阶段适合闭门试玩，公开买量应暂缓。** 默认档击倒第四岛首领后以 46 血撤离，带回 8 件物品。高危档完成首岛早撤，绝命档主动试败，核对了保险箱、背包损失和空投复活。
+
+上线前按影响排序先做三件事：
+
+1. **让首岛教会搜、打、撤。** 贴到锁门时，玩家应该知道还差什么。
+2. **修横屏战斗可读性。** 首领血条被资源条遮挡，技能按钮用途和弹反触发也需要交代。
+3. **把在险物资和下一局目标摆出来。** 过桥前就该知道死了会丢什么，回仓后就该知道下一趟值得追什么。
+
+内置浏览器不可用，本次使用独立无头 Chromium 模拟多点触控。复活后有一次未及时暂停的额外死亡，已从难度判断中剔除。报告将实锤问题与需要真人手机复核的微操手感分开标注。

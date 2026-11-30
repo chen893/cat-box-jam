@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg1" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#FFF9EC"/>
+      <stop offset="55%" stop-color="#F6E5C5"/>
+      <stop offset="100%" stop-color="#E7C896"/>
+    </radialGradient>
+    <radialGradient id="halo1" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="catFur1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFD089"/>
+      <stop offset="55%" stop-color="#F6AE52"/>
+      <stop offset="100%" stop-color="#E2913A"/>
+    </linearGradient>
+    <linearGradient id="boxFront1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E5BC84"/>
+      <stop offset="50%" stop-color="#D4A366"/>
+      <stop offset="100%" stop-color="#BD894C"/>
+    </linearGradient>
+    <linearGradient id="boxInside1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2F1C0E"/>
+      <stop offset="100%" stop-color="#5B3D24"/>
+    </linearGradient>
+    <linearGradient id="tape1" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F28232"/>
+      <stop offset="100%" stop-color="#D96215"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 满幅暖绘本奶油背景 -->
+  <rect width="512" height="512" fill="url(#bg1)"/>
+  <circle cx="256" cy="248" r="210" fill="url(#halo1)"/>
+
+  <!-- 接地柔影 -->
+  <ellipse cx="256" cy="410" rx="134" ry="20" fill="#5C3A1E" opacity="0.18"/>
+
+  <!-- 纸箱外翻折盖（严格落在中心 76% 安全圆内） -->
+  <path d="M126 248 L84 218 L156 204 L182 246 Z" fill="#E8C089" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M386 248 L428 218 L356 204 L330 246 Z" fill="#E8C089" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- 纸箱暗口内壁 -->
+  <rect x="130" y="220" width="252" height="72" rx="14" fill="url(#boxInside1)" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+
+  <!-- 大橘猫主体（微微歪头 5° 增加灵气） -->
+  <g transform="translate(256 202) rotate(-4) translate(-256 -202)">
+    <!-- 猫耳 -->
+    <path d="M168 182 L156 108 C154 96 168 90 178 98 L224 138 Z" fill="url(#catFur1)" stroke="#3A281E" stroke-width="11" stroke-linejoin="round"/>
+    <path d="M174 166 L168 122 L206 146 Z" fill="#FF9EBB"/>
+
+    <path d="M344 182 L356 108 C358 96 344 90 334 98 L288 138 Z" fill="url(#catFur1)" stroke="#3A281E" stroke-width="11" stroke-linejoin="round"/>
+    <path d="M338 166 L344 122 L306 146 Z" fill="#FF9EBB"/>
+
+    <!-- 圆滚滚大橘头 -->
+    <ellipse cx="256" cy="196" rx="100" ry="80" fill="url(#catFur1)" stroke="#3A281E" stroke-width="11"/>
+    <!-- 顶部柔光高光弧 -->
+    <path d="M204 134 Q256 118 308 134" fill="none" stroke="#FFF6E5" stroke-width="8" stroke-linecap="round" opacity="0.55"/>
+
+    <!-- 额头三条大橘虎斑 + 两颊短纹 -->
+    <path d="M234 124 Q236 144 238 152" fill="none" stroke="#CC6D1B" stroke-width="10" stroke-linecap="round"/>
+    <path d="M256 119 L256 154" fill="none" stroke="#CC6D1B" stroke-width="11" stroke-linecap="round"/>
+    <path d="M278 124 Q276 144 274 152" fill="none" stroke="#CC6D1B" stroke-width="10" stroke-linecap="round"/>
+    <path d="M166 196 Q180 198 188 202" fill="none" stroke="#CC6D1B" stroke-width="8" stroke-linecap="round"/>
+    <path d="M170 214 Q183 214 191 216" fill="none" stroke="#CC6D1B" stroke-width="7" stroke-linecap="round"/>
+    <path d="M346 196 Q332 198 324 202" fill="none" stroke="#CC6D1B" stroke-width="8" stroke-linecap="round"/>
+    <path d="M342 214 Q329 214 321 216" fill="none" stroke="#CC6D1B" stroke-width="7" stroke-linecap="round"/>
+
+    <!-- 腮红 -->
+    <ellipse cx="192" cy="222" rx="16" ry="9" fill="#FF8DA1" opacity="0.48"/>
+    <ellipse cx="320" cy="222" rx="16" ry="9" fill="#FF8DA1" opacity="0.48"/>
+
+    <!-- 发光大圆琥珀眼 -->
+    <g>
+      <circle cx="212" cy="196" r="24" fill="#FFF099" stroke="#3A281E" stroke-width="5"/>
+      <circle cx="214" cy="196" r="16" fill="#231812"/>
+      <circle cx="207" cy="188" r="7" fill="#FFFFFF"/>
+      <circle cx="221" cy="204" r="3" fill="#FFFFFF"/>
+    </g>
+    <g>
+      <circle cx="300" cy="196" r="24" fill="#FFF099" stroke="#3A281E" stroke-width="5"/>
+      <circle cx="298" cy="196" r="16" fill="#231812"/>
+      <circle cx="291" cy="188" r="7" fill="#FFFFFF"/>
+      <circle cx="305" cy="204" r="3" fill="#FFFFFF"/>
+    </g>
+
+    <!-- 粉红小鼻 + ω 微笑嘴 -->
+    <path d="M247 216 Q256 212 265 216 L256 226 Z" fill="#FF7396" stroke="#3A281E" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M236 232 Q246 244 256 232 Q266 244 276 232" fill="none" stroke="#3A281E" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- 纸箱正面主体 -->
+  <rect x="122" y="248" width="268" height="156" rx="22" fill="url(#boxFront1)" stroke="#5E3C1F" stroke-width="11" stroke-linejoin="round"/>
+  <!-- 纸箱顶缘高光 -->
+  <line x1="142" y1="259" x2="370" y2="259" stroke="#F8DFB8" stroke-width="5" stroke-linecap="round" opacity="0.7"/>
+
+  <!-- 暖橘封箱胶带 -->
+  <rect x="127.5" y="298" width="257" height="66" fill="url(#tape1)"/>
+  <line x1="127.5" y1="298" x2="384.5" y2="298" stroke="#FFA559" stroke-width="3" opacity="0.65"/>
+  <line x1="127.5" y1="364" x2="384.5" y2="364" stroke="#A64609" stroke-width="4"/>
+  <!-- 胶带斜向轻光泽 -->
+  <polygon points="154,298 182,298 164,364 136,364" fill="#FFFFFF" opacity="0.16"/>
+  <polygon points="192,298 202,298 184,364 174,364" fill="#FFFFFF" opacity="0.12"/>
+
+  <!-- 胶带正中纯白小鱼图标（对齐游戏内肚兜/胶带符号） -->
+  <g transform="translate(256 331)">
+    <ellipse cx="-8" cy="0" rx="28" ry="16" fill="#FFFFFF"/>
+    <polygon points="14,0 38,-17 34,0 38,17" fill="#FFFFFF"/>
+    <circle cx="-20" cy="-3" r="3.5" fill="#E06D1B"/>
+  </g>
+
+  <!-- 前景两只毛茸茸大橘前爪搭在箱沿 -->
+  <g>
+    <ellipse cx="186" cy="252" rx="30" ry="22" fill="url(#catFur1)" stroke="#3A281E" stroke-width="10"/>
+    <line x1="176" y1="256" x2="176" y2="270" stroke="#3A281E" stroke-width="6" stroke-linecap="round"/>
+    <line x1="196" y1="256" x2="196" y2="270" stroke="#3A281E" stroke-width="6" stroke-linecap="round"/>
+  </g>
+  <g>
+    <ellipse cx="326" cy="252" rx="30" ry="22" fill="url(#catFur1)" stroke="#3A281E" stroke-width="10"/>
+    <line x1="316" y1="256" x2="316" y2="270" stroke="#3A281E" stroke-width="6" stroke-linecap="round"/>
+    <line x1="336" y1="256" x2="336" y2="270" stroke="#3A281E" stroke-width="6" stroke-linecap="round"/>
+  </g>
+</svg>

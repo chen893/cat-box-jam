@@ -1,0 +1,698 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  BoardRenderer,
+  type BoardCanvasHost,
+  type CanvasLike,
+} from '@cat-box-jam/render';
+import {
+  GameSessionController,
+  WECHAT_GAME_PLATFORM_POLICY,
+  type ExecutableReviveChoice,
+} from '@cat-box-jam/session';
+import { bootstrapWechatGame } from '../apps/wechat-game/src/game.ts';
+import {
+  buildWechatSharePayload,
+  CompositeFrameLoop,
+  computeDeadEndModalLayout,
+  computeWechatHudLayout,
+  DEAD_END_MODAL_DELAY_MS,
+  DeadEndReviveCache,
+  filterWechatReviveChoices,
+  formatWechatReviveChoice,
+  TERMINAL_ANIM_SETTLE_PAD_MS,
+  TerminalOverlayDelayController,
+  VICTORY_MODAL_DELAY_MS,
+  VICTORY_MODAL_MAX_DELAY_MS,
+} from '../apps/wechat-game/src/wechat-runtime.ts';
+import {
+  createWxBoardHost,
+  setupWxShareMenu,
+  WxRewardedVideoManager,
+  WxStorageAdapter,
+} from '../apps/wechat-game/src/wx-adapter.ts';
+import type {
+  WxGameGlobal,
+  WxRewardedVideoAd,
+  WxShareAppMessagePayload,
+} from '../apps/wechat-game/src/wx-types.ts';
+
+function createMockWxApi(overrides: Partial<WxGameGlobal> = {}): WxGameGlobal {
+  const store = new Map<string, string>();
+  return {
+    createCanvas: () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () => null,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>,
+    getSystemInfoSync: () => ({
+      windowWidth: 375,
+      windowHeight: 667,
+      pixelRatio: 2,
+      statusBarHeight: 20,
+    }),
+    getStorage: ({ key, success, fail }) => {
+      if (store.has(key)) {
+        success?.({ data: store.get(key) });
+      } else {
+        fail?.({ errMsg: 'getStorage:fail data not found' });
+      }
+    },
+    setStorage: ({ key, data, success }) => {
+      store.set(key, data);
+      success?.();
+    },
+    onTouchStart: () => {},
+    ...overrides,
+  };
+}
+
+function makeChoice(
+  type: 'return_two' | 'magnet',
+  isFreeOnce: boolean
+): ExecutableReviveChoice {
+  return {
+    type,
+    label: type === 'magnet' ? '精准吸猫' : '退 2 猫回场边 + 本局永开第 6 垫',
+    description: 'desc',
+    isFreeOnce,
+    directFree: isFreeOnce,
+    directBadgeText: isFreeOnce ? '限免' : '看视频',
+  };
+}
+
+describe('微信小游戏运行时核心防线与交互逻辑', () => {
+  it('P0-1: DeadEndReviveCache 按 sessionId + stateVersion 缓存，避免 60fps 重复求解', () => {
+    const cache = new DeadEndReviveCache();
+    const compute = vi.fn(() => [makeChoice('return_two', false)]);
+
+    // 连续 60 帧仅计算 1 次
+    for (let i = 0; i < 60; i++) {
+      const res = cache.getChoices(1, 10, 'lost', compute);
+      expect(res).toHaveLength(1);
+    }
+    expect(compute).toHaveBeenCalledTimes(1);
+
+    // stateVersion 变更时重新计算
+    cache.getChoices(1, 11, 'lost', compute);
+    expect(compute).toHaveBeenCalledTimes(2);
+
+    // sessionId 变更时重新计算
+    cache.getChoices(2, 11, 'lost', compute);
+    expect(compute).toHaveBeenCalledTimes(3);
+
+    // 复活或离开 lost 状态时自动清空缓存，再次进入同键会重新计算
+    const playingRes = cache.getChoices(2, 11, 'playing', compute);
+    expect(playingRes).toHaveLength(0);
+    cache.getChoices(2, 11, 'lost', compute);
+    expect(compute).toHaveBeenCalledTimes(4);
+
+    // 显式 clear() 后重新计算
+    cache.clear();
+    cache.getChoices(2, 11, 'lost', compute);
+    expect(compute).toHaveBeenCalledTimes(5);
+  });
+
+  it('P0-2: 完整支持双复活选项展示、角标映射、无广告位合规降级与自适应弹窗高度', () => {
+    const twoChoices = [
+      makeChoice('return_two', false),
+      makeChoice('magnet', false),
+    ];
+
+    // 配置广告位时保留全部 2 项
+    const withAd = filterWechatReviveChoices(twoChoices, true);
+    expect(withAd.map((c) => c.type)).toEqual(['return_two', 'magnet']);
+    const vm0 = formatWechatReviveChoice(withAd[0]!);
+    const vm1 = formatWechatReviveChoice(withAd[1]!);
+    expect(vm0.title).toContain('退 2 猫');
+    expect(vm0.title).toContain('第 6 垫');
+    expect(vm0.badgeText).toBe('看视频');
+    expect(vm1.title).toContain('精准吸猫');
+    expect(vm1.badgeText).toBe('看视频');
+
+    // 未配置广告位时隐藏看视频项，仅保留限免项
+    expect(filterWechatReviveChoices(twoChoices, false)).toHaveLength(0);
+    const freeTwo = [makeChoice('return_two', true), makeChoice('magnet', true)];
+    const freeOnly = filterWechatReviveChoices(freeTwo, false);
+    expect(freeOnly).toHaveLength(2);
+    expect(formatWechatReviveChoice(freeOnly[0]!).badgeText).toBe('限免');
+    expect(formatWechatReviveChoice(freeOnly[1]!).badgeText).toBe('限免');
+
+    // 弹窗高度随 0 / 1 / 2 选项自适应递增且在 320x568 小屏不溢出
+    const l0 = computeDeadEndModalLayout(320, 568, 64, 0);
+    const l1 = computeDeadEndModalLayout(320, 568, 64, 1);
+    const l2 = computeDeadEndModalLayout(320, 568, 64, 2);
+    expect(l0.choiceRects).toHaveLength(0);
+    expect(l0.emptyHintY).not.toBeNull();
+    expect(l1.choiceRects).toHaveLength(1);
+    expect(l2.choiceRects).toHaveLength(2);
+    expect(l2.card.h).toBeGreaterThan(l1.card.h);
+    expect(l1.card.h).toBeGreaterThan(l0.card.h);
+    expect(l2.card.y).toBeGreaterThanOrEqual(64);
+    expect(l2.card.y + l2.card.h).toBeLessThanOrEqual(568);
+    expect(l2.choiceRects[0]!.y + l2.choiceRects[0]!.h).toBeLessThan(l2.choiceRects[1]!.y);
+    expect(l2.choiceRects[1]!.y + l2.choiceRects[1]!.h).toBeLessThan(l2.retryBtn.y);
+  });
+
+  it('P0-3: WxRewardedVideoManager 防重入互斥、实例复用/预加载、严格 isEnded===true 且清理监听无泄漏', async () => {
+    const closeListeners = new Set<(res?: { isEnded?: boolean }) => void>();
+    const errorListeners = new Set<(err: unknown) => void>();
+    let showShouldFailOnce = true;
+    const loadSpy = vi.fn(() => Promise.resolve());
+    const showSpy = vi.fn(() => {
+      if (showShouldFailOnce) {
+        showShouldFailOnce = false;
+        return Promise.reject(new Error('not_ready'));
+      }
+      return Promise.resolve();
+    });
+
+    const mockAd: WxRewardedVideoAd = {
+      load: loadSpy,
+      show: showSpy,
+      onClose: (cb) => {
+        closeListeners.add(cb);
+      },
+      offClose: (cb) => {
+        closeListeners.delete(cb);
+      },
+      onError: (cb) => {
+        errorListeners.add(cb);
+      },
+      offError: (cb) => {
+        errorListeners.delete(cb);
+      },
+    };
+    const createAdSpy = vi.fn(() => mockAd);
+    const api = createMockWxApi({ createRewardedVideoAd: createAdSpy });
+    const manager = new WxRewardedVideoManager(api);
+
+    // 预加载创建并缓存单例（重复 preload 不重复创建）
+    expect(manager.preload('adunit-1')).toBe(true);
+    expect(manager.preload('adunit-1')).toBe(true);
+    expect(createAdSpy).toHaveBeenCalledTimes(1);
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+
+    // 首次点击触发展示（自动回退 load -> show），期间并发二次点击必须被互斥拦截
+    const firstPromise = manager.show('adunit-1');
+    expect(manager.isInFlight()).toBe(true);
+    const concurrentRes = await manager.show('adunit-1');
+    expect(concurrentRes).toEqual({
+      ended: false,
+      busy: true,
+      error: 'ad_in_flight',
+    });
+
+    // 等微任务完成 show reject -> load -> show
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(closeListeners.size).toBe(1);
+    expect(errorListeners.size).toBe(1);
+
+    // 中途关闭（isEnded: false）不得发奖，且必须释放锁并清理监听
+    for (const cb of [...closeListeners]) cb({ isEnded: false });
+    const firstRes = await firstPromise;
+    expect(firstRes).toEqual({ ended: false });
+    expect(manager.isInFlight()).toBe(false);
+    expect(closeListeners.size).toBe(0);
+    expect(errorListeners.size).toBe(0);
+
+    // 再次点击复用同一单例，完整看完（isEnded: true）才发奖
+    const secondPromise = manager.show('adunit-1');
+    expect(createAdSpy).toHaveBeenCalledTimes(1);
+    for (const cb of [...closeListeners]) cb({ isEnded: true });
+    expect(await secondPromise).toEqual({ ended: true });
+    expect(manager.isInFlight()).toBe(false);
+    expect(closeListeners.size).toBe(0);
+    expect(errorListeners.size).toBe(0);
+
+    // 异常/错误分支同样必须释放互斥锁与监听
+    const thirdPromise = manager.show('adunit-1');
+    for (const cb of [...errorListeners]) cb({ errCode: 1004 });
+    const thirdRes = await thirdPromise;
+    expect(thirdRes.ended).toBe(false);
+    expect(thirdRes.error).toBe('ad_load_or_show_failed');
+    expect(manager.isInFlight()).toBe(false);
+    expect(closeListeners.size).toBe(0);
+    expect(errorListeners.size).toBe(0);
+  });
+
+  it('P0-4: CompositeFrameLoop 切后台彻底停 RAF，切回前台重置帧间隔恢复渲染', () => {
+    let onHideCb: (() => void) | null = null;
+    let onShowCb: (() => void) | null = null;
+    const api = createMockWxApi({
+      onHide: (cb) => {
+        onHideCb = cb;
+      },
+      onShow: (cb) => {
+        onShowCb = cb;
+      },
+    });
+    const host = createWxBoardHost(
+      api,
+      { windowWidth: 375, windowHeight: 667, pixelRatio: 2, topSafePx: 48 },
+      98
+    );
+
+    let nowMs = 1000;
+    let nextRafId = 1;
+    const pendingCallbacks = new Map<number, (time: number) => void>();
+    const cancelledIds: number[] = [];
+    const frames: Array<{ nowMs: number; dtMs: number }> = [];
+
+    const loop = new CompositeFrameLoop({
+      requestAnimationFrame: (cb) => {
+        const id = nextRafId++;
+        pendingCallbacks.set(id, cb);
+        return id;
+      },
+      cancelAnimationFrame: (id) => {
+        cancelledIds.push(id);
+        pendingCallbacks.delete(id);
+      },
+      now: () => nowMs,
+      isHidden: () => host.isHidden(),
+      onVisibilityChange: (cb) => host.onVisibilityChange(cb),
+      onFrame: (t, dt) => frames.push({ nowMs: t, dtMs: dt }),
+    });
+
+    const flushNextFrame = () => {
+      const first = pendingCallbacks.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      pendingCallbacks.delete(id);
+      cb(nowMs);
+      return true;
+    };
+
+    loop.start();
+    expect(pendingCallbacks.size).toBe(1);
+
+    // 前台正常运行两帧
+    nowMs = 1016;
+    expect(flushNextFrame()).toBe(true);
+    nowMs = 1032;
+    expect(flushNextFrame()).toBe(true);
+    expect(frames).toEqual([
+      { nowMs: 1016, dtMs: 0 },
+      { nowMs: 1032, dtMs: 16 },
+    ]);
+    expect(pendingCallbacks.size).toBe(1);
+
+    // 切后台：立刻取消待执行 RAF，队列归零且不再调度
+    onHideCb!();
+    expect(host.isHidden()).toBe(true);
+    expect(pendingCallbacks.size).toBe(0);
+    expect(cancelledIds.length).toBeGreaterThanOrEqual(1);
+    expect(loop.isActive()).toBe(false);
+
+    // 后台停留 60 秒后切回前台：恢复调度，且首帧 dtMs 必须重置为 0（不产生 60s 跳跃）
+    nowMs = 61032;
+    onShowCb!();
+    expect(host.isHidden()).toBe(false);
+    expect(pendingCallbacks.size).toBe(1);
+    expect(flushNextFrame()).toBe(true);
+    expect(frames[frames.length - 1]).toEqual({ nowMs: 61032, dtMs: 0 });
+
+    loop.stop();
+    expect(pendingCallbacks.size).toBe(0);
+  });
+
+  it('P0-5: setupWxShareMenu 安全启用转发菜单与合规无诱导文案，缺失 API 时静默降级', () => {
+    let registeredShareFn: (() => WxShareAppMessagePayload) | null = null;
+    const showShareMenuSpy = vi.fn();
+    const api = createMockWxApi({
+      showShareMenu: showShareMenuSpy,
+      onShareAppMessage: (cb) => {
+        registeredShareFn = cb;
+      },
+    });
+
+    const res = setupWxShareMenu(api, () =>
+      buildWechatSharePayload({
+        gameTitle: '猫猫钻纸箱',
+        isDaily: false,
+        levelNumber: 3,
+        completedMainCount: 2,
+      })
+    );
+    expect(res).toEqual({ menuEnabled: true, callbackRegistered: true });
+    expect(showShareMenuSpy).toHaveBeenCalledWith({
+      withShareTicket: false,
+      menus: ['shareAppMessage'],
+    });
+    expect(registeredShareFn).not.toBeNull();
+    const payload = registeredShareFn!();
+    expect(payload.title).toContain('猫猫钻纸箱');
+    // 严格确保零诱导分享词
+    expect(payload.title).not.toMatch(/领奖|复活|免费送|帮我|助力|邀请.*解锁/);
+
+    const dailyPayload = buildWechatSharePayload({
+      gameTitle: '猫猫钻纸箱',
+      isDaily: true,
+      levelNumber: 0,
+      completedMainCount: 0,
+    });
+    expect(dailyPayload.title).toContain('今日残局');
+
+    // 低版本基础库缺失转发 API 时静默降级，不抛异常
+    const legacyApi = createMockWxApi();
+    expect(
+      setupWxShareMenu(legacyApi, () => ({ title: '猫猫钻纸箱' }))
+    ).toEqual({ menuEnabled: false, callbackRegistered: false });
+  });
+
+  it('P1-6: 终局弹窗按死局 260ms / 胜利 420ms 延迟展示，重玩或切关后清理状态', () => {
+    const ctrl = new TerminalOverlayDelayController();
+    expect(DEAD_END_MODAL_DELAY_MS).toBe(260);
+    expect(VICTORY_MODAL_DELAY_MS).toBe(420);
+
+    // 死局延迟 260ms
+    ctrl.schedule('lost', 5, 1000);
+    expect(ctrl.isOverlayVisible(5, 'lost', 1000)).toBe(false);
+    expect(ctrl.isOverlayVisible(5, 'lost', 1259)).toBe(false);
+    expect(ctrl.isOverlayVisible(5, 'lost', 1260)).toBe(true);
+
+    // 胜利延迟 420ms
+    ctrl.schedule('won', 6, 2000);
+    expect(ctrl.isOverlayVisible(6, 'won', 2419)).toBe(false);
+    expect(ctrl.isOverlayVisible(6, 'won', 2420)).toBe(true);
+
+    // 切关/重玩重置后回到 playing 状态不展示
+    ctrl.reset();
+    expect(ctrl.isOverlayVisible(7, 'playing', 3000)).toBe(false);
+  });
+
+  it('P1-8: 微信顶栏 HUD 在 320px~430px 全宽与胶囊安全区下零重叠不溢出，静音设置可持久化', async () => {
+    for (const width of [320, 340, 360, 375, 390, 414, 430]) {
+      const topSafePx = 88;
+      const hud = computeWechatHudLayout(width, topSafePx, 44);
+      expect(hud.bar.y).toBe(topSafePx);
+      expect(hud.bar.x).toBeGreaterThanOrEqual(8);
+      expect(hud.bar.x + hud.bar.w).toBeLessThanOrEqual(width - 8);
+
+      // 左侧标题裁剪区严格不与静音按钮重叠
+      expect(hud.titleClip.x + hud.titleClip.w).toBeLessThan(hud.muteBtn.x);
+      expect(hud.titleClip.w).toBeGreaterThanOrEqual(64);
+
+      // 四枚功能按钮严格顺序排列、互不重叠、不溢出右侧边界
+      expect(hud.muteBtn.x + hud.muteBtn.w).toBeLessThan(hud.skinBtn.x);
+      expect(hud.skinBtn.x + hud.skinBtn.w).toBeLessThan(hud.modeBtn.x);
+      expect(hud.modeBtn.x + hud.modeBtn.w).toBeLessThan(hud.restartBtn.x);
+      expect(hud.restartBtn.x + hud.restartBtn.w).toBeLessThanOrEqual(
+        hud.bar.x + hud.bar.w - 4
+      );
+    }
+
+    // 验证静音状态通过 WxStorageAdapter 持久化和重启恢复
+    const wxApi = createMockWxApi();
+    const sessionA = new GameSessionController({
+      storage: new WxStorageAdapter(wxApi),
+      policy: WECHAT_GAME_PLATFORM_POLICY,
+    });
+    await sessionA.init();
+    expect(sessionA.isMuted()).toBe(false);
+    sessionA.setMuted(true);
+    await sessionA.flushPersist();
+
+    const sessionB = new GameSessionController({
+      storage: new WxStorageAdapter(wxApi),
+      policy: WECHAT_GAME_PLATFORM_POLICY,
+    });
+    await sessionB.init();
+    expect(sessionB.isMuted()).toBe(true);
+  });
+
+  it('回归-1 (P1): 首次 show() 拒绝且重试 load() 或二次 show() 同步抛错时，必须清理监听并释放 adInFlight 锁', async () => {
+    const closeListeners = new Set<(res?: { isEnded?: boolean }) => void>();
+    const errorListeners = new Set<(err: unknown) => void>();
+    let mode: 'sync_load_throw' | 'sync_second_show_throw' | 'ok' = 'sync_load_throw';
+    let showAttempt = 0;
+
+    const mockAd: WxRewardedVideoAd = {
+      load: () => {
+        if (mode === 'sync_load_throw') {
+          throw new Error('wx_load_sync_boom');
+        }
+        return Promise.resolve();
+      },
+      show: () => {
+        showAttempt += 1;
+        if (mode === 'sync_load_throw') {
+          return Promise.reject(new Error('not_ready'));
+        }
+        if (mode === 'sync_second_show_throw') {
+          if (showAttempt === 1) return Promise.reject(new Error('not_ready'));
+          throw new Error('wx_second_show_sync_boom');
+        }
+        return Promise.resolve();
+      },
+      onClose: (cb) => {
+        closeListeners.add(cb);
+      },
+      offClose: (cb) => {
+        closeListeners.delete(cb);
+      },
+      onError: (cb) => {
+        errorListeners.add(cb);
+      },
+      offError: (cb) => {
+        errorListeners.delete(cb);
+      },
+    };
+
+    const api = createMockWxApi({ createRewardedVideoAd: () => mockAd });
+    const manager = new WxRewardedVideoManager(api);
+
+    // 场景 A: show() 异步拒绝 -> load() 同步抛错
+    const resA = await manager.show('adunit-sync-throw');
+    expect(resA).toEqual({ ended: false, error: 'ad_load_or_show_failed' });
+    expect(manager.isInFlight()).toBe(false);
+    expect(closeListeners.size).toBe(0);
+    expect(errorListeners.size).toBe(0);
+
+    // 场景 B: show() 异步拒绝 -> load() 成功 -> 二次 show() 同步抛错
+    mode = 'sync_second_show_throw';
+    showAttempt = 0;
+    const resB = await manager.show('adunit-sync-throw');
+    expect(resB).toEqual({ ended: false, error: 'ad_load_or_show_failed' });
+    expect(manager.isInFlight()).toBe(false);
+    expect(closeListeners.size).toBe(0);
+    expect(errorListeners.size).toBe(0);
+
+    // 场景 C: 后续重试不再返回 busy，且看完视频可正常领奖
+    mode = 'ok';
+    const retryPromise = manager.show('adunit-sync-throw');
+    expect(manager.isInFlight()).toBe(true);
+    for (const cb of [...closeListeners]) cb({ isEnded: true });
+    expect(await retryPromise).toEqual({ ended: true });
+    expect(manager.isInFlight()).toBe(false);
+    expect(closeListeners.size).toBe(0);
+    expect(errorListeners.size).toBe(0);
+  });
+
+  it('回归-2 (P2): 终局弹窗衔接 310ms 末猫飞行与连消封箱收尾动画，且胜利彩带可在弹窗上方继续绘制', () => {
+    const ctrl = new TerminalOverlayDelayController();
+
+    // 死局末猫飞行 310ms：260ms 与 310ms 均不应提前盖住，需等 310 + 24 = 334ms
+    ctrl.schedule('lost', 10, 1000, 1310);
+    expect(ctrl.isOverlayVisible(10, 'lost', 1260)).toBe(false);
+    expect(ctrl.isOverlayVisible(10, 'lost', 1310)).toBe(false);
+    expect(ctrl.isOverlayVisible(10, 'lost', 1310 + TERMINAL_ANIM_SETTLE_PAD_MS - 1)).toBe(
+      false
+    );
+    expect(ctrl.isOverlayVisible(10, 'lost', 1310 + TERMINAL_ANIM_SETTLE_PAD_MS)).toBe(
+      true
+    );
+
+    // 多箱连消胜利（例如封箱收尾至 +470ms）需延后至收尾后并受最大上限保护
+    ctrl.schedule('won', 11, 2000, 2470);
+    expect(ctrl.isOverlayVisible(11, 'won', 2420)).toBe(false);
+    expect(ctrl.isOverlayVisible(11, 'won', 2470 + TERMINAL_ANIM_SETTLE_PAD_MS)).toBe(true);
+
+    ctrl.schedule('won', 12, 3000, 5000);
+    expect(ctrl.isOverlayVisible(12, 'won', 3000 + VICTORY_MODAL_MAX_DELAY_MS)).toBe(true);
+
+    // 验证 BoardRenderer.drawConfettiOverlay 在触发胜利彩带后会将彩带绘制到顶层目标画布
+    const fillRectCalls: number[] = [];
+    const makeStubCtx = (): CanvasRenderingContext2D =>
+      ({
+        save: () => {},
+        restore: () => {},
+        setTransform: () => {},
+        clearRect: () => {},
+        fillRect: (_x: number, _y: number, w: number) => {
+          fillRectCalls.push(w);
+        },
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        arc: () => {},
+        quadraticCurveTo: () => {},
+        bezierCurveTo: () => {},
+        ellipse: () => {},
+        closePath: () => {},
+        fill: () => {},
+        stroke: () => {},
+        clip: () => {},
+        rect: () => {},
+        translate: () => {},
+        rotate: () => {},
+        scale: () => {},
+        setLineDash: () => {},
+        fillText: () => {},
+        strokeText: () => {},
+        drawImage: () => {},
+        measureText: () => ({ width: 40 }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+      }) as unknown as CanvasRenderingContext2D;
+
+    let nowMs = 5000;
+    const stubCanvas: CanvasLike = {
+      width: 0,
+      height: 0,
+      getContext: () => makeStubCtx(),
+    };
+    const host: BoardCanvasHost = {
+      getLogicalSize: () => ({ width: 375, height: 560 }),
+      getDevicePixelRatio: () => 2,
+      clientToCanvasLogical: (x, y) => ({ x, y }),
+      createOffscreenCanvas: () => null,
+      now: () => nowMs,
+      requestAnimationFrame: () => 1,
+      cancelAnimationFrame: () => {},
+      isHidden: () => false,
+      onVisibilityChange: () => () => {},
+    };
+
+    const renderer = new BoardRenderer(stubCanvas, host);
+    renderer.triggerVictoryConfetti();
+    const beforeOverlayCount = fillRectCalls.length;
+    renderer.drawConfettiOverlay(makeStubCtx(), 0, 98);
+    expect(fillRectCalls.length - beforeOverlayCount).toBeGreaterThanOrEqual(20);
+  });
+
+  it('回归-3 (P2): 从微信入口 bootstrapWechatGame 实测切后台 60s 后恢复，棋盘时钟同步重置（粒子首帧按 ~16.7ms 而非 50ms 推进）', async () => {
+    let fakeNow = 10000;
+    const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const origRenderFrame = BoardRenderer.prototype.renderFrame;
+    let observedPreResumeLastFrameMs: number | null = null;
+    const seenRenderDts: number[] = [];
+    const renderFrameSpy = vi
+      .spyOn(BoardRenderer.prototype, 'renderFrame')
+      .mockImplementation(function (this: BoardRenderer, nowMs: number) {
+        const internal = this as unknown as { lastFrameTimeMs: number };
+        const prevLast = internal.lastFrameTimeMs;
+        if (nowMs >= 70000 && observedPreResumeLastFrameMs === null) {
+          observedPreResumeLastFrameMs = prevLast;
+        }
+        const rawDtSec = prevLast > 0 ? (nowMs - prevLast) / 1000 : 1 / 60;
+        seenRenderDts.push(Math.min(0.05, Math.max(0, rawDtSec)));
+        return origRenderFrame.call(this, nowMs);
+      });
+
+    let onHideCb: (() => void) | null = null;
+    let onShowCb: (() => void) | null = null;
+    let onTouchStartCb:
+      | ((e: { touches: Array<{ clientX: number; clientY: number }> }) => void)
+      | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 40 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) {
+                  return target[prop as keyof typeof target];
+                }
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      onHide: (cb) => {
+        onHideCb = cb;
+      },
+      onShow: (cb) => {
+        onShowCb = cb;
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+    });
+
+    const flushOneFrame = () => {
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(fakeNow);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi);
+
+      // 首帧绘制启动屏，点按「开始游戏」按钮进入关卡主界面
+      fakeNow = 10016;
+      expect(flushOneFrame()).toBe(true);
+      onTouchStartCb!({ touches: [{ clientX: 187, clientY: 470 }] });
+
+      // 关卡内正常运行两帧
+      fakeNow = 10032;
+      expect(flushOneFrame()).toBe(true);
+      fakeNow = 10048;
+      expect(flushOneFrame()).toBe(true);
+
+      // 切后台：RAF 队列必须立刻清空
+      onHideCb!();
+      expect(rafQueue.size).toBe(0);
+
+      // 模拟后台停留 60 秒后切回前台
+      fakeNow = 70048;
+      onShowCb!();
+      expect(rafQueue.size).toBe(1);
+      seenRenderDts.length = 0;
+
+      expect(flushOneFrame()).toBe(true);
+      // 棋盘渲染器的内部时钟必须在恢复首帧前被重置为 0，dtSec 应为 1/60s (~16.67ms) 而非 0.05s (50ms)
+      expect(observedPreResumeLastFrameMs).toBe(0);
+      expect(seenRenderDts[0]).toBeCloseTo(1 / 60, 4);
+      expect(seenRenderDts[0]).toBeLessThan(0.02);
+
+      handle.stop();
+      expect(rafQueue.size).toBe(0);
+    } finally {
+      renderFrameSpy.mockRestore();
+      dateNowSpy.mockRestore();
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+});

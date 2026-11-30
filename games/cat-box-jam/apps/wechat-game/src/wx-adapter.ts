@@ -1,0 +1,678 @@
+import type { ContainerSkinId, LoungeChonkLevel } from '@cat-box-jam/core';
+import { drawCatExpressReceipt, RECEIPT_HEIGHT, RECEIPT_WIDTH } from '@cat-box-jam/render';
+import type { BoardCanvasHost, CanvasLike, ReceiptPosterInput } from '@cat-box-jam/render';
+import type { StorageAdapter } from '@cat-box-jam/session';
+import type {
+  WxCanvas,
+  WxGameGlobal,
+  WxInnerAudioContext,
+  WxRewardedVideoAd,
+  WxShareAppMessagePayload,
+  WxWebAudioContext,
+} from './wx-types.ts';
+
+function isWxStorageNotFoundError(err: unknown): boolean {
+  if (!err) return false;
+  const msg =
+    typeof err === 'string'
+      ? err
+      : typeof (err as { errMsg?: unknown }).errMsg === 'string'
+        ? String((err as { errMsg: string }).errMsg)
+        : '';
+  return /data\s*not\s*found|not\s*found|no\s*such\s*key/i.test(msg);
+}
+
+export class WxStorageAdapter implements StorageAdapter {
+  private readonly api: WxGameGlobal;
+
+  constructor(api: WxGameGlobal) {
+    this.api = api;
+  }
+
+  getItem(key: string): Promise<string | null> {
+    return new Promise((resolve, reject) => {
+      try {
+        this.api.getStorage({
+          key,
+          success: (res) => resolve(typeof res?.data === 'string' ? res.data : null),
+          fail: (err) => {
+            if (isWxStorageNotFoundError(err)) {
+              resolve(null);
+            } else {
+              reject(err instanceof Error ? err : new Error('wx_storage_read_failed'));
+            }
+          },
+        });
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('wx_storage_read_exception'));
+      }
+    });
+  }
+
+  setItem(key: string, value: string): Promise<void> {
+    return new Promise((resolve) => {
+      try {
+        this.api.setStorage({
+          key,
+          data: value,
+          success: () => resolve(),
+          fail: () => resolve(),
+        });
+      } catch {
+        resolve();
+      }
+    });
+  }
+}
+
+export interface WxHostMetrics {
+  windowWidth: number;
+  windowHeight: number;
+  pixelRatio: number;
+  topSafePx: number;
+}
+
+export function readWxHostMetrics(api: WxGameGlobal): WxHostMetrics {
+  const win =
+    typeof api.getWindowInfo === 'function' ? api.getWindowInfo() : api.getSystemInfoSync();
+  const statusTop =
+    'statusBarHeight' in win && typeof win.statusBarHeight === 'number'
+      ? win.statusBarHeight
+      : undefined;
+  let topSafePx: number = win.safeArea?.top ?? statusTop ?? 24;
+  try {
+    if (typeof api.getMenuButtonBoundingClientRect === 'function') {
+      const capsule = api.getMenuButtonBoundingClientRect();
+      if (capsule && capsule.bottom > topSafePx) {
+        topSafePx = capsule.bottom + 8;
+      }
+    }
+  } catch {
+    // ignore capsule query failure
+  }
+  return {
+    windowWidth: win.windowWidth || 375,
+    windowHeight: win.windowHeight || 667,
+    pixelRatio: Math.min(win.pixelRatio || 1, 2),
+    topSafePx: Math.round(topSafePx),
+  };
+}
+
+/**
+ * 微信小游戏 BoardCanvasHost：
+ * 主画布由调用方通过首次 wx.createCanvas() 创建并传入，此处 createOffscreenCanvas 仅用于后续离屏画布；
+ * 若宿主异常则安全返回 null，让 BoardRenderer 自动直绘主屏。
+ */
+export function createWxBoardHost(
+  api: WxGameGlobal,
+  metrics: WxHostMetrics,
+  boardOffsetY: number
+): BoardCanvasHost {
+  let hidden = false;
+  const listeners = new Set<() => void>();
+
+  api.onHide?.(() => {
+    hidden = true;
+    for (const cb of listeners) cb();
+  });
+  api.onShow?.(() => {
+    hidden = false;
+    for (const cb of listeners) cb();
+  });
+
+  return {
+    getLogicalSize: () => ({
+      width: metrics.windowWidth,
+      height: Math.max(320, metrics.windowHeight - boardOffsetY),
+    }),
+    getDevicePixelRatio: () => metrics.pixelRatio,
+    clientToCanvasLogical: (clientX: number, clientY: number) => ({
+      x: clientX,
+      y: clientY - boardOffsetY,
+    }),
+    createOffscreenCanvas: (width: number, height: number): CanvasLike | null => {
+      try {
+        const off = api.createCanvas();
+        off.width = width;
+        off.height = height;
+        return off;
+      } catch {
+        return null;
+      }
+    },
+    now: () => Date.now(),
+    requestAnimationFrame: (cb) => requestAnimationFrame(cb),
+    cancelAnimationFrame: (id) => cancelAnimationFrame(id),
+    isHidden: () => hidden,
+    onVisibilityChange: (cb) => {
+      listeners.add(cb);
+      return () => {
+        listeners.delete(cb);
+      };
+    },
+  };
+}
+
+export interface WxRewardedVideoResult {
+  ended: boolean;
+  busy?: boolean;
+  error?: string;
+}
+
+/**
+ * 微信小游戏激励视频管理器：
+ * - adInFlight 并发互斥锁，连点绝不并发触发多次广告请求，且结束/取消/异常必定释放；
+ * - 按 adUnitId 复用 RewardedVideoAd 单例并支持适时预加载，降低首拉失败率；
+ * - 严格仅在 onClose 且 res.isEnded === true 时返回 ended: true，每次结算必清理 offClose/offError。
+ */
+export class WxRewardedVideoManager {
+  private readonly api: WxGameGlobal;
+  private readonly adInstances = new Map<string, WxRewardedVideoAd>();
+  private readonly preloadedUnits = new Set<string>();
+  private adInFlight = false;
+
+  constructor(api: WxGameGlobal) {
+    this.api = api;
+  }
+
+  isInFlight(): boolean {
+    return this.adInFlight;
+  }
+
+  private getOrCreateAd(adUnitId: string): WxRewardedVideoAd | null {
+    const normalized = adUnitId.trim();
+    if (!normalized || typeof this.api.createRewardedVideoAd !== 'function') {
+      return null;
+    }
+    const existing = this.adInstances.get(normalized);
+    if (existing) return existing;
+    const created = this.api.createRewardedVideoAd({ adUnitId: normalized });
+    this.adInstances.set(normalized, created);
+    return created;
+  }
+
+  preload(adUnitId: string): boolean {
+    const normalized = adUnitId.trim();
+    if (!normalized || this.adInFlight) return false;
+    try {
+      const ad = this.getOrCreateAd(normalized);
+      if (!ad) return false;
+      if (this.preloadedUnits.has(normalized)) return true;
+      this.preloadedUnits.add(normalized);
+      if (typeof ad.load === 'function') {
+        void Promise.resolve(ad.load()).catch(() => {
+          this.preloadedUnits.delete(normalized);
+        });
+      }
+      return true;
+    } catch {
+      this.preloadedUnits.delete(normalized);
+      return false;
+    }
+  }
+
+  show(adUnitId: string): Promise<WxRewardedVideoResult> {
+    const normalized = adUnitId.trim();
+    if (!normalized || typeof this.api.createRewardedVideoAd !== 'function') {
+      return Promise.resolve({ ended: false, error: 'ad_unit_not_configured' });
+    }
+    if (this.adInFlight) {
+      return Promise.resolve({ ended: false, busy: true, error: 'ad_in_flight' });
+    }
+
+    this.adInFlight = true;
+    return new Promise((resolve) => {
+      let ad: WxRewardedVideoAd | null = null;
+      let settled = false;
+
+      const onClose = (res?: { isEnded?: boolean }) => {
+        finish({ ended: res?.isEnded === true });
+      };
+
+      const onErr = () => {
+        this.preloadedUnits.delete(normalized);
+        finish({ ended: false, error: 'ad_load_or_show_failed' });
+      };
+
+      const cleanup = () => {
+        if (!ad) return;
+        try {
+          ad.offClose?.(onClose);
+          ad.offError?.(onErr);
+        } catch {
+          // ignore listener cleanup errors on legacy base libs
+        }
+      };
+
+      const finish = (result: WxRewardedVideoResult) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        this.adInFlight = false;
+        resolve(result);
+      };
+
+      try {
+        ad = this.getOrCreateAd(normalized);
+        if (!ad) {
+          finish({ ended: false, error: 'ad_unit_not_configured' });
+          return;
+        }
+        ad.onClose(onClose);
+        ad.onError(onErr);
+        this.preloadedUnits.add(normalized);
+
+        const activeAd = ad;
+        void Promise.resolve(activeAd.show())
+          .catch(() => {
+            if (settled) return;
+            return Promise.resolve()
+              .then(() => activeAd.load())
+              .then(() => {
+                if (settled) return;
+                this.preloadedUnits.add(normalized);
+                return activeAd.show();
+              });
+          })
+          .catch(() => {
+            onErr();
+          });
+      } catch {
+        this.preloadedUnits.delete(normalized);
+        finish({ ended: false, error: 'ad_exception' });
+      }
+    });
+  }
+}
+
+const rewardedVideoManagers = new WeakMap<WxGameGlobal, WxRewardedVideoManager>();
+
+function getDefaultRewardedVideoManager(api: WxGameGlobal): WxRewardedVideoManager {
+  let manager = rewardedVideoManagers.get(api);
+  if (!manager) {
+    manager = new WxRewardedVideoManager(api);
+    rewardedVideoManagers.set(api, manager);
+  }
+  return manager;
+}
+
+/**
+ * 微信小游戏激励视频封装（复用管理器单例、防重入、仅在 onClose 且 res.isEnded === true 时返回 ended: true）
+ */
+export function showWxRewardedVideo(
+  api: WxGameGlobal,
+  adUnitId: string
+): Promise<WxRewardedVideoResult> {
+  return getDefaultRewardedVideoManager(api).show(adUnitId);
+}
+
+/**
+ * 启用微信右上角“…”原生转发好友菜单并注册默认分享回调（合规无诱导、基础库缺失时静默降级）
+ */
+export function setupWxShareMenu(
+  api: WxGameGlobal,
+  getSharePayload: () => WxShareAppMessagePayload
+): { menuEnabled: boolean; callbackRegistered: boolean } {
+  let menuEnabled = false;
+  let callbackRegistered = false;
+
+  if (typeof api.showShareMenu === 'function') {
+    try {
+      api.showShareMenu({
+        withShareTicket: false,
+        menus: ['shareAppMessage'],
+      });
+      menuEnabled = true;
+    } catch {
+      menuEnabled = false;
+    }
+  }
+
+  if (typeof api.onShareAppMessage === 'function') {
+    try {
+      api.onShareAppMessage(() => getSharePayload());
+      callbackRegistered = true;
+    } catch {
+      callbackRegistered = false;
+    }
+  }
+
+  return { menuEnabled, callbackRegistered };
+}
+
+/**
+ * 微信小游戏面单导出：在离屏 Canvas 绘制后导出临时 PNG 并保存相册（拒权/失败绝不阻断继续游戏）
+ */
+export function exportAndSaveWxReceipt(
+  api: WxGameGlobal,
+  receipt: ReceiptPosterInput
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const off: WxCanvas = api.createCanvas();
+      off.width = RECEIPT_WIDTH;
+      off.height = RECEIPT_HEIGHT;
+      const ctx = off.getContext('2d');
+      if (!ctx || typeof off.toTempFilePath !== 'function') {
+        resolve(false);
+        return;
+      }
+      drawCatExpressReceipt(ctx, receipt);
+      off.toTempFilePath({
+        fileType: 'png',
+        destWidth: RECEIPT_WIDTH,
+        destHeight: RECEIPT_HEIGHT,
+        success: ({ tempFilePath }) => {
+          if (typeof api.saveImageToPhotosAlbum !== 'function') {
+            resolve(false);
+            return;
+          }
+          api.saveImageToPhotosAlbum({
+            filePath: tempFilePath,
+            success: () => {
+              api.showToast?.({ title: '面单已存相册', icon: 'success' });
+              resolve(true);
+            },
+            fail: () => {
+              api.showToast?.({ title: '未获相册权限，可继续下一关', icon: 'none' });
+              resolve(false);
+            },
+          });
+        },
+        fail: () => resolve(false),
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * 微信小游戏最小合成音频原型（基础库 2.19.0+）：
+ * 验证猫叫振荡器+滤波、入箱水滴与封箱短音三条链，能力不足或异常时自动静默降级。
+ */
+export class WxMinimalSoundBridge {
+  private readonly api: WxGameGlobal;
+  private ctx: WxWebAudioContext | null = null;
+  private muted = false;
+
+  constructor(api: WxGameGlobal) {
+    this.api = api;
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+  }
+
+  unlock(): void {
+    if (this.muted || typeof this.api.createWebAudioContext !== 'function') return;
+    try {
+      if (!this.ctx) {
+        this.ctx = this.api.createWebAudioContext();
+      }
+      if (this.ctx && this.ctx.state !== 'running') {
+        void this.ctx.resume?.().catch(() => {});
+      }
+    } catch {
+      this.ctx = null;
+    }
+  }
+
+  playTone(startFreq: number, endFreq: number, durationSec: number, gainPeak = 0.14): void {
+    if (this.muted || !this.ctx || !this.ctx.createOscillator || !this.ctx.createGain) return;
+    try {
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + durationSec);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + durationSec + 0.02);
+    } catch {
+      // 能力不足时静默降级，确保核心可玩
+    }
+  }
+}
+
+
+/**
+ * 微信小游戏离线媒体音频桥（原生 createInnerAudioContext）：
+ * - 循环播放治愈猫咖 BGM（进撸猫室自动压低）+ 撸猫 ASMR 套件（顺毛、无缝呼噜、颤音、补蹭、3 音色撒娇喵）；
+ * - 支持全游戏真实 Foley（猫跳、撞臀、5 款容器封箱、热敏面单、通关风铃）；
+ * - 切后台自动停播、回前台按静音态恢复；能力不足或加载失败静默降级。
+ */
+export class WxMediaAudioBridge {
+  private readonly api: WxGameGlobal;
+  private bgmCtx: WxInnerAudioContext | null = null;
+  private purrCtx: WxInnerAudioContext | null = null;
+  private meowCtxs: WxInnerAudioContext[] = [];
+  private readonly sfxPool = new Map<string, WxInnerAudioContext>();
+  private meowIdx = 0;
+  private lastBrushMs = 0;
+  private masterMuted = false;
+  private bgmMuted = false;
+  private petRoomAmbience = false;
+  private hidden = false;
+  private unlocked = false;
+
+  constructor(api: WxGameGlobal) {
+    this.api = api;
+  }
+
+  setHidden(hidden: boolean): void {
+    this.hidden = hidden;
+    if (hidden) {
+      this.pauseBgm();
+      this.setPetPurrIntensity(0);
+    } else {
+      this.syncBgm();
+    }
+  }
+
+  private ensureCreated(): void {
+    if (this.bgmCtx || typeof this.api.createInnerAudioContext !== 'function') return;
+    try {
+      const bgm = this.api.createInnerAudioContext();
+      bgm.src = 'media/bgm_cat_cafe.mp3';
+      bgm.loop = true;
+      bgm.volume = this.petRoomAmbience ? 0.09 : 0.22;
+      bgm.onError?.(() => {});
+      this.bgmCtx = bgm;
+
+      const purr = this.api.createInnerAudioContext();
+      purr.src = 'media/sfx_pet_purr_loop.mp3';
+      purr.loop = true;
+      purr.volume = 0;
+      purr.onError?.(() => {});
+      this.purrCtx = purr;
+
+      const files = [
+        'media/sfx_pet_meow_bliss.mp3',
+        'media/meow_happy_1.mp3',
+        'media/meow_happy_2.mp3',
+      ];
+      this.meowCtxs = files.map((src) => {
+        const c = this.api.createInnerAudioContext!();
+        c.src = src;
+        c.loop = false;
+        c.volume = 0.68;
+        c.onError?.(() => {});
+        return c;
+      });
+    } catch {
+      this.bgmCtx = null;
+      this.purrCtx = null;
+      this.meowCtxs = [];
+    }
+  }
+
+  private playOneShot(src: string, volume = 0.62, rate = 1.0): boolean {
+    if (this.masterMuted || typeof this.api.createInnerAudioContext !== 'function') {
+      return false;
+    }
+    try {
+      let ctx = this.sfxPool.get(src);
+      if (!ctx) {
+        ctx = this.api.createInnerAudioContext();
+        ctx.src = src;
+        ctx.loop = false;
+        ctx.onError?.(() => {});
+        this.sfxPool.set(src, ctx);
+      }
+      ctx.stop();
+      ctx.seek?.(0);
+      ctx.volume = Math.max(0, Math.min(1, volume));
+      if (typeof ctx.playbackRate === 'number') {
+        ctx.playbackRate = Math.max(0.7, Math.min(1.4, rate));
+      }
+      ctx.play();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  unlock(): void {
+    this.unlocked = true;
+    this.ensureCreated();
+    this.syncBgm();
+  }
+
+  setMasterMuted(muted: boolean): void {
+    this.masterMuted = muted;
+    if (muted) {
+      this.setPetPurrIntensity(0);
+    }
+    this.syncBgm();
+  }
+
+  setBgmMuted(muted: boolean): void {
+    this.bgmMuted = muted;
+    this.syncBgm();
+  }
+
+  setPetRoomAmbience(active: boolean): void {
+    this.petRoomAmbience = active;
+    if (!active) {
+      this.setPetPurrIntensity(0);
+    }
+    if (this.bgmCtx) {
+      this.bgmCtx.volume = active ? 0.09 : 0.22;
+    }
+  }
+
+  private pauseBgm(): void {
+    try {
+      this.bgmCtx?.pause();
+    } catch {
+      // ignore pause errors
+    }
+  }
+
+  private syncBgm(): void {
+    if (!this.bgmCtx) return;
+    const shouldPlay =
+      this.unlocked && !this.masterMuted && !this.bgmMuted && !this.hidden;
+    try {
+      this.bgmCtx.volume = this.petRoomAmbience ? 0.09 : 0.22;
+      if (shouldPlay) {
+        this.bgmCtx.play();
+      } else {
+        this.bgmCtx.pause();
+      }
+    } catch {
+      // graceful silent degradation
+    }
+  }
+
+  playPetFurBrush(speed01: number): boolean {
+    const now = Date.now();
+    if (now - this.lastBrushMs < 130) return true;
+    this.lastBrushMs = now;
+    const s = Math.max(0.1, Math.min(1, speed01));
+    return this.playOneShot('media/sfx_pet_fur_brush.mp3', 0.34 + s * 0.22, 0.92 + s * 0.2);
+  }
+
+  setPetPurrIntensity(intensity01: number): void {
+    if (!this.purrCtx) return;
+    const target =
+      this.masterMuted || this.hidden || !this.petRoomAmbience
+        ? 0
+        : Math.max(0, Math.min(1, intensity01));
+    try {
+      if (target > 0.04) {
+        this.purrCtx.volume = target * 0.34;
+        this.purrCtx.play();
+      } else {
+        this.purrCtx.volume = 0;
+        this.purrCtx.pause();
+      }
+    } catch {
+      // graceful silent degradation
+    }
+  }
+
+  playPetTrill(): boolean {
+    return this.playOneShot('media/sfx_pet_trill.mp3', 0.56, 1.0);
+  }
+
+  playPetNuzzle(): boolean {
+    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.48, 1.0);
+  }
+
+  playHappyMeow(chonk: LoungeChonkLevel = 'normal'): void {
+    if (this.masterMuted) return;
+    this.ensureCreated();
+    if (this.meowCtxs.length === 0) return;
+    const c = this.meowCtxs[this.meowIdx % this.meowCtxs.length];
+    this.meowIdx += 1;
+    try {
+      c.stop();
+      c.seek?.(0);
+      if (typeof c.playbackRate === 'number') {
+        c.playbackRate = chonk === 'slim' ? 1.07 : chonk === 'chonk' ? 0.92 : 1.0;
+      }
+      c.play();
+    } catch {
+      // graceful silent degradation
+    }
+  }
+
+  playCatHop(): boolean {
+    return this.playOneShot('media/sfx_cat_hop.mp3', 0.56, 1.0);
+  }
+
+  playBlockedBump(): boolean {
+    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.54, 1.0);
+  }
+
+  playBoxSeal(skin: ContainerSkinId = 'standard_carton'): boolean {
+    switch (skin) {
+      case 'air_fryer':
+        return this.playOneShot('media/sfx_seal_airfryer.mp3', 0.62, 1.0);
+      case 'open_laptop':
+        return this.playOneShot('media/sfx_seal_keyboard.mp3', 0.64, 1.0);
+      case 'supermarket_bag':
+        return this.playOneShot('media/sfx_seal_bag.mp3', 0.6, 1.0);
+      case 'torn_shoebox':
+        return this.playOneShot('media/sfx_seal_tape.mp3', 0.6, 0.91);
+      case 'standard_carton':
+      default:
+        return this.playOneShot('media/sfx_seal_tape.mp3', 0.62, 1.0);
+    }
+  }
+
+  playReceiptPrint(): boolean {
+    return this.playOneShot('media/sfx_receipt_printer.mp3', 0.6, 1.0);
+  }
+
+  playVictoryChime(): boolean {
+    return this.playOneShot('media/sfx_victory_chime.mp3', 0.64, 1.0);
+  }
+}

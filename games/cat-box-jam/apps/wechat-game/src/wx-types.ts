@@ -1,0 +1,159 @@
+import type { CanvasLike } from '@cat-box-jam/render';
+
+export interface WxCanvas extends CanvasLike {
+  toTempFilePath?(opts: {
+    x?: number;
+    y?: number;
+    width?: number;
+    height?: number;
+    destWidth?: number;
+    destHeight?: number;
+    fileType?: 'png' | 'jpg';
+    success?: (res: { tempFilePath: string }) => void;
+    fail?: (err: unknown) => void;
+  }): void;
+}
+
+export interface WxRewardedVideoAd {
+  load(): Promise<void>;
+  show(): Promise<void>;
+  onClose(cb: (res?: { isEnded?: boolean }) => void): void;
+  offClose?(cb: (res?: { isEnded?: boolean }) => void): void;
+  onError(cb: (err: unknown) => void): void;
+  offError?(cb: (err: unknown) => void): void;
+}
+
+export interface WxWebAudioContext {
+  state?: string;
+  currentTime: number;
+  sampleRate: number;
+  destination: unknown;
+  resume?: () => Promise<void>;
+  close?: () => Promise<void>;
+  createGain?: () => {
+    gain: {
+      value: number;
+      setValueAtTime: (v: number, t: number) => void;
+      linearRampToValueAtTime: (v: number, t: number) => void;
+      exponentialRampToValueAtTime: (v: number, t: number) => void;
+    };
+    connect: (dest: unknown) => void;
+    disconnect?: () => void;
+  };
+  createOscillator?: () => {
+    type: string;
+    frequency: {
+      setValueAtTime: (v: number, t: number) => void;
+      exponentialRampToValueAtTime: (v: number, t: number) => void;
+    };
+    connect: (dest: unknown) => void;
+    start: (t?: number) => void;
+    stop: (t?: number) => void;
+  };
+  createBiquadFilter?: () => {
+    type: string;
+    frequency: { setValueAtTime: (v: number, t: number) => void };
+    Q: { setValueAtTime: (v: number, t: number) => void };
+    connect: (dest: unknown) => void;
+  };
+}
+
+export interface WxShareAppMessagePayload {
+  title: string;
+  imageUrl?: string;
+  query?: string;
+}
+
+export interface WxShowShareMenuOptions {
+  withShareTicket?: boolean;
+  menus?: Array<'shareAppMessage' | 'shareTimeline'>;
+  success?: () => void;
+  fail?: (err: unknown) => void;
+}
+
+export interface WxImage {
+  src: string;
+  width: number;
+  height: number;
+  onload?: () => void;
+  onerror?: (err?: unknown) => void;
+}
+
+export interface WxInnerAudioContext {
+  src: string;
+  loop: boolean;
+  volume: number;
+  playbackRate?: number;
+  play(): void;
+  pause(): void;
+  stop(): void;
+  seek?(position: number): void;
+  destroy(): void;
+  onError?(cb: (err: unknown) => void): void;
+}
+
+export interface WxTouchEvent {
+  touches: Array<{ clientX: number; clientY: number }>;
+  changedTouches?: Array<{ clientX: number; clientY: number }>;
+}
+
+export interface WxGameGlobal {
+  createCanvas(): WxCanvas;
+  createImage?(): WxImage;
+  createInnerAudioContext?(): WxInnerAudioContext;
+  getWindowInfo?: () => {
+    windowWidth: number;
+    windowHeight: number;
+    pixelRatio: number;
+    safeArea?: { top?: number; bottom?: number };
+  };
+  getSystemInfoSync(): {
+    windowWidth: number;
+    windowHeight: number;
+    pixelRatio: number;
+    statusBarHeight?: number;
+    safeArea?: { top?: number; bottom?: number };
+  };
+  getMenuButtonBoundingClientRect?: () => {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+    height: number;
+  };
+  getStorage(opts: {
+    key: string;
+    success?: (res: { data: unknown }) => void;
+    fail?: (err: unknown) => void;
+  }): void;
+  setStorage(opts: {
+    key: string;
+    data: string;
+    success?: () => void;
+    fail?: (err: unknown) => void;
+  }): void;
+  vibrateShort?(opts?: { type?: 'light' | 'medium' | 'heavy' }): void;
+  onTouchStart(cb: (e: WxTouchEvent) => void): void;
+  onTouchMove?(cb: (e: WxTouchEvent) => void): void;
+  onTouchEnd?(cb: (e: WxTouchEvent) => void): void;
+  onTouchCancel?(cb: (e: WxTouchEvent) => void): void;
+  onShow?(cb: () => void): void;
+  onHide?(cb: () => void): void;
+  createRewardedVideoAd?(opts: { adUnitId: string }): WxRewardedVideoAd;
+  createWebAudioContext?(): WxWebAudioContext;
+  saveImageToPhotosAlbum?(opts: {
+    filePath: string;
+    success?: () => void;
+    fail?: (err: unknown) => void;
+  }): void;
+  showToast?(opts: { title: string; icon?: 'none' | 'success' }): void;
+  showShareMenu?(opts?: WxShowShareMenuOptions): void;
+  onShareAppMessage?(cb: () => WxShareAppMessagePayload): void;
+  shareAppMessage?(opts: WxShareAppMessagePayload): void;
+}
+
+declare global {
+  const wx: WxGameGlobal | undefined;
+  function requestAnimationFrame(cb: (time: number) => void): number;
+  function cancelAnimationFrame(id: number): void;
+}

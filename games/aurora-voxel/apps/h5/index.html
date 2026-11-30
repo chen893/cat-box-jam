@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>星穹浮窑 · 浮岛搜打撤</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,2 30,16 16,30 2,16' fill='%230b1020' stroke='%23f5c676' stroke-width='2.5'/%3E%3Cpolygon points='16,8 24,16 16,24 8,16' fill='%233df5b0'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <canvas id="game-canvas" aria-label="星穹浮窑 3D 浮岛搜打撤"></canvas>
+
+    <!-- 3D-to-2D Floating Damage / Parry / Loot Popups -->
+    <div id="floating-text-layer" class="floating-layer"></div>
+
+    <!-- World-Space 3D-Projected Extraction Portal Callout Tag -->
+    <div id="portal-world-tag" class="portal-world-tag hidden">撤离点 · 站3秒</div>
+
+    <!-- Screen-Edge Damage / Shield / Overdrive Vignette -->
+    <div id="damage-vignette" class="damage-vignette"></div>
+
+    <!-- Pooled Off-Screen Directional Indicators (Emerald Extraction Portal / Bridge / Chest / Boss) -->
+    <div id="edge-indicators" class="edge-indicators"></div>
+
+    <!-- Ultra-Clean Commercial Landscape Mobile HUD -->
+    <div id="hud-root" class="hud hidden">
+      <!-- Top-Left: Thick Tactile HP Bar + Overdrive + Shield + Owned Build Icons -->
+      <div class="hud-tl">
+        <div class="tl-top-row">
+          <div id="vital-chip" class="vital-chip">
+            <span id="hud-stage" class="stage-pill">1/4</span>
+            <div class="bars-col">
+              <div class="bar-line">
+                <span id="ico-heart" class="inline-ico hp"></span>
+                <div class="hp-track">
+                  <div id="bar-hp-ghost" class="hp-ghost"></div>
+                  <div id="bar-hp" class="hp-fill"></div>
+                </div>
+                <span id="txt-hp" class="slim-num">100</span>
+              </div>
+              <div id="row-shield" class="bar-line hidden">
+                <span id="ico-shield" class="inline-ico sh"></span>
+                <div class="slim-track"><div id="bar-sh" class="slim-fill sh"></div></div>
+                <span id="txt-sh" class="slim-num">0</span>
+              </div>
+              <div class="od-row">
+                <span id="ico-bolt" class="inline-ico od"></span>
+                <div class="od-track"><div id="bar-od" class="od-fill"></div></div>
+              </div>
+            </div>
+            <span id="revive-dot" class="revive-dot hidden" title="免死星盾"></span>
+          </div>
+          <span id="combo-chip" class="combo-chip hidden">×2</span>
+        </div>
+        <div id="owned-icons" class="owned-icons"></div>
+      </div>
+
+      <!-- Top-Center: Extraction Channeling Bar + Boss Bar + Brief Zone/Loot Toast -->
+      <div id="extract-banner" class="extract-banner hidden">
+        <div class="extract-row">
+          <span id="ico-extract-portal" class="inline-ico emerald"></span>
+          <strong id="extract-txt">撤离传送充能中 · 3.0s</strong>
+        </div>
+        <div class="extract-track"><div id="extract-fill" class="extract-fill"></div></div>
+      </div>
+
+      <div id="boss-bar-wrap" class="boss-pill hidden">
+        <div class="boss-row">
+          <span id="boss-name">赤铜巨像</span>
+          <span id="boss-status" class="boss-stagger">弹反 0/2</span>
+        </div>
+        <div class="slim-track boss-track"><div id="boss-hp-fill" class="slim-fill boss"></div></div>
+      </div>
+      <div id="zone-toast" class="zone-toast hidden"></div>
+      <div id="loot-toast" class="loot-toast hidden"></div>
+
+      <!-- Top-Right: Raid Bag / Safe-Box Capsule + Stardust + Compact Buttons + Collapsible Minimap -->
+      <div class="hud-tr">
+        <div class="tr-row">
+          <button id="btn-raid-bag" class="bag-chip" type="button" aria-label="战利品背包与保险箱">
+            <span id="ico-hud-safe" class="inline-ico emerald"></span>
+            <span id="hud-safe-count" class="bag-safe-num">0/2</span>
+            <span class="bag-sep">|</span>
+            <span id="ico-hud-bag" class="inline-ico gold"></span>
+            <strong id="hud-bag-val">0</strong>
+          </button>
+          <div id="stat-stardust-box" class="dust-chip">
+            <span id="ico-dust" class="inline-ico gold"></span>
+            <strong id="hud-stardust">0</strong>
+          </div>
+          <button id="btn-map" class="icon-circle" type="button" aria-label="星图"></button>
+          <button id="btn-mute" class="icon-circle" type="button" aria-label="音效"></button>
+          <button id="btn-pause" class="icon-circle" type="button" aria-label="暂停"></button>
+          <button id="btn-reset" class="icon-circle" type="button" aria-label="撤回基地"></button>
+        </div>
+        <div id="minimap-panel" class="minimap-panel hidden">
+          <canvas id="minimap-canvas" width="120" height="140"></canvas>
+        </div>
+      </div>
+
+      <!-- Bottom-Left: Open Floating Move Stick Zone + Subtle First-Run Breathing Hint -->
+      <div id="stick-left-zone" class="stick-zone">
+        <div id="stick-hint" class="stick-hint">
+          <div class="stick-hint-ring"></div>
+          <span>拖动移动</span>
+        </div>
+        <div id="stick-left-base" class="stick-base">
+          <div id="stick-left-knob" class="stick-knob"></div>
+        </div>
+      </div>
+
+      <!-- Bottom-Right: Brawl-Stars Dual-Mode Thumb Cluster (Tap Auto / Drag Manual Aim!) -->
+      <div class="thumb-arc">
+        <button id="btn-weapon-cycle" class="arc-swap hidden" type="button" aria-label="切换武器">
+          <span id="swap-svg"></span>
+          <small id="swap-label">换枪</small>
+        </button>
+
+        <button id="btn-tactical" class="arc-skill bomb" type="button" aria-label="星晶雷">
+          <span id="bomb-svg" class="btn-ico-wrap"></span>
+          <span id="cd-tactical-txt" class="cd-num hidden"></span>
+          <div id="cd-tactical" class="conic-cd"></div>
+        </button>
+
+        <button id="btn-dash" class="arc-skill slash" type="button" aria-label="冲斩弹反">
+          <span id="slash-svg" class="btn-ico-wrap"></span>
+          <span id="dash-pips" class="dash-pips"></span>
+          <div id="cd-dash" class="conic-cd"></div>
+        </button>
+
+        <button id="btn-fire" class="arc-primary fire" type="button" aria-label="射击瞄准">
+          <span id="fire-wpn-svg" class="fire-ico-wrap"></span>
+          <span id="fire-tier-badge" class="tier-badge">T1</span>
+          <div id="fire-drag-knob" class="fire-drag-knob"></div>
+        </button>
+      </div>
+    </div>
+
+    <!-- In-Raid Pause Overlay (P key or Top-Right Pause button) -->
+    <div id="pause-modal" class="modal-backdrop hidden">
+      <div class="modal-card ornate-frame pause-card">
+        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
+        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+        <div class="modal-head"><span>✦</span>战术暂停<span>✦</span></div>
+        <p class="bag-tip" style="margin:6px 0 14px;">已冻结战局（快捷键 P 继续）。随时可继续战斗或放弃普通背包撤回营地。</p>
+        <div class="summary-cta-row">
+          <button id="btn-resume-raid" class="cta-btn" type="button">继续战斗</button>
+          <button id="btn-pause-return" class="cta-btn subtle" type="button">返回营地</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- In-Raid Quick Bag & Safe-Box Drawer -->
+    <div id="raid-bag-modal" class="modal-backdrop hidden">
+      <div class="modal-card ornate-frame raid-bag-card">
+        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
+        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+        <div class="drawer-head">
+          <div class="drawer-title-group">
+            <span id="ico-drawer-safe" class="inline-ico emerald"></span>
+            <h3>战利品与星穹保险箱</h3>
+          </div>
+          <button id="btn-close-raid-bag" class="icon-circle small" type="button" aria-label="关闭"></button>
+        </div>
+
+        <div class="bag-section-label emerald">
+          <span>保险箱 · 阵亡100%保全</span>
+          <strong id="bag-safe-cap">0/2</strong>
+        </div>
+        <div id="raid-safe-grid" class="loot-grid"></div>
+
+        <div class="bag-section-label amber">
+          <span>普通背包 · 踩绿光撤离门带回</span>
+          <strong id="bag-pack-cap">0/6</strong>
+        </div>
+        <div id="raid-pack-grid" class="loot-grid"></div>
+
+        <p class="bag-tip">点击物品可锁定进保险箱；武器可一键「局内试用」，高危岛必爆紫/金装！</p>
+      </div>
+    </div>
+
+    <!-- Tactile Blessing 3-Choose-1 Upgrade Modal (Ornate Brass Astrolabe Frame!) -->
+    <div id="upgrade-modal" class="modal-backdrop hidden">
+      <div class="modal-card ornate-frame">
+        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
+        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+        <div class="modal-head"><span>✦</span>星穹赐福 · 撤离门已开启<span>✦</span></div>
+        <div id="upgrade-cards" class="upgrade-row"></div>
+        <div class="modal-actions">
+          <button id="btn-reroll" class="pill-btn jade" type="button"></button>
+          <button id="btn-shrine-heal" class="pill-btn hp" type="button"></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Extraction / Defeat Settlement Modal (Safe-Box Protected + One-Time Emergency Airdrop Revive!) -->
+    <div id="summary-modal" class="modal-backdrop hidden">
+      <div id="summary-card" class="modal-card ornate-frame summary-card">
+        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
+        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+
+        <div class="summary-header-bar">
+          <div class="summary-hero">
+            <div id="summary-emblem" class="summary-emblem"></div>
+            <div class="summary-title-col">
+              <span id="summary-sub" class="summary-sub">启明前哨</span>
+              <h2 id="summary-title" class="summary-title">撤离成功</h2>
+            </div>
+          </div>
+
+          <div class="summary-ledger">
+            <div class="ledger-cell gold">
+              <div class="ledger-val"><span id="sum-ico-dust"></span><strong id="sum-dust">+0</strong></div>
+              <span class="ledger-lbl">带回星尘</span>
+            </div>
+            <div class="ledger-sep"></div>
+            <div class="ledger-cell jade">
+              <div class="ledger-val"><span id="sum-ico-abyss"></span><strong id="sum-kept-val">0</strong></div>
+              <span class="ledger-lbl">入库估值</span>
+            </div>
+            <div class="ledger-sep"></div>
+            <div class="ledger-cell amber">
+              <div class="ledger-val"><span id="sum-ico-parry"></span><strong id="sum-parry">0</strong></div>
+              <span class="ledger-lbl">击败敌军</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Kept Loot (Safe-Box + Extracted) vs Lost Backpack Preview -->
+        <div class="settlement-loot-wrap">
+          <div class="settlement-col kept">
+            <div class="settle-col-head">
+              <span id="settle-kept-title">已安全入库</span>
+              <b id="settle-kept-count">0 件</b>
+            </div>
+            <div id="settle-kept-list" class="settle-chip-list"></div>
+          </div>
+          <div id="settle-lost-col" class="settlement-col lost hidden">
+            <div class="settle-col-head">
+              <span>背包待救/失落</span>
+              <b id="settle-lost-count">0 件</b>
+            </div>
+            <div id="settle-lost-list" class="settle-chip-list"></div>
+          </div>
+        </div>
+
+        <div class="summary-cta-row">
+          <button id="btn-emergency-revive" class="cta-btn emerald hidden" type="button">
+            空投复活保满包 (1次)
+          </button>
+          <button id="btn-open-armory-from-sum" class="cta-btn cyan" type="button">仓库三合一</button>
+          <button id="btn-play-again" class="cta-btn" type="button">再次出征</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Seamless 3D Armory Showcase Stage (NO Dark Modal Box! Live 3D Hero Turntable on Left + Forged Brass Inspector on Right!) -->
+    <div id="armory-modal" class="armory-stage hidden">
+      <!-- Left Interactive 360deg 3D Hero Drag Turntable Zone -->
+      <div id="armory-turntable-zone" class="armory-turntable-zone">
+        <div class="armory-stage-top">
+          <button id="btn-close-armory" class="back-pill-btn" type="button">← 返回营地</button>
+          <div class="stat-pill power">
+            <span>战力</span><strong id="armory-power-val">309</strong>
+          </div>
+          <span class="wallet-pill"><span id="armory-ico-dust"></span><b id="armory-bank-val">120</b></span>
+        </div>
+
+        <div class="turntable-footer">
+          <div id="armory-hero-callout" class="hero-weapon-callout">
+            <strong id="armory-active-wpn-name">星火双铳</strong>
+            <span id="armory-active-wpn-spec">精良 · 连射高机动 · 战力 124</span>
+          </div>
+          <div class="drag-360-hint">↔ 拖动 360° 旋转查看 3D 枪械</div>
+        </div>
+      </div>
+
+      <!-- Right Sleek Translucent Forged-Brass Inspector Drawer -->
+      <div class="armory-drawer ornate-frame">
+        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
+        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+
+        <div class="armory-tab-bar">
+          <button id="tab-armory-gear" class="armory-tab active" type="button">
+            <span id="ico-armory-crest" class="inline-ico"></span>军械与合成
+          </button>
+          <button id="tab-armory-workshop" class="armory-tab" type="button">
+            <span id="ico-tab-workshop" class="inline-ico"></span>工坊与保险箱
+          </button>
+          <span id="armory-vault-count" class="muted-cnt">3 件</span>
+        </div>
+
+        <!-- Tab 1: Equipped 3D Loadout + Permanent Vault Grid + 3-to-1 Forge -->
+        <div id="armory-pane-gear" class="armory-pane">
+          <div id="armory-equipped-slots" class="equipped-slots"></div>
+          <div class="armory-sub-head" style="margin-top:6px;">
+            <span>永久仓库 · 点击实时换装上 3D 人物</span>
+          </div>
+          <div id="armory-vault-grid" class="vault-grid"></div>
+          <div class="armory-action-bar">
+            <button id="btn-merge-all" class="pill-btn gold" type="button">一键三合一</button>
+            <button id="btn-sell-valuables" class="pill-btn jade" type="button">出售古董</button>
+            <button id="btn-buy-crate" class="pill-btn violet" type="button">补给箱 120✦</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Star Workshop Permanent Relics + Safe-Box Upgrade -->
+        <div id="armory-pane-workshop" class="armory-pane hidden">
+          <div class="safebox-upgrade-card">
+            <div class="safebox-up-left">
+              <span id="ico-armory-safebox" class="safebox-up-ico"></span>
+              <div>
+                <strong>星穹随身保险箱</strong>
+                <small>阵亡 100% 锁定保全高价值战利品</small>
+              </div>
+            </div>
+            <button id="btn-armory-safebox-up" class="pill-btn jade" type="button">扩容至 3 格</button>
+          </div>
+          <div id="armory-meta-grid" class="meta-grid"></div>
+        </div>
+
+        <div class="armory-drawer-foot">
+          <button id="btn-deploy-from-armory" class="cta-btn armory-deploy-cta" type="button">背装出征</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Landscape Commercial Extraction Base Lobby (Live 3D Floating Islands Behind!) -->
+    <div id="start-overlay" class="start-overlay">
+      <div class="lobby-top-bar">
+        <div class="lobby-brand">
+          <div class="brand-crest" id="brand-crest"></div>
+          <div>
+            <h1 class="brand-title">星穹浮窑</h1>
+            <span class="lobby-subtitle">浮岛搜打撤 · 永久装备库</span>
+          </div>
+        </div>
+        <div class="lobby-top-stats">
+          <div class="stat-pill power">
+            <span>战力</span><strong id="lobby-power-val">100</strong>
+          </div>
+          <button id="btn-lobby-dust" class="dust-chip clickable" type="button" aria-label="打开仓库">
+            <span id="title-ico-dust" class="inline-ico gold"></span>
+            <span id="title-stardust-bank">120</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="lobby-bottom-bar">
+        <!-- Left: Clickable Equipped Loadout Strip + Safe Box Indicator -->
+        <div class="lobby-loadout-dock">
+          <div id="lobby-loadout-slots" class="lobby-slot-row"></div>
+          <div class="lobby-safe-tag">
+            <span id="ico-lobby-safe" class="inline-ico emerald"></span>
+            <span id="lobby-safe-text">星穹保险箱 2格 · 阵亡保底</span>
+          </div>
+        </div>
+
+        <!-- Right: Risk Zone Picker + Armory Merge Button + Primary Deploy CTA -->
+        <div class="lobby-deploy-dock">
+          <div class="pick-row compact-diff">
+            <button class="seg-btn diff-opt active" data-diff="standard" type="button">
+              <span>外围勘探</span><small>1.0×</small>
+            </button>
+            <button class="seg-btn diff-opt" data-diff="hardcore" type="button">
+              <span>高危深潜</span><small>1.5×</small>
+            </button>
+            <button class="seg-btn diff-opt" data-diff="abyss" type="button">
+              <span>绝命金库</span><small>2.2×</small>
+            </button>
+          </div>
+          <div class="title-cta-row">
+            <button id="btn-open-armory" class="armory-entry-btn" type="button">
+              <span id="ico-btn-armory" class="inline-ico gold"></span>
+              <span>仓库合成</span>
+              <em id="armory-red-dot" class="red-dot hidden"></em>
+            </button>
+            <button id="btn-start" class="cta-btn hero-cta" type="button">背装出征</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

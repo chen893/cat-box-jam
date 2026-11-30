@@ -1,0 +1,11 @@
+{
+  "name": "@aurora-voxel/h5",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@aurora-voxel/audio": "workspace:*",
+    "@aurora-voxel/core": "workspace:*",
+    "@aurora-voxel/render": "workspace:*"
+  }
+}

@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg3" cx="50%" cy="46%" r="65%">
+      <stop offset="0%" stop-color="#FFF5E4"/>
+      <stop offset="60%" stop-color="#F2D8B0"/>
+      <stop offset="100%" stop-color="#DFB880"/>
+    </radialGradient>
+    <linearGradient id="boxFront3" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E5BC84"/>
+      <stop offset="50%" stop-color="#D4A366"/>
+      <stop offset="100%" stop-color="#B98548"/>
+    </linearGradient>
+    <linearGradient id="tapePurple" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9263CA"/>
+      <stop offset="100%" stop-color="#6F41A6"/>
+    </linearGradient>
+    <radialGradient id="eyeGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFE866" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FFE866" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- 焦糖奶油满幅背景 -->
+  <rect width="512" height="512" fill="url(#bg3)"/>
+
+  <!-- 接地投影 -->
+  <ellipse cx="256" cy="404" rx="140" ry="20" fill="#4A2E14" opacity="0.2"/>
+
+  <!-- 整体微微俏皮倾斜 -3° -->
+  <g transform="translate(256 266) rotate(-3) translate(-256 -266)">
+    <!-- 纸箱外翻折盖 -->
+    <path d="M116 174 L82 140 L152 130 L176 172 Z" fill="#E8C089" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M396 174 L430 140 L360 130 L336 172 Z" fill="#E8C089" stroke="#5E3C1F" stroke-width="10" stroke-linejoin="round"/>
+
+    <!-- 玄猫耳尖从纸箱后面悄悄探出 -->
+    <path d="M180 176 L170 116 C168 106 180 100 189 108 L226 146 Z" fill="#2B2738" stroke="#181520" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M184 162 L180 128 L210 148 Z" fill="#FF9EBB" opacity="0.6"/>
+    <path d="M332 176 L342 116 C344 106 332 100 323 108 L286 146 Z" fill="#2B2738" stroke="#181520" stroke-width="9" stroke-linejoin="round"/>
+    <path d="M328 162 L332 128 L302 148 Z" fill="#FF9EBB" opacity="0.6"/>
+
+    <!-- 纸箱主箱体（大比例暗箱） -->
+    <rect x="114" y="168" width="284" height="226" rx="24" fill="url(#boxFront3)" stroke="#5E3C1F" stroke-width="11" stroke-linejoin="round"/>
+
+    <!-- 硕大深褐暗槽（箱口洞穴） -->
+    <rect x="134" y="186" width="244" height="100" rx="18" fill="#231712" stroke="#4D3018" stroke-width="6"/>
+    <!-- 暗槽内的黑猫圆弧剪影 -->
+    <ellipse cx="256" cy="248" rx="92" ry="56" fill="#2D293B"/>
+
+    <!-- 荧光金黄发光猫眼（带柔光晕） -->
+    <circle cx="212" cy="236" r="44" fill="url(#eyeGlow)"/>
+    <circle cx="300" cy="236" r="44" fill="url(#eyeGlow)"/>
+
+    <circle cx="212" cy="236" r="24" fill="#FFE259"/>
+    <ellipse cx="212" cy="236" rx="9" ry="17" fill="#18120F"/>
+    <circle cx="204" cy="227" r="6.5" fill="#FFFFFF"/>
+
+    <circle cx="300" cy="236" r="24" fill="#FFE259"/>
+    <ellipse cx="300" cy="236" rx="9" ry="17" fill="#18120F"/>
+    <circle cx="292" cy="227" r="6.5" fill="#FFFFFF"/>
+
+    <!-- 两只黑紫小圆爪搭在箱口下沿 -->
+    <ellipse cx="182" cy="288" rx="24" ry="15" fill="#2D293B" stroke="#16131E" stroke-width="8"/>
+    <ellipse cx="330" cy="288" rx="24" ry="15" fill="#2D293B" stroke="#16131E" stroke-width="8"/>
+
+    <!-- 葡萄紫封箱胶带 + 纯白弯月图标 -->
+    <rect x="119.5" y="308" width="273" height="62" fill="url(#tapePurple)"/>
+    <line x1="119.5" y1="370" x2="392.5" y2="370" stroke="#4D2978" stroke-width="4"/>
+    <polygon points="148,308 176,308 158,370 130,370" fill="#FFFFFF" opacity="0.16"/>
+
+    <!-- 纯白弯月图标 -->
+    <path d="M268 320 A20 20 0 1 0 268 358 A15 15 0 1 1 268 320 Z" fill="#FFFFFF"/>
+
+    <!-- 极简朱砂红对勾圆章（无文字，呼应封箱红章） -->
+    <g transform="translate(352 356) rotate(-14)">
+      <circle cx="0" cy="0" r="22" fill="#FDF9F0" fill-opacity="0.88" stroke="#C62828" stroke-width="5"/>
+      <path d="M-9 1 L-2 8 L10 -7" fill="none" stroke="#C62828" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </g>
+</svg>

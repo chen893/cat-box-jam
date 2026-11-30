@@ -1,0 +1,540 @@
+export type WeaponId = 'pistol' | 'shotgun' | 'railgun';
+export type DifficultyId = 'standard' | 'hardcore' | 'abyss';
+export type LootRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+export type GearCategory = 'weapon' | 'core' | 'valuable';
+export type CoreRelicKind = 'aegis' | 'thruster' | 'prism';
+export type ValuableKind = 'shard' | 'astrolabe' | 'kiln_heart' | 'celestial_seal';
+
+export interface GearItem {
+  uid: string;
+  category: GearCategory;
+  rarity: LootRarity;
+  name: string;
+  value: number;
+  power: number;
+  weaponId?: WeaponId;
+  coreKind?: CoreRelicKind;
+  valuableKind?: ValuableKind;
+}
+
+export interface VaultState {
+  stardustBank: number;
+  safeBoxSlots: number;
+  items: GearItem[];
+  equippedPrimaryUid: string | null;
+  equippedSecondaryUid: string | null;
+  equippedCoreUid: string | null;
+  meta: MetaBonus;
+  runs: number;
+  extractions: number;
+  totalLootValue: number;
+}
+
+export interface PlayerLoadout {
+  primary: GearItem;
+  secondary: GearItem | null;
+  core: GearItem | null;
+  safeBoxSlots: number;
+  meta: MetaBonus;
+}
+
+export interface ExtractionPortalSpec {
+  stageIndex: number;
+  x: number;
+  z: number;
+  radius: number;
+  active: boolean;
+}
+
+export interface InputState {
+  moveX: number;
+  moveY: number;
+  aimX: number;
+  aimY: number;
+  hasAim: boolean;
+  firing: boolean;
+  instantDashPressed: boolean;
+  tacticalPressed: boolean;
+  isTouchMode?: boolean;
+  manualAimActive?: boolean;
+  dashDirX?: number;
+  dashDirZ?: number;
+  grenadeTargetX?: number;
+  grenadeTargetZ?: number;
+  chargeHeld?: boolean;
+  chargeJustPressed?: boolean;
+  chargeJustReleased?: boolean;
+}
+
+export type PropKind = 'jar' | 'pillar' | 'parapet' | 'brazier';
+
+export interface PropEntity {
+  id: number;
+  stageIndex: number;
+  kind: PropKind;
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
+  rotationY: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  hitFlash: number;
+  hitDirX: number;
+  hitDirZ: number;
+  damageStage: 0 | 1 | 2;
+  isEdgeGuard: boolean;
+}
+
+export interface BonsaiSpot {
+  x: number;
+  z: number;
+  kind: 'golden_cypress' | 'aurora_crystal';
+  scale: number;
+  rotationY: number;
+}
+
+export interface BrazierLightSpot {
+  x: number;
+  z: number;
+  color: number;
+  radius: number;
+  intensity: number;
+}
+
+export interface MirrorPoolSpec {
+  x: number;
+  z: number;
+  halfW: number;
+  halfD: number;
+  rotation: number;
+}
+
+export interface CraterMark {
+  id: number;
+  x: number;
+  z: number;
+  radius: number;
+  age: number;
+}
+
+export interface BlackHoleEntity {
+  id: number;
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export type IslandTheme = 'outpost' | 'kiln_bombs' | 'cliff_gauntlet' | 'boss_sanctum';
+export type IslandShape = 'octagon' | 'twin_fortress' | 'ring' | 'citadel';
+
+export interface IslandZone {
+  stageIndex: number; // 1..4
+  theme: IslandTheme;
+  shape: IslandShape;
+  title: string;
+  cx: number;
+  cz: number;
+  /** Used for octagon / ring / citadel */
+  radius: number;
+  /** Used for twin_fortress rect */
+  halfW: number;
+  halfD: number;
+  /** Optional central abyss pit (circle radius for ring, rect half-size for twin_fortress) */
+  holeRadius: number;
+  holeHalfW: number;
+  holeHalfD: number;
+  /** Optional mirror pool */
+  pool: MirrorPoolSpec | null;
+  lights: BrazierLightSpot[];
+  bonsais: BonsaiSpot[];
+  /** Island extraction beacon (activates once island enemies are cleared!) */
+  portal: ExtractionPortalSpec;
+  cleared: boolean;
+  activated: boolean;
+}
+
+export interface BridgeSpan {
+  id: number;
+  fromStage: number;
+  toStage: number;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  halfWidth: number;
+  /** Barrier center position blocking entry until fromStage is cleared */
+  gateX: number;
+  gateZ: number;
+  gateAngle: number;
+}
+
+export interface ArchipelagoMap {
+  seed: number;
+  depthTier: number;
+  zones: IslandZone[];
+  bridges: BridgeSpan[];
+}
+
+export type UpgradeArchetype = 'barrage' | 'storm' | 'blade' | 'weapon';
+
+export type UpgradeId =
+  | 'multishot'
+  | 'ricochet_prism'
+  | 'homing_missiles'
+  | 'chain_lightning'
+  | 'black_hole_grenade'
+  | 'explosive_chain'
+  | 'gale_slash'
+  | 'parry_nova'
+  | 'wall_quake'
+  | 'weapon_pistol'
+  | 'weapon_shotgun'
+  | 'weapon_railgun';
+
+export interface UpgradeDef {
+  id: UpgradeId;
+  archetype: UpgradeArchetype;
+  archetypeLabel: string;
+  name: string;
+  tag: string;
+  descLv1: string;
+  descLv2: string;
+  descLv3?: string;
+  weaponId?: WeaponId;
+  accent: 'jade' | 'gold' | 'crimson' | 'violet';
+}
+
+export interface UpgradeChoiceView {
+  def: UpgradeDef;
+  nextLevel: 1 | 2 | 3;
+  desc: string;
+  isSynergy?: boolean;
+  isNewWeapon?: boolean;
+}
+
+export interface OwnedUpgradeView {
+  def: UpgradeDef;
+  level: number;
+}
+
+export interface MetaBonus {
+  dashLevel: number;
+  reviveLevel: number;
+  hpLevel: number;
+}
+
+export interface AutoTargetInfo {
+  kind: 'enemy' | 'brazier';
+  id: number;
+  x: number;
+  z: number;
+}
+
+export interface PlayerState {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  facingX: number;
+  facingZ: number;
+  aimX: number;
+  aimZ: number;
+  weapon: WeaponId;
+  unlockedWeapons: WeaponId[];
+  weaponTiers: Record<WeaponId, 1 | 2 | 3>;
+  /** Damage multipliers derived from permanent equipped rarity (1.0 .. 2.42) */
+  weaponPowerMults: Record<WeaponId, number>;
+  /** Core relic bonuses derived from permanent vault loadout */
+  coreKind: CoreRelicKind | null;
+  coreRarity: LootRarity | null;
+  moveSpeedMult: number;
+  damageMult: number;
+  /** Safe Box (always kept on death!) & Raid Backpack (kept on extraction, lost on death!) */
+  safeBoxSlots: number;
+  backpackMaxSlots: number;
+  safeBox: GearItem[];
+  backpack: GearItem[];
+  pinnedSafeUids: string[];
+  /** One-time Emergency Ad/Airdrop Revive available per raid to save full bag! */
+  emergencyReviveUsed: boolean;
+  hp: number;
+  maxHp: number;
+  /** Precious earned temp parry-shield (NO infinite auto-regen!) */
+  shield: number;
+  maxShield: number;
+  shotCounter: number;
+  fireCooldown: number;
+  dashCharges: number;
+  maxDashCharges: number;
+  dashCooldown: number;
+  dashMaxCooldown: number;
+  dashTimer: number;
+  invulnTimer: number;
+  parryWindowTimer: number;
+  revivesLeft: number;
+  rerollsRemaining: number;
+  tacticalCooldown: number;
+  tacticalMaxCooldown: number;
+  hitFlash: number;
+  slashActiveTimer: number;
+  slashDuration: number;
+  slashAnimTimer: number;
+  slashAngle: number;
+  slashHeavy: boolean;
+  slashRange: number;
+  stardust: number;
+  kills: number;
+  abyssKills: number;
+  parries: number;
+  propsBroken: number;
+  abyssCombo: number;
+  abyssComboTimer: number;
+  combo: number;
+  comboTimer: number;
+  overdriveCharge: number;
+  overdriveTimer: number;
+  nearCliff: boolean;
+  walkCycle: number;
+  upgrades: UpgradeId[];
+  upgradeLevels: Partial<Record<UpgradeId, number>>;
+}
+
+export type PickupKind = 'heal' | 'stardust' | 'chest' | 'loot';
+
+export interface PickupEntity {
+  id: number;
+  kind: PickupKind;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  value: number;
+  age: number;
+  alive: boolean;
+  /** Attached permanent GearItem for 'loot' drops & loot crates */
+  gearItem?: GearItem;
+  rarity?: LootRarity;
+}
+
+export type EnemyKind = 'roller' | 'prism' | 'sentinel' | 'sniper' | 'bomber' | 'boss';
+
+export type BossTelegraphKind = 'none' | 'fan' | 'golden' | 'slam' | 'ring_storm';
+
+export interface EnemyState {
+  id: number;
+  stageIndex: number;
+  kind: EnemyKind;
+  isElite: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  facingX: number;
+  facingZ: number;
+  attackCooldown: number;
+  telegraphTimer: number;
+  telegraphDuration: number;
+  chargeState: 'idle' | 'windup' | 'dashing';
+  chargeDirX: number;
+  chargeDirZ: number;
+  chargeTimer: number;
+  /** Sniper laser tracking vector & lock state */
+  sniperAimX: number;
+  sniperAimZ: number;
+  sniperLocked: boolean;
+  /** Bomber armed countdown before self-detonation */
+  bomberFuse: number;
+  bossPatternIndex: number;
+  bossTelegraphKind: BossTelegraphKind;
+  bossStaggerHits: number;
+  bossPhase2Triggered: boolean;
+  hitFlash: number;
+  hitDirX: number;
+  hitDirZ: number;
+  microStunTimer: number;
+  stunTimer: number;
+  falling: boolean;
+  fallTimer: number;
+  fallSpinX: number;
+  fallSpinZ: number;
+  spawnTimer: number;
+  spawnDuration: number;
+  alive: boolean;
+  walkCycle: number;
+}
+
+export type ProjectileKind =
+  | 'player_spark'
+  | 'player_overcharge'
+  | 'player_rail'
+  | 'player_missile'
+  | 'enemy_orb'
+  | 'enemy_parryable'
+  | 'enemy_sniper'
+  | 'reflected_siege'
+  | 'grenade';
+
+export interface ProjectileState {
+  id: number;
+  kind: ProjectileKind;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  radius: number;
+  damage: number;
+  knockback: number;
+  life: number;
+  maxLife: number;
+  alive: boolean;
+  bouncesLeft: number;
+  piercesLeft: number;
+  procCoeff: number;
+  lastHitId: number;
+  targetX?: number;
+  targetZ?: number;
+}
+
+export type RunPhase = 'combat' | 'choosing_upgrade' | 'bridge_open' | 'extracted' | 'victory' | 'defeat';
+
+export type SimEvent =
+  | { type: 'shot'; x: number; y: number; z: number; dirX: number; dirZ: number; overcharge: boolean; weapon: WeaponId }
+  | { type: 'rail_beam'; x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }
+  | { type: 'dash_start'; x: number; z: number; dirX: number; dirZ: number }
+  | { type: 'slash'; x: number; z: number; angle: number; heavy: boolean; range: number }
+  | { type: 'lightning_arc'; x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }
+  | { type: 'prop_hit'; propId: number; kind: PropKind; x: number; z: number; dirX: number; dirZ: number; stage: 0 | 1 | 2 }
+  | {
+      type: 'prop_shattered';
+      propId: number;
+      kind: PropKind;
+      x: number;
+      z: number;
+      dirX: number;
+      dirZ: number;
+      power: number;
+    }
+  | {
+      type: 'enemy_hit';
+      enemyId: number;
+      x: number;
+      y: number;
+      z: number;
+      dirX: number;
+      dirZ: number;
+      damage: number;
+      heavy: boolean;
+      crit: boolean;
+    }
+  | { type: 'wall_slam'; enemyId: number; x: number; y: number; z: number; nx: number; nz: number; damage: number }
+  | { type: 'parry_success'; x: number; y: number; z: number; dirX: number; dirZ: number }
+  | { type: 'enemy_knocked_off'; enemyId: number; x: number; z: number }
+  | { type: 'abyss_kill'; enemyId: number; x: number; y: number; z: number; stardustGain: number; combo: number }
+  | {
+      type: 'enemy_killed';
+      enemyId: number;
+      kind: EnemyKind;
+      x: number;
+      y: number;
+      z: number;
+      dirX: number;
+      dirZ: number;
+      stardustGain: number;
+    }
+  | { type: 'grenade_explode'; x: number; z: number; radius: number }
+  | { type: 'black_hole_open'; x: number; z: number; radius: number }
+  | { type: 'boss_telegraph'; kind: BossTelegraphKind; x: number; z: number }
+  | { type: 'boss_slam'; x: number; z: number; radius: number }
+  | { type: 'boss_phase2'; x: number; z: number }
+  | { type: 'boss_stunned'; x: number; y: number; z: number }
+  | { type: 'bridge_unlocked'; bridgeId: number; x: number; z: number; toStage: number }
+  | { type: 'zone_entered'; stageIndex: number; theme: IslandTheme }
+  | { type: 'player_damaged'; amount: number; shielded: boolean }
+  | { type: 'pickup_collected'; kind: PickupKind; x: number; z: number; value: number }
+  | { type: 'overdrive_triggered'; x: number; z: number }
+  | { type: 'chest_opened'; x: number; z: number }
+  | { type: 'revive_triggered'; x: number; z: number }
+  | { type: 'upgrade_picked'; upgradeId: UpgradeId | 'shrine_heal'; level: number }
+  | { type: 'upgrade_rerolled' }
+  | { type: 'weapon_switched'; weapon: WeaponId }
+  | { type: 'weapon_evolved'; weapon: WeaponId; tier: 1 | 2 | 3; isUnlock: boolean }
+  | { type: 'loot_dropped'; item: GearItem; x: number; z: number }
+  | { type: 'loot_collected'; item: GearItem; inSafeBox: boolean; x: number; z: number }
+  | { type: 'portal_activated'; stageIndex: number; x: number; z: number }
+  | { type: 'extraction_complete'; stageIndex: number; keptCount: number; totalValue: number }
+  | { type: 'emergency_revive_used'; x: number; z: number }
+  | { type: 'depth_descended'; depthTier: number }
+  | { type: 'run_ended'; victory: boolean; extracted?: boolean };
+
+export interface HudViewModel {
+  phase: RunPhase;
+  depthTier: number;
+  difficulty: DifficultyId;
+  weapon: WeaponId;
+  weaponTier: 1 | 2 | 3;
+  unlockedWeapons: WeaponId[];
+  weaponTiers: Record<WeaponId, 1 | 2 | 3>;
+  stageIndex: number;
+  unlockedStage: number;
+  totalStages: number;
+  stageTitle: string;
+  waveInStage: number;
+  totalWavesInStage: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  stardust: number;
+  kills: number;
+  abyssKills: number;
+  parries: number;
+  propsBroken: number;
+  enemiesRemaining: number;
+  dashCharges: number;
+  maxDashCharges: number;
+  dashReadyRatio: number;
+  tacticalReadyRatio: number;
+  revivesLeft: number;
+  rerollsRemaining: number;
+  parryActive: boolean;
+  bridgeOpen: boolean;
+  combo: number;
+  overdriveRatio: number;
+  overdriveActive: boolean;
+  bossHp: number;
+  bossMaxHp: number;
+  bossName: string;
+  bossStunned: boolean;
+  bossPhase2: boolean;
+  bossStaggerHits: number;
+  upgradeChoices: UpgradeChoiceView[];
+  ownedUpgrades: OwnedUpgradeView[];
+  bannerText: string;
+  /** Extraction & Raid Bag HUD View */
+  safeBoxSlots: number;
+  backpackMaxSlots: number;
+  safeBox: GearItem[];
+  backpack: GearItem[];
+  totalBagValue: number;
+  safeBoxValue: number;
+  extracting: boolean;
+  extractionProgress: number;
+  extractionSecondsLeft: number;
+  activePortalStage: number;
+  emergencyReviveAvailable: boolean;
+}

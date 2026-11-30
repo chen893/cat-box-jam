@@ -1,0 +1,32 @@
+{
+  "name": "aurora-voxel-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "《极光浮岛（Aurora Voxel）》跨端 3D 微缩体素动作肉鸽（Web / 小红书 / 微信 / 抖音小游戏）",
+  "scripts": {
+    "dev": "vite --config apps/h5/vite.config.ts --mode web",
+    "build": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode web",
+    "preview": "vite preview --config apps/h5/vite.config.ts --mode web --port 4174 --strictPort",
+    "typecheck:core": "tsc -p packages/core/tsconfig.json --noEmit",
+    "typecheck:audio": "tsc -p packages/audio/tsconfig.json --noEmit",
+    "typecheck:render": "tsc -p packages/render/tsconfig.json --noEmit",
+    "typecheck:h5": "tsc -p apps/h5/tsconfig.json --noEmit",
+    "typecheck": "pnpm typecheck:core && pnpm typecheck:audio && pnpm typecheck:render && pnpm typecheck:h5",
+    "test:unit": "vitest run"
+  },
+  "devDependencies": {
+    "@aurora-voxel/audio": "workspace:*",
+    "@aurora-voxel/core": "workspace:*",
+    "@aurora-voxel/render": "workspace:*",
+    "@types/three": "0.162.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}
