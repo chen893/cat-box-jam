@@ -1,146 +1,48 @@
 import './style.css';
 import {
   AuroraWorld,
-  computeLoadoutPreviewStats,
-  countMergeableGroups,
-  createStarterVault,
   describeCoreStats,
   DIFFICULTY_INFO,
-  equipBestInVault,
-  getLoadoutPowerScore,
   getZoneIndexAt,
   getZoneSDF,
-  mergeAllInVault,
   RARITY_META,
-  recordDiscoveredValuables,
-  resolvePlayerLoadout,
-  rollLootItem,
-  SAFEBOX_UPGRADE_COSTS,
-  SeededRng,
-  sellAllValuablesInVault,
-  sortVaultItems,
-  VALUABLE_META,
   WEAPON_GEAR_META,
   type AutoTargetInfo,
   type DifficultyId,
   type GearItem,
   type HudViewModel,
   type InputState,
-  type MetaBonus,
   type SimEvent,
-  type ValuableKind,
-  type VaultState,
   type WeaponId,
 } from '@aurora-voxel/core';
 import { SoundEngine } from '@aurora-voxel/audio';
 import { AuroraRenderer, type CameraViewMode, type DragPreviewState } from '@aurora-voxel/render';
-import { getGearIcon, ICONS, STUDIO_ICONS, UPGRADE_ICON, WEAPON_SHORT_NAME } from './icons.ts';
+import {
+  AuroraSession,
+  type RewardedAdAdapter,
+  type RewardedAdPlacement,
+  type RewardedAdRequest,
+  type RewardedAdResult,
+  type StorageAdapter,
+} from '@aurora-voxel/session';
+import {
+  getGearIcon,
+  ICONS,
+  STUDIO_ICONS,
+  UPGRADE_ICON,
+  WEAPON_SHORT_NAME,
+  WORKSHOP_ICON_MAP,
+} from './icons.ts';
 import { WebAudioBackend } from './web-audio.ts';
 
-const VAULT_SAVE_KEY = 'celestial_kiln_extraction_v4';
-const SUPPLY_CRATE_COST = 120;
-
-function loadVault(): VaultState {
-  try {
-    const raw = localStorage.getItem(VAULT_SAVE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<VaultState>;
-      const starter = createStarterVault();
-      const items = Array.isArray(parsed.items) && parsed.items.length > 0 ? parsed.items : starter.items;
-      const v: VaultState = {
-        stardustBank: typeof parsed.stardustBank === 'number' ? parsed.stardustBank : starter.stardustBank,
-        safeBoxSlots: Math.max(1, Math.min(3, parsed.safeBoxSlots ?? 1)),
-        items,
-        equippedPrimaryUid: parsed.equippedPrimaryUid ?? starter.equippedPrimaryUid,
-        equippedSecondaryUid: parsed.equippedSecondaryUid ?? starter.equippedSecondaryUid,
-        equippedCoreUid: parsed.equippedCoreUid ?? starter.equippedCoreUid,
-        meta: {
-          dashLevel: Math.min(2, Math.max(0, parsed.meta?.dashLevel ?? 0)),
-          reviveLevel: Math.min(2, Math.max(0, parsed.meta?.reviveLevel ?? 0)),
-          hpLevel: Math.min(5, Math.max(0, parsed.meta?.hpLevel ?? 0)),
-          attackLevel: Math.min(5, Math.max(0, parsed.meta?.attackLevel ?? 0)),
-          fortuneLevel: Math.min(3, Math.max(0, parsed.meta?.fortuneLevel ?? 0)),
-        },
-        runs: parsed.runs ?? 0,
-        extractions: parsed.extractions ?? 0,
-        totalLootValue: parsed.totalLootValue ?? 0,
-        discoveredValuables: Array.isArray(parsed.discoveredValuables) ? parsed.discoveredValuables : [],
-      };
-      sortVaultItems(v);
-      return v;
-    }
-  } catch {
-    // ignore storage failures
-  }
-  const fresh = createStarterVault();
-  sortVaultItems(fresh);
-  return fresh;
-}
-
-function persistVault(v: VaultState): void {
-  try {
-    localStorage.setItem(VAULT_SAVE_KEY, JSON.stringify(v));
-  } catch {
-    // ignore storage failures
-  }
-}
-
-interface MetaShopItem {
-  key: keyof MetaBonus;
-  name: string;
-  icon: string;
-  maxLevel: number;
-  costs: number[];
-  describe: (lvl: number) => string;
-}
-
-const META_ITEMS: readonly MetaShopItem[] = [
-  {
-    key: 'hpLevel',
-    name: '气血强化',
-    icon: STUDIO_ICONS.relicVital,
-    maxLevel: 5,
-    costs: [80, 140, 220, 340, 500],
-    describe: (l) => (l >= 5 ? '已满：气血 +100' : `当前 +${l * 20} → +${(l + 1) * 20} 血`),
+const webStorageAdapter: StorageAdapter = {
+  getItem(key: string): string | null {
+    return window.localStorage.getItem(key);
   },
-  {
-    key: 'attackLevel',
-    name: '星穹火力',
-    icon: STUDIO_ICONS.aim,
-    maxLevel: 5,
-    costs: [100, 180, 280, 420, 620],
-    describe: (l) => (l >= 5 ? '已满：伤害 +30%' : `当前 +${l * 6}% → +${(l + 1) * 6}% 伤`),
+  setItem(key: string, value: string): void {
+    window.localStorage.setItem(key, value);
   },
-  {
-    key: 'dashLevel',
-    name: '星步冲刺',
-    icon: STUDIO_ICONS.relicDash,
-    maxLevel: 2,
-    costs: [180, 420],
-    describe: (l) => (l === 0 ? '解锁二段冲刺充能' : l === 1 ? '下级：冲刺冷却 -15%' : '已满：二段+冷却-15%'),
-  },
-  {
-    key: 'reviveLevel',
-    name: '免死星盾',
-    icon: STUDIO_ICONS.relicShield,
-    maxLevel: 2,
-    costs: [260, 580],
-    describe: (l) => (l === 0 ? '每局濒死触发1次免死' : l === 1 ? '下级：触发回62%血+满盾' : '已满：回62%血+满盾'),
-  },
-  {
-    key: 'fortuneLevel',
-    name: '寻宝直觉',
-    icon: STUDIO_ICONS.stardust,
-    maxLevel: 3,
-    costs: [140, 280, 480],
-    describe: (l) => (l >= 3 ? '已满：星尘/古董 +30%' : `星尘/卖价 +${l * 10}%→+${(l + 1) * 10}%`),
-  },
-];
-
-const CODEX_ORDER: readonly ValuableKind[] = ['shard', 'astrolabe', 'kiln_heart', 'celestial_seal'];
-
-let vault: VaultState = loadVault();
-let selectedDifficulty: DifficultyId = 'standard';
+};
 
 // DOM refs
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -182,6 +84,7 @@ const lobbyPowerVal = document.getElementById('lobby-power-val') as HTMLElement;
 const lobbyLoadoutSlots = document.getElementById('lobby-loadout-slots') as HTMLDivElement;
 const lobbySafeText = document.getElementById('lobby-safe-text') as HTMLSpanElement;
 const lobbyDiffDetail = document.getElementById('lobby-diff-detail') as HTMLDivElement;
+const lobbyStorageAlert = document.getElementById('lobby-storage-alert') as HTMLDivElement;
 
 // Seamless 3D Armory Stage DOM
 const armoryModal = document.getElementById('armory-modal') as HTMLDivElement;
@@ -199,9 +102,11 @@ const armoryActiveWpnSpec = document.getElementById('armory-active-wpn-spec') as
 const armoryActiveWpnStats = document.getElementById('armory-active-wpn-stats') as HTMLElement;
 const armoryBankVal = document.getElementById('armory-bank-val') as HTMLElement;
 const armoryPowerVal = document.getElementById('armory-power-val') as HTMLElement;
+const armoryStorageAlert = document.getElementById('armory-storage-alert') as HTMLDivElement;
 const armoryNextGoal = document.getElementById('armory-next-goal') as HTMLDivElement;
 const armoryCombatStats = document.getElementById('armory-combat-stats') as HTMLSpanElement;
 const armoryEquippedSlots = document.getElementById('armory-equipped-slots') as HTMLDivElement;
+const btnTrackWeapon = document.getElementById('btn-track-weapon') as HTMLButtonElement;
 const btnEquipBest = document.getElementById('btn-equip-best') as HTMLButtonElement;
 const armoryMetaGrid = document.getElementById('armory-meta-grid') as HTMLDivElement;
 const safeboxTitle = document.getElementById('safebox-title') as HTMLElement;
@@ -220,6 +125,7 @@ const revealKicker = document.getElementById('reveal-kicker') as HTMLDivElement;
 const revealTitle = document.getElementById('reveal-title') as HTMLHeadingElement;
 const revealItemsEl = document.getElementById('reveal-items') as HTMLDivElement;
 const revealSub = document.getElementById('reveal-sub') as HTMLParagraphElement;
+const revealAdSlot = document.getElementById('reveal-ad-slot') as HTMLDivElement;
 const btnRevealEquip = document.getElementById('btn-reveal-equip') as HTMLButtonElement;
 const btnRevealClose = document.getElementById('btn-reveal-close') as HTMLButtonElement;
 
@@ -298,6 +204,7 @@ const cdTacticalTxt = document.getElementById('cd-tactical-txt') as HTMLSpanElem
 // Upgrade Modal DOM
 const upgradeModal = document.getElementById('upgrade-modal') as HTMLDivElement;
 const upgradeCardsEl = document.getElementById('upgrade-cards') as HTMLDivElement;
+const upgradeAdSlot = document.getElementById('upgrade-ad-slot') as HTMLDivElement;
 const btnReroll = document.getElementById('btn-reroll') as HTMLButtonElement;
 const btnShrineHeal = document.getElementById('btn-shrine-heal') as HTMLButtonElement;
 
@@ -318,6 +225,7 @@ const settleLostCol = document.getElementById('settle-lost-col') as HTMLDivEleme
 const settleLostCount = document.getElementById('settle-lost-count') as HTMLElement;
 const settleLostList = document.getElementById('settle-lost-list') as HTMLDivElement;
 const reviveNote = document.getElementById('revive-note') as HTMLParagraphElement;
+const summaryAdSlot = document.getElementById('summary-ad-slot') as HTMLDivElement;
 const btnEmergencyRevive = document.getElementById('btn-emergency-revive') as HTMLButtonElement;
 const btnOpenArmoryFromSum = document.getElementById('btn-open-armory-from-sum') as HTMLButtonElement;
 const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement;
@@ -352,9 +260,108 @@ btnPause.innerHTML = ICONS.pause;
 btnReset.innerHTML = ICONS.restart;
 btnCloseRaidBag.innerHTML = ICONS.close;
 
+// === Inline Modal Simulated 0.5s Rewarded Ad Panel (zero window.confirm, zero external toast!) ===
+const AD_PLACEMENT_TITLE: Record<RewardedAdPlacement, string> = {
+  emergency_revive: '应急空投复活信标 · 0.5s 激励确认',
+  reroll_upgrade: '祭坛星轨重随信标 · 0.5s 激励确认',
+  double_chest_appraisal: '秘匣双倍鉴定信标 · 0.5s 激励确认',
+};
+
+let activeInlineAdCancel: (() => void) | null = null;
+
+function cancelActiveInlineAd(): void {
+  if (activeInlineAdCancel) {
+    const cancel = activeInlineAdCancel;
+    activeInlineAdCancel = null;
+    cancel();
+  }
+}
+
+function resolveModalAdSlot(placement: RewardedAdPlacement): HTMLDivElement {
+  if (placement === 'reroll_upgrade') return upgradeAdSlot;
+  if (placement === 'emergency_revive') return summaryAdSlot;
+  return revealAdSlot;
+}
+
+const inlineRewardedAdAdapter: RewardedAdAdapter = {
+  showRewardedAd(req: RewardedAdRequest): Promise<RewardedAdResult> {
+    cancelActiveInlineAd();
+    const slot = resolveModalAdSlot(req.placement);
+    return new Promise<RewardedAdResult>((resolve) => {
+      let settled = false;
+      let rafId = 0;
+      const durationMs = 500;
+      const startMs = performance.now();
+
+      slot.innerHTML = `
+        <div class="ad-inline-panel" data-ad-request="${req.requestId}">
+          <div class="ad-inline-head">
+            <span class="ad-inline-title">${AD_PLACEMENT_TITLE[req.placement]}</span>
+            <span class="ad-inline-timer" data-ad-timer>连接中 0.5s</span>
+          </div>
+          <div class="ad-inline-bar"><div class="ad-inline-fill" data-ad-fill></div></div>
+          <div class="ad-inline-actions">
+            <button type="button" class="pill-btn jade ad-confirm-btn" data-ad-confirm disabled>连接中 (0.5s)…</button>
+            <button type="button" class="pill-btn ad-cancel-btn" data-ad-cancel>取消</button>
+          </div>
+        </div>
+      `;
+      slot.classList.remove('hidden');
+
+      const fillEl = slot.querySelector<HTMLDivElement>('[data-ad-fill]')!;
+      const timerEl = slot.querySelector<HTMLSpanElement>('[data-ad-timer]')!;
+      const confirmBtn = slot.querySelector<HTMLButtonElement>('[data-ad-confirm]')!;
+      const cancelBtn = slot.querySelector<HTMLButtonElement>('[data-ad-cancel]')!;
+
+      const cleanupAndResolve = (result: RewardedAdResult): void => {
+        if (settled) return;
+        settled = true;
+        if (rafId) cancelAnimationFrame(rafId);
+        activeInlineAdCancel = null;
+        slot.classList.add('hidden');
+        slot.innerHTML = '';
+        resolve(result);
+      };
+
+      activeInlineAdCancel = () => cleanupAndResolve({ completed: false, cancelled: true });
+
+      const stepProgress = (now: number): void => {
+        if (settled) return;
+        const elapsed = Math.max(0, now - startMs);
+        const ratio = Math.min(1, elapsed / durationMs);
+        fillEl.style.width = `${Math.round(ratio * 100)}%`;
+        if (ratio >= 1) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = '完成激励领取';
+          timerEl.textContent = '信标就绪 · 可领取';
+          return;
+        }
+        const rem = Math.max(0, (durationMs - elapsed) / 1000);
+        timerEl.textContent = `连接中 ${rem.toFixed(1)}s`;
+        rafId = requestAnimationFrame(stepProgress);
+      };
+      rafId = requestAnimationFrame(stepProgress);
+
+      confirmBtn.addEventListener('click', () => {
+        if (confirmBtn.disabled) return;
+        cleanupAndResolve({ completed: true });
+      });
+      cancelBtn.addEventListener('click', () => {
+        cleanupAndResolve({ completed: false, cancelled: true });
+      });
+    });
+  },
+};
+
+const session = new AuroraSession({
+  storage: webStorageAdapter,
+  adAdapter: inlineRewardedAdAdapter,
+});
+
 document.querySelectorAll<HTMLButtonElement>('.diff-opt').forEach((btn) => {
   btn.addEventListener('click', () => {
-    selectedDifficulty = (btn.dataset.diff as DifficultyId) || 'standard';
+    const diff = ((btn.dataset.diff as DifficultyId) || 'standard');
+    session.dispatch({ type: 'select_difficulty', difficulty: diff });
     document.querySelectorAll('.diff-opt').forEach((b) => b.classList.toggle('active', b === btn));
     renderLobby();
   });
@@ -362,14 +369,14 @@ document.querySelectorAll<HTMLButtonElement>('.diff-opt').forEach((btn) => {
 
 const audioBackend = new WebAudioBackend();
 const sound = new SoundEngine(audioBackend);
-let world = createRaidWorld(20261129);
+let world: AuroraWorld = session.createPreviewWorld(20261129);
 const renderer = new AuroraRenderer(
   {
     canvas,
     getWidth: () => window.innerWidth,
     getHeight: () => window.innerHeight,
     getDpr: () => window.devicePixelRatio || 1,
-    getClientRect: () => canvas.getBoundingClientRect(),
+    getViewportRect: () => canvas.getBoundingClientRect(),
   },
   world,
   popStardustHud,
@@ -386,11 +393,6 @@ let lastOwnedUpgradeKey = '';
 let lastWeaponKey = '';
 let stickHintDismissed = false;
 let lootToastTimer: ReturnType<typeof setTimeout> | null = null;
-
-function createRaidWorld(seed: number): AuroraWorld {
-  const loadout = resolvePlayerLoadout(vault);
-  return new AuroraWorld(seed, loadout.meta, selectedDifficulty, loadout.primary.weaponId ?? 'pistol', loadout);
-}
 
 function syncMinimapVisibility(): void {
   minimapPanel.classList.toggle('hidden', !minimapVisible);
@@ -469,28 +471,15 @@ function getGearTraitHint(item: GearItem): string {
   return `估值 ✦${item.value}`;
 }
 
-// === Lobby & Armory Rendering ===
-function computeNextMilestoneText(): string {
-  const loadout = resolvePlayerLoadout(vault);
-  const power = getLoadoutPowerScore(loadout);
-  const merges = countMergeableGroups(vault);
-  if (merges > 0) return `下步目标：你有 ${merges} 组装备可「三合一」升阶，立刻点击合成提升战力！`;
-  const valSum = vault.items.filter((i) => i.category === 'valuable').reduce((s, i) => s + i.value, 0);
-  if (valSum > 0) return `下步目标：出售库存古董可获 ✦${Math.round(valSum * (1 + (vault.meta.fortuneLevel ?? 0) * 0.1))}，用于工坊升级或开箱`;
-  if (vault.safeBoxSlots < 3) {
-    const cost = SAFEBOX_UPGRADE_COSTS[vault.safeBoxSlots - 1] ?? 950;
-    const need = Math.max(0, cost - vault.stardustBank);
-    return need === 0
-      ? `下步目标：星尘已够！前往「工坊与保险箱」扩容第 ${vault.safeBoxSlots + 1} 格保险箱`
-      : `下步目标：再攒 ✦${need} 扩容第 ${vault.safeBoxSlots + 1} 格保险箱（阵亡保底更稳）`;
+// === Lobby & Armory Rendering (100% driven by @aurora-voxel/session CampViewModel) ===
+function syncStorageWarningDom(warningText: string | null): void {
+  const hasWarn = Boolean(warningText);
+  lobbyStorageAlert.classList.toggle('hidden', !hasWarn);
+  armoryStorageAlert.classList.toggle('hidden', !hasWarn);
+  if (warningText) {
+    lobbyStorageAlert.textContent = warningText;
+    armoryStorageAlert.textContent = warningText;
   }
-  if (power < DIFFICULTY_INFO.hardcore.recommendedPower) {
-    return `下步目标：战力达到 ${DIFFICULTY_INFO.hardcore.recommendedPower}（当前 ${power}），挑战「高危深潜 1.5×」`;
-  }
-  if (power < DIFFICULTY_INFO.abyss.recommendedPower) {
-    return `下步目标：战力达到 ${DIFFICULTY_INFO.abyss.recommendedPower}（当前 ${power}），冲击「绝命金库 2.2×」`;
-  }
-  return `下步目标：点亮全部古董图鉴（${vault.discoveredValuables.length}/4）并冲刺绝命四岛传世装！`;
 }
 
 let pendingRevealEquipItem: GearItem | null = null;
@@ -502,6 +491,7 @@ function openRewardReveal(
   equipCandidate: GearItem | null = null,
   closeLabel = '收入仓库',
 ): void {
+  cancelActiveInlineAd();
   pendingRevealEquipItem = equipCandidate;
   revealKicker.textContent = kicker;
   revealTitle.textContent = title;
@@ -524,10 +514,12 @@ function openRewardReveal(
 }
 
 btnRevealClose.addEventListener('click', () => {
+  cancelActiveInlineAd();
   pendingRevealEquipItem = null;
   rewardRevealModal.classList.add('hidden');
 });
 btnRevealEquip.addEventListener('click', () => {
+  cancelActiveInlineAd();
   const item = pendingRevealEquipItem;
   pendingRevealEquipItem = null;
   rewardRevealModal.classList.add('hidden');
@@ -535,27 +527,23 @@ btnRevealEquip.addEventListener('click', () => {
 });
 
 function renderLobby(): void {
-  const loadout = resolvePlayerLoadout(vault);
-  const power = getLoadoutPowerScore(loadout);
-  titleStardustBank.textContent = String(vault.stardustBank);
-  lobbyPowerVal.textContent = String(power);
-  lobbySafeText.textContent = `星穹保险箱 ${vault.safeBoxSlots}/3格 · 阵亡100%保底最高价战利品`;
+  const camp = session.getCampViewModel();
+  syncStorageWarningDom(camp.storageWarningText);
+  titleStardustBank.textContent = String(camp.stardustBank);
+  lobbyPowerVal.textContent = String(camp.powerScore);
+  lobbySafeText.textContent = `星穹保险箱 ${camp.safeBoxSlots}/${camp.safeBoxMaxSlots}格 · 阵亡100%保底最高价战利品`;
 
-  const dInfo = DIFFICULTY_INFO[selectedDifficulty];
-  const underPowered = power < dInfo.recommendedPower;
-  lobbyDiffDetail.classList.toggle('warn', underPowered);
-  lobbyDiffDetail.textContent = `${underPowered ? '⚠ ' : ''}推荐战力 ${dInfo.recommendedPower}+ · 收益 ${dInfo.multLabel} · ${dInfo.dropSummary}`;
+  const dInfo = camp.difficultyInfo;
+  lobbyDiffDetail.classList.toggle('warn', camp.underPowered);
+  lobbyDiffDetail.textContent = `${camp.underPowered ? '⚠ ' : ''}推荐战力 ${dInfo.recommendedPower}+ · 收益 ${dInfo.multLabel} · ${dInfo.dropSummary}`;
 
-  const merges = countMergeableGroups(vault);
-  const valCount = vault.items.filter((i) => i.category === 'valuable').length;
-  const alerts = merges + valCount;
-  armoryRedDot.classList.toggle('hidden', alerts === 0);
-  if (alerts > 0) armoryRedDot.textContent = String(alerts);
+  armoryRedDot.classList.toggle('hidden', camp.armoryAlertCount === 0);
+  if (camp.armoryAlertCount > 0) armoryRedDot.textContent = String(camp.armoryAlertCount);
 
   const slots: Array<{ label: string; item: GearItem | null }> = [
-    { label: '主武器', item: loadout.primary },
-    { label: '副武器', item: loadout.secondary },
-    { label: '核心圣物', item: loadout.core },
+    { label: '主武器', item: camp.loadout.primary },
+    { label: '副武器', item: camp.loadout.secondary },
+    { label: '核心圣物', item: camp.loadout.core },
   ];
   lobbyLoadoutSlots.innerHTML = '';
   for (const s of slots) {
@@ -582,56 +570,31 @@ function renderLobby(): void {
 function equipFromVault(item: GearItem): void {
   if (item.category === 'valuable') return;
   sound.unlock();
+  const res = session.dispatch({ type: 'equip_item', uid: item.uid });
+  if (!res.ok) return;
   sound.play('upgrade_pick', performance.now(), 0.72, 1.12, 40, 0);
-  if (item.category === 'core') {
-    vault.equippedCoreUid = vault.equippedCoreUid === item.uid ? null : item.uid;
-  } else if (item.category === 'weapon') {
-    if (vault.equippedPrimaryUid === item.uid) {
-      // already primary -> no-op
-    } else if (vault.equippedSecondaryUid === item.uid) {
-      // swap secondary into primary!
-      const prevPrimary = vault.equippedPrimaryUid;
-      vault.equippedPrimaryUid = item.uid;
-      vault.equippedSecondaryUid = prevPrimary;
-    } else {
-      const curPrimary = vault.items.find((i) => i.uid === vault.equippedPrimaryUid);
-      const curSecondary = vault.items.find((i) => i.uid === vault.equippedSecondaryUid);
-      if (curPrimary && curPrimary.weaponId === item.weaponId) {
-        // Same weapon type as primary -> upgrade/replace primary in place without overwriting distinct secondary
-        vault.equippedPrimaryUid = item.uid;
-      } else if (curSecondary && curSecondary.weaponId === item.weaponId) {
-        // Same weapon type as secondary -> promote to primary while keeping existing distinct primary as secondary
-        vault.equippedSecondaryUid = vault.equippedPrimaryUid;
-        vault.equippedPrimaryUid = item.uid;
-      } else if (!vault.equippedSecondaryUid) {
-        vault.equippedSecondaryUid = item.uid;
-      } else {
-        const prevPrimary = vault.equippedPrimaryUid;
-        vault.equippedPrimaryUid = item.uid;
-        vault.equippedSecondaryUid = prevPrimary;
-      }
-    }
-  }
-  sortVaultItems(vault);
-  persistVault(vault);
   renderArmoryModal();
   renderLobby();
   if (!started) {
-    world = createRaidWorld(20261129);
+    world = session.createPreviewWorld(20261129);
     renderer.rebuildWorld(world);
     renderer.triggerShowcaseSwap(world, RARITY_META[item.rarity].colorInt);
   }
 }
 
 function renderArmoryModal(): void {
-  sortVaultItems(vault);
-  const loadout = resolvePlayerLoadout(vault);
-  const previewStats = computeLoadoutPreviewStats(vault);
-  armoryBankVal.textContent = String(vault.stardustBank);
-  armoryPowerVal.textContent = String(getLoadoutPowerScore(loadout));
-  armoryVaultCount.textContent = `${vault.items.length} 件`;
-  armoryNextGoal.textContent = computeNextMilestoneText();
+  const camp = session.getCampViewModel();
+  syncStorageWarningDom(camp.storageWarningText);
+  const loadout = camp.loadout;
+  const previewStats = camp.previewStats;
+  armoryBankVal.textContent = String(camp.stardustBank);
+  armoryPowerVal.textContent = String(camp.powerScore);
+  armoryVaultCount.textContent = `${camp.totalItemCount} 件`;
+  armoryNextGoal.textContent = camp.nextMilestoneText;
   armoryCombatStats.innerHTML = `血 <em>${previewStats.maxHp}</em> · 盾 <em>${previewStats.startShield}</em> · 伤 <em>×${previewStats.damageMult.toFixed(2)}</em>`;
+  btnTrackWeapon.textContent = camp.trackedWeaponId
+    ? `追踪:${WEAPON_SHORT_NAME[camp.trackedWeaponId]}`
+    : '追踪:无';
 
   const prim = loadout.primary;
   const wMeta = prim.weaponId ? WEAPON_GEAR_META[prim.weaponId] : null;
@@ -642,14 +605,13 @@ function renderArmoryModal(): void {
     : '';
 
   // Safe Box 1 -> 2 -> 3 tiered progression
-  safeboxTitle.textContent = `星穹随身保险箱 · 当前 ${vault.safeBoxSlots}/3 格`;
-  if (vault.safeBoxSlots >= 3) {
+  safeboxTitle.textContent = `星穹随身保险箱 · 当前 ${camp.safeBoxSlots}/${camp.safeBoxMaxSlots} 格`;
+  if (camp.safeBoxUpgradeCost === null) {
     btnArmorySafeboxUp.textContent = '保险箱 3/3 已满';
     btnArmorySafeboxUp.disabled = true;
   } else {
-    const sbCost = SAFEBOX_UPGRADE_COSTS[vault.safeBoxSlots - 1] ?? 950;
-    btnArmorySafeboxUp.textContent = `扩容至 ${vault.safeBoxSlots + 1} 格 (✦${sbCost})`;
-    btnArmorySafeboxUp.disabled = vault.stardustBank < sbCost;
+    btnArmorySafeboxUp.textContent = `扩容至 ${camp.safeBoxSlots + 1} 格 (✦${camp.safeBoxUpgradeCost})`;
+    btnArmorySafeboxUp.disabled = !camp.canUpgradeSafeBox;
   }
 
   // Top strip: Equipped 3 slots (clicking Secondary swaps with Primary immediately!)
@@ -686,32 +648,26 @@ function renderArmoryModal(): void {
 
   // Tab 2: 5-Track Star Workshop with concrete numeric effects
   armoryMetaGrid.innerHTML = '';
-  for (const item of META_ITEMS) {
-    const lvl = vault.meta[item.key] ?? 0;
-    const maxed = lvl >= item.maxLevel;
-    const cost = maxed ? 0 : item.costs[lvl]!;
-    const canBuy = !maxed && vault.stardustBank >= cost;
+  for (const item of camp.workshopItems) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `meta-tile${canBuy ? ' can-buy' : ''}${maxed ? ' is-max' : ''}`;
-    btn.disabled = !canBuy;
+    btn.className = `meta-tile${item.canBuy ? ' can-buy' : ''}${item.maxed ? ' is-max' : ''}`;
+    btn.disabled = !item.canBuy;
     let pipsHtml = '';
     for (let i = 0; i < item.maxLevel; i++) {
-      pipsHtml += `<i class="relic-pip${i < lvl ? ' filled' : ''}"></i>`;
+      pipsHtml += `<i class="relic-pip${i < item.level ? ' filled' : ''}"></i>`;
     }
     btn.innerHTML = `
-      <div class="relic-socket">${item.icon}</div>
+      <div class="relic-socket">${WORKSHOP_ICON_MAP[item.iconKey]}</div>
       <span class="meta-tile-name">${item.name}</span>
-      <span class="meta-tile-desc">${item.describe(lvl)}</span>
+      <span class="meta-tile-desc">${item.description}</span>
       <div class="relic-pips">${pipsHtml}</div>
-      <span class="relic-cta">${maxed ? '已满级' : `✦ ${cost}`}</span>
+      <span class="relic-cta">${item.maxed ? '已满级' : `✦ ${item.cost}`}</span>
     `;
     btn.addEventListener('click', () => {
-      if (maxed || vault.stardustBank < cost) return;
       sound.unlock();
-      vault.stardustBank -= cost;
-      vault.meta[item.key] = lvl + 1;
-      persistVault(vault);
+      const res = session.dispatch({ type: 'upgrade_workshop', key: item.key });
+      if (!res.ok) return;
       sound.play('upgrade_pick', performance.now(), 0.9, 1.0, 50, 0);
       renderer.triggerShowcaseSwap(world, 0x3df5b0);
       renderArmoryModal();
@@ -721,13 +677,11 @@ function renderArmoryModal(): void {
   }
 
   // Tab 1 bottom: Deduplicated Permanent Inventory (excludes already-equipped 3 items so ZERO duplicate clutter!)
-  const eqUids = new Set([vault.equippedPrimaryUid, vault.equippedSecondaryUid, vault.equippedCoreUid].filter(Boolean));
-  const unequipped = vault.items.filter((it) => !eqUids.has(it.uid));
   armoryVaultGrid.innerHTML = '';
-  if (unequipped.length === 0) {
+  if (camp.unequippedItems.length === 0) {
     armoryVaultGrid.innerHTML = `<div class="empty-slot-hint">当前全部装备均已穿戴！出征开箱或开启补给箱获取更多装备，3件同款同品质可「三合一」升阶。</div>`;
   } else {
-    for (const item of unequipped) {
+    for (const item of camp.unequippedItems) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `gear-card rarity-${item.rarity}`;
@@ -744,47 +698,31 @@ function renderArmoryModal(): void {
   }
 
   // Tab 3: Antique Collection Codex
-  const discovered = new Set(vault.discoveredValuables);
-  codexProgress.textContent = `${discovered.size}/${CODEX_ORDER.length}`;
+  codexProgress.textContent = `${camp.codexUnlockedCount}/${camp.codexTotalCount}`;
   armoryCodexGrid.innerHTML = '';
-  for (const vk of CODEX_ORDER) {
-    const vm = VALUABLE_META[vk];
-    const unlocked = discovered.has(vk);
-    const dummyItem: GearItem = {
-      uid: `codex_${vk}`,
-      category: 'valuable',
-      valuableKind: vk,
-      rarity: vm.minRarity,
-      name: vm.name,
-      value: Math.round(vm.baseValue * RARITY_META[vm.minRarity].valueMult),
-      power: 0,
-    };
+  for (const cx of camp.codexItems) {
     const card = document.createElement('div');
-    card.className = `codex-card rarity-${vm.minRarity}${unlocked ? '' : ' locked'}`;
+    card.className = `codex-card rarity-${cx.rarity}${cx.unlocked ? '' : ' locked'}`;
     card.innerHTML = `
-      <div class="codex-ico">${getGearIcon(dummyItem)}</div>
+      <div class="codex-ico">${getGearIcon(cx.placeholderItem)}</div>
       <div class="codex-info">
-        <strong>${vm.name}</strong>
-        <span class="codex-badge">${unlocked ? `已点亮 · 基准估值 ✦${dummyItem.value}` : `未发现 · 首发现赏金 +✦${vm.firstBonus}`}</span>
-        <small>${vm.lore}</small>
+        <strong>${cx.name}</strong>
+        <span class="codex-badge">${cx.unlocked ? `已点亮 · 基准估值 ✦${cx.baseDisplayValue}` : `未发现 · 首发现赏金 +✦${cx.firstBonus}`}</span>
+        <small>${cx.lore}</small>
       </div>
     `;
     armoryCodexGrid.appendChild(card);
   }
 
   // Concise single-line action buttons (ZERO text wrapping!)
-  const mergeable = countMergeableGroups(vault);
-  btnMergeAll.disabled = mergeable === 0;
-  btnMergeAll.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.merge}</span><span>${mergeable > 0 ? `三合一 (${mergeable})` : '暂无3合1'}</span>`;
+  btnMergeAll.disabled = camp.mergeableGroups === 0;
+  btnMergeAll.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.merge}</span><span>${camp.mergeableGroups > 0 ? `三合一 (${camp.mergeableGroups})` : '暂无3合1'}</span>`;
 
-  const valuables = vault.items.filter((i) => i.category === 'valuable');
-  const fortuneMult = 1 + (vault.meta.fortuneLevel ?? 0) * 0.1;
-  const valSum = Math.round(valuables.reduce((s, i) => s + i.value, 0) * fortuneMult);
-  btnSellValuables.disabled = valuables.length === 0;
-  btnSellValuables.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.stardust}</span><span>${valuables.length > 0 ? `卖古董 +${valSum}` : '无古董'}</span>`;
+  btnSellValuables.disabled = camp.valuableCount === 0;
+  btnSellValuables.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.stardust}</span><span>${camp.valuableCount > 0 ? `卖古董 +${camp.valuableSellPreview}` : '无古董'}</span>`;
 
-  btnBuyCrate.disabled = vault.stardustBank < SUPPLY_CRATE_COST;
-  btnBuyCrate.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.crate}</span><span>补给箱 ✦${SUPPLY_CRATE_COST}</span>`;
+  btnBuyCrate.disabled = !camp.canBuySupplyCrate;
+  btnBuyCrate.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.crate}</span><span>补给箱 ✦${camp.supplyCrateCost}</span>`;
 }
 
 function setArmoryTab(tab: 'gear' | 'workshop' | 'codex'): void {
@@ -797,7 +735,7 @@ function setArmoryTab(tab: 'gear' | 'workshop' | 'codex'): void {
 }
 
 function resetToCampScene(): void {
-  world = createRaidWorld(20261129);
+  world = session.createPreviewWorld(20261129);
   renderer.rebuildWorld(world);
 }
 
@@ -817,6 +755,7 @@ function openArmoryModal(): void {
 }
 
 function closeArmoryModal(): void {
+  cancelActiveInlineAd();
   armoryOpen = false;
   rewardRevealModal.classList.add('hidden');
   armoryModal.classList.add('hidden');
@@ -829,10 +768,21 @@ function closeArmoryModal(): void {
 tabArmoryGear.addEventListener('click', () => setArmoryTab('gear'));
 tabArmoryWorkshop.addEventListener('click', () => setArmoryTab('workshop'));
 tabArmoryCodex.addEventListener('click', () => setArmoryTab('codex'));
+const TRACK_CYCLE: readonly (WeaponId | null)[] = [null, 'pistol', 'shotgun', 'railgun'];
+btnTrackWeapon.addEventListener('click', () => {
+  sound.unlock();
+  const cur = session.getVault().trackedWeaponId;
+  const next = TRACK_CYCLE[(TRACK_CYCLE.indexOf(cur) + 1) % TRACK_CYCLE.length] ?? null;
+  session.dispatch({ type: 'set_tracked_weapon', weaponId: next });
+  sound.play('upgrade_pick', performance.now(), 0.75, 1.18, 40, 0);
+  renderArmoryModal();
+  renderLobby();
+});
+
 btnEquipBest.addEventListener('click', () => {
   sound.unlock();
-  if (equipBestInVault(vault)) {
-    persistVault(vault);
+  const res = session.dispatch({ type: 'equip_best' });
+  if (res.ok) {
     sound.play('upgrade_pick', performance.now(), 0.9, 1.15, 40, 0);
     renderArmoryModal();
     renderLobby();
@@ -871,13 +821,9 @@ btnLobbyDust.addEventListener('click', openArmoryModal);
 btnCloseArmory.addEventListener('click', closeArmoryModal);
 
 btnArmorySafeboxUp.addEventListener('click', () => {
-  if (vault.safeBoxSlots >= 3) return;
-  const sbCost = SAFEBOX_UPGRADE_COSTS[vault.safeBoxSlots - 1] ?? 950;
-  if (vault.stardustBank < sbCost) return;
   sound.unlock();
-  vault.stardustBank -= sbCost;
-  vault.safeBoxSlots++;
-  persistVault(vault);
+  const res = session.dispatch({ type: 'upgrade_safebox' });
+  if (!res.ok) return;
   sound.playHighlight('parry_chime', performance.now(), 0);
   renderer.triggerShowcaseSwap(world, 0x3df5b0);
   renderArmoryModal();
@@ -886,63 +832,51 @@ btnArmorySafeboxUp.addEventListener('click', () => {
 
 btnMergeAll.addEventListener('click', () => {
   sound.unlock();
-  const res = mergeAllInVault(vault);
-  if (res.mergedCount > 0) {
-    persistVault(vault);
+  const res = session.dispatch({ type: 'merge_all' });
+  const outcome = res.mergeOutcome;
+  if (res.ok && outcome && outcome.mergedCount > 0 && outcome.topCreated) {
     audioBackend.playStudioFanfare(0.75);
     renderArmoryModal();
     renderLobby();
     resetToCampScene();
-    const top = res.created[res.created.length - 1]!;
-    const alreadyEquipped =
-      top.uid === vault.equippedPrimaryUid ||
-      top.uid === vault.equippedSecondaryUid ||
-      top.uid === vault.equippedCoreUid;
+    const top = outcome.topCreated;
     renderer.triggerShowcaseSwap(world, RARITY_META[top.rarity].colorInt);
     openRewardReveal(
       '三合一锻造成功',
-      `成功合成 ${res.mergedCount} 件高阶装备！`,
-      res.created,
-      alreadyEquipped ? '已自动同步升阶穿戴槽位，战力即刻生效！' : '新锻造高阶装备已入库，可立即穿戴或继续合成',
-      alreadyEquipped ? null : top,
-      alreadyEquipped ? '确认 · 已升阶穿戴' : '收入仓库',
+      `成功合成 ${outcome.mergedCount} 件高阶装备！`,
+      outcome.created,
+      outcome.alreadyEquipped ? '已自动同步升阶穿戴槽位，战力即刻生效！' : '新锻造高阶装备已入库，可立即穿戴或继续合成',
+      outcome.alreadyEquipped ? null : top,
+      outcome.alreadyEquipped ? '确认 · 已升阶穿戴' : '收入仓库',
     );
   }
 });
 
 btnSellValuables.addEventListener('click', () => {
   sound.unlock();
-  const res = sellAllValuablesInVault(vault);
-  if (res.soldCount > 0) {
-    persistVault(vault);
+  const res = session.dispatch({ type: 'sell_all_valuables' });
+  const outcome = res.sellOutcome;
+  if (res.ok && outcome && outcome.soldCount > 0) {
     sound.play('upgrade_pick', performance.now(), 0.9, 1.25, 40, 0);
     renderer.triggerShowcaseSwap(world, 0xffe066);
     renderArmoryModal();
     renderLobby();
     openRewardReveal(
       '古董变现入账',
-      `出售 ${res.soldCount} 件古董 · +✦${res.stardustEarned}`,
+      `出售 ${outcome.soldCount} 件古董 · +✦${outcome.stardustEarned}`,
       [],
-      `当前星尘余额：✦${vault.stardustBank}（可用于工坊升级、保险箱扩容或抽补给箱）`,
+      `当前星尘余额：✦${session.getVault().stardustBank}（已点亮图鉴永久保留）`,
       null,
     );
   }
 });
 
 btnBuyCrate.addEventListener('click', () => {
-  if (vault.stardustBank < SUPPLY_CRATE_COST) return;
   sound.unlock();
-  vault.stardustBank -= SUPPLY_CRATE_COST;
-  const rng = new SeededRng((Date.now() ^ Math.floor(performance.now() * 1000)) >>> 0);
-  // Guarantee non-valuable weapon or core gear from Armory Supply Crate!
-  let rolled = rollLootItem(rng, 2, 'crate', 'hardcore');
-  for (let tries = 0; tries < 5 && rolled.category === 'valuable'; tries++) {
-    rolled = rollLootItem(rng, 2, 'crate', 'hardcore');
-  }
-  const prevPower = getLoadoutPowerScore(resolvePlayerLoadout(vault));
-  vault.items.push(rolled);
-  sortVaultItems(vault);
-  persistVault(vault);
+  const res = session.dispatch({ type: 'buy_supply_crate' });
+  const outcome = res.crateOutcome;
+  if (!res.ok || !outcome) return;
+  const rolled = outcome.item;
   const rm = RARITY_META[rolled.rarity];
   if (rolled.rarity === 'epic' || rolled.rarity === 'legendary') {
     audioBackend.playStudioFanfare(0.75);
@@ -953,17 +887,13 @@ btnBuyCrate.addEventListener('click', () => {
   renderArmoryModal();
   renderLobby();
 
-  const curLoadout = resolvePlayerLoadout(vault);
-  const currentSlotPower =
-    rolled.category === 'core'
-      ? (curLoadout.core?.power ?? 0)
-      : Math.min(curLoadout.primary.power, curLoadout.secondary?.power ?? 0);
-  const delta = rolled.power - currentSlotPower;
   openRewardReveal(
     '星穹补给箱开启',
     `获得 [${rm.label}] ${rolled.name}`,
     [rolled],
-    delta > 0 ? `比当前槽位高 +${delta} 战力（总战力 ${prevPower} → ${prevPower + delta}）` : '已收录至永久仓库，凑齐 3 件同款同品质可三合一升阶！',
+    outcome.powerDelta > 0
+      ? `比当前槽位高 +${outcome.powerDelta} 战力（总战力 ${outcome.prevPower} → ${outcome.prevPower + outcome.powerDelta}）`
+      : '已收录至永久仓库，凑齐 3 件同款同品质可三合一升阶！',
     rolled.category !== 'valuable' ? rolled : null,
   );
 });
@@ -1212,9 +1142,11 @@ function updateEdgeIndicators(): void {
     let ex = cx + dx / scale;
     let ey = cy + dy / scale;
 
-    // Keep arrows cleanly clear of top-center Boss HP pill and bottom-center FTUE banner
-    if (bossActive && ey < 86 && ex > w * 0.28 && ex < w * 0.72) {
-      ex = ex < cx ? w * 0.27 : w * 0.73;
+    // Keep arrows cleanly clear of top-center Boss HP / Zone Toast / Extraction banners and bottom-center FTUE banner
+    const topCenterOccupied =
+      bossActive || !zoneToast.classList.contains('hidden') || !extractBanner.classList.contains('hidden');
+    if (topCenterOccupied && ey < 86 && ex > w * 0.25 && ex < w * 0.75) {
+      ey = 88;
     }
     if (!ftueBanner.classList.contains('hidden') && ey > h - 54 && ex > w * 0.18 && ex < w * 0.82) {
       ey = h - 58;
@@ -1508,7 +1440,22 @@ function clearTransientHudDom(): void {
   lastWeaponKey = '__dirty__';
 }
 
+function ensureCurrentRaidSettled(): number {
+  if (!started) return 0;
+  if (world.phase !== 'defeat' && world.phase !== 'extracted' && world.phase !== 'victory') {
+    return 0;
+  }
+  const res = session.dispatch({
+    type: 'commit_raid_settlement',
+    runId: world.runId,
+    settlement: world.getRaidSettlement(),
+  });
+  return res.settlementOutcome?.codexBonusStardust ?? 0;
+}
+
 function returnToBaseLobby(): void {
+  cancelActiveInlineAd();
+  ensureCurrentRaidSettled();
   started = false;
   runSettled = false;
   paused = false;
@@ -1528,6 +1475,8 @@ function returnToBaseLobby(): void {
 }
 
 function startNewRaid(): void {
+  cancelActiveInlineAd();
+  ensureCurrentRaidSettled();
   runSettled = false;
   paused = false;
   raidBagOpen = false;
@@ -1543,7 +1492,11 @@ function startNewRaid(): void {
   rewardRevealModal.classList.add('hidden');
   raidBagModal.classList.add('hidden');
   pauseModal.classList.add('hidden');
-  world = createRaidWorld(20261129 + (Math.floor(performance.now()) % 100000));
+  const raidRes = session.dispatch({
+    type: 'start_raid',
+    seedOffset: Math.floor(performance.now()) % 100000,
+  });
+  world = raidRes.raidOutcome!.world;
   renderer.rebuildWorld(world);
   started = true;
   startOverlay.classList.add('hidden');
@@ -1568,6 +1521,8 @@ btnPlayAgain.addEventListener('click', () => {
 });
 
 btnOpenArmoryFromSum.addEventListener('click', () => {
+  cancelActiveInlineAd();
+  ensureCurrentRaidSettled();
   started = false;
   clearTransientHudDom();
   hudRoot.classList.add('hidden');
@@ -1576,16 +1531,17 @@ btnOpenArmoryFromSum.addEventListener('click', () => {
 
 btnEmergencyRevive.addEventListener('click', () => {
   if (world.phase !== 'defeat' || !world.player || world.player.emergencyReviveUsed) return;
+  if (session.isAdInFlight()) return;
   sound.unlock();
-  if (world.useEmergencyRevive()) {
-    // Undo pre-settlement if not yet persisted — note we ONLY commit settlement when user leaves/doesn't revive, OR on extraction!
+  void session.requestRewardedAd('emergency_revive', 'defeat_revive').then((outcome) => {
+    if (!outcome.granted) return;
     runSettled = false;
     summaryModal.classList.add('hidden');
     const evs = world.consumeEvents();
     renderer.consumeEvents(evs, world);
     sound.playHighlight('parry_chime', performance.now(), 0);
     updateHud();
-  }
+  });
 });
 
 btnStart.addEventListener('click', () => {
@@ -1595,6 +1551,7 @@ btnStart.addEventListener('click', () => {
 
 function pickUpgradeSlot(index: number): void {
   if (world.phase !== 'choosing_upgrade') return;
+  cancelActiveInlineAd();
   if (world.pickUpgrade(index)) {
     sound.play('upgrade_pick', performance.now(), 0.95, 1.0, 40, 0);
     upgradeModal.classList.add('hidden');
@@ -1604,11 +1561,29 @@ function pickUpgradeSlot(index: number): void {
 }
 
 btnReroll.addEventListener('click', () => {
-  if (world.rerollUpgrades()) {
-    sound.play('dash_whoosh', performance.now(), 0.75, 1.25, 40, 0);
+  if (world.phase !== 'choosing_upgrade') return;
+  sound.unlock();
+  if (world.player.rerollsRemaining > 0) {
+    cancelActiveInlineAd();
+    if (world.rerollUpgrades()) {
+      sound.play('dash_whoosh', performance.now(), 0.75, 1.25, 40, 0);
+      lastRenderedUpgradeKey = '';
+      updateHud();
+    }
+    return;
+  }
+  const altarTargetId = `altar_${world.upgradeOfferSeq}`;
+  if (!session.canOfferRewardedAd('reroll_upgrade', world.runId, altarTargetId)) return;
+  void session.requestRewardedAd('reroll_upgrade', altarTargetId).then((outcome) => {
+    if (!outcome.granted) {
+      lastRenderedUpgradeKey = '';
+      updateHud();
+      return;
+    }
+    sound.play('dash_whoosh', performance.now(), 0.75, 1.28, 40, 0);
     lastRenderedUpgradeKey = '';
     updateHud();
-  }
+  });
 });
 
 btnShrineHeal.addEventListener('click', () => pickUpgradeSlot(-1));
@@ -2092,33 +2067,13 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
   }
 }
 
-let pendingDefeatCommitted = false;
-
 let lastCodexBonus = 0;
-
-function commitRaidToVault(): void {
-  if (pendingDefeatCommitted) return;
-  pendingDefeatCommitted = true;
-  const s = world.getRaidSettlement();
-  vault.stardustBank += s.keptStardust;
-  vault.runs++;
-  if (s.extracted) vault.extractions++;
-  vault.totalLootValue += s.keptValue;
-  for (const item of s.keptItems) {
-    vault.items.push(item);
-  }
-  const codexRes = recordDiscoveredValuables(vault, s.keptItems);
-  lastCodexBonus = codexRes.bonusStardust;
-  sortVaultItems(vault);
-  persistVault(vault);
-  renderLobby();
-}
 
 function openSummaryModal(extracted: boolean): void {
   if (runSettled) return;
   runSettled = true;
-  pendingDefeatCommitted = false;
   lastCodexBonus = 0;
+  cancelActiveInlineAd();
   raidBagOpen = false;
   raidBagModal.classList.add('hidden');
   upgradeModal.classList.add('hidden');
@@ -2126,10 +2081,14 @@ function openSummaryModal(extracted: boolean): void {
   const vm = world.getHudViewModel();
   const s = world.getRaidSettlement();
 
-  // If safely extracted OR no emergency revive left, immediately bank loot permanently into Vault!
-  const canEmergencyRevive = !extracted && vm.emergencyReviveAvailable;
+  // If safely extracted OR no emergency revive left, commit idempotently into Vault right away!
+  const canEmergencyRevive =
+    !extracted &&
+    vm.emergencyReviveAvailable &&
+    session.canOfferRewardedAd('emergency_revive', world.runId, 'defeat_revive');
   if (!canEmergencyRevive) {
-    commitRaidToVault();
+    lastCodexBonus = ensureCurrentRaidSettled();
+    renderLobby();
   }
 
   summaryCard.classList.toggle('victory-theme', extracted);
@@ -2180,26 +2139,22 @@ function openSummaryModal(extracted: boolean): void {
   }
 
   // Honest, crystal-clear Emergency Airdrop Revive CTA + explanation note
-  const showRescueBtn = canEmergencyRevive && (s.lostItems.length > 0 || vm.stageIndex >= 2);
+  const showRescueBtn = canEmergencyRevive && (s.lostItems.length > 0 || vm.stageIndex >= 2 || vm.kills > 0);
   btnEmergencyRevive.classList.toggle('hidden', !showRescueBtn);
   reviveNote.classList.toggle('hidden', !showRescueBtn);
   if (showRescueBtn) {
     const hasRiskLoot = s.lostItems.length > 0;
     btnEmergencyRevive.className = hasRiskLoot ? 'cta-btn emerald' : 'cta-btn subtle';
     btnEmergencyRevive.textContent = hasRiskLoot
-      ? `免费复活 · 续战保 ✦${s.lostValue}`
-      : '免费应急复活 · 满血续战';
+      ? `激励空投复活 · 续战保 ✦${s.lostValue}`
+      : '激励应急复活 · 满血续战';
     reviveNote.textContent = hasRiskLoot
-      ? '说明：本局免费 1 次原地满血+护盾复活，需继续抵达绿光撤离门方可带走背包内战利品。'
-      : '说明：本局免费 1 次原地满血+护盾复活，立刻重返当前浮岛继续战斗。';
+      ? '说明：本局限 1 次激励空投原地满血+护盾复活，需继续抵达绿光撤离门方可带走背包内战利品。'
+      : '说明：本局限 1 次激励空投原地满血+护盾复活，立刻重返当前浮岛继续战斗。';
   }
 
   summaryModal.classList.remove('hidden');
 }
-
-// Make sure leaving summary without emergency revive commits Safe Box +保底星尘 to permanent Vault!
-btnPlayAgain.addEventListener('click', commitRaidToVault, true);
-btnOpenArmoryFromSum.addEventListener('click', commitRaidToVault, true);
 
 function syncUpgradeModal(vm: HudViewModel): void {
   if (vm.phase !== 'choosing_upgrade') {
@@ -2207,8 +2162,12 @@ function syncUpgradeModal(vm: HudViewModel): void {
     return;
   }
   upgradeModal.classList.remove('hidden');
+  const altarTargetId = `altar_${world.upgradeOfferSeq}`;
+  const canAdReroll =
+    vm.rerollsRemaining <= 0 &&
+    session.canOfferRewardedAd('reroll_upgrade', world.runId, altarTargetId);
   const key =
-    `${vm.rerollsRemaining}|${vm.hp}|` +
+    `${vm.rerollsRemaining}|${canAdReroll ? 1 : 0}|${vm.hp}|` +
     vm.upgradeChoices.map((c) => `${c.def.id}:${c.nextLevel}:${c.isNewWeapon ? 1 : 0}`).join(',');
   if (key === lastRenderedUpgradeKey) return;
   lastRenderedUpgradeKey = key;
@@ -2238,8 +2197,16 @@ function syncUpgradeModal(vm: HudViewModel): void {
     upgradeCardsEl.appendChild(card);
   });
 
-  btnReroll.disabled = vm.rerollsRemaining <= 0;
-  btnReroll.innerHTML = `${ICONS.reroll}<span>重随 (${vm.rerollsRemaining})</span>`;
+  if (vm.rerollsRemaining > 0) {
+    btnReroll.disabled = false;
+    btnReroll.innerHTML = `${ICONS.reroll}<span>重随 (${vm.rerollsRemaining})</span>`;
+  } else if (canAdReroll) {
+    btnReroll.disabled = false;
+    btnReroll.innerHTML = `${ICONS.reroll}<span>激励重随</span>`;
+  } else {
+    btnReroll.disabled = true;
+    btnReroll.innerHTML = `${ICONS.reroll}<span>已重随</span>`;
+  }
   btnShrineHeal.disabled = vm.hp >= vm.maxHp;
   btnShrineHeal.innerHTML = `${ICONS.heart}<span>+38 血</span>`;
 }
@@ -2306,11 +2273,11 @@ function updateHud(): void {
     extractFill.style.width = `${Math.round(vm.extractionProgress * 100)}%`;
   }
 
-  const weaponKey = `${vm.weapon}:${vm.weaponTier}:${vm.unlockedWeapons.join(',')}`;
+  const weaponKey = `${vm.weapon}:${vm.weaponOverclockTier}:${vm.unlockedWeapons.join(',')}`;
   if (weaponKey !== lastWeaponKey) {
     lastWeaponKey = weaponKey;
     fireWpnSvg.innerHTML = STUDIO_ICONS.weapon[vm.weapon];
-    fireTierBadge.textContent = `${WEAPON_SHORT_NAME[vm.weapon]}·T${vm.weaponTier}`;
+    fireTierBadge.textContent = `${WEAPON_SHORT_NAME[vm.weapon]}·T${vm.weaponOverclockTier}`;
     const hasSwap = vm.unlockedWeapons.length > 1;
     btnWeaponCycle.classList.toggle('hidden', !hasSwap);
     if (hasSwap) {
@@ -2381,7 +2348,7 @@ function updateHud(): void {
 
   // Non-blocking First-Run Live FTUE Guide (only on first run & Stage 1, auto-advances!)
   const showFtue =
-    vault.runs === 0 &&
+    session.getVault().runs === 0 &&
     vm.stageIndex === 1 &&
     (vm.phase === 'combat' || vm.phase === 'bridge_open') &&
     !vm.extracting &&
@@ -2460,98 +2427,12 @@ function tick(nowMs: number): void {
   requestAnimationFrame(tick);
 }
 
-// Comprehensive Automated E2E Testing & Debug Bridge
-(window as unknown as Record<string, unknown>).__auroraDebug = {
-  getStats: () => ({
-    ...renderer.getStats(),
-    hud: world.getHudViewModel(),
-    vault: {
-      stardustBank: vault.stardustBank,
-      safeBoxSlots: vault.safeBoxSlots,
-      itemCount: vault.items.length,
-      mergeableGroups: countMergeableGroups(vault),
-      power: getLoadoutPowerScore(resolvePlayerLoadout(vault)),
-      extractions: vault.extractions,
-      runs: vault.runs,
-    },
-    playerPos: { x: world.player.x, z: world.player.z },
-    started,
-    armoryOpen,
-    raidBagOpen,
-    inputMode,
-  }),
-  startGame: startNewRaid,
-  returnToBaseLobby,
-  openArmory: openArmoryModal,
-  closeArmory: closeArmoryModal,
-  openRaidBag: () => {
-    if (!started) return;
-    raidBagOpen = true;
-    raidBagModal.classList.remove('hidden');
-    renderRaidBagDrawer();
-  },
-  closeRaidBag: () => {
-    raidBagOpen = false;
-    raidBagModal.classList.add('hidden');
-  },
-  resetVault: () => {
-    vault = createStarterVault();
-    persistVault(vault);
-    renderLobby();
-  },
-  switchWeapon: (w: WeaponId) => {
-    world.setWeapon(w);
-    updateHud();
-  },
-  pickUpgrade: (idx: number) => pickUpgradeSlot(idx),
-  clearCurrentStageEnemies: () => {
-    for (const e of world.enemies) {
-      if (e.stageIndex === world.stageIndex) e.alive = false;
-    }
-  },
-  collectAllFloorPickups: () => {
-    for (const pk of world.pickups) {
-      if (pk.alive) {
-        pk.x = world.player.x;
-        pk.z = world.player.z;
-        pk.age = 1.0;
-      }
-    }
-  },
-  movePlayerToPortal: (stage?: number) => {
-    const z = world.map.zones[(stage ?? world.stageIndex) - 1]!;
-    world.player.x = z.portal.x;
-    world.player.z = z.portal.z;
-    updateHud();
-  },
-  triggerTestDefeat: () => {
-    if (!started) startNewRaid();
-    world.player.revivesLeft = 0;
-    world.player.hp = 1;
-    world.player.shield = 0;
-    world.player.invulnTimer = 0;
-    world.phase = 'defeat';
-    openSummaryModal(false);
-  },
-  unlockAllAndMoveToIsland: (stage: number) => {
-    if (!started) startNewRaid();
-    world.unlockedStage = Math.max(world.unlockedStage, stage);
-    const z = world.map.zones[stage - 1]!;
-    if (stage === 2) {
-      world.player.x = z.cx - 14;
-      world.player.z = z.cz + 3;
-    } else if (stage === 3) {
-      world.player.x = z.cx + 12.2;
-      world.player.z = z.cz + 3.5;
-    } else if (stage === 4) {
-      world.player.x = z.cx;
-      world.player.z = z.cz + 18;
-    } else {
-      world.player.x = 0;
-      world.player.z = 4.5;
-    }
-    updateHud();
-  },
-};
+if (!import.meta.env.PROD) {
+  (window as unknown as { __auroraStats?: () => unknown }).__auroraStats = () => ({
+    ...renderer.getFrameStats(),
+    phase: started ? world.phase : 'camp',
+    stageIndex: world.stageIndex,
+  });
+}
 
 requestAnimationFrame(tick);

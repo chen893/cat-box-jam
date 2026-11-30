@@ -267,7 +267,7 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     const world = new AuroraWorld(808);
     // Run starts cleanly with ONLY Starter T1 Pistol unlocked (no free all-3-guns target range!)
     expect(world.player.unlockedWeapons).toEqual(['pistol']);
-    expect(world.player.weaponTiers.pistol).toBe(1);
+    expect(world.player.weaponOverclockTiers.pistol).toBe(1);
 
     // Clear Island 1 waves -> Upgrade Slot 1 MUST offer an Armory Weapon Unlock or Evolution!
     for (let w = 0; w < 2; w++) {
@@ -280,7 +280,7 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
 
     // Verify Pistol T2 fires twin parallel bolts (2 projectiles per shot!)
     world.setWeapon('pistol');
-    world.player.weaponTiers.pistol = 2;
+    world.player.weaponOverclockTiers.pistol = 2;
     world.projectiles.length = 0;
     world.player.fireCooldown = 0;
     world.step(1 / 60, { ...IDLE_INPUT, firing: true });
@@ -316,13 +316,25 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     vault.equippedPrimaryUid = epicRail.uid;
     const loadout = resolvePlayerLoadout(vault);
 
-    const world = new AuroraWorld(2026, loadout.meta, 'standard', 'railgun', loadout);
-    // Brought permanent Epic Railgun (T3, 1.92x power) + Secondary Shotgun + Aegis Core!
+    const world = new AuroraWorld(2026, loadout.meta, 'standard', 'railgun', loadout, 7);
+    // Brought permanent Epic Railgun (1.92x permanent power, T1 initial in-run overclock) + Secondary Shotgun + Aegis Core!
     expect(world.player.weapon).toBe('railgun');
-    expect(world.player.weaponTiers.railgun).toBe(3);
+    expect(world.player.weaponPermanentRarities.railgun).toBe('epic');
+    expect(world.player.weaponOverclockTiers.railgun).toBe(1);
     expect(world.player.weaponPowerMults.railgun).toBeGreaterThan(1.8);
     expect(world.player.unlockedWeapons).toContain('shotgun');
     expect(world.player.safeBoxSlots).toBe(1);
+
+    // Field-equipping a looted Legendary Shotgun NEVER mutates permanent rarity or permanent power multipliers!
+    const lootedShotgun = makeWeaponGear('shotgun', 'legendary', 'r7_d99');
+    world.player.backpack.push(lootedShotgun);
+    expect(world.fieldEquipLootedWeapon('r7_d99')).toBe(true);
+    expect(world.player.weapon).toBe('shotgun');
+    expect(world.player.weaponPermanentRarities.shotgun).toBe('common');
+    expect(world.player.weaponPowerMults.shotgun).toBe(1.0);
+    expect(world.player.weaponOverclockTiers.shotgun).toBe(1);
+    world.dropRaidItem('r7_d99');
+    world.setWeapon('railgun');
 
     // Island 1 spawns 2 Raid Supply Crates!
     const crates = world.pickups.filter((pk) => pk.kind === 'chest');
@@ -406,11 +418,18 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
   it('supports 3-to-1 cascading Vault merges with auto-equip promotion & selling valuables for Stardust', () => {
     const vault = createStarterVault();
     // Starter already has 1 common shotgun (equipped secondary). Add 2 more common shotguns -> 3-to-1 -> uncommon!
-    vault.items.push(makeWeaponGear('shotgun', 'common'), makeWeaponGear('shotgun', 'common'));
+    vault.items.push(makeWeaponGear('shotgun', 'common', vault), makeWeaponGear('shotgun', 'common', vault));
     // Add 3 uncommon aegis cores -> 1 rare aegis core!
-    vault.items.push(makeCoreGear('aegis', 'uncommon'), makeCoreGear('aegis', 'uncommon'), makeCoreGear('aegis', 'uncommon'));
+    vault.items.push(
+      makeCoreGear('aegis', 'uncommon', vault),
+      makeCoreGear('aegis', 'uncommon', vault),
+      makeCoreGear('aegis', 'uncommon', vault),
+    );
     // Add 2 valuables to sell
-    vault.items.push(makeValuableGear('astrolabe', 'rare'), makeValuableGear('celestial_seal', 'legendary'));
+    vault.items.push(
+      makeValuableGear('astrolabe', 'rare', vault),
+      makeValuableGear('celestial_seal', 'legendary', vault),
+    );
 
     expect(countMergeableGroups(vault)).toBe(2);
     const mergeRes = mergeAllInVault(vault);

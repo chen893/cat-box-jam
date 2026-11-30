@@ -1,4 +1,5 @@
 import type { CoreRelicKind, GearItem, UpgradeId, ValuableKind, WeaponId } from '@aurora-voxel/core';
+import type { WorkshopIconKey } from '@aurora-voxel/session';
 
 /**
  * Commercial-grade bold solid-silhouette SVG game icons (filled shapes + crisp bevel cutouts, zero wireframe stick figures!).
@@ -158,44 +159,60 @@ export const VALUABLE_ICON: Record<ValuableKind, string> = {
   celestial_seal: ICONS.valSeal,
 };
 
-const gearImg = (file: string, cls = 'gear-art-img'): string =>
-  `<img class="${cls}" src="./icons/${file}" alt="" draggable="false" />`;
+const gearImg = (src: `./icons/${string}.png`, cls = 'gear-art-img'): string =>
+  `<img class="${cls}" src="${src}" alt="" draggable="false" />`;
 
 export const STUDIO_ICONS = {
-  aim: gearImg('ui_aim.png'),
-  slash: gearImg('ui_slash.png'),
-  bomb: gearImg('ui_bomb.png'),
-  swap: gearImg('ui_swap.png'),
-  stardust: gearImg('ui_stardust.png'),
-  safebox: gearImg('ui_safebox.png'),
-  crate: gearImg('ui_crate.png'),
-  bag: gearImg('ui_bag.png'),
-  merge: gearImg('ui_merge.png'),
-  portal: gearImg('ui_portal.png'),
-  relicDash: gearImg('relic_dash.png'),
-  relicShield: gearImg('relic_shield.png'),
-  relicVital: gearImg('relic_vital.png'),
-  victoryCrest: gearImg('crest_victory.png', 'art-svg'),
-  defeatCrest: gearImg('crest_defeat.png', 'art-svg'),
+  aim: gearImg('./icons/ui_aim.png'),
+  slash: gearImg('./icons/ui_slash.png'),
+  bomb: gearImg('./icons/ui_bomb.png'),
+  swap: gearImg('./icons/ui_swap.png'),
+  stardust: gearImg('./icons/ui_stardust.png'),
+  safebox: gearImg('./icons/ui_safebox.png'),
+  crate: gearImg('./icons/ui_crate.png'),
+  bag: gearImg('./icons/ui_bag.png'),
+  merge: gearImg('./icons/ui_merge.png'),
+  portal: gearImg('./icons/ui_portal.png'),
+  relicDash: gearImg('./icons/relic_dash.png'),
+  relicShield: gearImg('./icons/relic_shield.png'),
+  relicVital: gearImg('./icons/relic_vital.png'),
+  victoryCrest: gearImg('./icons/crest_victory.png', 'art-svg'),
+  defeatCrest: gearImg('./icons/crest_defeat.png', 'art-svg'),
   weapon: {
-    pistol: gearImg('wpn_pistol.png'),
-    shotgun: gearImg('wpn_shotgun.png'),
-    railgun: gearImg('wpn_railgun.png'),
+    pistol: gearImg('./icons/wpn_pistol.png'),
+    shotgun: gearImg('./icons/wpn_shotgun.png'),
+    railgun: gearImg('./icons/wpn_railgun.png'),
   } as Record<WeaponId, string>,
+  core: {
+    aegis: gearImg('./icons/core_aegis.png'),
+    thruster: gearImg('./icons/core_thruster.png'),
+    prism: gearImg('./icons/core_prism.png'),
+  } as Record<CoreRelicKind, string>,
+  valuable: {
+    shard: gearImg('./icons/val_shard.png'),
+    astrolabe: gearImg('./icons/val_astrolabe.png'),
+    kiln_heart: gearImg('./icons/val_kiln_heart.png'),
+    celestial_seal: gearImg('./icons/val_seal.png'),
+  } as Record<ValuableKind, string>,
 } as const;
+
+export const WORKSHOP_ICON_MAP: Record<WorkshopIconKey, string> = {
+  vital: STUDIO_ICONS.relicVital,
+  aim: STUDIO_ICONS.aim,
+  dash: STUDIO_ICONS.relicDash,
+  shield: STUDIO_ICONS.relicShield,
+  stardust: STUDIO_ICONS.stardust,
+};
 
 export function getGearIcon(item: GearItem): string {
   if (item.category === 'weapon' && item.weaponId) {
     return STUDIO_ICONS.weapon[item.weaponId];
   }
   if (item.category === 'core' && item.coreKind) {
-    return gearImg(`core_${item.coreKind}.png`);
+    return STUDIO_ICONS.core[item.coreKind];
   }
   if (item.category === 'valuable' && item.valuableKind) {
-    if (item.valuableKind === 'celestial_seal') return gearImg('val_seal.png');
-    if (item.valuableKind === 'kiln_heart') return gearImg('val_kiln_heart.png');
-    if (item.valuableKind === 'astrolabe') return gearImg('val_astrolabe.png');
-    return gearImg('val_shard.png');
+    return STUDIO_ICONS.valuable[item.valuableKind];
   }
   return STUDIO_ICONS.stardust;
 }
@@ -216,15 +233,15 @@ export const UPGRADE_ICON: Record<UpgradeId, string> = {
   weapon_pistol: STUDIO_ICONS.weapon.pistol,
   weapon_shotgun: STUDIO_ICONS.weapon.shotgun,
   weapon_railgun: STUDIO_ICONS.weapon.railgun,
-  multishot: gearImg('skill_multishot.png'),
-  ricochet_prism: gearImg('skill_ricochet_prism.png'),
-  homing_missiles: gearImg('skill_homing_missiles.png'),
-  chain_lightning: gearImg('skill_chain_lightning.png'),
-  black_hole_grenade: gearImg('skill_black_hole_grenade.png'),
-  explosive_chain: gearImg('skill_explosive_chain.png'),
-  gale_slash: gearImg('skill_gale_slash.png'),
-  parry_nova: gearImg('skill_parry_nova.png'),
-  wall_quake: gearImg('skill_wall_quake.png'),
+  multishot: gearImg('./icons/skill_multishot.png'),
+  ricochet_prism: gearImg('./icons/skill_ricochet_prism.png'),
+  homing_missiles: gearImg('./icons/skill_homing_missiles.png'),
+  chain_lightning: gearImg('./icons/skill_chain_lightning.png'),
+  black_hole_grenade: gearImg('./icons/skill_black_hole_grenade.png'),
+  explosive_chain: gearImg('./icons/skill_explosive_chain.png'),
+  gale_slash: gearImg('./icons/skill_gale_slash.png'),
+  parry_nova: gearImg('./icons/skill_parry_nova.png'),
+  wall_quake: gearImg('./icons/skill_wall_quake.png'),
 };
 
 /**

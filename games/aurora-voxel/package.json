@@ -9,16 +9,19 @@
     "build": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode web",
     "preview": "vite preview --config apps/h5/vite.config.ts --mode web --port 4174 --strictPort",
     "typecheck:core": "tsc -p packages/core/tsconfig.json --noEmit",
+    "typecheck:session": "tsc -p packages/session/tsconfig.json --noEmit",
     "typecheck:audio": "tsc -p packages/audio/tsconfig.json --noEmit",
     "typecheck:render": "tsc -p packages/render/tsconfig.json --noEmit",
     "typecheck:h5": "tsc -p apps/h5/tsconfig.json --noEmit",
-    "typecheck": "pnpm typecheck:core && pnpm typecheck:audio && pnpm typecheck:render && pnpm typecheck:h5",
-    "test:unit": "vitest run"
+    "typecheck": "pnpm typecheck:core && pnpm typecheck:session && pnpm typecheck:audio && pnpm typecheck:render && pnpm typecheck:h5",
+    "test:unit": "vitest run",
+    "verify:pack": "node scripts/verify-pack.mjs"
   },
   "devDependencies": {
     "@aurora-voxel/audio": "workspace:*",
     "@aurora-voxel/core": "workspace:*",
     "@aurora-voxel/render": "workspace:*",
+    "@aurora-voxel/session": "workspace:*",
     "@types/three": "0.162.0",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",

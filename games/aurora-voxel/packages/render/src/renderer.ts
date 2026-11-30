@@ -47,12 +47,26 @@ import {
 import { createContactShadowTexture, createSkyBackdrop, createSoftGlowTexture, type SkyBackdrop } from './sky.ts';
 import { createStylizedVoxelMaterial } from './voxel-baker.ts';
 
+export interface RenderCanvasSurface {
+  width: number;
+  height: number;
+  style?: { width?: string; height?: string };
+  getContext?(contextId: string, options?: unknown): unknown;
+}
+
 export interface RenderHost {
-  canvas: HTMLCanvasElement;
+  canvas: RenderCanvasSurface;
   getWidth(): number;
   getHeight(): number;
   getDpr(): number;
-  getClientRect?(): { left: number; top: number; width: number; height: number };
+  getViewportRect?(): { left: number; top: number; width: number; height: number };
+}
+
+export interface FrameStats {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
 }
 
 export interface RenderStats {
@@ -179,12 +193,14 @@ export class AuroraRenderer {
     this.host = host;
     this.onStardustArrived = onStardustArrived;
 
+    type WebGLCanvasParam = NonNullable<ConstructorParameters<typeof WebGLRenderer>[0]>['canvas'];
     this.renderer = new WebGLRenderer({
-      canvas: host.canvas,
+      canvas: host.canvas as unknown as WebGLCanvasParam,
       antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
     });
+    this.renderer.info.autoReset = false;
     const dpr = Math.min(host.getDpr(), 1.5);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(host.getWidth(), host.getHeight(), false);
@@ -672,8 +688,8 @@ export class AuroraRenderer {
   }
 
   screenToGroundDirection(clientX: number, clientY: number, playerX: number, playerZ: number): { x: number; y: number } {
-    const rect = this.host.getClientRect
-      ? this.host.getClientRect()
+    const rect = this.host.getViewportRect
+      ? this.host.getViewportRect()
       : { left: 0, top: 0, width: this.host.getWidth(), height: this.host.getHeight() };
     const ndcX = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
     const ndcY = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
@@ -891,8 +907,8 @@ export class AuroraRenderer {
 
     // Sync REAL 3D Weapon Model + Rarity-Colored Evolution Gem in hero's hand!
     const activeWpn = p.weapon;
-    const wpnTier = p.weaponTiers[activeWpn];
-    const wpnRarity = p.weaponRarities[activeWpn] ?? 'common';
+    const wpnTier = p.weaponOverclockTiers[activeWpn];
+    const wpnRarity = p.weaponPermanentRarities[activeWpn] ?? 'common';
     for (let i = 0; i < WEAPON_IDS.length; i++) {
       const wid = WEAPON_IDS[i]!;
       this.playerVisual.gunMeshes[wid].visible = wid === activeWpn;
@@ -1585,7 +1601,17 @@ export class AuroraRenderer {
     );
     this.camera.lookAt(this.camLookAt.x + totalOffX, this.camLookAt.y, this.camLookAt.z + totalOffZ);
 
+    this.renderer.info.reset();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  getFrameStats(): FrameStats {
+    return {
+      drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      geometries: this.renderer.info.memory.geometries,
+      textures: this.renderer.info.memory.textures,
+    };
   }
 
   getStats(): RenderStats {

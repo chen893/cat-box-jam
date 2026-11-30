@@ -109,7 +109,7 @@ body {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 11;
+  z-index: 9;
   overflow: hidden;
 }
 .edge-arrow {
@@ -905,6 +905,74 @@ body {
 .pill-btn.hp { border-color: var(--crimson); color: #ff8fa8; }
 .pill-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .pill-btn:active:not(:disabled) { transform: translateY(2px); }
+
+/* Inline Simulated Rewarded Ad Confirmation Panel & Storage Protection Alert (strictly inside modal layer!) */
+.ad-inline-slot {
+  margin-top: 10px;
+}
+.ad-inline-panel {
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: linear-gradient(180deg, rgba(16, 36, 46, 0.96), rgba(10, 20, 32, 0.98));
+  border: 1.5px solid rgba(77, 240, 230, 0.68);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ad-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 900;
+}
+.ad-inline-title {
+  color: #ffe89e;
+}
+.ad-inline-timer {
+  color: var(--jade);
+  font-variant-numeric: tabular-nums;
+}
+.ad-inline-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(5, 10, 18, 0.88);
+  border: 1px solid rgba(77, 240, 230, 0.3);
+  overflow: hidden;
+}
+.ad-inline-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3df5b0, #ffe066);
+  transition: width 0.08s linear;
+}
+.ad-inline-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+.ad-inline-actions .pill-btn {
+  padding: 6px 14px;
+  font-size: 11.5px;
+}
+.storage-inline-alert {
+  padding: 4px 10px;
+  margin-bottom: 5px;
+  border-radius: 9px;
+  background: rgba(58, 22, 28, 0.92);
+  border: 1px solid rgba(255, 138, 101, 0.72);
+  color: #ffd7c2;
+  font-size: 10px;
+  font-weight: 800;
+  text-align: center;
+  pointer-events: auto;
+}
+.storage-inline-alert.lobby-alert {
+  max-width: min(520px, 92vw);
+}
 
 /* === Ornate Summary Modal & Sculpted Relic Workshop === */
 .art-svg { display: block; width: 100%; height: 100%; }
@@ -1725,10 +1793,16 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
   font-size: 11px;
   font-weight: 800;
   color: var(--muted);
   margin-bottom: 6px;
+}
+.armory-sub-head > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .power-badge {
   color: #9ffffc;
@@ -1744,6 +1818,8 @@ body {
   color: #b8ffe4;
   font-size: 10px;
   font-weight: 900;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .mini-upgrade-btn:disabled { opacity: 0.42; cursor: not-allowed; }
@@ -2723,13 +2799,54 @@ body {
     min-height: 18px;
   }
   .next-goal-strip {
-    padding: 4px 8px;
-    margin-bottom: 4px;
+    padding: 3px 8px;
+    margin-bottom: 3px;
     font-size: 9.5px;
+  }
+  .armory-stage {
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  .armory-drawer {
+    padding: 8px 11px 7px;
+  }
+  .armory-tab-bar {
+    margin-bottom: 4px;
   }
   .armory-tab {
     padding: 4px 8px;
     font-size: 10.5px;
+  }
+  .armory-sub-head {
+    margin-bottom: 3px;
+    font-size: 10px;
+  }
+  .mini-upgrade-btn {
+    padding: 2px 7px;
+    font-size: 9.5px;
+  }
+  .armory-drawer .gear-card {
+    padding: 5px 4px 4px;
+    gap: 2px;
+  }
+  .armory-drawer .gear-ico {
+    width: 28px;
+    height: 28px;
+    margin-top: 4px;
+  }
+  .armory-action-bar {
+    margin-top: 5px;
+  }
+  .armory-action-bar .pill-btn {
+    padding: 5px 6px;
+    font-size: 10px;
+  }
+  .armory-drawer-foot {
+    margin-top: 5px;
+  }
+  .armory-deploy-cta {
+    padding: 7px 14px;
+    font-size: 13px;
   }
   .bag-chip {
     padding: 4px 8px;
@@ -2983,13 +3100,13 @@ h1, h2, h3 {
 .summary-card {
   width: min(556px, 95vw);
 }
-.summary-actions {
+.summary-cta-row {
   flex-wrap: nowrap;
   gap: 8px;
 }
-.summary-actions .cta-btn {
+.summary-cta-row .cta-btn {
   white-space: nowrap;
-  padding: 10px 11px;
+  padding: 10px 13px;
   font-size: 12.5px;
   min-width: 0;
 }
@@ -3009,7 +3126,7 @@ h1, h2, h3 {
   }
 }
 @media (max-width: 520px) {
-  .summary-actions {
+  .summary-cta-row {
     flex-wrap: wrap;
   }
 }

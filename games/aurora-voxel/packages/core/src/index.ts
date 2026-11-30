@@ -10,14 +10,15 @@ export {
   octagonRadiusAt,
 } from './archipelago.ts';
 export {
+  allocateVaultItemUid,
   computeLoadoutPreviewStats,
   CORE_RELIC_META,
   countMergeableGroups,
-  createGearUid,
   createStarterVault,
   describeCoreStats,
   DIFFICULTY_INFO,
   equipBestInVault,
+  formatRaidDropUid,
   getLoadoutPowerScore,
   getMergeKey,
   getNextRarity,
@@ -38,6 +39,10 @@ export {
   sortVaultItems,
   VALUABLE_META,
   WEAPON_GEAR_META,
+  type DifficultyInfo,
+  type LoadoutPreviewStats,
+  type RarityMeta,
+  type RollLootOptions,
 } from './loot.ts';
 export { getUpgradeDef, UPGRADE_CATALOG } from './upgrades.ts';
 export { AuroraWorld } from './world.ts';
@@ -74,6 +79,7 @@ export type {
   ProjectileState,
   PropEntity,
   PropKind,
+  RaidSettlement,
   RunPhase,
   SimEvent,
   UpgradeArchetype,

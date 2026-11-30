@@ -200,7 +200,6 @@ export function generateArchipelago(
     x: number,
     z: number,
     rotY?: number,
-    isEdgeGuard = false,
   ): boolean => {
     const isPillar = kind === 'pillar';
     const isBrazier = kind === 'brazier';
@@ -243,7 +242,6 @@ export function generateArchipelago(
       hitDirX: 0,
       hitDirZ: 1,
       damageStage: 0,
-      isEdgeGuard,
     });
     return true;
   };
@@ -253,7 +251,7 @@ export function generateArchipelago(
     const a = (i / 20) * Math.PI * 2;
     if (angleDiff(a, 0.32) < 0.45 || angleDiff(a, -0.78) < 0.44 || angleDiff(a, 2.4) < 0.35) continue;
     const r = octagonRadiusAt(z1.radius, a) - 0.9;
-    tryPlaceProp(1, 'parapet', z1.cx + Math.cos(a) * r, z1.cz + Math.sin(a) * r, -a + Math.PI * 0.5, true);
+    tryPlaceProp(1, 'parapet', z1.cx + Math.cos(a) * r, z1.cz + Math.sin(a) * r, -a + Math.PI * 0.5);
   }
   tryPlaceProp(1, 'brazier', 10.5, 3.0);
   tryPlaceProp(1, 'jar', 9.0, 4.4);

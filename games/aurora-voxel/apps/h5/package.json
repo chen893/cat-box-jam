@@ -6,6 +6,7 @@
   "dependencies": {
     "@aurora-voxel/audio": "workspace:*",
     "@aurora-voxel/core": "workspace:*",
-    "@aurora-voxel/render": "workspace:*"
+    "@aurora-voxel/render": "workspace:*",
+    "@aurora-voxel/session": "workspace:*"
   }
 }

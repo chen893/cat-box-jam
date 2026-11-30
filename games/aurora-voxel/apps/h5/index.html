@@ -210,6 +210,7 @@
         <i class="corner-orn bl"></i><i class="corner-orn br"></i>
         <div class="modal-head"><span>✦</span>星穹赐福 · 本岛已清场，撤离门开启<span>✦</span></div>
         <div id="upgrade-cards" class="upgrade-row"></div>
+        <div id="upgrade-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="modal-actions">
           <button id="btn-reroll" class="pill-btn jade" type="button"></button>
           <button id="btn-shrine-heal" class="pill-btn hp" type="button"></button>
@@ -269,6 +270,7 @@
         </div>
 
         <p id="revive-note" class="revive-note hidden"></p>
+        <div id="summary-ad-slot" class="ad-inline-slot hidden"></div>
 
         <div class="summary-cta-row">
           <button id="btn-emergency-revive" class="cta-btn emerald hidden" type="button">
@@ -289,6 +291,7 @@
         <h3 id="reveal-title" class="reveal-title">获得新装备</h3>
         <div id="reveal-items" class="reveal-items"></div>
         <p id="reveal-sub" class="reveal-sub"></p>
+        <div id="reveal-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="summary-cta-row">
           <button id="btn-reveal-equip" class="cta-btn emerald hidden" type="button">立即装备</button>
           <button id="btn-reveal-close" class="cta-btn" type="button">收入仓库</button>
@@ -336,15 +339,19 @@
           <span id="armory-vault-count" class="muted-cnt">3 件</span>
         </div>
 
+        <!-- Inline Storage Protection Alert (only shown on read-only lock or write quota failure) -->
+        <div id="armory-storage-alert" class="storage-inline-alert hidden"></div>
+
         <!-- Next Milestone Goal Strip -->
         <div id="armory-next-goal" class="next-goal-strip"></div>
 
         <!-- Tab 1: Equipped 3D Loadout + Live Combat Stat Strip + Deduplicated Inventory + 3-to-1 Forge -->
         <div id="armory-pane-gear" class="armory-pane">
           <div class="armory-sub-head">
-            <span>出征配装（点副武器可换主手）</span>
+            <span>出征配装（点副手换主）</span>
             <div class="armory-head-actions">
               <span id="armory-combat-stats" class="combat-stat-strip">气血 124 · 盾 14 · 伤 ×1.00</span>
+              <button id="btn-track-weapon" class="mini-upgrade-btn" type="button">追踪:无</button>
               <button id="btn-equip-best" class="mini-upgrade-btn" type="button">一键最强</button>
             </div>
           </div>
@@ -410,6 +417,8 @@
           </button>
         </div>
       </div>
+
+      <div id="lobby-storage-alert" class="storage-inline-alert lobby-alert hidden"></div>
 
       <div class="lobby-bottom-bar">
         <!-- Left: Clickable Equipped Loadout Strip + Safe Box Indicator -->

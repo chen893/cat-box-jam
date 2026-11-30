@@ -5,7 +5,13 @@ import {
   getZoneIndexAt,
   isInsidePool,
 } from './archipelago.ts';
-import { DIFFICULTY_INFO, RARITY_META, rebalanceSafeBox, rollLootItem } from './loot.ts';
+import {
+  DIFFICULTY_INFO,
+  formatRaidDropUid,
+  RARITY_META,
+  rebalanceSafeBox,
+  rollLootItem,
+} from './loot.ts';
 import { SeededRng } from './prng.ts';
 import type {
   ArchipelagoMap,
@@ -29,6 +35,7 @@ import type {
   PlayerState,
   ProjectileState,
   PropEntity,
+  RaidSettlement,
   RunPhase,
   SimEvent,
   UpgradeArchetype,
@@ -57,6 +64,7 @@ export class AuroraWorld {
   readonly pickups: PickupEntity[] = [];
   readonly player: PlayerState;
 
+  readonly runId: number;
   depthTier = 1;
   difficulty: DifficultyId;
   stageIndex = 1;
@@ -65,6 +73,7 @@ export class AuroraWorld {
   totalWavesInStage = 2;
   phase: RunPhase = 'combat';
   upgradeChoices: UpgradeChoiceView[] = [];
+  upgradeOfferSeq = 0;
   private pendingChestUpgrade = false;
 
   simTime = 0;
@@ -78,6 +87,8 @@ export class AuroraWorld {
   private readonly seed: number;
   private rng: SeededRng;
   private nextEntityId = 1000;
+  private dropSeq = 0;
+  private trackedWeaponId: WeaponId | null = null;
   private pendingEvents: SimEvent[] = [];
   private maxCraters = 24;
   private lightningArcsThisStep = 0;
@@ -97,10 +108,13 @@ export class AuroraWorld {
     difficulty: DifficultyId = 'standard',
     initialWeapon: WeaponId = 'pistol',
     loadout?: PlayerLoadout,
+    runId = 1,
   ) {
     this.seed = seed;
+    this.runId = Math.max(1, Math.floor(runId));
     this.difficulty = difficulty;
     this.hasExplicitLoadout = Boolean(loadout);
+    this.trackedWeaponId = loadout?.trackedWeaponId ?? null;
     this.rng = new SeededRng(seed);
     const { map, props } = generateArchipelago(seed, 1);
     this.map = map;
@@ -109,25 +123,32 @@ export class AuroraWorld {
     this.activateZone(1);
   }
 
+  private nextDropUid(): string {
+    this.dropSeq += 1;
+    return formatRaidDropUid(this.runId, this.dropSeq);
+  }
+
   private createInitialPlayer(meta: MetaBonus, fallbackWeapon: WeaponId, loadout?: PlayerLoadout): PlayerState {
     const primaryWeapon: WeaponId = loadout?.primary.weaponId ?? fallbackWeapon;
     const unlockedWeapons: WeaponId[] = [primaryWeapon];
-    const weaponTiers: Record<WeaponId, 1 | 2 | 3> = { pistol: 1, shotgun: 1, railgun: 1 };
-    const weaponRarities: Record<WeaponId, LootRarity> = { pistol: 'common', shotgun: 'common', railgun: 'common' };
+    const weaponOverclockTiers: Record<WeaponId, 1 | 2 | 3> = { pistol: 1, shotgun: 1, railgun: 1 };
+    const weaponPermanentRarities: Record<WeaponId, LootRarity> = {
+      pistol: 'common',
+      shotgun: 'common',
+      railgun: 'common',
+    };
     const weaponPowerMults: Record<WeaponId, number> = { pistol: 1, shotgun: 1, railgun: 1 };
 
     if (loadout) {
       const pm = RARITY_META[loadout.primary.rarity];
-      weaponTiers[primaryWeapon] = pm.weaponTier;
-      weaponRarities[primaryWeapon] = loadout.primary.rarity;
+      weaponPermanentRarities[primaryWeapon] = loadout.primary.rarity;
       weaponPowerMults[primaryWeapon] = pm.powerMult;
       if (loadout.secondary?.weaponId) {
         const sw = loadout.secondary.weaponId;
         const sm = RARITY_META[loadout.secondary.rarity];
         if (!unlockedWeapons.includes(sw)) unlockedWeapons.push(sw);
         if (sm.powerMult >= weaponPowerMults[sw]) {
-          weaponTiers[sw] = sm.weaponTier;
-          weaponRarities[sw] = loadout.secondary.rarity;
+          weaponPermanentRarities[sw] = loadout.secondary.rarity;
           weaponPowerMults[sw] = sm.powerMult;
         }
       }
@@ -166,8 +187,8 @@ export class AuroraWorld {
       aimZ: -1,
       weapon: primaryWeapon,
       unlockedWeapons,
-      weaponTiers,
-      weaponRarities,
+      weaponOverclockTiers,
+      weaponPermanentRarities,
       weaponPowerMults,
       coreKind,
       coreRarity,
@@ -366,23 +387,23 @@ export class AuroraWorld {
     let appliedLevel: number = choice.nextLevel;
 
     if (choice.def.weaponId) {
-      // Progressive In-Run Weapon Unlock OR Tier Evolution (T1 -> T2 -> T3)!
+      // Progressive In-Run Weapon Unlock OR Overclock Evolution (T1 -> T2 -> T3), strictly preserving permanent rarity!
       const wId = choice.def.weaponId;
       const isUnlock = !this.player.unlockedWeapons.includes(wId);
       if (isUnlock) {
         this.player.unlockedWeapons.push(wId);
-        this.player.weaponTiers[wId] = 1;
+        this.player.weaponOverclockTiers[wId] = 1;
         appliedLevel = 1;
       } else {
-        const nextTier = Math.min(3, this.player.weaponTiers[wId] + 1) as 1 | 2 | 3;
-        this.player.weaponTiers[wId] = nextTier;
+        const nextTier = Math.min(3, this.player.weaponOverclockTiers[wId] + 1) as 1 | 2 | 3;
+        this.player.weaponOverclockTiers[wId] = nextTier;
         appliedLevel = nextTier;
       }
       this.player.weapon = wId;
       this.pendingEvents.push({
         type: 'weapon_evolved',
         weapon: wId,
-        tier: this.player.weaponTiers[wId],
+        tier: this.player.weaponOverclockTiers[wId],
         isUnlock,
       });
     } else {
@@ -469,24 +490,21 @@ export class AuroraWorld {
     return true;
   }
 
-  /** Field-equip a weapon looted during the raid to try it out immediately! */
+  /** Field-equip a weapon looted during the raid to try it out immediately (never mutates permanent rarity/power)! */
   fieldEquipLootedWeapon(uid: string): boolean {
     const p = this.player;
     const item =
       p.safeBox.find((i) => i.uid === uid) ?? p.backpack.find((i) => i.uid === uid);
     if (!item || item.category !== 'weapon' || !item.weaponId) return false;
     const wId = item.weaponId;
-    const rm = RARITY_META[item.rarity];
     if (!p.unlockedWeapons.includes(wId)) {
       p.unlockedWeapons.push(wId);
     }
-    p.weaponTiers[wId] = Math.max(p.weaponTiers[wId], rm.weaponTier) as 1 | 2 | 3;
-    p.weaponPowerMults[wId] = Math.max(p.weaponPowerMults[wId], rm.powerMult);
     p.weapon = wId;
     this.pendingEvents.push({
       type: 'weapon_evolved',
       weapon: wId,
-      tier: p.weaponTiers[wId],
+      tier: p.weaponOverclockTiers[wId],
       isUnlock: true,
     });
     return true;
@@ -511,15 +529,7 @@ export class AuroraWorld {
   }
 
   /** Compute exact permanent haul returned to Vault on Extraction vs Defeat */
-  getRaidSettlement(): {
-    extracted: boolean;
-    keptItems: GearItem[];
-    lostItems: GearItem[];
-    keptStardust: number;
-    extractionBonusStardust: number;
-    keptValue: number;
-    lostValue: number;
-  } {
+  getRaidSettlement(): RaidSettlement {
     const extracted = this.phase === 'extracted' || this.phase === 'victory';
     const keptItems = extracted
       ? [...this.player.safeBox, ...this.player.backpack]
@@ -580,14 +590,10 @@ export class AuroraWorld {
       ? p.backpack.find((it) => prevSafeUids.has(it.uid))
       : undefined;
 
-    // Auto-unlock new weapon type or higher power tier immediately if better than current!
+    // Auto-unlock 2nd weapon slot for in-run trial if player brought only 1 weapon (never mutates permanent rarity!)
     if (item.category === 'weapon' && item.weaponId) {
-      const rm = RARITY_META[item.rarity];
       if (p.unlockedWeapons.length < 2 && !p.unlockedWeapons.includes(item.weaponId)) {
         p.unlockedWeapons.push(item.weaponId);
-        p.weaponTiers[item.weaponId] = rm.weaponTier;
-        p.weaponRarities[item.weaponId] = item.rarity;
-        p.weaponPowerMults[item.weaponId] = rm.powerMult;
       }
     }
 
@@ -597,6 +603,15 @@ export class AuroraWorld {
   rerollUpgrades(): boolean {
     if (this.phase !== 'choosing_upgrade' || this.player.rerollsRemaining <= 0) return false;
     this.player.rerollsRemaining--;
+    const prevIds = new Set(this.upgradeChoices.map((c) => c.def.id));
+    this.upgradeChoices = this.rollThreeUpgrades(prevIds);
+    this.pendingEvents.push({ type: 'upgrade_rerolled' });
+    return true;
+  }
+
+  /** Rewarded-Ad Altar Reroll after free rerolls are exhausted (idempotency enforced by AuroraSession) */
+  adRerollUpgrades(): boolean {
+    if (this.phase !== 'choosing_upgrade') return false;
     const prevIds = new Set(this.upgradeChoices.map((c) => c.def.id));
     this.upgradeChoices = this.rollThreeUpgrades(prevIds);
     this.pendingEvents.push({ type: 'upgrade_rerolled' });
@@ -727,9 +742,11 @@ export class AuroraWorld {
       depthTier: this.depthTier,
       difficulty: this.difficulty,
       weapon: this.player.weapon,
-      weaponTier: this.player.weaponTiers[this.player.weapon],
+      weaponOverclockTier: this.player.weaponOverclockTiers[this.player.weapon],
       unlockedWeapons: [...this.player.unlockedWeapons],
-      weaponTiers: { ...this.player.weaponTiers },
+      weaponOverclockTiers: { ...this.player.weaponOverclockTiers },
+      weaponPermanentRarity: this.player.weaponPermanentRarities[this.player.weapon],
+      weaponPermanentRarities: { ...this.player.weaponPermanentRarities },
       stageIndex: this.stageIndex,
       unlockedStage: this.unlockedStage,
       totalStages: TOTAL_STAGES,
@@ -1138,7 +1155,7 @@ export class AuroraWorld {
     const multiLvl = this.getUpgradeLevel('multishot');
     const ricochetBounces = this.getUpgradeLevel('ricochet_prism');
     const odMult = p.overdriveTimer > 0 ? 0.72 : 1.0;
-    const tier = p.weaponTiers[p.weapon];
+    const tier = p.weaponOverclockTiers[p.weapon];
     const gearDmgMult = (p.weaponPowerMults[p.weapon] ?? 1.0) * p.damageMult;
 
     if (p.weapon === 'shotgun') {
@@ -1383,7 +1400,7 @@ export class AuroraWorld {
     p.aimZ = dirZ;
 
     p.dashTimer = 0.14;
-    // Tighter skill-based i-frames (0.17s) & golden parry window (0.19s)!
+    // Tighter skill-based i-frames (0.17s) & golden parry timing (0.19s)!
     p.invulnTimer = 0.17;
     p.parryWindowTimer = 0.19;
     p.slashAnimTimer = galeLvl > 0 ? 0.24 : 0.2;
@@ -1473,7 +1490,7 @@ export class AuroraWorld {
   }
 
   private triggerChainLightning(source: EnemyState, arcDamage: number, procCoeff: number): void {
-    const lvl = Math.max(this.getUpgradeLevel('chain_lightning'), this.player.weaponTiers.railgun >= 2 ? 1 : 0);
+    const lvl = Math.max(this.getUpgradeLevel('chain_lightning'), this.player.weaponOverclockTiers.railgun >= 2 ? 1 : 0);
     if (lvl <= 0 || this.lightningArcsThisStep >= 6) return;
     if (procCoeff < 1.0 && this.rng.next() > 0.5 * procCoeff) return;
 
@@ -1925,7 +1942,10 @@ export class AuroraWorld {
       if (e.kind === 'boss') {
         // Boss Jackpot Fountain: 3 guaranteed Rare/Epic/Legendary permanent items + Stardust shower!
         for (let b = 0; b < 3; b++) {
-          const loot = rollLootItem(this.rng, 4, 'boss', this.difficulty);
+          const loot = rollLootItem(this.rng, 4, 'boss', this.difficulty, {
+            uid: this.nextDropUid(),
+            trackedWeaponId: this.trackedWeaponId,
+          });
           this.spawnLootPickup(loot, e.x, e.z);
           this.spawnPickup('stardust', e.x, e.z, Math.round(22 * rewardMult));
         }
@@ -1933,7 +1953,10 @@ export class AuroraWorld {
         this.spawnPickup('stardust', e.x, e.z, Math.max(4, Math.round(stardustGain * 0.42)));
         const lootChance = e.isElite || e.kind === 'sentinel' ? 0.58 : 0.2;
         if (this.rng.next() < lootChance) {
-          const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty);
+          const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty, {
+            uid: this.nextDropUid(),
+            trackedWeaponId: this.trackedWeaponId,
+          });
           this.spawnLootPickup(loot, e.x, e.z);
         }
         const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
@@ -2117,7 +2140,7 @@ export class AuroraWorld {
 
             this.hitEnemy(e, proj.damage, dirX, dirZ, proj.knockback, isSiege || proj.kind === 'player_rail', isSiege || isOver);
 
-            const isEvolvedRail = proj.kind === 'player_rail' && this.player.weaponTiers.railgun >= 2;
+            const isEvolvedRail = proj.kind === 'player_rail' && this.player.weaponOverclockTiers.railgun >= 2;
             if ((this.hasUpgrade('chain_lightning') && proj.kind !== 'player_missile') || isEvolvedRail) {
               const cardDmg = this.hasUpgrade('chain_lightning')
                 ? this.getUpgradeLevel('chain_lightning') >= 2
@@ -2380,7 +2403,10 @@ export class AuroraWorld {
           const crateStage = Math.max(1, Math.min(4, item.value || this.stageIndex));
           const dropCount = crateStage >= 3 ? 2 : 1;
           for (let d = 0; d < dropCount; d++) {
-            const gear = rollLootItem(this.rng, crateStage, 'crate', this.difficulty);
+            const gear = rollLootItem(this.rng, crateStage, 'crate', this.difficulty, {
+              uid: this.nextDropUid(),
+              trackedWeaponId: this.trackedWeaponId,
+            });
             this.spawnLootPickup(gear, item.x, item.z);
           }
           this.spawnPickup('stardust', item.x, item.z, Math.round((12 + crateStage * 7) * this.stardustRewardMult()));
@@ -2434,7 +2460,10 @@ export class AuroraWorld {
             this.spawnPickup('heal', this.player.x + (e.x - this.player.x) * 0.25, this.player.z + (e.z - this.player.z) * 0.25, 14);
           }
           if (this.rng.next() < (e.isElite || e.kind === 'sentinel' ? 0.58 : 0.22)) {
-            const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty);
+            const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty, {
+              uid: this.nextDropUid(),
+              trackedWeaponId: this.trackedWeaponId,
+            });
             this.spawnLootPickup(loot, this.player.x + (e.x - this.player.x) * 0.22, this.player.z + (e.z - this.player.z) * 0.22);
           }
           this.pendingEvents.push({
@@ -2741,7 +2770,7 @@ export class AuroraWorld {
       e.vx *= Math.pow(0.02, dt);
       e.vz *= Math.pow(0.02, dt);
       e.telegraphTimer -= dt;
-      // Track player until final 0.24s lock window (fair sideways dodge telegraph!)
+      // Track player until final 0.24s lock phase (fair sideways dodge telegraph!)
       if (e.telegraphTimer > 0.24) {
         e.sniperAimX = dirPx;
         e.sniperAimZ = dirPz;
@@ -3174,6 +3203,7 @@ export class AuroraWorld {
   }
 
   private offerUpgrades(): void {
+    this.upgradeOfferSeq += 1;
     this.upgradeChoices = this.rollThreeUpgrades(new Set());
     this.phase = 'choosing_upgrade';
     this.projectiles.length = 0;
@@ -3193,7 +3223,7 @@ export class AuroraWorld {
       if (!def.weaponId || excludeIds.has(def.id)) return false;
       const unlocked = this.player.unlockedWeapons.includes(def.weaponId);
       if (!unlocked) return !this.hasExplicitLoadout;
-      return this.player.weaponTiers[def.weaponId] < 3;
+      return this.player.weaponOverclockTiers[def.weaponId] < 3;
     });
 
     if (weaponCandidates.length > 0) {
@@ -3218,7 +3248,7 @@ export class AuroraWorld {
       const wDef = weaponCandidates[idx]!;
       const wId = wDef.weaponId!;
       const unlocked = this.player.unlockedWeapons.includes(wId);
-      const nextTier = (unlocked ? Math.min(3, this.player.weaponTiers[wId] + 1) : 1) as 1 | 2 | 3;
+      const nextTier = (unlocked ? Math.min(3, this.player.weaponOverclockTiers[wId] + 1) : 1) as 1 | 2 | 3;
       const desc = nextTier === 3 ? (wDef.descLv3 ?? wDef.descLv2) : nextTier === 2 ? wDef.descLv2 : wDef.descLv1;
       picked.push({
         def: wDef,

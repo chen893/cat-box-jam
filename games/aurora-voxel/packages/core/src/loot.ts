@@ -26,7 +26,6 @@ export interface RarityMeta {
   colorInt: number;
   powerMult: number;
   valueMult: number;
-  weaponTier: 1 | 2 | 3;
 }
 
 export const RARITY_META: Record<LootRarity, RarityMeta> = {
@@ -38,7 +37,6 @@ export const RARITY_META: Record<LootRarity, RarityMeta> = {
     colorInt: 0xcfd8e8,
     powerMult: 1.0,
     valueMult: 1.0,
-    weaponTier: 1,
   },
   uncommon: {
     id: 'uncommon',
@@ -48,7 +46,6 @@ export const RARITY_META: Record<LootRarity, RarityMeta> = {
     colorInt: 0x3df5b0,
     powerMult: 1.24,
     valueMult: 1.7,
-    weaponTier: 1,
   },
   rare: {
     id: 'rare',
@@ -58,7 +55,6 @@ export const RARITY_META: Record<LootRarity, RarityMeta> = {
     colorInt: 0x4dc8ff,
     powerMult: 1.54,
     valueMult: 3.1,
-    weaponTier: 2,
   },
   epic: {
     id: 'epic',
@@ -68,7 +64,6 @@ export const RARITY_META: Record<LootRarity, RarityMeta> = {
     colorInt: 0xc278ff,
     powerMult: 1.92,
     valueMult: 6.0,
-    weaponTier: 3,
   },
   legendary: {
     id: 'legendary',
@@ -78,7 +73,6 @@ export const RARITY_META: Record<LootRarity, RarityMeta> = {
     colorInt: 0xffd866,
     powerMult: 2.42,
     valueMult: 12.5,
-    weaponTier: 3,
   },
 };
 
@@ -205,10 +199,19 @@ export const VALUABLE_META: Record<
   celestial_seal: { name: '传世天穹玺', minRarity: 'legendary', baseValue: 50, firstBonus: 200, lore: '星穹古国传世玉玺，撤离最高悬赏' },
 };
 
-let uidSeq = 1;
-export function createGearUid(prefix = 'g'): string {
-  uidSeq += 1;
-  return `${prefix}_${uidSeq.toString(36)}`;
+export function allocateVaultItemUid(vault: VaultState, prefix = 'v'): string {
+  const seq = Math.max(1, Math.floor(vault.nextItemSeq || 1));
+  vault.nextItemSeq = seq + 1;
+  return `${prefix}_${seq}`;
+}
+
+export function formatRaidDropUid(runId: number, dropSeq: number): string {
+  return `r${runId}_d${dropSeq}`;
+}
+
+function resolveGearUid(uidOrVault: string | VaultState, prefix: string): string {
+  if (typeof uidOrVault === 'string') return uidOrVault;
+  return allocateVaultItemUid(uidOrVault, prefix);
 }
 
 export function getNextRarity(rarity: LootRarity): LootRarity | null {
@@ -221,11 +224,15 @@ export function getRarityRank(rarity: LootRarity): number {
   return RARITY_ORDER.indexOf(rarity);
 }
 
-export function makeWeaponGear(weaponId: WeaponId, rarity: LootRarity, uid?: string): GearItem {
+export function makeWeaponGear(
+  weaponId: WeaponId,
+  rarity: LootRarity,
+  uidOrVault: string | VaultState,
+): GearItem {
   const meta = WEAPON_GEAR_META[weaponId];
   const r = RARITY_META[rarity];
   return {
-    uid: uid ?? createGearUid('wpn'),
+    uid: resolveGearUid(uidOrVault, 'v'),
     category: 'weapon',
     weaponId,
     rarity,
@@ -235,11 +242,15 @@ export function makeWeaponGear(weaponId: WeaponId, rarity: LootRarity, uid?: str
   };
 }
 
-export function makeCoreGear(coreKind: CoreRelicKind, rarity: LootRarity, uid?: string): GearItem {
+export function makeCoreGear(
+  coreKind: CoreRelicKind,
+  rarity: LootRarity,
+  uidOrVault: string | VaultState,
+): GearItem {
   const meta = CORE_RELIC_META[coreKind];
   const r = RARITY_META[rarity];
   return {
-    uid: uid ?? createGearUid('core'),
+    uid: resolveGearUid(uidOrVault, 'v'),
     category: 'core',
     coreKind,
     rarity,
@@ -249,11 +260,15 @@ export function makeCoreGear(coreKind: CoreRelicKind, rarity: LootRarity, uid?: 
   };
 }
 
-export function makeValuableGear(kind: ValuableKind, rarity: LootRarity, uid?: string): GearItem {
+export function makeValuableGear(
+  kind: ValuableKind,
+  rarity: LootRarity,
+  uidOrVault: string | VaultState,
+): GearItem {
   const meta = VALUABLE_META[kind];
   const r = RARITY_META[rarity];
   return {
-    uid: uid ?? createGearUid('val'),
+    uid: resolveGearUid(uidOrVault, 'v'),
     category: 'valuable',
     valuableKind: kind,
     rarity,
@@ -336,11 +351,17 @@ export function rollLootRarity(
   return 'common';
 }
 
+export interface RollLootOptions {
+  uid: string;
+  trackedWeaponId?: WeaponId | null;
+}
+
 export function rollLootItem(
   rng: SeededRng,
   stageIndex: number,
   source: 'enemy' | 'crate' | 'boss',
   difficulty: DifficultyId,
+  options: RollLootOptions,
 ): GearItem {
   const rarity = rollLootRarity(rng, stageIndex, source, difficulty);
   const rollType = rng.next();
@@ -355,30 +376,58 @@ export function rollLootItem(
           : rarity === 'rare'
             ? 'astrolabe'
             : 'shard';
-    return makeValuableGear(valKind, rarity);
+    return makeValuableGear(valKind, rarity, options.uid);
   }
   if (rollType < 0.78) {
     const weapons: WeaponId[] = ['pistol', 'shotgun', 'railgun'];
+    const tracked = options.trackedWeaponId ?? null;
+    if (tracked && weapons.includes(tracked)) {
+      let totalW = 0;
+      const weights: number[] = [];
+      for (let i = 0; i < weapons.length; i++) {
+        const weight = weapons[i] === tracked ? 2.5 : 1.0;
+        weights.push(weight);
+        totalW += weight;
+      }
+      let pick = rng.next() * totalW;
+      let chosen: WeaponId = weapons[0]!;
+      for (let i = 0; i < weapons.length; i++) {
+        pick -= weights[i]!;
+        if (pick <= 0) {
+          chosen = weapons[i]!;
+          break;
+        }
+      }
+      return makeWeaponGear(chosen, rarity, options.uid);
+    }
     const w = weapons[Math.floor(rng.next() * weapons.length) % weapons.length]!;
-    return makeWeaponGear(w, rarity);
+    return makeWeaponGear(w, rarity, options.uid);
   }
   const cores: CoreRelicKind[] = ['aegis', 'thruster', 'prism'];
   const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
-  return makeCoreGear(c, rarity);
+  return makeCoreGear(c, rarity, options.uid);
 }
 
 /** Starter vault for brand-new players: 1 Safe-Box slot (1->2->3 progression!), Uncommon Pistol + Common Shotgun + Common Core + 120 Stardust */
 export function createStarterVault(): VaultState {
-  const starterPistol = makeWeaponGear('pistol', 'uncommon', 'starter_pistol_1');
-  const starterShotgun = makeWeaponGear('shotgun', 'common', 'starter_shotgun_1');
-  const starterCore = makeCoreGear('aegis', 'common', 'starter_core_1');
+  const starterPistol = makeWeaponGear('pistol', 'uncommon', 'v_1');
+  const starterShotgun = makeWeaponGear('shotgun', 'common', 'v_2');
+  const starterCore = makeCoreGear('aegis', 'common', 'v_3');
   return {
+    version: 2,
+    nextItemSeq: 4,
+    nextRunSeq: 1,
     stardustBank: 120,
     safeBoxSlots: 1,
     items: [starterPistol, starterShotgun, starterCore],
     equippedPrimaryUid: starterPistol.uid,
     equippedSecondaryUid: starterShotgun.uid,
     equippedCoreUid: starterCore.uid,
+    trackedWeaponId: null,
+    unlockedChapter: 1,
+    clearedChapters: [],
+    committedRunIds: [],
+    consumedAdKeys: [],
     meta: { dashLevel: 0, reviveLevel: 0, hpLevel: 0, attackLevel: 0, fortuneLevel: 0 },
     runs: 0,
     extractions: 0,
@@ -406,6 +455,7 @@ export function resolvePlayerLoadout(vault: VaultState): PlayerLoadout {
     secondary,
     core,
     safeBoxSlots: Math.max(1, Math.min(3, vault.safeBoxSlots)),
+    trackedWeaponId: vault.trackedWeaponId ?? null,
     meta: {
       dashLevel: vault.meta.dashLevel ?? 0,
       reviveLevel: vault.meta.reviveLevel ?? 0,
@@ -520,10 +570,11 @@ export function mergeAllInVault(vault: VaultState): {
         const consumedIds = new Set(consumed.map((c) => c.uid));
         vault.items = vault.items.filter((it) => !consumedIds.has(it.uid));
 
+        const upgradedUid = allocateVaultItemUid(vault, 'v');
         const upgraded =
           sample.category === 'weapon' && sample.weaponId
-            ? makeWeaponGear(sample.weaponId, nextRarity)
-            : makeCoreGear(sample.coreKind ?? 'aegis', nextRarity);
+            ? makeWeaponGear(sample.weaponId, nextRarity, upgradedUid)
+            : makeCoreGear(sample.coreKind ?? 'aegis', nextRarity, upgradedUid);
         vault.items.push(upgraded);
         created.push(upgraded);
         mergedCount++;

@@ -18,12 +18,20 @@ export interface GearItem {
 }
 
 export interface VaultState {
+  version: 2;
+  nextItemSeq: number;
+  nextRunSeq: number;
   stardustBank: number;
   safeBoxSlots: number;
   items: GearItem[];
   equippedPrimaryUid: string | null;
   equippedSecondaryUid: string | null;
   equippedCoreUid: string | null;
+  trackedWeaponId: WeaponId | null;
+  unlockedChapter: number;
+  clearedChapters: number[];
+  committedRunIds: number[];
+  consumedAdKeys: string[];
   meta: MetaBonus;
   runs: number;
   extractions: number;
@@ -36,7 +44,18 @@ export interface PlayerLoadout {
   secondary: GearItem | null;
   core: GearItem | null;
   safeBoxSlots: number;
+  trackedWeaponId: WeaponId | null;
   meta: MetaBonus;
+}
+
+export interface RaidSettlement {
+  extracted: boolean;
+  keptItems: GearItem[];
+  lostItems: GearItem[];
+  keptStardust: number;
+  extractionBonusStardust: number;
+  keptValue: number;
+  lostValue: number;
 }
 
 export interface ExtractionPortalSpec {
@@ -85,7 +104,6 @@ export interface PropEntity {
   hitDirX: number;
   hitDirZ: number;
   damageStage: 0 | 1 | 2;
-  isEdgeGuard: boolean;
 }
 
 export interface BonsaiSpot {
@@ -250,9 +268,10 @@ export interface PlayerState {
   aimZ: number;
   weapon: WeaponId;
   unlockedWeapons: WeaponId[];
-  weaponTiers: Record<WeaponId, 1 | 2 | 3>;
-  /** Permanent rarity of each carried weapon for 3D visual flair */
-  weaponRarities: Record<WeaponId, LootRarity>;
+  /** In-run temporary overclock evolution tier (1..3), strictly decoupled from permanent rarity */
+  weaponOverclockTiers: Record<WeaponId, 1 | 2 | 3>;
+  /** Permanent rarity of each carried weapon from Vault loadout (never mutated in-run) */
+  weaponPermanentRarities: Record<WeaponId, LootRarity>;
   /** Damage multipliers derived from permanent equipped rarity (1.0 .. 2.42) */
   weaponPowerMults: Record<WeaponId, number>;
   /** Core relic bonuses derived from permanent vault loadout */
@@ -491,9 +510,11 @@ export interface HudViewModel {
   depthTier: number;
   difficulty: DifficultyId;
   weapon: WeaponId;
-  weaponTier: 1 | 2 | 3;
+  weaponOverclockTier: 1 | 2 | 3;
   unlockedWeapons: WeaponId[];
-  weaponTiers: Record<WeaponId, 1 | 2 | 3>;
+  weaponOverclockTiers: Record<WeaponId, 1 | 2 | 3>;
+  weaponPermanentRarity: LootRarity;
+  weaponPermanentRarities: Record<WeaponId, LootRarity>;
   stageIndex: number;
   unlockedStage: number;
   totalStages: number;

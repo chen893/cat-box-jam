@@ -1,0 +1,324 @@
+import { describe, expect, it } from 'vitest';
+import {
+  makeValuableGear,
+  makeWeaponGear,
+  type InputState,
+  type RaidSettlement,
+} from '@aurora-voxel/core';
+import {
+  AuroraSession,
+  MemoryStorageAdapter,
+  VAULT_STORAGE_KEY,
+  type RewardedAdAdapter,
+  type RewardedAdRequest,
+  type RewardedAdResult,
+  type SessionCommand,
+} from '@aurora-voxel/session';
+
+const IDLE_INPUT: InputState = {
+  moveX: 0,
+  moveY: 0,
+  aimX: 1,
+  aimY: 0,
+  hasAim: true,
+  firing: false,
+  instantDashPressed: false,
+  tacticalPressed: false,
+};
+
+describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardrails', () => {
+  it('initializes clean v2 starter vault ONLY when storage key is missing (null)', () => {
+    const storage = new MemoryStorageAdapter();
+    expect(storage.peekRaw(VAULT_STORAGE_KEY)).toBeNull();
+
+    const session = new AuroraSession({ storage });
+    expect(session.readOnlyProtected).toBe(false);
+    expect(session.lastLoadError).toBeNull();
+
+    const vm = session.getCampViewModel();
+    expect(vm.stardustBank).toBe(120);
+    expect(vm.safeBoxSlots).toBe(1);
+    expect(vm.unlockedChapter).toBe(1);
+    expect(vm.clearedChapters).toEqual([]);
+    expect(vm.trackedWeaponId).toBeNull();
+    expect(vm.totalItemCount).toBe(3);
+
+    const savedRaw = storage.peekRaw(VAULT_STORAGE_KEY);
+    expect(savedRaw).not.toBeNull();
+    const parsed = JSON.parse(savedRaw!) as { version: number; nextItemSeq: number; nextRunSeq: number };
+    expect(parsed.version).toBe(2);
+    expect(parsed.nextItemSeq).toBe(4);
+    expect(parsed.nextRunSeq).toBe(1);
+  });
+
+  it('activates readOnlyProtected on read error or corrupt JSON and NEVER overwrites disk data', () => {
+    const preciousCorruptOrLockedPayload = '{"corrupted_json": true, broken';
+    const storage = new MemoryStorageAdapter({
+      [VAULT_STORAGE_KEY]: preciousCorruptOrLockedPayload,
+    });
+
+    const session = new AuroraSession({ storage });
+    expect(session.readOnlyProtected).toBe(true);
+    expect(session.lastLoadError).toBeTruthy();
+    expect(session.getCampViewModel().storageWarningText).toContain('只读保护锁');
+
+    // In-memory gameplay still works smoothly
+    expect(session.dispatch({ type: 'upgrade_workshop', key: 'hpLevel' }).ok).toBe(true);
+    expect(session.getVault().meta.hpLevel).toBe(1);
+
+    // Disk MUST remain 100% untouched (zero writes!)
+    expect(storage.writeCount).toBe(0);
+    expect(storage.peekRaw(VAULT_STORAGE_KEY)).toBe(preciousCorruptOrLockedPayload);
+
+    // Also verify thrown storage.getItem error triggers readOnlyProtected without writing
+    const throwingStorage = new MemoryStorageAdapter({
+      [VAULT_STORAGE_KEY]: '{"precious":"save"}',
+    });
+    throwingStorage.throwOnGet = new Error('SecurityError: storage blocked');
+    const session2 = new AuroraSession({ storage: throwingStorage });
+    expect(session2.readOnlyProtected).toBe(true);
+    session2.dispatch({ type: 'set_tracked_weapon', weaponId: 'railgun' });
+    expect(throwingStorage.writeCount).toBe(0);
+    expect(throwingStorage.peekRaw(VAULT_STORAGE_KEY)).toBe('{"precious":"save"}');
+
+    // Verify setItem quota error records lastSaveError for inline UI notice
+    const quotaStorage = new MemoryStorageAdapter();
+    const session3 = new AuroraSession({ storage: quotaStorage });
+    expect(session3.readOnlyProtected).toBe(false);
+    quotaStorage.throwOnSet = new Error('QuotaExceededError');
+    const upRes = session3.dispatch({ type: 'upgrade_workshop', key: 'hpLevel' });
+    expect(upRes.ok).toBe(true);
+    expect(upRes.persisted).toBe(false);
+    expect(session3.lastSaveError).toContain('QuotaExceededError');
+    expect(session3.getCampViewModel().storageWarningText).toBeTruthy();
+  });
+
+  it('maintains monotonic item & run UIDs across reloads so 3-to-1 merge NEVER deletes bystander gear', () => {
+    const storage = new MemoryStorageAdapter();
+
+    // Session 1: Give stardust, buy 2 supply crates, and extract raid 1 loot
+    const s1 = new AuroraSession({ storage });
+    const r1 = s1.dispatch({ type: 'start_raid', seedOffset: 7 }).raidOutcome!;
+    expect(r1.runId).toBe(1);
+
+    // Open Island 1 crates to generate deterministic r1_d* drops
+    for (const pk of r1.world.pickups) {
+      if (pk.kind === 'chest') {
+        pk.x = r1.world.player.x;
+        pk.z = r1.world.player.z;
+        pk.age = 1.0;
+      }
+    }
+    r1.world.step(1 / 60, IDLE_INPUT);
+    for (const pk of r1.world.pickups) {
+      if (pk.kind === 'loot') {
+        pk.x = r1.world.player.x;
+        pk.z = r1.world.player.z;
+        pk.age = 1.0;
+      }
+    }
+    r1.world.step(1 / 60, IDLE_INPUT);
+    r1.world.phase = 'extracted';
+    const settle1 = r1.world.getRaidSettlement();
+    expect(settle1.keptItems.every((it) => it.uid.startsWith('r1_d'))).toBe(true);
+    expect(s1.commitRaidSettlement(r1.runId, settle1).committed).toBe(true);
+    expect(s1.dispatch({ type: 'buy_supply_crate' }).ok).toBe(true);
+
+    // Simulate full browser reload -> Session 2 boots from persisted storage!
+    const s2 = new AuroraSession({ storage });
+    expect(s2.readOnlyProtected).toBe(false);
+    const r2 = s2.dispatch({ type: 'start_raid', seedOffset: 11 }).raidOutcome!;
+    expect(r2.runId).toBe(2);
+
+    // Bank 3 common pistols across reload + 1 precious epic railgun bystander
+    const bystanderEpicRail = makeWeaponGear('railgun', 'epic', 'r2_d1');
+    const p1 = makeWeaponGear('pistol', 'common', 'r2_d2');
+    const p2 = makeWeaponGear('pistol', 'common', 'r2_d3');
+    const p3 = makeWeaponGear('pistol', 'common', 'r2_d4');
+    const settle2: RaidSettlement = {
+      extracted: true,
+      keptItems: [bystanderEpicRail, p1, p2, p3],
+      lostItems: [],
+      keptStardust: 300,
+      extractionBonusStardust: 80,
+      keptValue: bystanderEpicRail.value + p1.value * 3,
+      lostValue: 0,
+    };
+    expect(s2.commitRaidSettlement(r2.runId, settle2).committed).toBe(true);
+
+    // Simulate another reload -> Session 3 merges all 3-to-1 groups!
+    const s3 = new AuroraSession({ storage });
+    const countBefore = s3.getVault().items.length;
+    const allUidsBefore = s3.getVault().items.map((i) => i.uid);
+    expect(new Set(allUidsBefore).size).toBe(allUidsBefore.length); // Zero UID collisions!
+
+    const mergeRes = s3.dispatch({ type: 'merge_all' });
+    expect(mergeRes.ok).toBe(true);
+    expect(mergeRes.mergeOutcome!.mergedCount).toBeGreaterThanOrEqual(1);
+    // Bystander Epic Railgun MUST remain intact, and every UID in vault remains globally unique!
+    expect(s3.getVault().items.some((i) => i.uid === 'r2_d1')).toBe(true);
+    const uidsAfter = s3.getVault().items.map((i) => i.uid);
+    expect(new Set(uidsAfter).size).toBe(uidsAfter.length);
+    // Each 3-to-1 merge reduces total item count by exactly 2 * mergedCount (never 3+ from accidental UID collision!)
+    expect(s3.getVault().items.length).toBe(countBefore - mergeRes.mergeOutcome!.mergedCount * 2);
+  });
+
+  it('commits raid settlement idempotently per runId and preserves Antique Codex after selling valuables', () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new AuroraSession({ storage });
+    const { runId } = session.dispatch({ type: 'start_raid', seedOffset: 0 }).raidOutcome!;
+
+    const seal = makeValuableGear('celestial_seal', 'legendary', `r${runId}_d1`);
+    const settlement: RaidSettlement = {
+      extracted: true,
+      keptItems: [seal],
+      lostItems: [],
+      keptStardust: 150,
+      extractionBonusStardust: 40,
+      keptValue: seal.value,
+      lostValue: 0,
+    };
+
+    const first = session.commitRaidSettlement(runId, settlement);
+    expect(first.committed).toBe(true);
+    expect(first.duplicate).toBe(false);
+    expect(first.codexBonusStardust).toBe(200);
+
+    const dustAfterFirst = session.getVault().stardustBank;
+    const runsAfterFirst = session.getVault().runs;
+    const itemCountAfterFirst = session.getVault().items.length;
+
+    // Duplicate commit of the SAME runId MUST be rejected with zero extra stardust/items/runs!
+    const second = session.commitRaidSettlement(runId, settlement);
+    expect(second.committed).toBe(false);
+    expect(second.duplicate).toBe(true);
+    expect(session.getVault().stardustBank).toBe(dustAfterFirst);
+    expect(session.getVault().runs).toBe(runsAfterFirst);
+    expect(session.getVault().items.length).toBe(itemCountAfterFirst);
+
+    // Selling all valuables earns Stardust while permanently keeping discoveredValuables codex lit!
+    const sellOut = session.dispatch({ type: 'sell_all_valuables' }).sellOutcome!;
+    expect(sellOut.soldCount).toBe(1);
+    expect(session.getVault().discoveredValuables).toContain('celestial_seal');
+    expect(session.getCampViewModel().codexUnlockedCount).toBe(1);
+  });
+
+  it('enforces RewardedAdAdapter completion, cancellation, duplicate callback & stale-run idempotency', async () => {
+    const storage = new MemoryStorageAdapter();
+    let nextAdResult: RewardedAdResult = { completed: false, cancelled: true };
+    const capturedRequests: RewardedAdRequest[] = [];
+
+    const adAdapter: RewardedAdAdapter = {
+      async showRewardedAd(req: RewardedAdRequest): Promise<RewardedAdResult> {
+        capturedRequests.push(req);
+        return nextAdResult;
+      },
+    };
+
+    const session = new AuroraSession({ storage, adAdapter });
+    const { runId, world } = session.dispatch({ type: 'start_raid', seedOffset: 3 }).raidOutcome!;
+
+    // Put world into defeat state
+    world.phase = 'defeat';
+    world.player.hp = 0;
+
+    // 1. Cancelled ad MUST NOT revive player and MUST allow subsequent retry!
+    const cancelOut = await session.requestRewardedAd('emergency_revive', 'defeat_revive');
+    expect(cancelOut.granted).toBe(false);
+    expect(cancelOut.reason).toBe('cancelled');
+    expect(world.phase).toBe('defeat');
+    expect(world.player.emergencyReviveUsed).toBe(false);
+    expect(session.canOfferRewardedAd('emergency_revive', runId, 'defeat_revive')).toBe(true);
+
+    // 2. Completed ad revives player once!
+    nextAdResult = { completed: true };
+    const grantOut = await session.requestRewardedAd('emergency_revive', 'defeat_revive');
+    expect(grantOut.granted).toBe(true);
+    expect(world.phase).toBe('combat');
+    expect(world.player.hp).toBe(world.player.maxHp);
+    expect(session.canOfferRewardedAd('emergency_revive', runId, 'defeat_revive')).toBe(false);
+
+    // 3. Replaying the exact same requestId OR same (placement, runId, targetId) is strictly rejected!
+    const lastReq = capturedRequests[capturedRequests.length - 1]!;
+    const duplicateReplay = session.resolveRewardedAdCallback(lastReq, { completed: true });
+    expect(duplicateReplay.granted).toBe(false);
+    expect(duplicateReplay.reason).toBe('duplicate_request');
+
+    const secondAttemptSameTarget = await session.requestRewardedAd('emergency_revive', 'defeat_revive');
+    expect(secondAttemptSameTarget.granted).toBe(false);
+    expect(secondAttemptSameTarget.reason).toBe('already_consumed');
+
+    // 4. Altar ad reroll works after free rerolls hit 0, and late callback from old runId is rejected!
+    for (let w = 0; w < 2; w++) {
+      for (const e of world.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+    }
+    expect(world.phase).toBe('choosing_upgrade');
+    while (world.player.rerollsRemaining > 0) {
+      expect(world.rerollUpgrades()).toBe(true);
+    }
+    const altarTarget = `altar_${world.upgradeOfferSeq}`;
+    const adRerollOut = await session.requestRewardedAd('reroll_upgrade', altarTarget);
+    expect(adRerollOut.granted).toBe(true);
+    expect(session.canOfferRewardedAd('reroll_upgrade', runId, altarTarget)).toBe(false);
+
+    // Start a brand-new run (runId + 1) -> late callback carrying previous runId is rejected!
+    const staleReq = session.createAdRequest('double_chest_appraisal', 'chest_1', runId);
+    session.dispatch({ type: 'start_raid', seedOffset: 9 });
+    const staleOut = session.resolveRewardedAdCallback(staleReq, { completed: true });
+    expect(staleOut.granted).toBe(false);
+    expect(staleOut.reason).toBe('stale_run');
+  });
+
+  it('produces 100% identical deterministic state snapshots from identical command streams', () => {
+    const commands: readonly SessionCommand[] = [
+      { type: 'select_difficulty', difficulty: 'hardcore' },
+      { type: 'set_tracked_weapon', weaponId: 'railgun' },
+      { type: 'upgrade_workshop', key: 'hpLevel' },
+      { type: 'start_raid', seedOffset: 42 },
+      {
+        type: 'commit_raid_settlement',
+        runId: 1,
+        settlement: {
+          extracted: true,
+          keptItems: [
+            makeWeaponGear('railgun', 'rare', 'r1_d1'),
+            makeValuableGear('astrolabe', 'rare', 'r1_d2'),
+          ],
+          lostItems: [],
+          keptStardust: 520,
+          extractionBonusStardust: 90,
+          keptValue: 260,
+          lostValue: 0,
+        },
+      },
+      { type: 'sell_all_valuables' },
+      { type: 'buy_supply_crate' },
+      { type: 'buy_supply_crate' },
+      { type: 'equip_best' },
+      { type: 'upgrade_safebox' },
+      { type: 'unlock_next_chapter', clearedChapter: 1 },
+      { type: 'select_chapter', chapter: 2 },
+    ];
+
+    const runStream = () => {
+      const storage = new MemoryStorageAdapter();
+      const session = new AuroraSession({ storage });
+      for (const cmd of commands) {
+        session.dispatch(cmd);
+      }
+      return {
+        snapshot: session.getSnapshot(),
+        viewModel: session.getCampViewModel(),
+        rawSaved: storage.peekRaw(VAULT_STORAGE_KEY),
+      };
+    };
+
+    const a = runStream();
+    const b = runStream();
+
+    expect(a.snapshot).toEqual(b.snapshot);
+    expect(a.viewModel).toEqual(b.viewModel);
+    expect(a.rawSaved).toBe(b.rawSaved);
+  });
+});
