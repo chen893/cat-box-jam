@@ -30,6 +30,9 @@ const jsCode = fs.readFileSync(jsPath, 'utf8');
 if (jsCode.includes('__CAT_BOX_APP__')) {
   throw new Error('XHS build verification failed: diagnostic test bridge leaked into XHS bundle');
 }
+if (html.includes('telemetry-details') || jsCode.includes('telemetry-json-preview')) {
+  throw new Error('XHS build verification failed: diagnostic telemetry UI leaked into XHS bundle');
+}
 
 if (fs.existsSync(zipPath)) {
   fs.unlinkSync(zipPath);

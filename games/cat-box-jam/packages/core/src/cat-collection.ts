@@ -13,7 +13,8 @@ export type LoungeCatId =
   | 'ragdoll_cat'
   | 'tortie_cat'
   | 'cream_puff'
-  | 'snow_oddeye';
+  | 'snow_oddeye'
+  | 'lucky_koi';
 
 export type LoungeChonkLevel = 'slim' | 'normal' | 'chonk';
 
@@ -30,7 +31,8 @@ export type CoatPatternKind =
   | 'ragdoll'
   | 'tortie'
   | 'cream'
-  | 'white_oddeye';
+  | 'white_oddeye'
+  | 'lucky_koi';
 
 export interface LoungeCatSpec {
   id: LoungeCatId;
@@ -42,6 +44,8 @@ export interface LoungeCatSpec {
   unlockCompletedLevels: number;
   /** 支持通过完成任意每日残局解锁的替代路径 */
   unlockWithDaily?: boolean;
+  /** 支持通过好友互助礼盒提前解锁（如 3 位好友解锁限定招财锦鲤） */
+  unlockWithShareFriends?: number;
   furBaseHex: string;
   furShadowHex: string;
   furAccentHex: string;
@@ -59,9 +63,9 @@ export interface LoungeCatSpec {
 }
 
 /**
- * 13 种经典猫咪花色图鉴（俯视粗线绘本风，0 KB 外部图膨胀）：
+ * 14 种猫咪花色图鉴（跨全 6 章 60 关平滑收集 + 每日残局 + 好友互助双轨解锁）：
  * - 初始解锁 3 种经典花色（大橘/奶牛/玄猫），打开猫窝就能随手切换撸猫；
- * - 其余 10 种均匀覆盖 Lv.1 → Lv.20 全程与每日残局打卡。
+ * - 其余 11 种覆盖第 1 章至第 6 章（Lv.1 / 3 / 6 / 10 / 15 / 20 / 25 / 30 / 38 / 48或残局 / 60或3好友）。
  */
 export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
   {
@@ -148,7 +152,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '天越冷越糊的挖煤工',
     breed: 'siamese',
     pattern: 'siamese',
-    unlockCompletedLevels: 2,
+    unlockCompletedLevels: 3,
     furBaseHex: '#F4E7D4',
     furShadowHex: '#E2D0B6',
     furAccentHex: '#4E392C',
@@ -167,7 +171,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '头戴橘帽的软糯糯米糍',
     breed: 'orange',
     pattern: 'orange_white',
-    unlockCompletedLevels: 4,
+    unlockCompletedLevels: 6,
     furBaseHex: '#FFF9F0',
     furShadowHex: '#EEE2D1',
     furAccentHex: '#F29A42',
@@ -186,7 +190,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '自带柔光滤镜的毛绒汤圆',
     breed: 'cow',
     pattern: 'silver_shaded',
-    unlockCompletedLevels: 6,
+    unlockCompletedLevels: 10,
     furBaseHex: '#F2F4F7',
     furShadowHex: '#D7DCE3',
     furAccentHex: '#8E98A8',
@@ -205,7 +209,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '发腮界的蓝灰色实心秤砣',
     breed: 'siamese',
     pattern: 'solid_blue',
-    unlockCompletedLevels: 8,
+    unlockCompletedLevels: 15,
     furBaseHex: '#838FA3',
     furShadowHex: '#697488',
     furAccentHex: '#566073',
@@ -224,7 +228,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '中华田园战神，巡仓保安队长',
     breed: 'orange',
     pattern: 'lihua',
-    unlockCompletedLevels: 10,
+    unlockCompletedLevels: 20,
     furBaseHex: '#B6956C',
     furShadowHex: '#967650',
     furAccentHex: '#4A3623',
@@ -243,7 +247,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '一摸就瘫成一滩云朵的仙女猫',
     breed: 'calico',
     pattern: 'ragdoll',
-    unlockCompletedLevels: 12,
+    unlockCompletedLevels: 25,
     furBaseHex: '#FBF7F0',
     furShadowHex: '#E9DFD2',
     furAccentHex: '#7A5B47',
@@ -263,7 +267,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '每只都是绝版配色的焦糖拿铁',
     breed: 'void',
     pattern: 'tortie',
-    unlockCompletedLevels: 15,
+    unlockCompletedLevels: 30,
     furBaseHex: '#3A2E2A',
     furShadowHex: '#271E1B',
     furAccentHex: '#E58A3C',
@@ -284,7 +288,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '刚出炉的软乎乎法式奶黄包',
     breed: 'orange',
     pattern: 'cream',
-    unlockCompletedLevels: 18,
+    unlockCompletedLevels: 38,
     furBaseHex: '#FBE5B8',
     furShadowHex: '#EBC98E',
     furAccentHex: '#D8A65E',
@@ -303,7 +307,7 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     tagline: '蓝黄鸳鸯眼的限定纯白大掌柜',
     breed: 'cow',
     pattern: 'white_oddeye',
-    unlockCompletedLevels: 20,
+    unlockCompletedLevels: 48,
     unlockWithDaily: true,
     furBaseHex: '#FFFFFF',
     furShadowHex: '#ECEEF2',
@@ -318,6 +322,28 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     knockBubbleText: '雪球滚起来可是会粘毛的',
     receiptRemark: '雪球掌柜亲签：鸳鸯眼金牌特快',
   },
+  {
+    id: 'lucky_koi',
+    name: '招财锦鲤',
+    tagline: '金鳞护体，今日打包逢抽必顺',
+    breed: 'orange',
+    pattern: 'lucky_koi',
+    unlockCompletedLevels: 60,
+    unlockWithShareFriends: 3,
+    furBaseHex: '#FFF6E6',
+    furShadowHex: '#F3DFC1',
+    furAccentHex: '#E8562A',
+    furSecondaryHex: '#F4B429',
+    earInnerHex: '#FF94A8',
+    eyeLeftHex: '#FFD54A',
+    eyeRightHex: '#FFD54A',
+    swatchPrimaryHex: '#FFF6E6',
+    swatchSecondaryHex: '#E8562A',
+    swatchTertiaryHex: '#F4B429',
+    gagBubbleText: '锦鲤附体，今天把把零翻车！',
+    knockBubbleText: '摸一下好运直达 60 关！',
+    receiptRemark: '招财锦鲤亲签：鸿运当头特快专递',
+  },
 ] as const;
 
 export const LOUNGE_CHONK_OPTIONS: readonly {
@@ -330,17 +356,10 @@ export const LOUNGE_CHONK_OPTIONS: readonly {
   { id: 'chonk', label: '煤气罐', weightText: '9.9kg' },
 ] as const;
 
-/** 旧版 ID 向后兼容迁移映射 */
-const LEGACY_CAT_ID_MAP: Record<string, LoungeCatId> = {
-  orange_carton: 'orange_tabby',
-  calico_shoebox: 'calico_cat',
-};
-
 export function normalizeLoungeCatId(value: unknown): LoungeCatId | null {
   if (typeof value !== 'string') return null;
-  const mapped = LEGACY_CAT_ID_MAP[value] ?? value;
   for (let i = 0; i < LOUNGE_CATS.length; i++) {
-    if (LOUNGE_CATS[i].id === mapped) {
+    if (LOUNGE_CATS[i].id === value) {
       return LOUNGE_CATS[i].id;
     }
   }
@@ -367,8 +386,10 @@ export function isLoungeChonkLevel(value: unknown): value is LoungeChonkLevel {
 export function isLoungeCatUnlocked(
   catId: LoungeCatId,
   completedMainCount: number,
-  completedDailyCount = 0
+  completedDailyCount = 0,
+  bonusUnlockedCats: readonly LoungeCatId[] = []
 ): boolean {
+  if (bonusUnlockedCats.indexOf(catId) !== -1) return true;
   const spec = getLoungeCatSpec(catId);
   if (completedMainCount >= spec.unlockCompletedLevels) return true;
   if (spec.unlockWithDaily && completedDailyCount > 0) return true;
@@ -377,19 +398,28 @@ export function isLoungeCatUnlocked(
 
 export function getUnlockedLoungeCats(
   completedMainCount: number,
-  completedDailyCount = 0
+  completedDailyCount = 0,
+  bonusUnlockedCats: readonly LoungeCatId[] = []
 ): LoungeCatSpec[] {
   return LOUNGE_CATS.filter((cat) =>
-    isLoungeCatUnlocked(cat.id, completedMainCount, completedDailyCount)
+    isLoungeCatUnlocked(cat.id, completedMainCount, completedDailyCount, bonusUnlockedCats)
   );
 }
 
 export function getNextLockedLoungeCat(
   completedMainCount: number,
-  completedDailyCount = 0
+  completedDailyCount = 0,
+  bonusUnlockedCats: readonly LoungeCatId[] = []
 ): LoungeCatSpec | null {
   for (let i = 0; i < LOUNGE_CATS.length; i++) {
-    if (!isLoungeCatUnlocked(LOUNGE_CATS[i].id, completedMainCount, completedDailyCount)) {
+    if (
+      !isLoungeCatUnlocked(
+        LOUNGE_CATS[i].id,
+        completedMainCount,
+        completedDailyCount,
+        bonusUnlockedCats
+      )
+    ) {
       return LOUNGE_CATS[i];
     }
   }

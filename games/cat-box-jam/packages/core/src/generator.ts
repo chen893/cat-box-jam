@@ -36,6 +36,10 @@ export interface GeneratorBlueprint {
   sleepingCount: number;
   tunnelSpecs: Array<{ queueLengths: CatLength[] }>;
   paperBagCount: number;
+  /** Lv.21+ 胶带封印猫数量（封满第 1 个箱子自动撕开解封） */
+  tapedCount?: number;
+  /** Lv.26+ 传送带是否开启盲盒视野（仅展示当前 + 下 1 箱） */
+  blindConveyor?: boolean;
   /** 控制颜色打乱强度（0 = 顺滑浅层，1 = 高迷惑性深埋） */
   scrambleIntensity: number;
   /** 期望偏向阻挡深度的权重 */
@@ -243,7 +247,14 @@ export function buildCandidateLevelFromSeed(
               if (occupiedCells.has(cellKey(r))) hitsExisting += 1;
             }
 
-            const lengthBias = length === 3 ? 1.15 : 1.0;
+            const lengthBias =
+              boardCatsNeeded >= 16
+                ? length === 2
+                  ? 1.5
+                  : 0.65
+                : length === 3
+                  ? 1.15
+                  : 1.0;
             const blockFactor =
               hitsExisting > 0
                 ? 1 + hitsExisting * blueprint.blockerWeight
@@ -426,6 +437,39 @@ export function buildCandidateLevelFromSeed(
     }
   }
 
+  // 8. 注入机关 4：胶带封印猫 (Lv.21+)
+  // 仅从非首箱必需的醒着明牌猫中挑选，确保第 1 个箱子一定能顺畅封箱解封
+  const tapedCount = blueprint.tapedCount ?? 0;
+  if (tapedCount > 0) {
+    const firstBoxColor = boxes[0]?.color;
+    const firstBoxCap = boxes[0]?.capacity ?? 2;
+    let firstBoxUntapedCount = boardCats.filter(
+      (c) => c.color === firstBoxColor && !c.sleeping
+    ).length;
+
+    const tapeCandidates: number[] = [];
+    for (let idx = 2; idx < boardCats.length; idx++) {
+      const c = boardCats[idx]!;
+      if (c.sleeping || c.paperBag) continue;
+      if (c.color === firstBoxColor && firstBoxUntapedCount <= firstBoxCap) {
+        continue;
+      }
+      tapeCandidates.push(idx);
+    }
+
+    if (tapeCandidates.length < tapedCount) {
+      return null;
+    }
+    const chosenTape = rng.shuffle(tapeCandidates).slice(0, tapedCount);
+    for (const idx of chosenTape) {
+      if (boardCats[idx]!.color === firstBoxColor) {
+        if (firstBoxUntapedCount <= firstBoxCap) continue;
+        firstBoxUntapedCount -= 1;
+      }
+      boardCats[idx]!.taped = true;
+    }
+  }
+
   return {
     id: blueprint.id,
     levelNumber: blueprint.levelNumber,
@@ -438,6 +482,7 @@ export function buildCandidateLevelFromSeed(
     tunnels,
     boxes,
     firstDeadEndFreeRevive: blueprint.firstDeadEndFreeRevive,
+    blindConveyor: Boolean(blueprint.blindConveyor),
   };
 }
 

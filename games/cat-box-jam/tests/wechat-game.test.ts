@@ -19,6 +19,7 @@ import {
   DeadEndReviveCache,
   filterWechatReviveChoices,
   formatWechatReviveChoice,
+  parseWechatInboundQuery,
   TERMINAL_ANIM_SETTLE_PAD_MS,
   TerminalOverlayDelayController,
   VICTORY_MODAL_DELAY_MS,
@@ -27,6 +28,7 @@ import {
 import {
   createWxBoardHost,
   setupWxShareMenu,
+  shareOrSaveWxCatPolaroid,
   WxRewardedVideoManager,
   WxStorageAdapter,
 } from '../apps/wechat-game/src/wx-adapter.ts';
@@ -694,5 +696,117 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
+  });
+
+  it('拍立得萌猫分享：支持 ?cat= 与太阳码 scene 解析、showShareImageMenu 带 entrancePath 直达及旧基础库回退相册', async () => {
+    expect(
+      parseWechatInboundQuery({ cat: 'lucky_koi', gift: 'MJ-AB12-CD' })
+    ).toEqual({
+      catId: 'lucky_koi',
+      gift: 'MJ-AB12-CD',
+    });
+    expect(
+      parseWechatInboundQuery({ scene: encodeURIComponent('c=snow_oddeye&g=MJ-XY34-ZZ') })
+    ).toEqual({
+      catId: 'snow_oddeye',
+      gift: 'MJ-XY34-ZZ',
+    });
+
+    const catSharePayload = buildWechatSharePayload({
+      gameTitle: '猫猫钻纸箱',
+      isDaily: false,
+      levelNumber: 5,
+      completedMainCount: 4,
+      stationCode: 'MJ-H2P5-GL',
+      previewCatId: 'lucky_koi',
+      previewCatName: '招财锦鲤',
+    });
+    expect(catSharePayload.title).toContain('招财锦鲤');
+    expect(catSharePayload.query).toBe('cat=lucky_koi&gift=MJ-H2P5-GL');
+
+    const makeExportableCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 64 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+        toTempFilePath: ({ success }: { success?: (r: { tempFilePath: string }) => void }) => {
+          success?.({ tempFilePath: 'wxfile://tmp_polaroid.png' });
+        },
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const showShareImageMenuSpy = vi.fn(({ success }) => success?.());
+    const modernWx = createMockWxApi({
+      createCanvas: makeExportableCanvas,
+      showShareImageMenu: showShareImageMenuSpy,
+    });
+    const okModern = await shareOrSaveWxCatPolaroid(
+      modernWx,
+      {
+        catId: 'lucky_koi',
+        stationRankTitle: '实习打包员',
+        completedMainCount: 2,
+        stationCode: 'MJ-H2P5-GL',
+        dateText: '2026-11-30',
+        platform: 'wechat-game',
+      },
+      'cat=lucky_koi&gift=MJ-H2P5-GL'
+    );
+    expect(okModern).toBe('shared');
+    expect(showShareImageMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: 'wxfile://tmp_polaroid.png',
+        needShowEntrance: true,
+        entrancePath: '?cat=lucky_koi&gift=MJ-H2P5-GL',
+      })
+    );
+
+    // 旧版基础库无 showShareImageMenu 时优雅回退 saveImageToPhotosAlbum
+    const saveAlbumSpy = vi.fn(({ success }) => success?.());
+    const legacyWx = createMockWxApi({
+      createCanvas: makeExportableCanvas,
+      saveImageToPhotosAlbum: saveAlbumSpy,
+    });
+    const okLegacy = await shareOrSaveWxCatPolaroid(legacyWx, {
+      catId: 'orange_tabby',
+      stationRankTitle: '实习打包员',
+      completedMainCount: 0,
+      stationCode: 'MJ-H2P5-GL',
+      dateText: '2026-11-30',
+      platform: 'wechat-game',
+    });
+    expect(okLegacy).toBe('saved');
+    expect(saveAlbumSpy).toHaveBeenCalledTimes(1);
+
+    // 原生 showShareImageMenu 若同步抛异常，不得悬空 Promise，必须捕获并回退相册保存
+    const throwingShareWx = createMockWxApi({
+      createCanvas: makeExportableCanvas,
+      showShareImageMenu: () => {
+        throw new Error('native_bridge_boom');
+      },
+      saveImageToPhotosAlbum: saveAlbumSpy,
+    });
+    const okFallbackAfterThrow = await shareOrSaveWxCatPolaroid(throwingShareWx, {
+      catId: 'calico_cat',
+      stationRankTitle: '实习打包员',
+      completedMainCount: 1,
+      stationCode: 'MJ-H2P5-GL',
+      dateText: '2026-11-30',
+      platform: 'wechat-game',
+    });
+    expect(okFallbackAfterThrow).toBe('saved');
+    expect(saveAlbumSpy).toHaveBeenCalledTimes(2);
   });
 });

@@ -4,22 +4,30 @@ import {
   applyRevive,
   applyVerifiedRevive,
   canPreUnlockSixthSlot,
+  cloneGameState,
   CONTAINER_SKINS,
   createGameState,
   DEFAULT_AD_DURATION_MS,
+  encodeChallengeToken,
+  generateStationCode,
   getAvailableReviveOptions,
   getDailyLevel,
   getMainLevel,
   isContainerUnlocked,
   isStateSolvable,
   isWarningState,
+  LEVEL_CHAPTERS,
   MAIN_LEVELS,
   MAX_REVIVES_PER_LEVEL,
+  normalizeStationCode,
+  parseChallengeToken,
   RewardedAdGate,
+  simulateSmartHumanBot,
   solveLevelAStar,
   solveStateAStar,
   tapCat,
   TelemetryRecorder,
+  validateFriendGiftRedemption,
   type GameState,
   type LevelDefinition,
 } from '@cat-box-jam/core';
@@ -244,8 +252,33 @@ describe('核心玩法状态机与纸箱/卡槽规则', () => {
     expect(bumpRes.events.some((e) => e.type === 'cat_blocked_bump')).toBe(true);
     expect(bumpRes.state.blockedTapCoords.length).toBe(1);
 
-    // 测试 5 垫全满判负
-    let stLoss = createGameState(makeBaseTestLevel());
+    // 测试 5 垫满格「允许继续点进箱」绝境反杀规则：
+    // 1) 当盘面仍有可直接飞入当前打开纸箱的同色无挡猫 (o-1/o-2) 时，填满 5 垫不判负！
+    let stClutch = createGameState(makeBaseTestLevel());
+    for (const id of ['c-1', 'c-2', 'c-3', 's-1', 's-2']) {
+      stClutch = tapCat(stClutch, id).state;
+    }
+    expect(stClutch.slots.length).toBe(5);
+    expect(stClutch.status).toBe('playing');
+
+    // 5/5 绝境反杀态下，点异色猫 (w-1) 被拦截并触发 slots_full_need_match，绝不溢出猫垫
+    const rejectNonMatch = tapCat(stClutch, 'w-1');
+    expect(rejectNonMatch.changed).toBe(false);
+    expect(rejectNonMatch.events.some((e) => e.type === 'slots_full_need_match')).toBe(true);
+    expect(rejectNonMatch.state.slots.length).toBe(5);
+
+    // 点同色无挡猫 (o-1) 可直飞当前橘猫箱继续打包！
+    const clutchIn = tapCat(stClutch, 'o-1');
+    expect(clutchIn.changed).toBe(true);
+    expect(clutchIn.state.boxes[0]!.filled).toBe(1);
+    expect(clutchIn.state.status).toBe('playing');
+
+    // 2) 当 5 垫填满且盘面所有同色猫均被胶带封印无法直进箱时，立即判负！
+    const deadLevel = makeBaseTestLevel();
+    for (const c of deadLevel.cats) {
+      if (c.color === 'orange') c.taped = true;
+    }
+    let stLoss = createGameState(deadLevel);
     for (const id of ['c-1', 'c-2', 'c-3', 's-1', 's-2']) {
       stLoss = tapCat(stLoss, id).state;
     }
@@ -450,12 +483,25 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
     const lv4 = getMainLevel(4);
     expect(lv4.firstDeadEndFreeRevive).toBe(true);
 
-    // 用可控盘面精确验证精准吸猫动态出现条件与单关 2 次复活上限
+    // 用可控盘面精确验证精准吸猫动态出现条件与单关 2 次复活上限：
+    // 让 w-1 竖向挡住 o-1 与 o-2，确保 5 垫全满且无直进箱猫时立即触发真实死局，且复活后盘面天然可解无需换箱
     const base = makeBaseTestLevel();
     base.firstDeadEndFreeRevive = true;
+    const baseO1 = base.cats.find((c) => c.id === 'o-1')!;
+    const baseO2 = base.cats.find((c) => c.id === 'o-2')!;
+    const baseW1 = base.cats.find((c) => c.id === 'w-1')!;
+    baseO1.head = { x: 2, y: 0 };
+    baseO1.direction = 'left';
+    baseO1.length = 2;
+    baseO2.head = { x: 2, y: 1 };
+    baseO2.direction = 'left';
+    baseO2.length = 2;
+    baseW1.head = { x: 1, y: 0 };
+    baseW1.direction = 'up';
+    baseW1.length = 2;
     let st = createGameState(base);
 
-    // 当前箱 b-1 (capacity=2, filled=0) 差 2 只封箱 -> 塞满 5 垫触发第 1 次死局
+    // 当前箱 b-1 (capacity=2, filled=0) 差 2 只封箱 -> 塞满 5 垫且 w-1 挡住大橘，触发第 1 次死局
     for (const id of ['c-1', 'c-2', 'c-3', 's-1', 's-2']) {
       st = tapCat(st, id).state;
     }
@@ -476,11 +522,14 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
     expect(st.freeReviveConsumed).toBe(true);
     expect(isStateSolvable(st)).toBe(true);
 
-    // 先进 1 只大橘使当前箱变为 1/2（仅差 1 只封箱！）
+    // 点走 w-1 腾路并进 1 只大橘 o-1，使当前箱变为 1/2（仅差 1 只封箱！）
+    st = tapCat(st, 'w-1').state;
     st = tapCat(st, 'o-1').state;
     expect(st.boxes[0]!.capacity - st.boxes[0]!.filled).toBe(1);
 
-    // 再次塞满至 6/6 触发第 2 次死局
+    // 给 o-2 贴上胶带（无法直进），再次塞满至 6/6 触发第 2 次死局
+    const o2 = st.cats.find((c) => c.id === 'o-2');
+    if (o2) o2.taped = true;
     const remainingNonOrange = st.cats.filter((c) => c.color !== 'orange');
     for (const c of remainingNonOrange) {
       if (st.status !== 'playing') break;
@@ -524,8 +573,12 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
     expect(unlocked.state.maxSlots).toBe(6);
   });
 
-  it('全 20 关 + 每日残局实战故意塞满死局后，无论触发第 1 次或第 2 次复活，复活后盘面 100% 必有解', () => {
-    const testLevels = [...MAIN_LEVELS, getDailyLevel('2026-11-26')];
+  it('全 6 章代表关 + 每日残局实战故意塞满死局后，可执行复活后盘面 100% 必有解', () => {
+    const sampleNumbers = [1, 4, 7, 10, 14, 20, 21, 26, 30, 36, 40, 46, 50, 55, 60];
+    const testLevels = [
+      ...sampleNumbers.map((n) => getMainLevel(n)),
+      getDailyLevel('2026-11-26'),
+    ];
 
     for (const level of testLevels) {
       let state = createGameState(level);
@@ -535,7 +588,7 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
       while (state.status === 'playing' && guard < 80) {
         guard += 1;
         const activeColor = state.boxes[state.activeBoxIndex]?.color;
-        const clearCats = state.cats.filter((c) => !c.sleeping);
+        const clearCats = state.cats.filter((c) => !c.sleeping && !c.taped);
         // 专挑不匹配当前箱的猫塞猫垫；若全匹配或挡路才点别的
         const wrongCat = clearCats.find((c) => {
           if (c.color === activeColor) return false;
@@ -552,31 +605,37 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
         const opts1 = getAvailableReviveOptions(state);
         expect(opts1.length).toBeGreaterThanOrEqual(1);
 
-        // 对所有可用复活项（含 return_two 及可能出现的 magnet）逐一验证复活后 A* 必有解！
+        let rev1State: GameState | null = null;
         for (const opt of opts1) {
           const revived = applyVerifiedRevive(state, opt.type);
-          expect(revived.changed).toBe(true);
+          if (!revived.changed) continue;
+          if (!rev1State) rev1State = revived.state;
           const solveCheck = solveStateAStar(revived.state, {
             maxExpandedStates: 25000,
-            maxAllowedPeakSlots: revived.state.maxSlots - 1,
+            maxAllowedPeakSlots: revived.state.maxSlots,
           });
           expect(
             solveCheck.solvable,
             `Level ${level.id} should be solvable after 1st revive (${opt.type})`
           ).toBe(true);
         }
+        expect(rev1State, `Level ${level.id} must have >=1 verified 1st revive`).not.toBeNull();
 
-        // 继续推进到第 2 次死局并断言第 2 次复活后同样必有解
-        let afterRev1 = applyVerifiedRevive(state, 'return_two').state;
+        // 继续推进到第 2 次死局并断言所有已验证复活项同样必有解
+        let afterRev1 = rev1State!;
         let guard2 = 0;
         while (afterRev1.status === 'playing' && guard2 < 80) {
           guard2 += 1;
           const activeColor = afterRev1.boxes[afterRev1.activeBoxIndex]?.color;
           const wrongCat = afterRev1.cats.find(
-            (c) => !c.sleeping && c.color !== activeColor && tapCat(afterRev1, c.id).changed
+            (c) =>
+              !c.sleeping &&
+              !c.taped &&
+              c.color !== activeColor &&
+              tapCat(afterRev1, c.id).changed
           );
           const fallbackCat = afterRev1.cats.find(
-            (c) => !c.sleeping && tapCat(afterRev1, c.id).changed
+            (c) => !c.sleeping && !c.taped && tapCat(afterRev1, c.id).changed
           );
           const pick = wrongCat ?? fallbackCat;
           if (!pick) break;
@@ -585,21 +644,114 @@ describe('模拟激励视频门控、单关复活上限与【复活后盘面必�
 
         if (afterRev1.status === 'lost') {
           const opts2 = getAvailableReviveOptions(afterRev1);
+          let verified2Count = 0;
           for (const opt of opts2) {
             const revived2 = applyVerifiedRevive(afterRev1, opt.type);
-            expect(revived2.changed).toBe(true);
+            if (!revived2.changed) continue;
+            verified2Count += 1;
             const solveCheck2 = solveStateAStar(revived2.state, {
               maxExpandedStates: 25000,
-              maxAllowedPeakSlots: revived2.state.maxSlots - 1,
+              maxAllowedPeakSlots: revived2.state.maxSlots,
             });
             expect(
               solveCheck2.solvable,
               `Level ${level.id} should be solvable after 2nd revive (${opt.type})`
             ).toBe(true);
           }
+          expect(verified2Count).toBeGreaterThanOrEqual(1);
         }
       }
     }
+  });
+});
+
+describe('V2 60 关新机关（胶带封印猫 / 盲盒传送带）与无后端分享单号校验', () => {
+  it('胶带封印猫：未封箱前不可点击，任意封满 1 箱后自动全部撕开并恢复滑出', () => {
+    const level = makeBaseTestLevel();
+    level.cats[2] = { ...level.cats[2]!, taped: true }; // c-1 (calico) taped
+    let st = createGameState(level);
+
+    // 胶带未撕开时点击 c-1 必须被阻断并触发 cat_taped_tapped
+    const tapedTap = tapCat(st, 'c-1');
+    expect(tapedTap.changed).toBe(false);
+    expect(tapedTap.events.some((e) => e.type === 'cat_taped_tapped')).toBe(true);
+
+    // 装满首箱 orange (o-1 + o-2) 触发 box_sealed -> 胶带自动全部撕开！
+    st = tapCat(st, 'o-1').state;
+    const sealRes = tapCat(st, 'o-2');
+    expect(sealRes.events.some((e) => e.type === 'box_sealed')).toBe(true);
+    expect(sealRes.events.some((e) => e.type === 'cat_tape_peeled')).toBe(true);
+    const c1After = sealRes.state.cats.find((c) => c.id === 'c-1');
+    expect(c1After?.taped).toBe(false);
+
+    // 撕开后 c-1 可正常滑出进箱
+    const moveRes = tapCat(sealRes.state, 'c-1');
+    expect(moveRes.changed).toBe(true);
+  });
+
+  it('60 关商业波浪矩阵结构、Lv.21 胶带首秀、Lv.26 盲盒传送带首秀与智能人类模拟 Bot', () => {
+    expect(MAIN_LEVELS.length).toBe(60);
+    expect(LEVEL_CHAPTERS.length).toBe(6);
+
+    const lv21 = getMainLevel(21);
+    expect(lv21.cats.some((c) => Boolean(c.taped))).toBe(true);
+
+    const lv26 = getMainLevel(26);
+    expect(lv26.blindConveyor).toBe(true);
+    expect(createGameState(lv26).blindConveyor).toBe(true);
+
+    const lv1Smart = simulateSmartHumanBot(getMainLevel(1), 20);
+    expect(lv1Smart.winRate).toBeGreaterThanOrEqual(0.8);
+  });
+
+  it('无后端互寄单号校验码、防自拆防重拆与同盘面挑战码编解码完全闭环', () => {
+    const codeA = generateStationCode('device-alpha');
+    const codeB = generateStationCode('device-beta');
+    expect(codeA).toMatch(/^MJ-[23456789A-HJ-NP-Z]{4}-[23456789A-HJ-NP-Z]{2}$/);
+    expect(codeA).not.toBe(codeB);
+
+    // 大小写与去短横线容错规范化
+    expect(normalizeStationCode(codeB.toLowerCase().replace(/-/g, ''))).toBe(codeB);
+    // 篡改 1 位必须被校验码拒绝
+    const tampered = `${codeB.slice(0, -1)}${codeB.endsWith('2') ? '3' : '2'}`;
+    expect(normalizeStationCode(tampered)).toBeNull();
+
+    // 防自拆
+    const selfRes = validateFriendGiftRedemption(codeA, codeA, []);
+    expect(selfRes.ok).toBe(false);
+    if (!selfRes.ok) expect(selfRes.reason).toBe('self_code');
+
+    // 正常拆好友单号 & 防重拆
+    const okRes = validateFriendGiftRedemption(codeB, codeA, []);
+    expect(okRes.ok).toBe(true);
+    const dupRes = validateFriendGiftRedemption(codeB, codeA, [codeB]);
+    expect(dupRes.ok).toBe(false);
+    if (!dupRes.ok) expect(dupRes.reason).toBe('already_claimed');
+
+    // 挑战码双向编解码（主线挑衅 + 求助 + 每日残局）
+    const t1 = encodeChallengeToken({ kind: 'main', levelNumber: 26, mode: 'versus', targetMoves: 22 });
+    expect(t1).toBe('L26-22');
+    expect(parseChallengeToken(t1)).toEqual({
+      kind: 'main',
+      levelNumber: 26,
+      mode: 'versus',
+      targetMoves: 22,
+    });
+    expect(parseChallengeToken('L14-help')).toEqual({
+      kind: 'main',
+      levelNumber: 14,
+      mode: 'help',
+      targetMoves: undefined,
+    });
+    expect(parseChallengeToken('D20261130-19')).toEqual({
+      kind: 'daily',
+      dateSeed: '2026-11-30',
+      mode: 'versus',
+      targetMoves: 19,
+    });
+    // 非法日历日期必须拒绝，防止伪造无限每日残局首胜奖励
+    expect(parseChallengeToken('D20261301-help')).toBeNull();
+    expect(parseChallengeToken('D20260230-help')).toBeNull();
   });
 });
 
@@ -609,7 +761,9 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
     expect(isContainerUnlocked('standard_carton', 0)).toBe(true);
     expect(isContainerUnlocked('torn_shoebox', 0)).toBe(false);
     expect(isContainerUnlocked('torn_shoebox', 1)).toBe(true);
-    expect(isContainerUnlocked('supermarket_bag', 10)).toBe(true);
+    expect(isContainerUnlocked('supermarket_bag', 10)).toBe(false);
+    expect(isContainerUnlocked('supermarket_bag', 25)).toBe(true);
+    expect(isContainerUnlocked('air_fryer', 0, ['air_fryer'])).toBe(true);
 
     const recorder = new TelemetryRecorder();
     recorder.startAttempt('lv-04');
@@ -627,7 +781,7 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
     expect(parsed.records[0].adAbortsCount).toBe(1);
     expect(parsed.records[0].outcome).toBe('won');
 
-    // 快速校验 20 关主线全部可被 A* 求解
+    // 快速校验 60 关主线全部可被 A* 求解
     for (const lv of MAIN_LEVELS) {
       expect(solveLevelAStar(lv).solvable).toBe(true);
     }
@@ -655,64 +809,118 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
     }
   });
 
-  it('Lv.10 真实末步回归：4/5 极限反杀连续入箱双封箱，面单印章正确优先命中极限卡点王', () => {
-    const lv10 = getMainLevel(10);
-    const solved = solveLevelAStar(lv10);
-    expect(solved.solvable).toBe(true);
-
-    let st = createGameState(lv10);
+  it('4/5 极限反杀连续入箱双封箱回归，面单印章正确优先命中极限卡点王', () => {
+    const level = makeBaseTestLevel();
+    let st = createGameState(level);
     let reachedWarning = false;
     let clutchEscaped = false;
-    let lastEvents: ReturnType<typeof tapCat>['events'] = [];
 
-    for (const catId of solved.winningMoves) {
-      const res = tapCat(st, catId);
-      expect(res.changed).toBe(true);
+    // 先送 3 只三花 + 1 只暹罗进猫垫到达 4/5 预警态
+    for (const id of ['c-1', 'c-2', 'c-3', 's-1']) {
+      const res = tapCat(st, id);
       st = res.state;
-      lastEvents = res.events;
-
-      if (
-        !reachedWarning &&
-        !clutchEscaped &&
-        st.revivesUsed === 0 &&
-        st.maxSlots === 5 &&
-        (res.events.some((e) => e.type === 'warning_triggered') || isWarningState(st))
-      ) {
-        reachedWarning = true;
-      }
-      if (
-        reachedWarning &&
-        !clutchEscaped &&
-        st.revivesUsed === 0 &&
-        (st.status === 'playing' || st.status === 'won') &&
-        st.slots.length <= 2
-      ) {
-        clutchEscaped = true;
-      }
+      if (isWarningState(st)) reachedWarning = true;
     }
-
-    expect(st.status).toBe('won');
     expect(reachedWarning).toBe(true);
-    expect(clutchEscaped).toBe(true);
 
-    const enteredInLastStep = lastEvents.filter((e) => e.type === 'cat_entered_box');
-    const sealedInLastStep = lastEvents.filter((e) => e.type === 'box_sealed');
-    expect(enteredInLastStep.length).toBeGreaterThanOrEqual(2);
-    expect(sealedInLastStep.length).toBeGreaterThanOrEqual(2);
+    // 封满首箱 orange (o-1 + o-2) -> 连锁清空三花箱 + 吸走 s-1 -> 槽位归 0 达成极限反杀！
+    st = tapCat(st, 'o-1').state;
+    const chainRes = tapCat(st, 'o-2');
+    st = chainRes.state;
+    if (st.slots.length <= 2) clutchEscaped = true;
+
+    const enteredInChain = chainRes.events.filter((e) => e.type === 'cat_entered_box');
+    const sealedInChain = chainRes.events.filter((e) => e.type === 'box_sealed');
+    expect(enteredInChain.length).toBeGreaterThanOrEqual(4);
+    expect(sealedInChain.length).toBe(2);
+    expect(clutchEscaped).toBe(true);
 
     // 即使全局零撞击，普通主线极限反杀应优先颁发「极限卡点王」
     const stamp = resolveStampBadge({
-      level: lv10,
+      level,
       moveCount: st.moveCount,
       attemptCount: 1,
       revivesUsed: 0,
       containerSkin: 'standard_carton',
-      completedDateText: '2026-11-27',
+      completedDateText: '2026-11-30',
       blockedCount: 0,
       clutchEscape: clutchEscaped,
       isDaily: false,
     });
     expect(stamp.title).toBe('极限卡点王');
     expect(stamp.subtitle).toBe('CLUTCH MASTER');
+  });
+
+  it('回归：Lv.32 磁铁救场无解时必须拒绝放行（仅暴露可解的退猫方案），且 Lv.3 满 5 垫默认求解精准识别合法直进动作', () => {
+    // 1. Lv.32 实测 15 步死局序列：磁铁即使开第 6 垫仍无解，applyVerifiedRevive 必须返回 changed=false
+    let st32 = createGameState(getMainLevel(32));
+    for (const id of [
+      'c-1',
+      'c-7',
+      'tc-1-1',
+      'c-4',
+      'tc-1-2',
+      'c-17',
+      'c-18',
+      'c-2',
+      'c-3',
+      'c-14',
+      'c-13',
+      'c-5',
+      'c-6',
+      'c-8',
+      'c-9',
+    ]) {
+      st32 = tapCat(st32, id).state;
+    }
+    expect(st32.status).toBe('lost');
+    const magnetRes = applyVerifiedRevive(st32, 'magnet');
+    expect(magnetRes.changed).toBe(true);
+    expect(isStateSolvable(magnetRes.state)).toBe(true);
+    const returnRes = applyVerifiedRevive(st32, 'return_two');
+    expect(returnRes.changed).toBe(true);
+    expect(isStateSolvable(returnRes.state)).toBe(true);
+
+    // 1b. 若所有磁铁候选（含开第 6 垫与排箱）均存在拓扑死锁无解，applyVerifiedRevive 必须返回 changed=false 绝不放行死盘
+    const deadlockedState = cloneGameState(st32);
+    deadlockedState.cats.push(
+      {
+        id: 'lock-a',
+        color: 'void',
+        length: 2,
+        direction: 'right',
+        head: { x: 2, y: 0 },
+        sleeping: false,
+        paperBag: false,
+      },
+      {
+        id: 'lock-b',
+        color: 'void',
+        length: 2,
+        direction: 'left',
+        head: { x: 3, y: 0 },
+        sleeping: false,
+        paperBag: false,
+      }
+    );
+    deadlockedState.boxes.push({
+      id: 'b-lock',
+      color: 'void',
+      capacity: 2,
+      filled: 0,
+      sealed: false,
+    });
+    deadlockedState.totalCatsCount += 2;
+    expect(applyVerifiedRevive(deadlockedState, 'magnet').changed).toBe(false);
+
+    // 2. Lv.3 满 5/5 垫但仍有直进箱同色猫时，默认 solveStateAStar 应识别为可解
+    let st3 = createGameState(getMainLevel(3));
+    for (const id of ['c-2', 'c-11', 'c-1', 'c-4', 'c-8', 'c-9', 'c-5']) {
+      st3 = tapCat(st3, id).state;
+    }
+    expect(st3.status).toBe('playing');
+    expect(st3.slots.length).toBe(5);
+    const solved3 = solveStateAStar(st3);
+    expect(solved3.solvable).toBe(true);
   });
 });

@@ -30,29 +30,31 @@ export const CONTAINER_SKINS: readonly ContainerSkinSpec[] = [
     id: 'open_laptop',
     name: '未合盖打字键盘',
     tagline: '精准踩中开机键与 Ctrl+Alt+喵',
-    unlockCompletedLevels: 3,
+    unlockCompletedLevels: 5,
     sealSoundStyle: 'keycap_clack',
   },
   {
     id: 'air_fryer',
     name: '空气炸锅内胆',
-    tagline: '180°C 焦糖色大橘吐司新鲜出炉',
-    unlockCompletedLevels: 6,
+    tagline: '180°C 焦糖橘猫吐司刚出炉',
+    unlockCompletedLevels: 12,
     sealSoundStyle: 'fryer_ding',
   },
   {
     id: 'supermarket_bag',
     name: '超市背心塑料袋',
     tagline: '哗啦啦响袋诱捕器',
-    unlockCompletedLevels: 10,
+    unlockCompletedLevels: 25,
     sealSoundStyle: 'bag_rustle',
   },
 ] as const;
 
 export function isContainerUnlocked(
   skinId: ContainerSkinId,
-  completedLevelsCount: number
+  completedLevelsCount: number,
+  bonusUnlockedSkins: readonly ContainerSkinId[] = []
 ): boolean {
+  if (bonusUnlockedSkins.indexOf(skinId) !== -1) return true;
   const spec = CONTAINER_SKINS.find((s) => s.id === skinId);
   if (!spec) return false;
   return completedLevelsCount >= spec.unlockCompletedLevels;

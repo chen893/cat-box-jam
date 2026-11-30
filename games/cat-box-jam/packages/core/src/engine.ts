@@ -111,6 +111,7 @@ export function createGameState(
   const cats: BoardCat[] = level.cats.map((c) => ({
     ...c,
     head: { ...c.head },
+    taped: Boolean(c.taped),
   }));
   const tunnels: CatTunnel[] = level.tunnels.map((t) => ({
     ...t,
@@ -149,6 +150,7 @@ export function createGameState(
     packedCatsCount: 0,
     moveHistory: [],
     blockedTapCoords: [],
+    blindConveyor: Boolean(level.blindConveyor),
   };
 
   validateLevelGeometry(state);
@@ -382,6 +384,20 @@ export function advanceAndDrainBoxes(state: GameState, events: GameEvent[]): voi
         capacity: activeBox.capacity,
         nextBoxId: nextBox?.id,
       });
+      // 任意纸箱封箱成功：自动撕开盘面上全部「胶带封印猫」的封箱胶带！
+      const peeledIds: string[] = [];
+      for (const c of state.cats) {
+        if (c.taped) {
+          c.taped = false;
+          peeledIds.push(c.id);
+        }
+      }
+      if (peeledIds.length > 0) {
+        events.push({
+          type: 'cat_tape_peeled',
+          catIds: peeledIds,
+        });
+      }
       continue;
     }
 
@@ -416,6 +432,23 @@ export function advanceAndDrainBoxes(state: GameState, events: GameEvent[]): voi
   }
 }
 
+/**
+ * 判定当前盘面是否仍有「可直接飞入当前打开纸箱」的合法同色猫（不经过猫垫，允许 5 垫满格绝境反杀）
+ */
+export function hasDirectBoxMove(state: GameState): boolean {
+  const activeBox = state.boxes[state.activeBoxIndex];
+  if (!activeBox || activeBox.sealed) return false;
+  for (let i = 0; i < state.cats.length; i++) {
+    const c = state.cats[i]!;
+    if (c.sleeping || c.taped || c.paperBag) continue;
+    if (c.color !== activeBox.color) continue;
+    if (checkForwardRayBlock(state, c).clear) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function tapGridCell(state: GameState, x: number, y: number): TransitionResult {
   const cat = findCatAtCell(state, x, y);
   if (!cat) {
@@ -443,11 +476,21 @@ export function tapCat(
   const cat = nextState.cats[catIndex]!;
   const recordCell = tappedCell ? { ...tappedCell } : { ...cat.head };
 
-  // 1. 呼呼睡猫不可直接点击溜出
+  // 1. 呼呼睡猫 / 胶带封印猫不可直接点击溜出
   if (cat.sleeping) {
     nextState.blockedTapCoords.push(recordCell);
     events.push({
       type: 'cat_sleeping_tapped',
+      catId: cat.id,
+      cell: recordCell,
+    });
+    return { state: nextState, changed: false, events };
+  }
+
+  if (cat.taped) {
+    nextState.blockedTapCoords.push(recordCell);
+    events.push({
+      type: 'cat_taped_tapped',
       catId: cat.id,
       cell: recordCell,
     });
@@ -557,6 +600,15 @@ export function tapCat(
       advanceAndDrainBoxes(nextState, events);
     }
   } else {
+    // 猫垫已满格（绝境反杀态）：拒绝异色猫入垫，仅允许点击同色无挡猫直飞入箱！
+    if (nextState.slots.length >= nextState.maxSlots) {
+      return {
+        state,
+        changed: false,
+        events: [{ type: 'slots_full_need_match', catId: cat.id }],
+      };
+    }
+
     const slotIndex = nextState.slots.length;
     const slotCat: SlotCat = {
       id: cat.id,
@@ -577,12 +629,18 @@ export function tapCat(
     });
 
     if (nextState.slots.length >= nextState.maxSlots) {
-      nextState.status = 'lost';
-      events.push({ type: 'game_lost' });
-      return { state: nextState, changed: true, events };
-    }
-
-    if (nextState.slots.length === nextState.maxSlots - 1) {
+      // 若盘面仍有可直接进当前箱的同色无挡猫，不强制判负，允许玩家绝境反杀！
+      if (!hasDirectBoxMove(nextState)) {
+        nextState.status = 'lost';
+        events.push({ type: 'game_lost' });
+        return { state: nextState, changed: true, events };
+      }
+      events.push({
+        type: 'warning_triggered',
+        occupied: nextState.slots.length,
+        maxSlots: nextState.maxSlots,
+      });
+    } else if (nextState.slots.length === nextState.maxSlots - 1) {
       events.push({
         type: 'warning_triggered',
         occupied: nextState.slots.length,
@@ -591,13 +649,14 @@ export function tapCat(
     }
   }
 
-  // 5. 通关判定
+  // 5. 通关或真实死局判定
   if (nextState.activeBoxIndex >= nextState.boxes.length) {
     nextState.status = 'won';
     events.push({ type: 'game_won' });
   } else if (
     nextState.slots.length >= nextState.maxSlots &&
-    nextState.status === 'playing'
+    nextState.status === 'playing' &&
+    !hasDirectBoxMove(nextState)
   ) {
     nextState.status = 'lost';
     events.push({ type: 'game_lost' });
@@ -607,14 +666,14 @@ export function tapCat(
 }
 
 export function isWarningState(state: GameState): boolean {
-  return state.status === 'playing' && state.slots.length === state.maxSlots - 1;
+  return state.status === 'playing' && state.slots.length >= state.maxSlots - 1;
 }
 
 export function canPreUnlockSixthSlot(state: GameState): boolean {
   return (
     state.status === 'playing' &&
     state.maxSlots === 5 &&
-    state.slots.length === 4
+    state.slots.length >= 4
   );
 }
 
@@ -771,9 +830,25 @@ export function getCandidateEdgePlacements(
   }
 
   const seen = new Set<string>();
-  const valid: Array<{ head: GridCell; direction: Direction; cells: GridCell[] }> = [];
+  const scoredValid: Array<{
+    head: GridCell;
+    direction: Direction;
+    cells: GridCell[];
+    priority: number;
+    rayBlockPenalty: number;
+  }> = [];
 
-  candidates.sort((a, b) => a.priority - b.priority);
+  // 统计盘面现有猫的前方射线格，优先把退回场边的猫放到不挡任何现有猫出路的角落/安全边缘
+  const activeColor = state.boxes[state.activeBoxIndex]?.color;
+  const rayHeat = new Map<string, number>();
+  for (const c of state.cats) {
+    const weight = c.color === activeColor ? 4 : 1;
+    for (const r of getForwardRay(state.cols, state.rows, c.head, c.direction)) {
+      const k = `${r.x},${r.y}`;
+      rayHeat.set(k, (rayHeat.get(k) ?? 0) + weight);
+    }
+  }
+
   for (const cand of candidates) {
     const sig = `${cand.head.x},${cand.head.y},${cand.direction}`;
     if (seen.has(sig)) continue;
@@ -789,14 +864,25 @@ export function getCandidateEdgePlacements(
     const rayFree = ray.every((r) => !occupied.has(`${r.x},${r.y}`));
     if (!rayFree && cand.priority > 0) continue;
 
-    valid.push({
+    let rayBlockPenalty = 0;
+    for (const cell of cand.cells) {
+      rayBlockPenalty += rayHeat.get(`${cell.x},${cell.y}`) ?? 0;
+    }
+
+    scoredValid.push({
       head: cand.head,
       direction: cand.direction,
       cells: cand.cells,
+      priority: cand.priority,
+      rayBlockPenalty,
     });
   }
 
-  return valid;
+  scoredValid.sort(
+    (a, b) => a.rayBlockPenalty - b.rayBlockPenalty || a.priority - b.priority
+  );
+
+  return scoredValid.map(({ head, direction, cells }) => ({ head, direction, cells }));
 }
 
 function prioritizeUpcomingBoxesForSlots(state: GameState): void {
@@ -944,14 +1030,21 @@ export function applyRevive(
       }
     }
 
-    if (sources.length > 0) {
-      const fallback = buildMagnetCandidate(sources[0]!, true);
-      // 终极保底：若猫垫仍拥堵导致无解，同时开启第 6 垫确保必有解
-      if (isSolvableVerifier && !isSolvableVerifier(fallback.candidate)) {
-        fallback.candidate.maxSlots = 6;
+    // 二级保底：同时开启第 6 垫后再对所有磁铁候选逐一复验可解性，未通过验解绝不放行死盘面
+    for (const reorder of [false, true]) {
+      for (const src of sources) {
+        const built = buildMagnetCandidate(src, reorder);
+        built.candidate.maxSlots = 6;
+        if (
+          built.candidate.status === 'won' ||
+          !isSolvableVerifier ||
+          isSolvableVerifier(built.candidate)
+        ) {
+          return { state: built.candidate, changed: true, events: built.events };
+        }
       }
-      return { state: fallback.candidate, changed: true, events: fallback.events };
     }
+    return { state, changed: false, events: [] };
   }
 
   // Option: 'return_two' — 【退 2 猫回场边 + 本局永开第 6 垫】
@@ -988,7 +1081,7 @@ export function applyRevive(
     const catB = base.slots.splice(idxB, 1)[0]!;
     const catA = base.slots.splice(idxA, 1)[0]!;
 
-    const placementsA = getCandidateEdgePlacements(base, catA.length).slice(0, 12);
+    const placementsA = getCandidateEdgePlacements(base, catA.length).slice(0, 3);
     for (const pA of placementsA) {
       const withA = cloneGameState(base);
       const boardCatA: BoardCat = {
@@ -1002,7 +1095,7 @@ export function applyRevive(
       };
       withA.cats.push(boardCatA);
 
-      const placementsB = getCandidateEdgePlacements(withA, catB.length).slice(0, 12);
+      const placementsB = getCandidateEdgePlacements(withA, catB.length).slice(0, 3);
       for (const pB of placementsB) {
         const withAB = cloneGameState(withA);
         const boardCatB: BoardCat = {
@@ -1051,16 +1144,81 @@ export function applyRevive(
     return null;
   };
 
-  const topPairs = slotPairs.slice(0, 6);
+  const topPairs = slotPairs.slice(0, 4);
   for (const [reorder, swapActive] of [
     [false, false],
-    [true, false],
     [true, true],
   ] as const) {
     for (const [i, j] of topPairs) {
       const res = tryBuildReturnTwo([i, j], reorder, swapActive);
       if (res) {
         return { state: res.candidate, changed: true, events: res.events };
+      }
+    }
+  }
+
+  // 兜底保活：极端半满深隧道死局下（例如当前箱已填半且剩余目标猫被 4 层隧道阻塞），
+  // 仅退 2 猫数学上仍无法腾出足够缓冲位时，自动加退 3~N 只槽位猫到安全场边，确保复活后 100% 必有解！
+  if (isSolvableVerifier && state.slots.length >= 3) {
+    const slotOrder = state.slots
+      .map((s, idx) => ({ idx, rank: nextBoxRank(s.color) }))
+      .sort((a, b) => b.rank - a.rank);
+
+    for (let returnCount = 3; returnCount <= state.slots.length; returnCount++) {
+      for (const reorder of [false, true]) {
+        const cand = cloneGameState(state);
+        cand.status = 'playing';
+        cand.maxSlots = 6;
+        cand.revivesUsed += 1;
+        if (usedFreeRescue) cand.freeReviveConsumed = true;
+
+        const pickIndices = slotOrder
+          .slice(0, returnCount)
+          .map((item) => item.idx)
+          .sort((a, b) => b - a);
+        const returnedCats: BoardCat[] = [];
+        let placedAll = true;
+
+        for (const sIdx of pickIndices) {
+          const slotCat = cand.slots.splice(sIdx, 1)[0]!;
+          const placement = getCandidateEdgePlacements(cand, slotCat.length)[0];
+          if (!placement) {
+            placedAll = false;
+            break;
+          }
+          const boardCat: BoardCat = {
+            id: slotCat.id,
+            color: slotCat.color,
+            head: placement.head,
+            direction: placement.direction,
+            length: slotCat.length,
+            sleeping: false,
+            paperBag: false,
+          };
+          cand.cats.push(boardCat);
+          returnedCats.push(boardCat);
+        }
+
+        if (!placedAll) continue;
+        if (reorder) {
+          prioritizeUpcomingBoxesForSlots(cand);
+        }
+
+        if (isSolvableVerifier(cand)) {
+          return {
+            state: cand,
+            changed: true,
+            events: [
+              {
+                type: 'revived',
+                option: 'return_two',
+                revivesUsed: cand.revivesUsed,
+                usedFreeRescue,
+                returnedCats,
+              },
+            ],
+          };
+        }
       }
     }
   }

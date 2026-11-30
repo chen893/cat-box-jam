@@ -19,6 +19,8 @@ export interface BoardCat {
   sleeping: boolean;
   /** Lv.16+ 钻纸袋猫：套牛皮纸袋只露尾，前方阻挡首次清空才探头亮出颜色 */
   paperBag: boolean;
+  /** Lv.21+ 胶带封印猫：背贴橙色封箱胶带暂不可点，封满第 1 个纸箱后自动撕开解封 */
+  taped?: boolean;
 }
 
 export interface TunnelQueuedCat {
@@ -73,6 +75,8 @@ export interface LevelDefinition {
   boxes: BoxSpec[];
   /** Lv.4 首触死局提供 1 次首次限免救场 */
   firstDeadEndFreeRevive?: boolean;
+  /** Lv.26+ 传送带盲盒视野：仅展示当前与下 1 个纸箱，后续纸箱以 ? 盲盒罩隐藏 */
+  blindConveyor?: boolean;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';
@@ -114,6 +118,8 @@ export interface GameState {
   packedCatsCount: number;
   moveHistory: string[];
   blockedTapCoords: GridCell[];
+  /** 传送带是否启用盲盒视野（仅预告当前 + 下 1 箱） */
+  blindConveyor?: boolean;
 }
 
 export type GameEvent =
@@ -121,6 +127,19 @@ export type GameEvent =
       type: 'cat_sleeping_tapped';
       catId: string;
       cell: GridCell;
+    }
+  | {
+      type: 'cat_taped_tapped';
+      catId: string;
+      cell: GridCell;
+    }
+  | {
+      type: 'cat_tape_peeled';
+      catIds: string[];
+    }
+  | {
+      type: 'slots_full_need_match';
+      catId: string;
     }
   | {
       type: 'cat_blocked_bump';

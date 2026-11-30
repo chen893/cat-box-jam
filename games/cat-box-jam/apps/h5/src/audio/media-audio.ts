@@ -86,6 +86,12 @@ export class MediaAudioPlayer {
   private purrFallbackEl: HTMLAudioElement | null = null;
   private purrIntensity = 0;
 
+  // 猫咪声带单声道互斥控制（彻底消除连点主页/快速连消时的多猫叫叠音吵闹）
+  private activeVocalSource: AudioBufferSourceNode | null = null;
+  private activeVocalGain: GainNode | null = null;
+  private lastVocalMs = 0;
+  private lastCatHopMs = 0;
+
   private meowCursor = 0;
   private lastBrushMs = 0;
   private masterMuted = false;
@@ -232,6 +238,22 @@ export class MediaAudioPlayer {
     }
   }
 
+  private stopActiveVocal(ctx: AudioContext): void {
+    const prevSrc = this.activeVocalSource;
+    const prevGain = this.activeVocalGain;
+    this.activeVocalSource = null;
+    this.activeVocalGain = null;
+    if (!prevSrc || !prevGain) return;
+    try {
+      const now = ctx.currentTime;
+      prevGain.gain.cancelScheduledValues(now);
+      prevGain.gain.setTargetAtTime(0.0001, now, 0.012);
+      prevSrc.stop(now + 0.045);
+    } catch {
+      // ignore already-stopped node
+    }
+  }
+
   private playSample(
     key: SfxKey,
     opts: {
@@ -242,6 +264,7 @@ export class MediaAudioPlayer {
       durationSec?: number;
       fadeInSec?: number;
       fadeOutSec?: number;
+      monophonicVocal?: boolean;
     } = {}
   ): boolean {
     if (this.masterMuted) return true;
@@ -252,6 +275,9 @@ export class MediaAudioPlayer {
     const buf = this.buffers.get(key);
     if (ctx && this.sfxBus && buf && ctx.state === 'running') {
       try {
+        if (opts.monophonicVocal) {
+          this.stopActiveVocal(ctx);
+        }
         const now = ctx.currentTime;
         const src = ctx.createBufferSource();
         src.buffer = buf;
@@ -287,7 +313,16 @@ export class MediaAudioPlayer {
         head.connect(gain);
         gain.connect(this.sfxBus);
 
+        if (opts.monophonicVocal) {
+          this.activeVocalSource = src;
+          this.activeVocalGain = gain;
+        }
+
         src.onended = () => {
+          if (this.activeVocalSource === src) {
+            this.activeVocalSource = null;
+            this.activeVocalGain = null;
+          }
           try {
             gain.disconnect();
           } catch {
@@ -510,50 +545,112 @@ export class MediaAudioPlayer {
   }
 
   playPetTrill(catId?: LoungeCatId): boolean {
+    if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // 380ms 单声道防叠音冷却：连点主页探头猫绝不叠出多只猫同时乱叫
+    if (nowMs - this.lastVocalMs < 380) return true;
+    this.lastVocalMs = nowMs;
     const pitch = resolveCatPitch(catId, 'normal') * (0.98 + Math.random() * 0.04);
-    return this.playSample('petTrill', { volume: 0.56, rate: pitch });
+    return this.playSample('petTrill', {
+      volume: 0.54,
+      rate: pitch,
+      monophonicVocal: true,
+    });
   }
 
   playPetNuzzle(catId?: LoungeCatId): boolean {
+    if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastVocalMs < 240) return true;
+    this.lastVocalMs = nowMs;
     const pitch = resolveCatPitch(catId, 'normal') * (0.97 + Math.random() * 0.06);
-    return this.playSample('petNuzzle', { volume: 0.48, rate: pitch });
+    return this.playSample('petNuzzle', {
+      volume: 0.48,
+      rate: pitch,
+      monophonicVocal: true,
+    });
   }
 
   playHappyMeow(chonk: LoungeChonkLevel = 'normal', catId?: LoungeCatId): boolean {
     if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastVocalMs < 420) return true;
+    this.lastVocalMs = nowMs;
     const pool: SfxKey[] = ['petMeowBliss', 'meow1', 'meow2'];
     const key = pool[this.meowCursor % pool.length]!;
     this.meowCursor += 1;
     const pitch = resolveCatPitch(catId, chonk);
-    const played = this.playSample(key, { volume: 0.66, rate: pitch });
+    const played = this.playSample(key, {
+      volume: 0.64,
+      rate: pitch,
+      monophonicVocal: true,
+    });
     if (played) return true;
-    return this.playHtmlFallback(key, 0.66, pitch);
+    return this.playHtmlFallback(key, 0.64, pitch);
   }
 
   // =========================================================================
   // 2. 全游戏真实 Foley 采样（解谜猫跳 / 撞臀 / 睡猫 / 5 容器封箱 / 面单吐纸 / 通关风铃）
   // =========================================================================
 
+  /**
+   * 局内猫咪起跳溜出：
+   * - 采用 520ms 声带冷却 + 单声道互斥；一秒内极速连点多只猫时，仅首只发猫叫点缀，
+   *   后续连点交由清脆升调的五声音阶水滴音领唱，绝不产生密集吵闹的叠猫叫。
+   */
   playCatHop(breed: CatBreedId): boolean {
+    if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastCatHopMs < 520) {
+      // 返回 true 表示本拍已刻意让位给五声音阶连消音，不回退到振荡器合成猫叫
+      return true;
+    }
+    this.lastCatHopMs = nowMs;
+    this.lastVocalMs = nowMs;
     const pitch = (BREED_PITCH[breed] ?? 1.0) * (0.97 + Math.random() * 0.06);
-    return this.playSample('catHop', { volume: 0.58, rate: pitch });
+    return this.playSample('catHop', {
+      volume: 0.46,
+      rate: pitch,
+      monophonicVocal: true,
+    });
   }
 
   playBlockedBump(): boolean {
+    if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastVocalMs < 260) return true;
+    this.lastVocalMs = nowMs;
     const rate = 0.96 + Math.random() * 0.08;
-    return this.playSample('catBumpGrump', { volume: 0.54, rate });
+    return this.playSample('catBumpGrump', {
+      volume: 0.5,
+      rate,
+      monophonicVocal: true,
+    });
   }
 
   playSleepingRub(): boolean {
+    if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastVocalMs < 260) return true;
+    this.lastVocalMs = nowMs;
     return this.playSample('petNuzzle', {
-      volume: 0.42,
+      volume: 0.38,
       rate: 0.86,
       lowpassHz: 2400,
+      monophonicVocal: true,
     });
   }
 
   playCatPerkUp(): boolean {
-    return this.playSample('petTrill', { volume: 0.52, rate: 1.12 });
+    if (this.masterMuted) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastVocalMs < 320) return true;
+    this.lastVocalMs = nowMs;
+    return this.playSample('petTrill', {
+      volume: 0.48,
+      rate: 1.12,
+      monophonicVocal: true,
+    });
   }
 
   playBoxSeal(skin: ContainerSkinId = 'standard_carton'): boolean {

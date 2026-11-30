@@ -1,4 +1,8 @@
-import type { GameStatus } from '@cat-box-jam/core';
+import {
+  normalizeLoungeCatId,
+  type GameStatus,
+  type LoungeCatId,
+} from '@cat-box-jam/core';
 import type { ExecutableReviveChoice } from '@cat-box-jam/session';
 import type { WxShareAppMessagePayload } from './wx-types.ts';
 
@@ -66,31 +70,33 @@ export function filterWechatReviveChoices(
   hasRewardedAdUnit: boolean
 ): ExecutableReviveChoice[] {
   return choices
-    .filter((choice) => choice.isFreeOnce || hasRewardedAdUnit)
+    .filter((choice) => choice.isFreeOnce || choice.usesReviveTicket || hasRewardedAdUnit)
     .slice(0, 2);
 }
 
 /**
- * 将可执行复活方案映射为微信 Canvas 弹窗清晰的双行文案与「限免 / 看视频」角标。
+ * 将可执行复活方案映射为微信 Canvas 弹窗清晰的双行文案与「限免 / 救场券 / 看视频」角标。
  */
 export function formatWechatReviveChoice(
   choice: ExecutableReviveChoice
 ): WechatReviveButtonViewModel {
-  const isFree = Boolean(choice.isFreeOnce);
+  const isFree = Boolean(choice.isFreeOnce || choice.usesReviveTicket);
+  const freeBadge = choice.usesReviveTicket ? '救场券' : '限免';
   if (choice.type === 'magnet') {
     return {
       choice,
       title: '精准吸猫',
       subtitle: '吸走 1 只同色猫直接封箱连消',
-      badgeText: isFree ? '限免' : '看视频',
+      badgeText: isFree ? freeBadge : '看视频',
       isFree,
     };
   }
+  const retCount = choice.returnedCount ?? 2;
   return {
     choice,
-    title: '退 2 猫 + 永开第 6 垫',
-    subtitle: '腾出 2 格猫垫并本局永开第 6 垫',
-    badgeText: isFree ? '限免' : '看视频',
+    title: `退 ${retCount} 猫 + 永开第 6 垫`,
+    subtitle: `腾出 ${retCount} 格猫垫并本局永开第 6 垫`,
+    badgeText: isFree ? freeBadge : '看视频',
     isFree,
   };
 }
@@ -394,6 +400,53 @@ export interface WechatShareContext {
   isDaily: boolean;
   levelNumber: number;
   completedMainCount: number;
+  stationCode?: string;
+  challengeToken?: string;
+  previewCatId?: LoungeCatId;
+  previewCatName?: string;
+}
+
+export interface ParsedWechatInboundQuery {
+  challenge?: string;
+  gift?: string;
+  catId?: LoungeCatId;
+}
+
+/**
+ * 解析微信启动 / 热切入 query（同时兼容直接参数 ?cat=xxx&gift=xxx 与太阳码 scene=c%3Dxxx）
+ */
+export function parseWechatInboundQuery(
+  query?: Record<string, string> | null
+): ParsedWechatInboundQuery {
+  if (!query) return {};
+  let rawCat = query.cat || query.c || '';
+  let rawGift = query.gift || '';
+  let rawChallenge = query.challenge || '';
+
+  if (query.scene) {
+    try {
+      const decoded = decodeURIComponent(query.scene);
+      const pairs = decoded.split('&');
+      for (let i = 0; i < pairs.length; i++) {
+        const eqIdx = pairs[i]!.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const k = pairs[i]!.slice(0, eqIdx).trim();
+        const v = pairs[i]!.slice(eqIdx + 1).trim();
+        if ((k === 'cat' || k === 'c') && !rawCat) rawCat = v;
+        if ((k === 'gift' || k === 'g') && !rawGift) rawGift = v;
+        if (k === 'challenge' && !rawChallenge) rawChallenge = v;
+      }
+    } catch {
+      // ignore malformed scene
+    }
+  }
+
+  const catId = rawCat ? normalizeLoungeCatId(rawCat.trim()) : null;
+  return {
+    ...(rawChallenge.trim() ? { challenge: rawChallenge.trim() } : {}),
+    ...(rawGift.trim() ? { gift: rawGift.trim() } : {}),
+    ...(catId ? { catId } : {}),
+  };
 }
 
 /**
@@ -402,17 +455,37 @@ export interface WechatShareContext {
 export function buildWechatSharePayload(
   ctx: WechatShareContext
 ): WxShareAppMessagePayload {
+  if (ctx.previewCatId && ctx.previewCatName) {
+    const parts = [`cat=${encodeURIComponent(ctx.previewCatId)}`];
+    if (ctx.stationCode) {
+      parts.push(`gift=${encodeURIComponent(ctx.stationCode)}`);
+    }
+    return {
+      title: `${ctx.gameTitle} · 快来云撸这只软乎乎的「${ctx.previewCatName}」`,
+      query: parts.join('&'),
+    };
+  }
+
+  const query = ctx.challengeToken
+    ? `challenge=${encodeURIComponent(ctx.challengeToken)}`
+    : ctx.stationCode
+      ? `gift=${encodeURIComponent(ctx.stationCode)}`
+      : undefined;
+
   if (ctx.isDaily) {
     return {
       title: `${ctx.gameTitle} · 今日残局，试试按序把小猫装进纸箱`,
+      ...(query ? { query } : {}),
     };
   }
   if (ctx.completedMainCount > 0) {
     return {
       title: `${ctx.gameTitle} · 已打包 ${ctx.completedMainCount} 关，单手点一点把小猫装进纸箱`,
+      ...(query ? { query } : {}),
     };
   }
   return {
     title: `${ctx.gameTitle} · 单手轻点解谜，把满地小猫按序装进纸箱`,
+    ...(query ? { query } : {}),
   };
 }

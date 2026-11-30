@@ -7,6 +7,7 @@ export * from './engine.ts';
 export * from './generator.ts';
 export * from './levels.ts';
 export * from './rng.ts';
+export * from './share-gifts.ts';
 export * from './solver.ts';
 export * from './telemetry.ts';
 export * from './types.ts';

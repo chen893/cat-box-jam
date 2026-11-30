@@ -425,7 +425,7 @@ export class SoundEngine {
         vocalOsc.stop(now + dur + 0.015);
         bodyOsc.stop(now + dur + 0.015);
       },
-      { replayOnResume: true },
+      { throttleMs: 520, replayOnResume: true },
     );
   }
 

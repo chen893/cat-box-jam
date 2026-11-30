@@ -100,6 +100,35 @@ export const SVG_ICONS = {
   backArrow: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M12.5 4.5L7 10l5.5 5.5"/>
   </svg>`,
+
+  giftBox: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="4" y="9.5" width="16" height="11" rx="2.2" fill="#FDE4C8"/>
+    <path d="M3 7.5h18v3H3z" fill="#F5B874"/>
+    <path d="M12 7.5v13"/>
+    <path d="M12 7.5c-1.8-3.4-5.2-3.4-5.2-1.2 0 1.4 2.1 1.2 5.2 1.2zm0 0c1.8-3.4 5.2-3.4 5.2-1.2 0 1.4-2.1 1.2-5.2 1.2z" fill="#E06D1B"/>
+  </svg>`,
+
+  shareSend: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3.5 9.8l13-5.8-3.7 13-3.1-4.5-6.2-2.7z" fill="#FFE8CC"/>
+    <path d="M9.7 12.5l6.8-8.5"/>
+  </svg>`,
+
+  fishTreat: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M4.5 12c2.8-4.2 8.2-4.8 12.2-1.2l3.3-2.6v7.6l-3.3-2.6C12.7 16.8 7.3 16.2 4.5 12z" fill="#F6C57A"/>
+    <circle cx="9.2" cy="11.4" r="1.1" fill="#2B211B" stroke="none"/>
+  </svg>`,
+
+  ticket: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M3 6.2a1.2 1.2 0 0 1 1.2-1.2h11.6A1.2 1.2 0 0 1 17 6.2v2a1.8 1.8 0 0 0 0 3.6v2a1.2 1.2 0 0 1-1.2 1.2H4.2A1.2 1.2 0 0 1 3 13.8v-2a1.8 1.8 0 0 0 0-3.6v-2z" fill="#FFF0C8"/>
+    <path d="M9 5.5v9" stroke-dasharray="2 2"/>
+  </svg>`,
+
+  polaroidCamera: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3.5" y="6.5" width="17" height="13" rx="3" fill="#FCE8CC"/>
+    <path d="M8.5 6.5l1.3-2.2h4.4l1.3 2.2"/>
+    <circle cx="12" cy="13" r="3.4" fill="#FFFDF8"/>
+    <circle cx="17.2" cy="9.6" r="0.9" fill="#E06D1B" stroke="none"/>
+  </svg>`,
 } as const;
 
 export function getContainerSkinSvg(skin: ContainerSkinId): string {

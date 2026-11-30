@@ -23,6 +23,7 @@ import petCatVoidUrl from '../../../../assets/media/pet_cat_void.webp';
 import petCatCalicoUrl from '../../../../assets/media/pet_cat_calico.webp';
 import petCatSiameseUrl from '../../../../assets/media/pet_cat_siamese.webp';
 import petCatRagdollUrl from '../../../../assets/media/pet_cat_ragdoll.webp';
+import petCatLuckyKoiUrl from '../../../../assets/media/pet_cat_lucky_koi.webp';
 
 export const AUDIO_MEDIA_URLS = {
   bgmCatCafe: bgmCatCafeUrl,
@@ -58,5 +59,6 @@ export const PET_ART_MEDIA_URLS: {
     calico_cat: petCatCalicoUrl,
     siamese_cat: petCatSiameseUrl,
     ragdoll_cat: petCatRagdollUrl,
+    lucky_koi: petCatLuckyKoiUrl,
   },
 } as const;

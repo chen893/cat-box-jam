@@ -22,7 +22,7 @@ export const WEB_PLATFORM_POLICY: PlatformPolicy = {
   reviveGateMode: 'simulated_ad',
   dailyFreeReviveQuota: 0,
   exposeDiagnosticBridge: true,
-  showTelemetryDiagnostics: true,
+  showTelemetryDiagnostics: false,
   receiptFooterBrandText: '猫猫钻纸箱',
 };
 

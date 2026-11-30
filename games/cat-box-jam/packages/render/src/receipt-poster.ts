@@ -29,6 +29,7 @@ export interface ReceiptPosterInput {
   featuredCatId?: LoungeCatId;
   featuredCatImage?: CanvasImageSource | null;
   blameNoteCleared?: boolean;
+  allMainCleared?: boolean;
 }
 
 function hashSeed(text: string): number {
@@ -48,7 +49,7 @@ export function resolveStampBadge(input: ReceiptPosterInput): {
   if (input.isDaily || input.level.levelNumber === 0) {
     return { title: '今日已签收', subtitle: 'DAILY PASSED' };
   }
-  if (input.level.levelNumber === 20) {
+  if (input.level.levelNumber === 60 && input.allMainCleared !== false) {
     return { title: '总仓大满贯', subtitle: 'ALL CLEAR' };
   }
   if (input.clutchEscape && input.revivesUsed === 0) {
@@ -71,7 +72,7 @@ function resolvePackingStatusText(input: ReceiptPosterInput): string {
     return '极限零救场';
   }
   if ((input.blockedCount ?? 0) === 0) {
-    return '零失误直达';
+    return '零撞臀直达';
   }
   return '一命零救场';
 }
@@ -350,31 +351,6 @@ export function drawCatExpressReceipt(
     ctx.restore();
   }
 
-  // 失败「猫签锅便签」同一关赢下后的翻面销条双爪印！
-  if (input.blameNoteCleared) {
-    ctx.save();
-    ctx.translate(innerX + innerW - 220, infoY + 88);
-    ctx.rotate(-0.04);
-    ctx.fillStyle = '#FFF3B0';
-    ctx.strokeStyle = '#9C7A22';
-    ctx.lineWidth = 1.6;
-    roundRectPath(ctx, -112, -16, 224, 30, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#6B4C12';
-    ctx.font = `800 13.5px ${sansFont}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('上次占的座，今天腾干净啦', 4, 0);
-    ctx.save();
-    ctx.translate(-95, 0);
-    ctx.rotate(-0.2);
-    ctx.fillStyle = '#E06B88';
-    drawVestIcon(ctx, 'paw', 0, 0, 7);
-    ctx.restore();
-    ctx.restore();
-  }
-
   drawDashedRule(infoY + 116);
 
   // 三宫格核心战绩大数字（去出戏：改为“封箱状态”）
@@ -409,6 +385,31 @@ export function drawCatExpressReceipt(
   ctx.font = `800 20px ${sansFont}`;
   ctx.textAlign = 'left';
   ctx.fillText('本单装箱花色验视记录：', innerX + 22, portraitAreaY + 16);
+
+  // 失败「猫签锅便签」同一关赢下后的翻面销条双爪印（置于验视标题右侧留白位，绝不遮挡容器名称！）
+  if (input.blameNoteCleared) {
+    ctx.save();
+    ctx.translate(innerX + innerW - 134, portraitAreaY + 14);
+    ctx.rotate(-0.025);
+    ctx.fillStyle = '#FFF3B0';
+    ctx.strokeStyle = '#9C7A22';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, -112, -15, 224, 28, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#6B4C12';
+    ctx.font = `800 13px ${sansFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('上次占的座，今天腾干净啦', 8, 0);
+    ctx.save();
+    ctx.translate(-96, 0);
+    ctx.rotate(-0.2);
+    ctx.fillStyle = '#E06B88';
+    drawVestIcon(ctx, 'paw', 0, 0, 6.5);
+    ctx.restore();
+    ctx.restore();
+  }
 
   const breedCounts = new Map<CatBreedId, number>();
   for (const b of input.level.boxes) {

@@ -1,6 +1,18 @@
 import type { ContainerSkinId, LoungeChonkLevel } from '@cat-box-jam/core';
-import { drawCatExpressReceipt, RECEIPT_HEIGHT, RECEIPT_WIDTH } from '@cat-box-jam/render';
-import type { BoardCanvasHost, CanvasLike, ReceiptPosterInput } from '@cat-box-jam/render';
+import {
+  CAT_CARD_HEIGHT,
+  CAT_CARD_WIDTH,
+  drawCatExpressReceipt,
+  drawCatPolaroidCard,
+  RECEIPT_HEIGHT,
+  RECEIPT_WIDTH,
+} from '@cat-box-jam/render';
+import type {
+  BoardCanvasHost,
+  CanvasLike,
+  CatPolaroidCardInput,
+  ReceiptPosterInput,
+} from '@cat-box-jam/render';
 import type { StorageAdapter } from '@cat-box-jam/session';
 import type {
   WxCanvas,
@@ -106,7 +118,8 @@ export function readWxHostMetrics(api: WxGameGlobal): WxHostMetrics {
 export function createWxBoardHost(
   api: WxGameGlobal,
   metrics: WxHostMetrics,
-  boardOffsetY: number
+  boardOffsetY: number,
+  onForegroundShow?: (query?: Record<string, string>) => void
 ): BoardCanvasHost {
   let hidden = false;
   const listeners = new Set<() => void>();
@@ -115,8 +128,9 @@ export function createWxBoardHost(
     hidden = true;
     for (const cb of listeners) cb();
   });
-  api.onShow?.(() => {
+  api.onShow?.((res) => {
     hidden = false;
+    onForegroundShow?.(res?.query);
     for (const cb of listeners) cb();
   });
 
@@ -387,6 +401,92 @@ export function exportAndSaveWxReceipt(
   });
 }
 
+export type WxCatPolaroidShareOutcome = 'shared' | 'saved' | 'cancelled' | 'failed';
+
+/**
+ * 微信小游戏《云吸猫拍立得》分享/保存：
+ * 优先拉起微信官方 wx.showShareImageMenu（支持一键转发微信好友附带 ?cat= 直达入口、发朋友圈或存相册）；
+ * 若旧版基础库不支持或原生调用异常则优雅回退至 wx.saveImageToPhotosAlbum，取消不报失败。
+ */
+export function shareOrSaveWxCatPolaroid(
+  api: WxGameGlobal,
+  cardInput: CatPolaroidCardInput,
+  entranceQuery?: string
+): Promise<WxCatPolaroidShareOutcome> {
+  return new Promise((resolve) => {
+    try {
+      const off: WxCanvas = api.createCanvas();
+      off.width = CAT_CARD_WIDTH;
+      off.height = CAT_CARD_HEIGHT;
+      const ctx = off.getContext('2d');
+      if (!ctx || typeof off.toTempFilePath !== 'function') {
+        resolve('failed');
+        return;
+      }
+      drawCatPolaroidCard(ctx, cardInput);
+      off.toTempFilePath({
+        fileType: 'png',
+        destWidth: CAT_CARD_WIDTH,
+        destHeight: CAT_CARD_HEIGHT,
+        success: ({ tempFilePath }) => {
+          const fallbackSave = () => {
+            if (typeof api.saveImageToPhotosAlbum !== 'function') {
+              resolve('failed');
+              return;
+            }
+            try {
+              api.saveImageToPhotosAlbum({
+                filePath: tempFilePath,
+                success: () => {
+                  api.showToast?.({ title: '拍立得已存相册', icon: 'success' });
+                  resolve('saved');
+                },
+                fail: () => {
+                  api.showToast?.({ title: '未获相册权限，可在右上角转发分享', icon: 'none' });
+                  resolve('failed');
+                },
+              });
+            } catch {
+              resolve('failed');
+            }
+          };
+
+          if (typeof api.showShareImageMenu === 'function') {
+            try {
+              api.showShareImageMenu({
+                path: tempFilePath,
+                needShowEntrance: true,
+                ...(entranceQuery ? { entrancePath: `?${entranceQuery}` } : {}),
+                success: () => resolve('shared'),
+                fail: (err) => {
+                  const msg =
+                    typeof (err as { errMsg?: unknown })?.errMsg === 'string'
+                      ? String((err as { errMsg: string }).errMsg)
+                      : '';
+                  if (/cancel/i.test(msg)) {
+                    resolve('cancelled');
+                    return;
+                  }
+                  fallbackSave();
+                },
+              });
+              return;
+            } catch {
+              fallbackSave();
+              return;
+            }
+          }
+
+          fallbackSave();
+        },
+        fail: () => resolve('failed'),
+      });
+    } catch {
+      resolve('failed');
+    }
+  });
+}
+
 /**
  * 微信小游戏最小合成音频原型（基础库 2.19.0+）：
  * 验证猫叫振荡器+滤波、入箱水滴与封箱短音三条链，能力不足或异常时自动静默降级。
@@ -455,6 +555,8 @@ export class WxMediaAudioBridge {
   private readonly sfxPool = new Map<string, WxInnerAudioContext>();
   private meowIdx = 0;
   private lastBrushMs = 0;
+  private lastVocalMs = 0;
+  private lastCatHopMs = 0;
   private masterMuted = false;
   private bgmMuted = false;
   private petRoomAmbience = false;
@@ -619,15 +721,24 @@ export class WxMediaAudioBridge {
   }
 
   playPetTrill(): boolean {
-    return this.playOneShot('media/sfx_pet_trill.mp3', 0.56, 1.0);
+    const now = Date.now();
+    if (now - this.lastVocalMs < 380) return true;
+    this.lastVocalMs = now;
+    return this.playOneShot('media/sfx_pet_trill.mp3', 0.54, 1.0);
   }
 
   playPetNuzzle(): boolean {
-    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.48, 1.0);
+    const now = Date.now();
+    if (now - this.lastVocalMs < 260) return true;
+    this.lastVocalMs = now;
+    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.46, 1.0);
   }
 
   playHappyMeow(chonk: LoungeChonkLevel = 'normal'): void {
     if (this.masterMuted) return;
+    const now = Date.now();
+    if (now - this.lastVocalMs < 420) return;
+    this.lastVocalMs = now;
     this.ensureCreated();
     if (this.meowCtxs.length === 0) return;
     const c = this.meowCtxs[this.meowIdx % this.meowCtxs.length];
@@ -645,11 +756,18 @@ export class WxMediaAudioBridge {
   }
 
   playCatHop(): boolean {
-    return this.playOneShot('media/sfx_cat_hop.mp3', 0.56, 1.0);
+    const now = Date.now();
+    if (now - this.lastCatHopMs < 520) return true;
+    this.lastCatHopMs = now;
+    this.lastVocalMs = now;
+    return this.playOneShot('media/sfx_cat_hop.mp3', 0.46, 1.0);
   }
 
   playBlockedBump(): boolean {
-    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.54, 1.0);
+    const now = Date.now();
+    if (now - this.lastVocalMs < 260) return true;
+    this.lastVocalMs = now;
+    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.5, 1.0);
   }
 
   playBoxSeal(skin: ContainerSkinId = 'standard_carton'): boolean {

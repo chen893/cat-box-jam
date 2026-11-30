@@ -76,6 +76,20 @@ export class TelemetryRecorder {
     return record;
   }
 
+  /**
+   * 刷新恢复进行中的残局时，重新绑定最近一条同关卡 in_progress 记录，避免刷新后续步数与结算脱钩
+   */
+  resumeAttempt(levelId: string, nowIso = new Date().toISOString()): LevelAttemptTelemetry {
+    for (let i = this.data.records.length - 1; i >= 0; i--) {
+      const rec = this.data.records[i]!;
+      if (rec.levelId === levelId && rec.outcome === 'in_progress') {
+        this.activeAttempt = rec;
+        return rec;
+      }
+    }
+    return this.startAttempt(levelId, nowIso);
+  }
+
   recordBlockedTap(cell: GridCell): void {
     if (!this.activeAttempt) return;
     this.activeAttempt.blockedTapCoords.push({ x: cell.x, y: cell.y });

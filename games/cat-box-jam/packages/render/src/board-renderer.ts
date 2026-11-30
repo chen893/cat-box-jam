@@ -19,6 +19,7 @@ import {
   drawCatContainerBox,
   drawComicVectorFx,
   drawDivingCatButtWithPinkPaws,
+  drawMysteryBlindBox,
   drawOrientedTrueCat,
   drawVectorGuideHand,
   roundRectPath,
@@ -186,7 +187,7 @@ export interface TutorialGuideTarget {
 }
 
 export interface MechanicHintBanner {
-  kind: 'sleep' | 'tunnel' | 'paper_bag';
+  kind: 'sleep' | 'tunnel' | 'paper_bag' | 'taped' | 'blind_conveyor';
   text: string;
 }
 
@@ -241,6 +242,7 @@ export class BoardRenderer {
   private containerSkin: ContainerSkinId = 'standard_carton';
   private tutorialTarget: TutorialGuideTarget | null = null;
   private mechanicBanner: MechanicHintBanner | null = null;
+  private challengeBannerText: string | null = null;
   private layout: StageLayoutMetrics | null = null;
   private rafId = 0;
 
@@ -362,7 +364,7 @@ export class BoardRenderer {
     this.state = state;
     this.recomputeSafeRescueCats(state);
     this.recomputeLayout();
-    this.renderFrame(this.host.now());
+    this.renderFrame(this.host.now(), true);
   }
 
   private recomputeSafeRescueCats(state: GameState): void {
@@ -374,6 +376,7 @@ export class BoardRenderer {
       if (
         !cat.sleeping &&
         !cat.paperBag &&
+        !cat.taped &&
         cat.color === activeColor &&
         checkForwardRayBlock(state, cat).clear
       ) {
@@ -384,12 +387,12 @@ export class BoardRenderer {
 
   setContainerSkin(skin: ContainerSkinId): void {
     this.containerSkin = skin;
-    this.renderFrame(this.host.now());
+    this.renderFrame(this.host.now(), true);
   }
 
   setTutorialTarget(target: TutorialGuideTarget | null): void {
     this.tutorialTarget = target;
-    this.renderFrame(this.host.now());
+    this.renderFrame(this.host.now(), true);
   }
 
   getTutorialTarget(): TutorialGuideTarget | null {
@@ -398,7 +401,12 @@ export class BoardRenderer {
 
   setMechanicHintBanner(banner: MechanicHintBanner | null): void {
     this.mechanicBanner = banner;
-    this.renderFrame(this.host.now());
+    this.renderFrame(this.host.now(), true);
+  }
+
+  setChallengeBanner(text: string | null): void {
+    this.challengeBannerText = text;
+    this.renderFrame(this.host.now(), true);
   }
 
   triggerTransientPill(text: string, durationMs = 1550): void {
@@ -520,7 +528,7 @@ export class BoardRenderer {
 
   resize(): void {
     this.recomputeLayout();
-    this.renderFrame(this.host.now());
+    this.renderFrame(this.host.now(), true);
   }
 
   private resetTransientFx(): void {
@@ -1053,6 +1061,52 @@ export class BoardRenderer {
           }
           break;
         }
+        case 'cat_taped_tapped': {
+          this.sleepShakeAnims.set(ev.catId, {
+            startTimeMs: now,
+            durationMs: 360,
+          });
+          this.transientPill = {
+            text: '先封满 1 箱撕开封条',
+            untilMs: now + 1500,
+          };
+          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
+        case 'slots_full_need_match': {
+          this.sleepShakeAnims.set(ev.catId, {
+            startTimeMs: now,
+            durationMs: 380,
+          });
+          this.transientPill = {
+            text: '猫垫已满！点绿框同色猫直飞进箱',
+            untilMs: now + 1700,
+          };
+          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
+        case 'cat_tape_peeled': {
+          for (const catId of ev.catIds) {
+            const target = this.state?.cats.find((c) => c.id === catId);
+            if (target) {
+              const p = this.cellToCenterPx(target.head);
+              this.spawnSparkParticles(p.x, p.y, 'orange', 7);
+              this.comicFxAnims.push({
+                kind: 'wake_spark',
+                x: p.x,
+                y: p.y - 12,
+                startTimeMs: now,
+                durationMs: 560,
+              });
+            }
+          }
+          this.transientPill = {
+            text: '封箱成功 · 封印胶带全部撕开！',
+            untilMs: now + 1550,
+          };
+          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
         case 'cat_woke_up': {
           const target =
             this.state?.cats.find((c) => c.id === ev.catId) ??
@@ -1235,8 +1289,8 @@ export class BoardRenderer {
     return this.hitTestSixthSlotBounds(clientX, clientY);
   }
 
-  renderFrame(nowMs: number): void {
-    if (this.host.isHidden()) return;
+  renderFrame(nowMs: number, force = false): void {
+    if (!force && this.host.isHidden()) return;
     if (!this.layout) this.recomputeLayout();
     const layout = this.layout;
     const state = this.state;
@@ -1372,8 +1426,8 @@ export class BoardRenderer {
     const availPreviewW = conveyorRect.x + conveyorRect.w - previewStartX - 8;
     const upcoming = state.boxes.slice(state.activeBoxIndex + 1);
     const remBoxes = Math.max(0, state.boxes.length - state.activeBoxIndex);
-    const maxPreview = availPreviewW >= 156 ? 2 : 1;
-    const previewW = Math.min(82, Math.floor((availPreviewW - 8) / maxPreview));
+    const maxPreview = availPreviewW >= 220 ? 3 : availPreviewW >= 146 ? 2 : 1;
+    const previewW = Math.min(104, Math.floor((availPreviewW - 8 * (maxPreview - 1)) / maxPreview));
     const previewH = Math.max(46, activeBoxRect.h - 16);
 
     ctx.save();
@@ -1421,7 +1475,7 @@ export class BoardRenderer {
       });
     }
 
-    // 预览箱随补位同步从右向左平滑滑动
+    // 预览箱随补位同步从右向左平滑滑动（盲盒传送带模式下仅亮出下一箱，第 3 箱起显示牛皮纸 ? 盲盒）
     const previewSlideOffset = (previewW + 8) * slideRemain;
     const visiblePreviewCount = slideRemain > 0.01 ? maxPreview + 1 : maxPreview;
     upcoming.slice(0, visiblePreviewCount).forEach((box, idx) => {
@@ -1429,20 +1483,24 @@ export class BoardRenderer {
       const by = conveyorRect.y + 24;
       ctx.save();
       ctx.globalAlpha = idx === 0 ? 0.95 : idx === 1 ? 0.76 : 0.48;
-      drawCatContainerBox(ctx, {
-        x: bx,
-        y: by,
-        w: previewW,
-        h: previewH,
-        color: box.color,
-        capacity: box.capacity,
-        filled: 0,
-        isActive: false,
-        sealProgress01: 0,
-        skin: this.containerSkin,
-        timeSec,
-        phaseOffset: (idx + 1) * 2.15,
-      });
+      if (state.blindConveyor && idx >= 1) {
+        drawMysteryBlindBox(ctx, bx, by, previewW, previewH);
+      } else {
+        drawCatContainerBox(ctx, {
+          x: bx,
+          y: by,
+          w: previewW,
+          h: previewH,
+          color: box.color,
+          capacity: box.capacity,
+          filled: 0,
+          isActive: false,
+          sealProgress01: 0,
+          skin: this.containerSkin,
+          timeSec,
+          phaseOffset: (idx + 1) * 2.15,
+        });
+      }
       ctx.restore();
     });
 
@@ -1756,7 +1814,13 @@ export class BoardRenderer {
       }
     }
 
-    // 3. 机关首遇极简轻胶囊（直接优先于开局派单条显示）
+    // 3. 好友挑战 / 求助常驻目标条（存在时全程可见）
+    if (this.challengeBannerText) {
+      this.drawSimpleMidPill(ctx, layout, midY, this.challengeBannerText, '#F59E0B', 1);
+      return;
+    }
+
+    // 4. 机关首遇极简轻胶囊（直接优先于开局派单条显示）
     if (this.mechanicBanner) {
       this.drawSimpleMidPill(
         ctx,
@@ -1796,7 +1860,18 @@ export class BoardRenderer {
   }
 
   private getMechanicAccentHex(kind: MechanicHintBanner['kind']): string {
-    return kind === 'sleep' ? '#9575CD' : kind === 'tunnel' ? '#FF8A65' : '#FFD54F';
+    switch (kind) {
+      case 'sleep':
+        return '#9575CD';
+      case 'tunnel':
+        return '#FF8A65';
+      case 'paper_bag':
+        return '#FFD54F';
+      case 'taped':
+        return '#F57C00';
+      case 'blind_conveyor':
+        return '#D8A35D';
+    }
   }
 
   private drawSimpleMidPill(
@@ -2011,16 +2086,26 @@ export class BoardRenderer {
         ctx.fill();
         ctx.restore();
 
-        // 缩小并内收出口脉动小三角，最大尖端不超过 r + 0.5，脉动幅度 1.2px
-        const arrowPulse = Math.sin(timeSec * 5.5) * 1.2 + (tapAnim ? 0.6 : 0);
-        const tipX = Math.min(r + 0.5, r - 0.9 + arrowPulse);
-        ctx.fillStyle = '#FFB74D';
-        ctx.strokeStyle = '#2E1F14';
-        ctx.lineWidth = 1.2;
+        // 醒目四向出口发光指示箭（上/下/左/右均在洞口边沿清晰可辨）
+        const arrowPulse = Math.sin(timeSec * 5.2) * 1.4 + (tapAnim ? 0.8 : 0);
+        const tipX = Math.min(r + 2.2, r + 0.4 + arrowPulse);
+        // 出口侧柔亮开口光边，强化方向朝向
+        ctx.strokeStyle = 'rgba(255, 213, 128, 0.72)';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(tipX, 0);
-        ctx.lineTo(tipX - 5.2, -3.8);
-        ctx.lineTo(tipX - 5.2, 3.8);
+        ctx.arc(0, 0, r - 1.2, -0.52, 0.52);
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFD166';
+        ctx.strokeStyle = '#2E1F14';
+        ctx.lineWidth = 1.6;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(tipX + 1.2, 0);
+        ctx.lineTo(tipX - 6.8, -5.2);
+        ctx.lineTo(tipX - 4.8, 0);
+        ctx.lineTo(tipX - 6.8, 5.2);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
@@ -2037,14 +2122,17 @@ export class BoardRenderer {
       }
       ctx.restore();
 
+      // 朝上猫洞的出口箭头位于顶部，将 ×N 角标挪至左下/右下避让，确保出口方向 100% 清晰可见
+      const countBadgeX = tx + cellSize - 24;
+      const countBadgeY = tunnel.direction === 'up' ? ty + cellSize - 18 : ty + 2;
       ctx.fillStyle = rem > 0 ? '#E65100' : '#78909C';
-      roundRectPath(ctx, tx + cellSize - 24, ty + 2, 22, 16, 6);
+      roundRectPath(ctx, countBadgeX, countBadgeY, 22, 16, 6);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 10px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`×${rem}`, tx + cellSize - 13, ty + 10);
+      ctx.fillText(`×${rem}`, countBadgeX + 11, countBadgeY + 8);
     }
 
     for (const cat of state.cats) {
@@ -2128,6 +2216,7 @@ export class BoardRenderer {
         phaseSeed,
         sleeping: cat.sleeping,
         paperBag: cat.paperBag,
+        taped: Boolean(cat.taped),
         airplaneEarsAmount,
         stretchScaleX,
         buttWiggleOffsetPx: sleepJiggle * 0.4,
@@ -2138,25 +2227,14 @@ export class BoardRenderer {
       ctx.restore();
 
       if (cat.sleeping) {
-        const zFloat = (timeSec * 16 + phaseSeed * 10) % 14;
+        const zFloat = (timeSec * 14 + phaseSeed * 10) % 10;
         const zBoost = sleepShake ? 1.3 : 1;
-        let zxOffset = cellSize * 0.36;
-        let zyOffset = -cellSize * 0.38;
-        if (cat.direction === 'left') {
-          zxOffset = -cellSize * 0.36;
-          zyOffset = -cellSize * 0.38;
-        } else if (cat.direction === 'down') {
-          zxOffset = cellSize * 0.38;
-          zyOffset = -cellSize * 0.32;
-        } else if (cat.direction === 'up') {
-          zxOffset = cellSize * 0.38;
-          zyOffset = -cellSize * 0.36;
-        }
+        // 将 Zzz 紧贴在睡猫自身额头内上方，绝不漂移到相邻猫咪缝隙造成归属误读
         const zx = Math.max(
           layout.boardRect.x + 16,
-          Math.min(layout.boardRect.x + layout.boardRect.w - 16, headPx.x + zxOffset)
+          Math.min(layout.boardRect.x + layout.boardRect.w - 16, headPx.x + cellSize * 0.14)
         );
-        const zy = headPx.y + zyOffset - zFloat * 0.55;
+        const zy = headPx.y - cellSize * 0.18 - zFloat * 0.4;
         ctx.save();
         ctx.translate(zx, zy);
         ctx.scale(zBoost, zBoost);
@@ -2216,18 +2294,18 @@ export class BoardRenderer {
     }
 
     ctx.lineCap = 'round';
-    ctx.setLineDash([8, 7]);
-    ctx.lineDashOffset = -timeSec * 52;
+    ctx.setLineDash([7, 7]);
+    ctx.lineDashOffset = -timeSec * 44;
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = 5.5;
+    ctx.strokeStyle = 'rgba(255, 250, 240, 0.68)';
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
     ctx.moveTo(headCenter.x, headCenter.y);
     ctx.quadraticCurveTo(ctrlX, ctrlY, destX, destY);
     ctx.stroke();
 
-    ctx.strokeStyle = '#E06D1B';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(224, 109, 27, 0.86)';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(headCenter.x, headCenter.y);
     ctx.quadraticCurveTo(ctrlX, ctrlY, destX, destY);

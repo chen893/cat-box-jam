@@ -137,7 +137,7 @@ export interface WxGameGlobal {
   onTouchMove?(cb: (e: WxTouchEvent) => void): void;
   onTouchEnd?(cb: (e: WxTouchEvent) => void): void;
   onTouchCancel?(cb: (e: WxTouchEvent) => void): void;
-  onShow?(cb: () => void): void;
+  onShow?(cb: (res?: { query?: Record<string, string> }) => void): void;
   onHide?(cb: () => void): void;
   createRewardedVideoAd?(opts: { adUnitId: string }): WxRewardedVideoAd;
   createWebAudioContext?(): WxWebAudioContext;
@@ -146,10 +146,18 @@ export interface WxGameGlobal {
     success?: () => void;
     fail?: (err: unknown) => void;
   }): void;
+  showShareImageMenu?(opts: {
+    path: string;
+    needShowEntrance?: boolean;
+    entrancePath?: string;
+    success?: () => void;
+    fail?: (err: unknown) => void;
+  }): void;
   showToast?(opts: { title: string; icon?: 'none' | 'success' }): void;
   showShareMenu?(opts?: WxShowShareMenuOptions): void;
   onShareAppMessage?(cb: () => WxShareAppMessagePayload): void;
   shareAppMessage?(opts: WxShareAppMessagePayload): void;
+  getLaunchOptionsSync?(): { query?: Record<string, string> };
 }
 
 declare global {

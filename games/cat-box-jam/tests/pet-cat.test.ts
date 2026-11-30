@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LOUNGE_CATS } from '@cat-box-jam/core';
 import {
+  CAT_CARD_HEIGHT,
+  CAT_CARD_WIDTH,
+  drawCatPolaroidCard,
   PetCatRenderer,
   type BoardCanvasHost,
   type CanvasLike,
@@ -133,9 +136,13 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     expect(lastPurrCall?.[0]).toBe(0);
   });
 
-  it('全部 13 种花色渲染与极端 dt / NaN 触控输入下零崩溃、零 NaN 失控', () => {
-    const renderer = new PetCatRenderer(createStubCanvas(), createStubHost());
+  it('全部 14 种花色（含招财锦鲤）渲染、投喂小鱼干高潮与极端 dt / NaN 触控输入下零崩溃', () => {
+    const onClimaxMeow = vi.fn();
+    const renderer = new PetCatRenderer(createStubCanvas(), createStubHost(), {
+      onClimaxMeow,
+    });
 
+    expect(LOUNGE_CATS.length).toBe(14);
     for (const cat of LOUNGE_CATS) {
       renderer.setCat(cat.id);
       renderer.renderFrame(1 / 60);
@@ -143,6 +150,15 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
       expect(snap.catId).toBe(cat.id);
       expect(snap.bodyAspectRatio).toBeLessThanOrEqual(1.5);
     }
+
+    // 切到限定「招财锦鲤」投喂小鱼干：瞬间满槽幸福麻薯态并触发短喵回调
+    renderer.setCat('lucky_koi');
+    renderer.feedFishTreat();
+    const treatSnap = renderer.getStateSnapshot();
+    expect(treatSnap.catId).toBe('lucky_koi');
+    expect(treatSnap.bliss01).toBe(1);
+    expect(treatSnap.climaxActive).toBe(true);
+    expect(onClimaxMeow).toHaveBeenCalledTimes(1);
 
     // 注入非法坐标与超大/零/负 dt
     renderer.handlePointerDown(Number.NaN, Number.POSITIVE_INFINITY);
@@ -161,7 +177,7 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     expect(Number.isFinite(snap.bodyAspectRatio)).toBe(true);
   });
 
-  it('注入厚涂毛绒分层位图后自动切换 28 条带弹簧形变模式并覆盖全 13 只花色', () => {
+  it('注入厚涂毛绒分层位图后自动切换 28 条带弹簧形变模式并覆盖全 14 只花色', () => {
     const drawImageSpy = vi.fn();
     const ctx = new Proxy(
       {
@@ -211,6 +227,7 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
         calico_cat: fakeImg(600, 600),
         siamese_cat: fakeImg(600, 600),
         ragdoll_cat: fakeImg(600, 600),
+        lucky_koi: fakeImg(600, 600),
       },
     });
 
@@ -223,11 +240,41 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     // 至少包含背景(1) + 28 条带猫咪网格(28) + 针织手掌(1) = 30 次 drawImage
     expect(drawImageSpy.mock.calls.length).toBeGreaterThanOrEqual(30);
 
-    // 遍历全部 13 只花色（含 7 只离屏色阶映射花色），全部命中厚涂模式且零异常
+    // 遍历全部 14 只花色（7 只直绘原生厚涂位图 + 7 只离屏色阶映射花色），全部命中厚涂模式且零异常
     for (const cat of LOUNGE_CATS) {
       renderer.setCat(cat.id);
       renderer.renderFrame(1 / 60);
       expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(true);
+    }
+  });
+
+  it('14 只猫咪平滑覆盖全 6 章 60 关，且 3:4 拍立得分享卡兼容预留章与真实太阳码注入', () => {
+    expect(LOUNGE_CATS.map((c) => c.unlockCompletedLevels)).toEqual([
+      0, 0, 0, 1, 3, 6, 10, 15, 20, 25, 30, 38, 48, 60,
+    ]);
+
+    const canvas = createStubCanvas();
+    canvas.width = CAT_CARD_WIDTH;
+    canvas.height = CAT_CARD_HEIGHT;
+    const ctx = canvas.getContext('2d')!;
+    const fakeCode = {
+      naturalWidth: 256,
+      naturalHeight: 256,
+      width: 256,
+      height: 256,
+      complete: true,
+    } as unknown as CanvasImageSource;
+
+    for (const platform of ['web', 'xhs', 'wechat-game'] as const) {
+      drawCatPolaroidCard(ctx, {
+        catId: 'lucky_koi',
+        stationRankTitle: '金牌装猫官',
+        completedMainCount: 18,
+        stationCode: 'MJ-H2P5-GL',
+        dateText: '2026-11-30',
+        platform,
+        miniProgramCodeImage: platform === 'wechat-game' ? fakeCode : null,
+      });
     }
   });
 });

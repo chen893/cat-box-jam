@@ -1,7 +1,8 @@
 export type AdPlacement =
   | 'revive_return_two'
   | 'revive_magnet'
-  | 'preunlock_sixth_slot';
+  | 'preunlock_sixth_slot'
+  | 'hint_step';
 
 export type AdSessionStatus = 'idle' | 'playing' | 'completed' | 'aborted';
 

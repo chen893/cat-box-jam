@@ -1,12 +1,19 @@
 import {
+  buildChallengeShareCopy,
+  buildGiftInviteCopy,
   CONTAINER_SKINS,
   DEFAULT_AD_DURATION_MS,
   formatLocalDateSeed,
+  getLevelChapter,
   getLoungeCatSpec,
   isContainerUnlocked,
   isLoungeCatUnlocked,
+  LEVEL_CHAPTERS,
   LOUNGE_CATS,
   MAIN_LEVELS,
+  normalizeLoungeCatId,
+  parseChallengeToken,
+  SHARE_GIFT_MILESTONES,
   type AdPlacement,
   type ContainerSkinId,
   type LoungeCatId,
@@ -14,7 +21,10 @@ import {
 } from '@cat-box-jam/core';
 import {
   BoardRenderer,
+  CAT_CARD_HEIGHT,
+  CAT_CARD_WIDTH,
   CatLoungeRenderer,
+  drawCatPolaroidCard,
   drawLoungeCatAvatar,
   PetCatRenderer,
   renderCatExpressReceiptDataUrl,
@@ -35,6 +45,7 @@ import { createXhsPlatformHost } from './platform/xhs-host.ts';
 import { getContainerSkinSvg, SVG_ICONS } from './ui/icons.ts';
 
 declare const __APP_TARGET__: 'web' | 'xhs';
+declare const __ENABLE_DIAGNOSTICS_UI__: boolean;
 
 function resolvePlatformHost(): H5PlatformHost {
   const target = typeof __APP_TARGET__ !== 'undefined' ? __APP_TARGET__ : 'web';
@@ -51,6 +62,9 @@ class CatBoxJamH5App {
   private readonly loungeRenderer: CatLoungeRenderer;
   private readonly petRenderer: PetCatRenderer;
   private selectedLoungeCatId: LoungeCatId = 'orange_tabby';
+  private guestPreviewCatId: LoungeCatId | null = null;
+  private selectedChapterId = 1;
+  private debugDiagnosticsEnabled = false;
   private homeHubOpen = false;
   private petRoomOpen = false;
   private packDuckTimerId: number | null = null;
@@ -63,6 +77,8 @@ class CatBoxJamH5App {
   private armedAction: { kind: 'restart'; timerId: number } | null = null;
   private currentReceiptDataUrl = '';
   private currentReceiptFilename = 'cat-express-receipt.png';
+  private currentCatPosterDataUrl = '';
+  private currentCatPosterFilename = 'cat-polaroid.png';
 
   private readonly hudBar = document.querySelector('.hud-bar') as HTMLElement;
   private readonly puzzleStageWrap = document.getElementById('puzzle-stage-wrap')!;
@@ -76,6 +92,7 @@ class CatBoxJamH5App {
   private readonly hudModeBadge = document.getElementById('hud-mode-badge')!;
   private readonly hudLevelTitle = document.getElementById('hud-level-title')!;
   private readonly hudSkinDot = document.getElementById('hud-skin-dot')!;
+  private readonly hubGiftsDot = document.getElementById('hub-gifts-dot')!;
   private readonly hudLoungeDot = document.getElementById('hud-lounge-dot')!;
   private readonly hubCatsDot = document.getElementById('hub-cats-dot')!;
   private readonly soundIcon = document.getElementById('sound-icon')!;
@@ -85,6 +102,15 @@ class CatBoxJamH5App {
   private readonly btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
   private readonly btnHubPlay = document.getElementById(
     'btn-hub-play'
+  ) as HTMLButtonElement;
+  private readonly btnPetTreat = document.getElementById(
+    'btn-pet-treat'
+  ) as HTMLButtonElement;
+  private readonly btnPetShareCard = document.getElementById(
+    'btn-pet-share-card'
+  ) as HTMLButtonElement;
+  private readonly btnPetAdoptPlay = document.getElementById(
+    'btn-pet-adopt-play'
   ) as HTMLButtonElement;
 
   private readonly deadendDialog = document.getElementById(
@@ -102,6 +128,12 @@ class CatBoxJamH5App {
   ) as HTMLDialogElement;
   private readonly telemetryDialog = document.getElementById(
     'telemetry-dialog'
+  ) as HTMLDialogElement;
+  private readonly giftsDialog = document.getElementById(
+    'gifts-dialog'
+  ) as HTMLDialogElement;
+  private readonly catPosterDialog = document.getElementById(
+    'cat-poster-dialog'
   ) as HTMLDialogElement;
 
   constructor() {
@@ -215,11 +247,29 @@ class CatBoxJamH5App {
     if (petBackIcon) {
       petBackIcon.innerHTML = SVG_ICONS.backArrow;
     }
+    const hubGiftsIcon = document.getElementById('hub-gifts-icon');
+    if (hubGiftsIcon) {
+      hubGiftsIcon.innerHTML = SVG_ICONS.giftBox;
+    }
+    const petTreatIcon = document.getElementById('pet-treat-icon');
+    if (petTreatIcon) {
+      petTreatIcon.innerHTML = SVG_ICONS.fishTreat;
+    }
+    const petShareIcon = document.getElementById('pet-share-icon');
+    if (petShareIcon) {
+      petShareIcon.innerHTML = SVG_ICONS.polaroidCamera;
+    }
+    const copyCatLinkBtn = document.getElementById('btn-copy-cat-preview-link');
+    if (copyCatLinkBtn && this.host.policy.platform === 'xhs') {
+      copyCatLinkBtn.hidden = true;
+    }
 
-    // 非开发/非 Web 发行态（如小红书正式包）自动隐藏诊断 JSON 折叠区，避免测试元素外露
+    // 生产产物编译期彻底剔除诊断 JSON 面板，仅本地开发模式允许开启
+    this.debugDiagnosticsEnabled =
+      typeof __ENABLE_DIAGNOSTICS_UI__ !== 'undefined' && __ENABLE_DIAGNOSTICS_UI__;
     const detailsEl = document.getElementById('telemetry-details');
-    if (detailsEl && !this.host.policy.showTelemetryDiagnostics) {
-      detailsEl.setAttribute('hidden', 'true');
+    if (detailsEl) {
+      detailsEl.hidden = !this.debugDiagnosticsEnabled;
     }
 
     this.bindEvents();
@@ -228,8 +278,11 @@ class CatBoxJamH5App {
     this.syncStageAfterSessionReset();
     this.renderer.startLoop();
 
+    // URL 深度直达：自动解析好友分享的 ?challenge=... 挑衅/破局卡 或 ?gift=... 互寄盲盒单号
+    const inboundHandled = this.handleInboundShareQuery();
+
     // 隐形双态路由：新客（0 通关）零门槛直入 Lv.1；老客复访落无框极简绘本主页
-    if (this.session.shouldStartAtHomeHub()) {
+    if (!inboundHandled && this.session.shouldStartAtHomeHub()) {
       this.openHomeHub();
     }
 
@@ -242,12 +295,25 @@ class CatBoxJamH5App {
         getTutorialTarget: () => this.renderer.getTutorialTarget(),
         getLayout: () => this.renderer.getLayout(),
         getWinningMoveCatIds: () => this.session.getWinningMoveCatIds(),
+        loadMainLevel: (levelNumber: number) => this.loadMainLevel(levelNumber),
         openHomeHub: (catId?: LoungeCatId) => this.openHomeHub(catId),
         closeHomeHub: () => this.closeHomeHub(),
         isHomeHubOpen: () => this.homeHubOpen,
         openPetRoom: () => this.openPetRoom(),
         closePetRoom: () => this.closePetRoom(),
         isPetRoomOpen: () => this.petRoomOpen,
+        openGiftsDialog: () => this.openGiftsDialog(),
+        getStationCode: () => this.session.getShareGiftStatus().stationCode,
+        getShareGiftStatus: () => this.session.getShareGiftStatus(),
+        redeemFriendGiftCode: (code: string) => this.session.redeemFriendGiftCode(code),
+        startChallenge: (token: string) => {
+          const parsed = this.session.startChallengeFromToken(token);
+          if (parsed) {
+            this.closeHomeHub();
+            this.syncStageAfterSessionReset();
+          }
+          return parsed;
+        },
         getLoungeSnapshot: () => this.loungeRenderer.getStateSnapshot(),
         getPetSnapshot: () => this.petRenderer.getStateSnapshot(),
         getPetStrokeZoneClient: () => {
@@ -284,6 +350,109 @@ class CatBoxJamH5App {
     }
   }
 
+  private handleInboundShareQuery(): boolean {
+    if (typeof window === 'undefined' || !window.location?.search) return false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const hasChallenge = params.has('challenge');
+      const hasGift = params.has('gift');
+      const hasCat = params.has('cat');
+      if (!hasChallenge && !hasGift && !hasCat) return false;
+
+      const challengeParam = (params.get('challenge') ?? '').trim();
+      const giftParam = (params.get('gift') ?? '').trim();
+      const catParam = (params.get('cat') ?? '').trim();
+
+      if (window.history && typeof window.history.replaceState === 'function') {
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+
+      if (hasCat) {
+        if (giftParam) {
+          this.session.redeemFriendGiftCode(giftParam);
+          this.updateContainerBadgeUi();
+        }
+        const validCat = normalizeLoungeCatId(catParam);
+        if (validCat) {
+          this.openPetRoomForCatPreview(validCat);
+          return true;
+        }
+        this.renderer.triggerTransientPill('猫咪预览链接无效，已进入当前关卡', 2400);
+        return false;
+      }
+
+      if (hasChallenge) {
+        if (!challengeParam) {
+          this.renderer.triggerTransientPill('挑战链接参数为空，已回到当前关卡', 2400);
+          return false;
+        }
+        const res = this.session.startChallengeFromToken(challengeParam);
+        if (res.ok && res.payload) {
+          this.closeHomeHub();
+          this.syncStageAfterSessionReset();
+          return true;
+        }
+        this.renderer.triggerTransientPill('挑战链接已失效或格式有误，已为你回到当前关卡', 2600);
+        return false;
+      }
+
+      if (hasGift) {
+        this.openHomeHub();
+        if (!giftParam) {
+          this.openGiftsDialog('邀请链接中未包含好友单号，可手动粘贴 MJ-XXXX-XX 单号拆盒', true);
+          return true;
+        }
+        const res = this.session.redeemFriendGiftCode(giftParam);
+        this.updateContainerBadgeUi();
+        this.openGiftsDialog(res.message, !res.ok);
+        return true;
+      }
+    } catch {
+      // ignore malformed URL query
+    }
+    return false;
+  }
+
+  private async copyTextToClipboard(text: string): Promise<boolean> {
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // fallback below
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  private buildShareUrl(queryKey: 'gift' | 'challenge', value: string): string {
+    if (
+      typeof window !== 'undefined' &&
+      window.location &&
+      (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+    ) {
+      return `${window.location.origin}${window.location.pathname}?${queryKey}=${encodeURIComponent(value)}`;
+    }
+    return '';
+  }
+
   private safeVibrate(pattern: number | number[]): void {
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -301,16 +470,6 @@ class CatBoxJamH5App {
     }
     this.btnRestart.classList.remove('armed');
     this.hudConfirmToast.hidden = true;
-  }
-
-  private showHudToast(text: string, durationMs = 2200): void {
-    this.hudConfirmToast.textContent = text;
-    this.hudConfirmToast.hidden = false;
-    window.setTimeout(() => {
-      if (!this.armedAction && this.hudConfirmToast.textContent === text) {
-        this.hudConfirmToast.hidden = true;
-      }
-    }, durationMs);
   }
 
   private armOrExecute(kind: 'restart', execute: () => void): void {
@@ -338,9 +497,22 @@ class CatBoxJamH5App {
     this.armedAction = { kind, timerId };
   }
 
+  private formatActiveChallengeBanner(): string | null {
+    const ch = this.session.getActiveChallenge();
+    if (!ch) return null;
+    if (ch.mode === 'help') {
+      return '好友求助破局 · 过关双倍送小鱼干与救场券';
+    }
+    if (ch.targetMoves && ch.targetMoves > 0) {
+      return `好友战书：目标 ≤ ${ch.targetMoves} 步过关`;
+    }
+    return '好友同盘面挑战 · 过关领赏金';
+  }
+
   private syncStageAfterSessionReset(): void {
     this.clearArmedAction();
     this.closeAllDialogs();
+    this.renderer.setChallengeBanner(this.formatActiveChallengeBanner());
     this.renderer.setMechanicHintBanner(this.session.getActiveMechanicHint());
     this.renderer.setState(this.session.getState(), { resetFx: true });
     const dispatch = this.session.getDispatchBannerInfo();
@@ -377,20 +549,41 @@ class CatBoxJamH5App {
       level.levelNumber > 0
         ? `Lv.${level.levelNumber}`
         : formatLocalDateSeed().slice(5);
+
+    const cruxBadge = document.getElementById('hud-crux-badge');
+    if (cruxBadge) {
+      cruxBadge.hidden = this.session.isDaily() || level.tier !== 'crux';
+    }
+
+    const hintBadge = document.getElementById('hud-hint-badge');
+    if (hintBadge) {
+      const freeHints = this.session.getRemainingFreeHints();
+      hintBadge.textContent = freeHints > 0 ? String(freeHints) : '券';
+      hintBadge.classList.toggle('empty', freeHints <= 0);
+    }
   }
 
   private updateSoundUi(): void {
-    const iconHtml = this.sound.isMuted() ? SVG_ICONS.soundOff : SVG_ICONS.soundOn;
+    const muted = this.sound.isMuted();
+    const iconHtml = muted ? SVG_ICONS.soundOff : SVG_ICONS.soundOn;
     this.soundIcon.innerHTML = iconHtml;
     this.hubSoundIcon.innerHTML = iconHtml;
     this.petSoundIcon.innerHTML = iconHtml;
+    for (const id of ['btn-toggle-sound', 'btn-hub-sound', 'btn-pet-sound']) {
+      const btn = document.getElementById(id);
+      if (btn) {
+        btn.setAttribute('aria-pressed', String(muted));
+      }
+    }
   }
 
   private updateContainerBadgeUi(): void {
     const unseenSkins = this.session.hasUnseenUnlockedSkins();
     const unseenCats = this.session.hasUnseenUnlockedCats();
+    const giftStatus = this.session.getShareGiftStatus();
     this.hudSkinDot.hidden = !unseenSkins;
     this.hubCatsDot.hidden = !unseenCats;
+    this.hubGiftsDot.hidden = giftStatus.claimedCount >= 3;
     this.hudLoungeDot.hidden = !(unseenSkins || unseenCats);
   }
 
@@ -453,7 +646,8 @@ class CatBoxJamH5App {
 
     const completedCount = this.session.getCompletedMainCount();
     const dailyCount = this.session.getCompletedDailyCount();
-    if (focusCatId && isLoungeCatUnlocked(focusCatId, completedCount, dailyCount)) {
+    const bonusCats = this.session.getShareGiftStatus().bonusUnlockedCats;
+    if (focusCatId && isLoungeCatUnlocked(focusCatId, completedCount, dailyCount, bonusCats)) {
       this.selectedLoungeCatId = focusCatId;
     } else {
       this.selectedLoungeCatId = this.session.getFeaturedCatId();
@@ -488,7 +682,7 @@ class CatBoxJamH5App {
     this.renderer.resize();
   }
 
-  private openPetRoom(): void {
+  private openPetRoom(previewCatId: LoungeCatId | null = null): void {
     this.clearPackDuckTimer();
     this.closeAllDialogs();
     this.session.markUnlockedCatsSeen();
@@ -505,7 +699,9 @@ class CatBoxJamH5App {
     this.mediaAudio.setPetRoomAmbience(true);
 
     this.selectedLoungeCatId = this.session.getFeaturedCatId();
-    this.petRenderer.setCat(this.selectedLoungeCatId);
+    this.guestPreviewCatId = previewCatId;
+    const targetCatId = this.guestPreviewCatId ?? this.selectedLoungeCatId;
+    this.petRenderer.setCat(targetCatId);
     this.petArtLoader.ensureLoading((assets) => {
       this.petRenderer.setAssets(assets);
     });
@@ -515,12 +711,24 @@ class CatBoxJamH5App {
     this.petRenderer.start();
   }
 
+  private openPetRoomForCatPreview(catId: LoungeCatId): void {
+    if (this.session.isLoungeCatUnlockedNow(catId)) {
+      this.guestPreviewCatId = null;
+      this.selectLoungeCat(catId);
+      this.openPetRoom(null);
+      return;
+    }
+    this.openPetRoom(catId);
+  }
+
   private closePetRoom(): void {
     if (!this.petRoomOpen) return;
+    this.guestPreviewCatId = null;
     this.petRoomOpen = false;
     this.mediaAudio.setPetRoomAmbience(false);
     this.petRenderer.stop();
     this.petRoomView.hidden = true;
+    this.petRenderer.setCat(this.selectedLoungeCatId);
     this.openHomeHub(this.selectedLoungeCatId);
   }
 
@@ -529,11 +737,13 @@ class CatBoxJamH5App {
       !isLoungeCatUnlocked(
         catId,
         this.session.getCompletedMainCount(),
-        this.session.getCompletedDailyCount()
+        this.session.getCompletedDailyCount(),
+        this.session.getShareGiftStatus().bonusUnlockedCats
       )
     ) {
       return;
     }
+    this.guestPreviewCatId = null;
     this.selectedLoungeCatId = catId;
     this.session.setFeaturedCat(catId);
     this.loungeRenderer.setCat(catId);
@@ -545,21 +755,45 @@ class CatBoxJamH5App {
   }
 
   private syncPetRoomUi(): void {
-    const activeCat = getLoungeCatSpec(this.selectedLoungeCatId);
+    const isGuestPreview = this.guestPreviewCatId !== null;
+    const displayCatId = this.guestPreviewCatId ?? this.selectedLoungeCatId;
+    const activeCat = getLoungeCatSpec(displayCatId);
     const nameEl = document.getElementById('pet-room-name');
     const tagEl = document.getElementById('pet-room-tagline');
     if (nameEl) nameEl.textContent = activeCat.name;
-    if (tagEl) tagEl.textContent = activeCat.tagline;
+    if (tagEl) {
+      if (isGuestPreview) {
+        const unlockRule = activeCat.unlockWithShareFriends
+          ? `拆满 ${activeCat.unlockWithShareFriends} 位好友礼盒`
+          : activeCat.unlockWithDaily
+            ? `通关 Lv.${activeCat.unlockCompletedLevels} 或完成每日残局`
+            : `通关 Lv.${activeCat.unlockCompletedLevels} `;
+        tagEl.textContent = `好友特邀云吸猫试撸 · ${unlockRule.trim()} 即可永久领养`;
+      } else {
+        tagEl.textContent = activeCat.tagline;
+      }
+    }
+
+    const treats = this.session.getFishTreats();
+    this.btnPetTreat.hidden = isGuestPreview;
+    this.btnPetAdoptPlay.hidden = !isGuestPreview;
+    this.btnPetTreat.classList.toggle('empty', treats <= 0);
+    const treatLabel = document.getElementById('pet-treat-label');
+    if (treatLabel) {
+      treatLabel.textContent =
+        treats > 0 ? `喂小鱼干 ×${treats}` : '小鱼干 ×0 · 去领';
+    }
 
     const completedCount = this.session.getCompletedMainCount();
     const dailyCount = this.session.getCompletedDailyCount();
+    const bonusCats = this.session.getShareGiftStatus().bonusUnlockedCats;
     const railEl = document.getElementById('pet-cat-rail');
     if (!railEl) return;
 
     railEl.innerHTML = '';
     for (const cat of LOUNGE_CATS) {
-      const unlocked = isLoungeCatUnlocked(cat.id, completedCount, dailyCount);
-      const isActive = cat.id === this.selectedLoungeCatId;
+      const unlocked = isLoungeCatUnlocked(cat.id, completedCount, dailyCount, bonusCats);
+      const isActive = cat.id === displayCatId;
 
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -570,9 +804,11 @@ class CatBoxJamH5App {
 
       const subLabel = unlocked
         ? cat.name
-        : cat.unlockWithDaily
-          ? `通${cat.unlockCompletedLevels}关/残局`
-          : `通${cat.unlockCompletedLevels}关`;
+        : cat.unlockWithShareFriends
+          ? `邀${cat.unlockWithShareFriends}友解锁`
+          : cat.unlockWithDaily
+            ? `通${cat.unlockCompletedLevels}关/残局`
+            : `通${cat.unlockCompletedLevels}关`;
 
       btn.innerHTML = `
         <img class="pet-rail-avatar" src="${this.getCatAvatarDataUrl(cat.id)}" alt="${cat.name}" width="52" height="52" />
@@ -588,9 +824,11 @@ class CatBoxJamH5App {
             this.mediaAudio.playHappyMeow('normal', cat.id);
           }
         } else if (tagEl) {
-          tagEl.textContent = cat.unlockWithDaily
-            ? `通关 Lv.${cat.unlockCompletedLevels} 或完成每日残局即可解锁「${cat.name}」`
-            : `再通 ${Math.max(1, cat.unlockCompletedLevels - completedCount)} 关即可解锁「${cat.name}」`;
+          tagEl.textContent = cat.unlockWithShareFriends
+            ? `在主页「驿站礼盒」拆满 ${cat.unlockWithShareFriends} 位好友单号即可领养限定「${cat.name}」`
+            : cat.unlockWithDaily
+              ? `通关 Lv.${cat.unlockCompletedLevels} 或完成每日残局即可解锁「${cat.name}」`
+              : `再通 ${Math.max(1, cat.unlockCompletedLevels - completedCount)} 关即可解锁「${cat.name}」`;
         }
       });
 
@@ -618,6 +856,13 @@ class CatBoxJamH5App {
         ? '继续今日残局'
         : `继续打包 Lv.${lv.levelNumber}`;
     }
+
+    const todayDailyId = `daily-${formatLocalDateSeed()}`;
+    const dailyDone = this.session.getSave().completedLevelIds.includes(todayDailyId);
+    const dailyBadge = document.getElementById('hub-daily-done-badge');
+    if (dailyBadge) {
+      dailyBadge.hidden = !dailyDone;
+    }
   }
 
   private hasAnyOpenDialog(): boolean {
@@ -627,7 +872,9 @@ class CatBoxJamH5App {
       this.victoryDialog.open ||
       this.containersDialog.open ||
       this.levelsDialog.open ||
-      this.telemetryDialog.open
+      this.telemetryDialog.open ||
+      this.giftsDialog.open ||
+      this.catPosterDialog.open
     );
   }
 
@@ -651,6 +898,8 @@ class CatBoxJamH5App {
       this.containersDialog,
       this.levelsDialog,
       this.telemetryDialog,
+      this.giftsDialog,
+      this.catPosterDialog,
     ];
     for (const dlg of allDialogs) {
       dlg.addEventListener('close', () => {
@@ -662,6 +911,8 @@ class CatBoxJamH5App {
       this.containersDialog,
       this.levelsDialog,
       this.telemetryDialog,
+      this.giftsDialog,
+      this.catPosterDialog,
     ]) {
       auxDlg.addEventListener('close', () => {
         window.setTimeout(() => {
@@ -818,6 +1069,132 @@ class CatBoxJamH5App {
       this.openContainersDialog();
     });
 
+    document.getElementById('btn-hub-gifts')!.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      this.openGiftsDialog();
+    });
+
+    this.btnPetShareCard.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      this.openCatPosterDialog();
+    });
+
+    this.btnPetAdoptPlay.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      this.guestPreviewCatId = null;
+      this.petRoomOpen = false;
+      this.mediaAudio.setPetRoomAmbience(false);
+      this.petRenderer.stop();
+      this.petRoomView.hidden = true;
+      this.petRenderer.setCat(this.selectedLoungeCatId);
+      this.homeHubOpen = false;
+      this.loungeRenderer.stop();
+      this.homeHubView.hidden = true;
+      this.hudBar.hidden = false;
+      this.puzzleStageWrap.hidden = false;
+      this.renderer.resize();
+    });
+
+    document.getElementById('btn-download-cat-poster')!.addEventListener('click', (e) => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      if (this.host.policy.platform === 'xhs') {
+        e.preventDefault();
+        if (!this.currentCatPosterDataUrl) return;
+        void this.host
+          .saveReceiptImage(this.currentCatPosterDataUrl, this.currentCatPosterFilename)
+          .then((res) => {
+            this.showDialogInlineToast('cat-poster-toast', res.message);
+          });
+      }
+    });
+
+    document.getElementById('btn-copy-cat-preview-link')!.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      const catId = this.guestPreviewCatId ?? this.selectedLoungeCatId;
+      const spec = getLoungeCatSpec(catId);
+      const code = this.session.getShareGiftStatus().stationCode;
+      const base =
+        typeof window !== 'undefined' && window.location
+          ? `${window.location.origin}${window.location.pathname}`
+          : '';
+      const previewUrl = base
+        ? `${base}?cat=${encodeURIComponent(catId)}&gift=${encodeURIComponent(code)}`
+        : `?cat=${encodeURIComponent(catId)}&gift=${encodeURIComponent(code)}`;
+      const shareText = `快来《猫猫钻纸箱》云撸这只软乎乎的「${spec.name}」！点开直接进屋试撸同款主子：${previewUrl}`;
+      void this.copyTextToClipboard(shareText).then((copied) => {
+        this.showDialogInlineToast(
+          'cat-poster-toast',
+          copied
+            ? `已复制「${spec.name}」直看链接，好友点开即可试撸！`
+            : `请手动复制预览地址：${previewUrl}`
+        );
+      });
+    });
+
+    this.btnPetTreat.addEventListener('click', () => {
+      this.unlockAllAudio();
+      if (this.session.getFishTreats() <= 0) {
+        this.sound.playUiTick();
+        this.closePetRoom();
+        this.openGiftsDialog('拆好友盲盒或完成好友挑战，即可领取更多撸猫小鱼干！', false);
+        return;
+      }
+      const feedRes = this.session.consumeFishTreat();
+      if (!feedRes.consumed) {
+        this.syncPetRoomUi();
+        return;
+      }
+      this.petRenderer.feedFishTreat();
+      if (!this.mediaAudio.playPetTrill(this.selectedLoungeCatId)) {
+        this.mediaAudio.playHappyMeow('normal', this.selectedLoungeCatId);
+      }
+      this.safeVibrate(14);
+      this.syncPetRoomUi();
+    });
+
+    document.getElementById('btn-copy-gift-link')!.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      const status = this.session.getShareGiftStatus();
+      const shareUrl = this.buildShareUrl('gift', status.stationCode);
+      const copyText = buildGiftInviteCopy(status.stationCode, shareUrl);
+      void this.copyTextToClipboard(copyText).then((copied) => {
+        this.setGiftsFeedback(
+          copied
+            ? `已复制分享口令与链接（${status.stationCode}），发给好友互拆盲盒！`
+            : `请手动复制单号：${status.stationCode}`,
+          false
+        );
+      });
+    });
+
+    const giftsForm = document.getElementById('gifts-redeem-form');
+    if (giftsForm) {
+      giftsForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        this.unlockAllAudio();
+        const input = document.getElementById('friend-code-input') as HTMLInputElement;
+        const rawCode = input.value.trim();
+        const res = this.session.redeemFriendGiftCode(rawCode);
+        if (res.ok) {
+          input.value = '';
+          if (!this.mediaAudio.playVictoryChime()) {
+            this.sound.playVictoryFanfare();
+          }
+          this.updateContainerBadgeUi();
+          this.syncHomeHubUi();
+        } else {
+          this.sound.playUiTick();
+        }
+        this.renderGiftsDialogBody(res.message, !res.ok);
+      });
+    }
+
     document.getElementById('btn-hub-cats')!.addEventListener('click', () => {
       this.unlockAllAudio();
       this.sound.playUiTick();
@@ -850,10 +1227,10 @@ class CatBoxJamH5App {
     });
 
     document.getElementById('btn-replay-guide')!.addEventListener('click', () => {
-      this.sound.unlock();
+      this.unlockAllAudio();
       this.sound.playUiTick();
       this.clearArmedAction();
-      this.renderer.setTutorialTarget(this.session.requestManualGuide(3));
+      this.handleHintButtonClick();
     });
 
     this.btnRestart.addEventListener('click', () => {
@@ -896,6 +1273,46 @@ class CatBoxJamH5App {
       this.restartLevel();
     });
 
+    document.getElementById('btn-deadend-help')!.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      const token = this.session.buildCurrentChallengeToken('help');
+      const payload = parseChallengeToken(token);
+      const url = this.buildShareUrl('challenge', token);
+      const lv = this.session.getLevel();
+      const copy = payload
+        ? buildChallengeShareCopy(payload, lv.title, url)
+        : `挑战口令：${token}`;
+      void this.copyTextToClipboard(copy).then((copied) => {
+        this.showDialogInlineToast(
+          'deadend-share-toast',
+          copied
+            ? '已复制破局求助链接，发给好友直接挑战同盘面！'
+            : `挑战口令：${token}`
+        );
+      });
+    });
+
+    document.getElementById('btn-victory-challenge')!.addEventListener('click', () => {
+      this.unlockAllAudio();
+      this.sound.playUiTick();
+      const token = this.session.buildCurrentChallengeToken('versus');
+      const payload = parseChallengeToken(token);
+      const url = this.buildShareUrl('challenge', token);
+      const lv = this.session.getLevel();
+      const copy = payload
+        ? buildChallengeShareCopy(payload, lv.title, url)
+        : `战书口令：${token}`;
+      void this.copyTextToClipboard(copy).then((copied) => {
+        this.showDialogInlineToast(
+          'victory-share-toast',
+          copied
+            ? '已复制挑衅战书，发给好友同盘面比步数！'
+            : `战书口令：${token}`
+        );
+      });
+    });
+
     document.getElementById('btn-ad-abort')!.addEventListener('click', () => {
       this.sound.unlock();
       this.sound.playUiTick();
@@ -917,7 +1334,7 @@ class CatBoxJamH5App {
         void this.host
           .saveReceiptImage(this.currentReceiptDataUrl, this.currentReceiptFilename)
           .then((res) => {
-            this.showHudToast(res.message);
+            this.showDialogInlineToast('victory-share-toast', res.message);
           });
       }
     });
@@ -931,7 +1348,87 @@ class CatBoxJamH5App {
     });
   }
 
+  private showDialogInlineToast(elementId: string, text: string, durationMs = 2600): void {
+    const el = document.getElementById(elementId);
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+    window.setTimeout(() => {
+      if (el.textContent === text) {
+        el.hidden = true;
+      }
+    }, durationMs);
+  }
+
+  private handleHintButtonClick(): void {
+    const freeRes = this.session.requestFreeManualGuide();
+    if (freeRes.granted && freeRes.guide) {
+      this.renderer.setTutorialTarget(freeRes.guide);
+      this.syncHud();
+      return;
+    }
+    if (freeRes.reason === 'no_move') {
+      this.renderer.triggerTransientPill('当前盘面暂无推荐步');
+      return;
+    }
+
+    // 本局免费提示已用完：先预验当前盘面确有可走提示步，再扣券/扣额度/播激励视频，绝不空扣！
+    if (!this.session.canRequestManualGuide()) {
+      this.renderer.triggerTransientPill('当前盘面暂无可行指引，建议重开本关');
+      return;
+    }
+
+    if (this.session.getReviveTickets() > 0) {
+      const ticketRes = this.session.commitDirectPlacement(
+        'hint_step',
+        performance.now(),
+        false,
+        true
+      );
+      if (ticketRes.applied) {
+        this.renderer.setTutorialTarget(this.session.computeTutorialGuide());
+        this.renderer.triggerTransientPill('已用 1 张礼盒券 · 指引下一步');
+        this.syncHud();
+        return;
+      }
+    }
+
+    if (this.host.policy.reviveGateMode === 'daily_quota') {
+      const remaining = this.session.getDailyReviveQuotaRemaining();
+      if (remaining <= 0) {
+        this.renderer.triggerTransientPill('本局免费提示已用完，今日额度已满');
+        return;
+      }
+      const quotaRes = this.session.commitDirectPlacement(
+        'hint_step',
+        performance.now(),
+        true,
+        false
+      );
+      if (quotaRes.applied) {
+        this.renderer.setTutorialTarget(this.session.computeTutorialGuide());
+        this.syncHud();
+      }
+      return;
+    }
+
+    this.openRewardedAd('hint_step');
+  }
+
   private handlePreUnlockSixthSlotAction(): void {
+    if (this.session.getReviveTickets() > 0) {
+      const ticketRes = this.session.commitDirectPlacement(
+        'preunlock_sixth_slot',
+        performance.now(),
+        false,
+        true
+      );
+      if (ticketRes.applied && ticketRes.transition) {
+        this.renderer.triggerTransientPill('已用 1 张礼盒券 · 解锁第 6 猫垫');
+        this.presentTransitionOutput(ticketRes.transition);
+        return;
+      }
+    }
     if (this.host.policy.reviveGateMode === 'daily_quota') {
       const remaining = this.session.getDailyReviveQuotaRemaining();
       if (remaining <= 0) {
@@ -972,14 +1469,19 @@ class CatBoxJamH5App {
     for (const ev of out.events) {
       switch (ev.type) {
         case 'cat_blocked_bump':
+        case 'slots_full_need_match':
           if (!this.mediaAudio.playBlockedBump()) {
             this.sound.playBlockedHiss();
           }
           break;
         case 'cat_sleeping_tapped':
+        case 'cat_taped_tapped':
           if (!this.mediaAudio.playSleepingRub()) {
             this.sound.playSleepingPurr();
           }
+          break;
+        case 'cat_tape_peeled':
+          this.playContainerSealAudio('standard_carton');
           break;
         case 'cat_woke_up':
         case 'paper_bag_revealed':
@@ -1092,7 +1594,9 @@ class CatBoxJamH5App {
       const iconSvg =
         opt.type === 'magnet' ? SVG_ICONS.reviveMagnet : SVG_ICONS.reviveReturnTwo;
       const shortTitle =
-        opt.type === 'magnet' ? '吸走 1 猫封箱' : '退 2 猫 + 开第 6 垫';
+        opt.type === 'magnet'
+          ? '吸走 1 猫封箱'
+          : `退 ${opt.returnedCount ?? 2} 猫 + 开第 6 垫`;
       const badgeClass = opt.directFree ? 'revive-badge free' : 'revive-badge';
       const badgeInner = opt.directFree
         ? opt.directBadgeText
@@ -1109,7 +1613,12 @@ class CatBoxJamH5App {
       btn.addEventListener('click', () => {
         this.sound.unlock();
         this.sound.playUiTick();
-        this.handleSelectReviveOption(opt.type, opt.directFree, opt.isFreeOnce);
+        this.handleSelectReviveOption(
+          opt.type,
+          opt.directFree,
+          opt.isFreeOnce,
+          Boolean(opt.usesReviveTicket)
+        );
       });
       listEl.appendChild(btn);
     }
@@ -1118,6 +1627,8 @@ class CatBoxJamH5App {
     if (blamePawEl) {
       blamePawEl.innerHTML = SVG_ICONS.pawSmall;
     }
+    const deadendToast = document.getElementById('deadend-share-toast');
+    if (deadendToast) deadendToast.hidden = true;
 
     this.deadendDialog.showModal();
   }
@@ -1125,17 +1636,22 @@ class CatBoxJamH5App {
   private handleSelectReviveOption(
     option: ReviveOptionType,
     directFree: boolean,
-    isFreeOnce: boolean
+    isFreeOnce: boolean,
+    usesReviveTicket: boolean
   ): void {
     this.deadendDialog.close();
     const placement: AdPlacement =
       option === 'magnet' ? 'revive_magnet' : 'revive_return_two';
     if (directFree) {
-      const useDailyQuota = !isFreeOnce && this.host.policy.reviveGateMode === 'daily_quota';
+      const useDailyQuota =
+        !isFreeOnce &&
+        !usesReviveTicket &&
+        this.host.policy.reviveGateMode === 'daily_quota';
       const res = this.session.commitDirectPlacement(
         placement,
         performance.now(),
-        useDailyQuota
+        useDailyQuota,
+        usesReviveTicket
       );
       if (res.applied && res.transition) {
         this.presentTransitionOutput(res.transition);
@@ -1223,6 +1739,9 @@ class CatBoxJamH5App {
     const res = this.session.commitSimulatedAdClaim(performance.now());
     if (res.applied && res.transition) {
       this.presentTransitionOutput(res.transition);
+    } else if (res.applied) {
+      this.renderer.setTutorialTarget(this.session.computeTutorialGuide());
+      this.syncHud();
     } else if (res.restoreDeadEnd) {
       this.renderer.triggerTransientPill('当前方案暂不可用，请重试或重玩');
       this.openDeadEndDialog();
@@ -1247,6 +1766,18 @@ class CatBoxJamH5App {
     if (rankStrip) {
       rankStrip.classList.toggle('promoted', snapshot.rankPromoted);
     }
+
+    const challengeBannerEl = document.getElementById('victory-challenge-banner');
+    if (challengeBannerEl) {
+      if (snapshot.challengeVictorySummary) {
+        challengeBannerEl.textContent = snapshot.challengeVictorySummary;
+        challengeBannerEl.hidden = false;
+      } else {
+        challengeBannerEl.hidden = true;
+      }
+    }
+    const victoryToast = document.getElementById('victory-share-toast');
+    if (victoryToast) victoryToast.hidden = true;
 
     const unlockToast = document.getElementById('victory-unlock-toast') as HTMLButtonElement;
     if (snapshot.newlyUnlockedSkin) {
@@ -1282,6 +1813,11 @@ class CatBoxJamH5App {
           unlockToast.innerHTML = `${SVG_ICONS.checkSmall}<span>已设为印章：${cat.name}</span>`;
         }
       };
+    } else if (snapshot.challengeReward) {
+      unlockToast.hidden = false;
+      unlockToast.disabled = true;
+      unlockToast.onclick = null;
+      unlockToast.innerHTML = `${SVG_ICONS.giftBox}<span>挑战破关赏金：救场券×${snapshot.challengeReward.reviveTickets} + 小鱼干×${snapshot.challengeReward.fishTreats}</span>`;
     } else {
       unlockToast.hidden = true;
       unlockToast.onclick = null;
@@ -1327,12 +1863,13 @@ class CatBoxJamH5App {
     this.updateContainerBadgeUi();
 
     const completedCount = this.session.getCompletedMainCount();
+    const bonusSkins = this.session.getShareGiftStatus().bonusUnlockedSkins;
     const selected = this.session.getSelectedContainer();
     const listEl = document.getElementById('containers-list')!;
     listEl.innerHTML = '';
 
     for (const skin of CONTAINER_SKINS) {
-      const unlocked = isContainerUnlocked(skin.id, completedCount);
+      const unlocked = isContainerUnlocked(skin.id, completedCount, bonusSkins);
       const isActive = selected === skin.id;
 
       const btn = document.createElement('button');
@@ -1379,47 +1916,162 @@ class CatBoxJamH5App {
   private openLevelsDialog(): void {
     const todaySeed = formatLocalDateSeed();
     const currentLevel = this.session.getLevel();
-    const completedIds = this.session.getSave().completedLevelIds;
+    if (!this.session.isDaily() && currentLevel.levelNumber > 0) {
+      this.selectedChapterId = getLevelChapter(currentLevel.levelNumber).id;
+    }
 
-    document.getElementById('daily-card-title')!.textContent = `今日残局 · ${todaySeed.slice(5)}`;
-    const currentNameEl = document.getElementById('levels-current-name');
-    if (currentNameEl) {
-      currentNameEl.textContent = this.session.isDaily()
+    const dailyDone = this.session
+      .getSave()
+      .completedLevelIds.includes(`daily-${todaySeed}`);
+    document.getElementById('daily-card-title')!.textContent = dailyDone
+      ? `今日残局 · ${todaySeed.slice(5)}（今日已送达）`
+      : `今日残局 · ${todaySeed.slice(5)}`;
+    const dailyLaunchBtn = document.getElementById('btn-launch-daily');
+    if (dailyLaunchBtn) {
+      dailyLaunchBtn.textContent = dailyDone ? '再刷步数' : '挑战';
+    }
+    const currentLabelEl = document.getElementById('levels-current-label');
+    if (currentLabelEl) {
+      currentLabelEl.textContent = this.session.isDaily()
         ? `当前：${currentLevel.title}`
         : `当前：Lv.${currentLevel.levelNumber} ${currentLevel.title}`;
     }
 
+    this.renderLevelsDialogChapter();
+    this.levelsDialog.showModal();
+  }
+
+  private renderLevelsDialogChapter(): void {
+    const currentLevel = this.session.getLevel();
+    const completedIds = this.session.getSave().completedLevelIds;
+
+    const tabsEl = document.getElementById('levels-chapter-tabs');
+    if (tabsEl) {
+      tabsEl.innerHTML = '';
+      for (const ch of LEVEL_CHAPTERS) {
+        const isActive = ch.id === this.selectedChapterId;
+        const tabBtn = document.createElement('button');
+        tabBtn.type = 'button';
+        tabBtn.className = `chapter-tab-btn${isActive ? ' active' : ''}`;
+        tabBtn.dataset.chapterId = String(ch.id);
+        tabBtn.setAttribute('role', 'tab');
+        tabBtn.setAttribute('aria-selected', String(isActive));
+        tabBtn.innerHTML = `<span>${ch.name}</span><small>${ch.startLevel}-${ch.endLevel}</small>`;
+        tabBtn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.sound.playUiTick();
+          this.selectedChapterId = ch.id;
+          this.renderLevelsDialogChapter();
+        });
+        tabsEl.appendChild(tabBtn);
+      }
+    }
+
+    const activeChapter =
+      LEVEL_CHAPTERS.find((c) => c.id === this.selectedChapterId) ?? LEVEL_CHAPTERS[0]!;
     const gridEl = document.getElementById('levels-grid')!;
     gridEl.innerHTML = '';
 
-    for (const lv of MAIN_LEVELS) {
+    const chapterLevels = MAIN_LEVELS.filter(
+      (lv) =>
+        lv.levelNumber >= activeChapter.startLevel &&
+        lv.levelNumber <= activeChapter.endLevel
+    );
+
+    for (const lv of chapterLevels) {
       const isCurrent =
         !this.session.isDaily() && currentLevel.levelNumber === lv.levelNumber;
       const isDone = completedIds.includes(lv.id);
+      const isUnlocked = this.session.isMainLevelUnlocked(lv.levelNumber);
       const isCrux = lv.tier === 'crux';
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `level-cell-btn${isCurrent ? ' current' : ''}${
         isDone ? ' completed' : ''
-      }${isCrux ? ' crux' : ''}`;
+      }${isCrux ? ' tier-crux' : ''}${isUnlocked ? '' : ' locked'}`;
       btn.dataset.levelNum = String(lv.levelNumber);
-      btn.title = `${lv.title} · ${lv.subtitle}`;
+      btn.disabled = !isUnlocked;
+      btn.title = isUnlocked
+        ? `${lv.title} · ${lv.subtitle}`
+        : `通关第 ${lv.levelNumber - 1} 关后解锁`;
       btn.innerHTML = `
-        ${isCrux ? '<span class="level-crux-tag">急</span>' : ''}
+        ${isCrux && isUnlocked ? '<span class="level-tier-tag">急</span>' : ''}
         <span>${lv.levelNumber}</span>
-        ${isDone ? `<span class="level-done-mark">${SVG_ICONS.checkSmall}</span>` : ''}
+        ${
+          isDone
+            ? `<span class="level-done-mark">${SVG_ICONS.checkSmall}</span>`
+            : !isUnlocked
+              ? `<span class="level-lock-mark">${SVG_ICONS.lockSmall}</span>`
+              : ''
+        }
       `;
-      btn.addEventListener('click', () => {
-        this.sound.unlock();
-        this.sound.playUiTick();
-        this.levelsDialog.close();
-        this.loadMainLevel(lv.levelNumber);
-      });
+      if (isUnlocked) {
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.sound.playUiTick();
+          this.levelsDialog.close();
+          this.loadMainLevel(lv.levelNumber);
+        });
+      }
       gridEl.appendChild(btn);
     }
+  }
 
-    this.levelsDialog.showModal();
+  private setGiftsFeedback(message: string, isError: boolean): void {
+    const el = document.getElementById('gifts-feedback-msg');
+    if (!el) return;
+    if (!message) {
+      el.hidden = true;
+      el.textContent = '';
+      el.classList.remove('error');
+      return;
+    }
+    el.hidden = false;
+    el.textContent = message;
+    el.classList.toggle('error', isError);
+  }
+
+  private renderGiftsDialogBody(feedbackMessage = '', isError = false): void {
+    const status = this.session.getShareGiftStatus();
+    const ownCodeEl = document.getElementById('gifts-own-code');
+    if (ownCodeEl) ownCodeEl.textContent = status.stationCode;
+
+    const ticketEl = document.getElementById('gifts-ticket-balance');
+    if (ticketEl) {
+      ticketEl.innerHTML = `${SVG_ICONS.ticket}<span>免广救场券 ×${status.reviveTickets}</span>`;
+    }
+    const treatEl = document.getElementById('gifts-treat-balance');
+    if (treatEl) {
+      treatEl.innerHTML = `${SVG_ICONS.fishTreat}<span>小鱼干 ×${status.fishTreats}</span>`;
+    }
+
+    this.setGiftsFeedback(feedbackMessage, isError);
+
+    const listEl = document.getElementById('gifts-milestones-list');
+    if (listEl) {
+      listEl.innerHTML = '';
+      for (const m of SHARE_GIFT_MILESTONES) {
+        const reached = status.claimedCount >= m.requiredFriends;
+        const row = document.createElement('div');
+        row.className = `gift-milestone-row${reached ? ' reached' : ''}`;
+        row.innerHTML = `
+          <div class="gift-milestone-copy">
+            <strong>第 ${m.requiredFriends} 位好友 · ${m.title}</strong>
+            <span>${m.rewardSummary}</span>
+          </div>
+          <span class="gift-milestone-status">${reached ? '已领取' : `${status.claimedCount}/${m.requiredFriends}`}</span>
+        `;
+        listEl.appendChild(row);
+      }
+    }
+  }
+
+  private openGiftsDialog(feedbackMessage = '', isError = false): void {
+    this.renderGiftsDialogBody(feedbackMessage, isError);
+    if (!this.giftsDialog.open) {
+      this.giftsDialog.showModal();
+    }
   }
 
   private openTelemetryDialog(): void {
@@ -1430,19 +2082,28 @@ class CatBoxJamH5App {
     document.getElementById('station-rank-next')!.textContent = summary.rank.nextHint;
 
     document.getElementById('stat-cleared-count')!.textContent =
-      `${summary.completedMainCount}/20`;
+      `${summary.completedMainCount}/${MAIN_LEVELS.length}`;
     document.getElementById('stat-total-moves')!.textContent = String(summary.totalMoves);
     document.getElementById('stat-total-revives')!.textContent = String(
       summary.totalRevives
     );
 
-    const details = document.getElementById('telemetry-details') as HTMLDetailsElement | null;
-    if (details && this.host.policy.showTelemetryDiagnostics) {
-      const pre = document.getElementById('telemetry-json-preview');
-      if (pre) {
-        pre.textContent = summary.telemetryJson;
+    if (
+      typeof __ENABLE_DIAGNOSTICS_UI__ !== 'undefined' &&
+      __ENABLE_DIAGNOSTICS_UI__ &&
+      this.debugDiagnosticsEnabled
+    ) {
+      const details = document.getElementById(
+        'telemetry-details'
+      ) as HTMLDetailsElement | null;
+      if (details) {
+        details.hidden = false;
+        const pre = document.getElementById('telemetry-json-preview');
+        if (pre) {
+          pre.textContent = summary.telemetryJson;
+        }
+        details.open = false;
       }
-      details.open = false;
     }
 
     this.telemetryDialog.showModal();
@@ -1460,6 +2121,58 @@ class CatBoxJamH5App {
     const url = off.toDataURL('image/png');
     this.catAvatarCache.set(catId, url);
     return url;
+  }
+
+  private openCatPosterDialog(): void {
+    const activeCatId = this.guestPreviewCatId ?? this.selectedLoungeCatId;
+    const summary = this.session.getStationArchiveSummary();
+    const giftStatus = this.session.getShareGiftStatus();
+    const art = this.petRenderer.getPosterArtForCat(activeCatId);
+
+    const off = document.createElement('canvas');
+    off.width = CAT_CARD_WIDTH;
+    off.height = CAT_CARD_HEIGHT;
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+
+    drawCatPolaroidCard(ctx, {
+      catId: activeCatId,
+      catImage: art.catImage,
+      bgImage: art.bgImage,
+      stationRankTitle: summary.rank.title,
+      completedMainCount: summary.completedMainCount,
+      stationCode: giftStatus.stationCode,
+      dateText: formatLocalDateSeed(),
+      platform: this.host.policy.platform,
+    });
+
+    const dataUrl = off.toDataURL('image/png');
+    const filename = `cat-polaroid-${activeCatId}.png`;
+    this.currentCatPosterDataUrl = dataUrl;
+    this.currentCatPosterFilename = filename;
+
+    const imgEl = document.getElementById('cat-poster-img') as HTMLImageElement | null;
+    if (imgEl) {
+      imgEl.src = dataUrl;
+    }
+    const dlLink = document.getElementById(
+      'btn-download-cat-poster'
+    ) as HTMLAnchorElement | null;
+    if (dlLink) {
+      dlLink.href = dataUrl;
+      dlLink.download = filename;
+    }
+    const toastEl = document.getElementById('cat-poster-toast');
+    if (toastEl) {
+      toastEl.hidden = true;
+    }
+
+    if (!this.mediaAudio.playReceiptPrint()) {
+      this.sound.playUiTick();
+    }
+    if (!this.catPosterDialog.open) {
+      this.catPosterDialog.showModal();
+    }
   }
 
   private closeAllDialogs(): void {
@@ -1485,6 +2198,8 @@ class CatBoxJamH5App {
       this.containersDialog,
       this.levelsDialog,
       this.telemetryDialog,
+      this.giftsDialog,
+      this.catPosterDialog,
     ]) {
       if (dlg.open) dlg.close();
     }

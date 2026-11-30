@@ -8,6 +8,7 @@
 
 - 项目说明与构建指南：[README.md](README.md)
 - 产品目标与核心玩法规格：[docs/goals/cat-box-jam-web-mvp.md](docs/goals/cat-box-jam-web-mvp.md)
+- 质量提升与跨端打磨经验沉淀：[docs/quality-elevation/lessons-learned.md](docs/quality-elevation/lessons-learned.md)
 
 ---
 
@@ -77,6 +78,6 @@ pnpm test:e2e        # Web 生产构建 + Playwright 移动端端到端验收与
 
 ### 4.3 验收与评审纪律
 
-- **自动化绿灯 ≠ 视觉签收**：凡涉及 Canvas 绘制、布局或 CSS 动效变更，必须逐张查阅最新 E2E 实机截图，核查边界裁切、元素遮挡、状态反馈连贯性与焦点样式。
+- **自动化绿灯 ≠ 视觉签收**：凡涉及 Canvas 绘制、布局或 CSS 动效变更，必须在过渡动画进入稳态后抓拍并逐张查阅最新 E2E 实机截图，核查边界裁切、元素遮挡、半透明叠影、单字孤行、状态反馈连贯性与焦点样式；`<dialog>` Top Layer 开启期间的提示必须渲染在弹窗内部，严禁复用弹窗外全局 Toast。
 - **本地模拟 ≠ 平台真机签收**：Playwright 仅验证 Web 模拟环境；发版前须在对应平台真机/开发者工具完成冷启动、杀进程读档恢复、安全区/半屏高度、权限拒绝降级、音频中断恢复及真实广告回调闭环验证。
 - **评审与多 Agent 协作**：先对齐减法范围与模块契约再并行实现；对外部或子 Agent 评审意见须独立对照源码核实，并聚焦可复现的运行阻断、数据损坏与核心逻辑缺陷，避免低信噪比吹毛求疵。

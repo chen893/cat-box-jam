@@ -146,6 +146,7 @@ export interface TrueCatDrawOptions {
   phaseSeed: number;
   sleeping: boolean;
   paperBag: boolean;
+  taped?: boolean;
   airplaneEarsAmount: number;
   stretchScaleX: number;
   buttWiggleOffsetPx: number;
@@ -169,6 +170,7 @@ export function drawOrientedTrueCat(
     phaseSeed,
     sleeping,
     paperBag,
+    taped = false,
     airplaneEarsAmount,
     stretchScaleX,
     buttWiggleOffsetPx,
@@ -719,6 +721,106 @@ export function drawOrientedTrueCat(
     ctx.stroke();
   }
 
+  // 快递胶带封印（Lv.21+ 机关：橙色交叉封箱胶带贴在猫背上，封满任意 1 箱即全部撕开）
+  if (taped) {
+    const tapeCx = -halfL * 0.12;
+    const tapeCy = buttWiggleOffsetPx * 0.35;
+    const tapeLen = Math.min(halfL * 1.12, halfW * 2.05);
+    const tapeThickness = Math.max(5.5, halfW * 0.34);
+
+    ctx.save();
+    ctx.translate(tapeCx, tapeCy);
+    for (const angle of [0.68, -0.68] as const) {
+      ctx.save();
+      ctx.rotate(angle);
+      ctx.fillStyle = 'rgba(245, 138, 36, 0.93)';
+      ctx.strokeStyle = '#6A3812';
+      ctx.lineWidth = 1.3;
+      roundRectPath(
+        ctx,
+        -tapeLen * 0.5,
+        -tapeThickness * 0.5,
+        tapeLen,
+        tapeThickness,
+        2
+      );
+      ctx.fill();
+      ctx.stroke();
+      // 胶带中心反光高光丝
+      ctx.fillStyle = 'rgba(255, 245, 214, 0.44)';
+      ctx.fillRect(
+        -tapeLen * 0.42,
+        -tapeThickness * 0.2,
+        tapeLen * 0.84,
+        tapeThickness * 0.24
+      );
+      ctx.restore();
+    }
+
+    // 胶带中心小圆封签
+    ctx.fillStyle = '#FFF6DF';
+    ctx.strokeStyle = '#6A3812';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(3.2, tapeThickness * 0.42), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * 盲盒传送带（Lv.26+ 机关）：第 3 个及以后的待入场快递箱以牛皮纸封箱盲盒呈现，隐藏颜色直到前进至下一顺位
+ */
+export function drawMysteryBlindBox(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  ctx.save();
+  const grad = ctx.createLinearGradient(x, y, x, y + h);
+  grad.addColorStop(0, '#D8B484');
+  grad.addColorStop(1, '#BC915D');
+
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = '#5C3F23';
+  ctx.lineWidth = 1.8;
+  roundRectPath(ctx, x, y, w, h, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // 顶部翻盖中缝与斜向封箱胶带
+  ctx.fillStyle = 'rgba(244, 152, 58, 0.85)';
+  ctx.fillRect(x + 2, y + h * 0.26, w - 4, Math.max(5, h * 0.14));
+
+  ctx.strokeStyle = 'rgba(92, 63, 35, 0.35)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.5, y + 2);
+  ctx.lineTo(x + w * 0.5, y + h * 0.26);
+  ctx.stroke();
+
+  // 中央简洁 "?" 徽章
+  const badgeR = Math.min(w, h) * 0.24;
+  const cx = x + w * 0.5;
+  const cy = y + h * 0.62;
+  ctx.fillStyle = '#FFF7E8';
+  ctx.strokeStyle = '#6D4826';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, badgeR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#5C3F23';
+  ctx.font = `900 ${Math.max(12, Math.round(badgeR * 1.35))}px "PingFang SC", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('?', cx, cy + 1);
   ctx.restore();
 }
 
@@ -1043,21 +1145,78 @@ export function drawCatContainerBox(
   ctx.fillRect(x, y + h - 4, w, 4);
 
   if (skin === 'torn_shoebox') {
-    // 盒盖折沿极淡分隔线（干净利落无杂贴纸）
-    ctx.strokeStyle = 'rgba(255, 240, 228, 0.2)';
+    // 破角运动鞋盒专属微细节：盒盖压痕线 + 左下圆形透气孔金属环 + 右侧极简尺码标贴 + 左上破角折痕
+    ctx.fillStyle = 'rgba(72, 22, 14, 0.16)';
+    ctx.fillRect(x, y, w, 7);
+    ctx.strokeStyle = 'rgba(255, 240, 228, 0.34)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(x + 3, y + 6.8);
+    ctx.lineTo(x + w - 3, y + 6.8);
+    ctx.stroke();
+
+    // 左上破角折痕（与「破角运动鞋盒」名称呼应）
+    ctx.fillStyle = '#F5DFC9';
+    ctx.beginPath();
+    ctx.moveTo(x + 1, y + 1);
+    ctx.lineTo(x + (isActive ? 13 : 9), y + 1);
+    ctx.lineTo(x + 1, y + (isActive ? 11 : 8));
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(110, 42, 30, 0.45)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x + 3, y + 4.5);
-    ctx.lineTo(x + w - 3, y + 4.5);
+    ctx.moveTo(x + (isActive ? 13 : 9), y + 1);
+    ctx.lineTo(x + 1, y + (isActive ? 11 : 8));
     ctx.stroke();
-  } else if (skin === 'supermarket_bag') {
-    // 塑料袋底部轻柔鼓胀折弧
-    ctx.strokeStyle = 'rgba(217, 107, 82, 0.16)';
-    ctx.lineWidth = 1.2;
+
+    // 底部左侧经典白色透气孔金属环 + 右侧极简白色鞋码贴
+    const grommetR = isActive ? 4.4 : 3.2;
+    const grommetX = x + (isActive ? 16 : 11);
+    const grommetY = y + h - (isActive ? 9 : 7.5);
+    ctx.fillStyle = '#FFF7EE';
+    ctx.strokeStyle = '#6E2A1E';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(x + w * 0.16, y + h - 4);
-    ctx.quadraticCurveTo(x + w * 0.5, y + h - 8.5, x + w * 0.84, y + h - 4);
+    ctx.arc(grommetX, grommetY, grommetR, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = '#4A241E';
+    ctx.beginPath();
+    ctx.arc(grommetX, grommetY, grommetR * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (isActive) {
+      const tagW = 24;
+      const tagH = 10;
+      const tagX = x + w - tagW - 8;
+      const tagY = y + h - 13.5;
+      ctx.fillStyle = '#FFF9F0';
+      roundRectPath(ctx, tagX, tagY, tagW, tagH, 2.5);
+      ctx.fill();
+      ctx.fillStyle = '#A84836';
+      ctx.fillRect(tagX + 3.5, tagY + 2.5, 11, 1.8);
+      ctx.fillRect(tagX + 3.5, tagY + 5.8, 16, 1.5);
+    }
+  } else if (skin === 'supermarket_bag') {
+    // 塑料袋底部轻柔鼓胀折弧 + 两侧超市红白提袋经典条纹反光
+    ctx.fillStyle = 'rgba(217, 107, 82, 0.14)';
+    ctx.fillRect(x + 4, y + h - 13, w - 8, 2.4);
+    ctx.fillRect(x + 4, y + h - 8.5, w - 8, 1.6);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(x + w * 0.14, y + h - 4);
+    ctx.quadraticCurveTo(x + w * 0.5, y + h - 9.5, x + w * 0.86, y + h - 4);
+    ctx.stroke();
+  } else if (skin === 'air_fryer') {
+    // 空气炸锅顶部金属拉丝高光 + 暖琥珀加热状态指示灯
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.fillRect(x + 6, y + 1.5, w - 12, 3.2);
+    ctx.fillStyle = '#FFB74D';
+    ctx.beginPath();
+    ctx.arc(x + w - (isActive ? 13 : 9), y + h - (isActive ? 9.5 : 8), isActive ? 2.6 : 2, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 

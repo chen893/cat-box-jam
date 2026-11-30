@@ -3,6 +3,7 @@ import {
   type LoungeCatId,
   type LoungeCatSpec,
 } from '@cat-box-jam/core';
+import { roundRectPath } from './cat-art.ts';
 import type { BoardCanvasHost, CanvasLike } from './host-types.ts';
 
 export type PetStrokeZone = 'head' | 'back' | 'rump';
@@ -151,7 +152,7 @@ function resolveEarFill(spec: LoungeCatSpec, side: -1 | 1): string {
   if (spec.pattern === 'siamese' || spec.pattern === 'ragdoll' || spec.pattern === 'cow') {
     return spec.furAccentHex;
   }
-  if (spec.pattern === 'calico') {
+  if (spec.pattern === 'calico' || spec.pattern === 'lucky_koi') {
     return side === 1 ? spec.furSecondaryHex ?? spec.furAccentHex : spec.furAccentHex;
   }
   return spec.furBaseHex;
@@ -245,6 +246,10 @@ export class PetCatRenderer {
 
   private readonly hearts: HeartParticle[] = [];
   private readonly windArcs: WindArc[] = [];
+  private treatFlyProgress = 1;
+  private treatBubbleTimer = 0;
+  private treatBubbleText = '';
+  private treatFeedCount = 0;
 
   constructor(
     canvas: CanvasLike,
@@ -283,6 +288,17 @@ export class PetCatRenderer {
 
   hasLoadedBitmaps(): boolean {
     return this.resolveCatBitmap(this.catId) !== null;
+  }
+
+  getPosterArtForCat(catId: LoungeCatId = this.catId): {
+    catImage: CanvasImageSource | null;
+    bgImage: CanvasImageSource | null;
+  } {
+    const bg = getImageDimensions(this.artAssets.bg) ? this.artAssets.bg! : null;
+    return {
+      catImage: this.resolveCatBitmap(catId),
+      bgImage: bg,
+    };
   }
 
   setCat(catId: LoungeCatId): void {
@@ -478,6 +494,49 @@ export class PetCatRenderer {
     this.headLeanTarget = 0;
     this.rumpLiftTarget = 0;
     this.tailAlertTarget = 0;
+  }
+
+  /**
+   * 投喂小鱼干：触发欢快弹跳、瞬间满槽幸福麻薯态、6 颗飘心与撒娇短喵
+   */
+  feedFishTreat(): void {
+    const spec = getLoungeCatSpec(this.catId);
+    this.swapBounceY = -16;
+    this.swapBounceVy = -40;
+    this.bliss01 = 1;
+    this.melt01 = Math.max(this.melt01, 0.82);
+    this.lastBlissStep = 3;
+    this.climaxTriggeredThisStroke = true;
+    this.climaxTimer = 2.6;
+    this.climaxCount += 1;
+    this.treatFlyProgress = 0;
+    this.treatBubbleTimer = 2.4;
+    const phrases = [
+      '咔嚓咔嚓！今天必连封',
+      '太香啦！好运值拉满',
+      '喵呜～再来一条小鱼干',
+    ];
+    this.treatBubbleText =
+      this.catId === 'lucky_koi'
+        ? '锦鲤赐福！开箱必大顺'
+        : phrases[this.treatFeedCount % phrases.length]!;
+    this.treatFeedCount += 1;
+
+    const { cx, cy, scale } = this.computeTransform();
+    for (let i = 0; i < 6; i++) {
+      this.hearts.push({
+        x: cx + (i - 2.5) * 26 * scale + (Math.random() - 0.5) * 14,
+        y: cy - (56 + (i % 3) * 12) * scale,
+        vx: (Math.random() - 0.5) * 28,
+        vy: -42 - Math.random() * 24,
+        age: 0,
+        life: 1.05 + Math.random() * 0.28,
+        size: 7 + Math.random() * 3.5,
+      });
+    }
+
+    this.callbacks.onClimaxMeow?.(spec);
+    this.renderFrame(1 / 60);
   }
 
   private computeTransform(): { cx: number; cy: number; scale: number } {
@@ -751,6 +810,13 @@ export class PetCatRenderer {
       w.age += dt;
       if (w.age >= w.life) this.windArcs.splice(i, 1);
     }
+
+    if (this.treatFlyProgress < 1) {
+      this.treatFlyProgress = Math.min(1, this.treatFlyProgress + dt * 2.1);
+    }
+    if (this.treatBubbleTimer > 0) {
+      this.treatBubbleTimer = Math.max(0, this.treatBubbleTimer - dt);
+    }
   }
 
   private resolveCatBitmap(catId: LoungeCatId): CanvasImageSource | null {
@@ -793,9 +859,11 @@ export class PetCatRenderer {
       }
     }
 
-    const fallback = this.artAssets.cats?.orange_tabby;
-    if (getImageDimensions(fallback)) {
-      return fallback!;
+    if (catId === 'orange_tabby') {
+      const fallback = this.artAssets.cats?.orange_tabby;
+      if (getImageDimensions(fallback)) {
+        return fallback!;
+      }
     }
     return null;
   }
@@ -898,8 +966,9 @@ export class PetCatRenderer {
     // 6. 顺毛时的极淡暖光晕 + 可可色细弧风纹（绝不画写实假人手）
     this.drawStrokeAtmosphere(ctx);
 
-    // 7. 满槽飘出的淡粉小心心
+    // 7. 满槽飘出的淡粉小心心 + 投喂小鱼干飞入与俏皮气泡反馈
     this.drawHearts(ctx);
+    this.drawTreatFeedback(ctx, cx, cy, scale);
 
     ctx.restore();
   }
@@ -1090,7 +1159,8 @@ export class PetCatRenderer {
         ctx.fill();
         break;
       }
-      case 'calico': {
+      case 'calico':
+      case 'lucky_koi': {
         ctx.fillStyle = spec.furAccentHex;
         ctx.beginPath();
         ctx.ellipse(4, -34, 42, 34, -0.1, 0, Math.PI * 2);
@@ -1360,7 +1430,8 @@ export class PetCatRenderer {
         ctx.fill();
         break;
       }
-      case 'calico': {
+      case 'calico':
+      case 'lucky_koi': {
         ctx.fillStyle = spec.furAccentHex;
         ctx.beginPath();
         ctx.arc(-r * 0.56, -r * 0.26, r * 0.52, 0, Math.PI * 2);
@@ -1369,6 +1440,12 @@ export class PetCatRenderer {
         ctx.beginPath();
         ctx.arc(r * 0.56, -r * 0.22, r * 0.46, 0, Math.PI * 2);
         ctx.fill();
+        if (spec.pattern === 'lucky_koi') {
+          ctx.fillStyle = spec.furAccentHex;
+          ctx.beginPath();
+          ctx.arc(0, -r * 0.34, r * 0.16, 0, Math.PI * 2);
+          ctx.fill();
+        }
         break;
       }
       case 'siamese':
@@ -1542,11 +1619,98 @@ export class PetCatRenderer {
       this.drawStrokeAtmosphere(ctx);
     }
 
-    // 4. 满槽飘出的淡粉小心心
+    // 4. 满槽飘出的淡粉小心心 + 投喂小鱼干飞入与俏皮气泡反馈
     this.drawHearts(ctx);
+    this.drawTreatFeedback(ctx, cx, cy, scale);
 
     // 5. 温柔燕麦针织袖口右手（掌心压毛接触影 + 无缝延伸至底边的针织袖臂）
     this.drawPainterlyHandWithSleeve(ctx, scale);
+  }
+
+  private drawTreatFeedback(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    scale: number
+  ): void {
+    // 1) 金黄小鱼干抛物线飞向猫嘴
+    if (this.treatFlyProgress < 1) {
+      const t = this.treatFlyProgress;
+      const startX = this.logicalW * 0.78;
+      const startY = this.logicalH * 0.78;
+      const endX = cx - 72 * scale;
+      const endY = cy - 18 * scale;
+      const fx = startX + (endX - startX) * t;
+      const fy = startY + (endY - startY) * t - Math.sin(t * Math.PI) * 96;
+      const fScale = (1 - t * 0.45) * clamp(scale, 0.85, 1.25);
+
+      ctx.save();
+      ctx.translate(fx, fy);
+      ctx.rotate(-0.45 - t * 1.4);
+      ctx.scale(fScale, fScale);
+      ctx.fillStyle = '#F6B64E';
+      ctx.strokeStyle = '#6A3D18';
+      ctx.lineWidth = 2;
+      // 鱼身
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 14, 7.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // 鱼尾
+      ctx.beginPath();
+      ctx.moveTo(12, 0);
+      ctx.lineTo(20, -6.5);
+      ctx.lineTo(20, 6.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // 鱼眼与酥脆纹
+      ctx.fillStyle = '#3B2314';
+      ctx.beginPath();
+      ctx.arc(-7.5, -1.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2) 投喂后暖米手账风俏皮气泡台词
+    if (this.treatBubbleTimer > 0 && this.treatBubbleText) {
+      const fadeIn = clamp((2.4 - this.treatBubbleTimer) / 0.18, 0, 1);
+      const fadeOut = clamp(this.treatBubbleTimer / 0.35, 0, 1);
+      const alpha = Math.min(fadeIn, fadeOut);
+      const liftY = (1 - fadeIn) * 10;
+      const bx = cx;
+      const by = cy - 118 * scale - liftY;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = '800 13px "PingFang SC", "Hiragino Sans GB", sans-serif';
+      const tw = ctx.measureText(this.treatBubbleText).width + 28;
+      const th = 32;
+      const rx = bx - tw * 0.5;
+      const ry = by - th * 0.5;
+
+      // 暖米磨砂气泡主体（兼容全端 Canvas 2D，不依赖原生 roundRect）
+      ctx.fillStyle = 'rgba(255, 250, 240, 0.96)';
+      ctx.strokeStyle = '#E08A3C';
+      ctx.lineWidth = 1.8;
+      roundRectPath(ctx, rx, ry, tw, th, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      // 底部小尖角
+      ctx.beginPath();
+      ctx.moveTo(bx - 6, ry + th - 1);
+      ctx.lineTo(bx, ry + th + 6);
+      ctx.lineTo(bx + 6, ry + th - 1);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#5A3416';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.treatBubbleText, bx, by + 0.5);
+      ctx.restore();
+    }
   }
 
   private drawCoverBackground(

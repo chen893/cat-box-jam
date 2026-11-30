@@ -46,10 +46,13 @@ export function hasBoardTopologicalDeadlock(initialState: GameState): boolean {
     guard += 1;
     progress = false;
 
-    // 优先找可以直接溜出的醒着猫咪
-    const clearCat = state.cats.find(
-      (c) => !c.sleeping && checkForwardRayBlock(state, c).clear
+    // 优先找可以直接溜出的醒着且未贴胶带的猫咪（优先匹配当前打开纸箱以尽早触发首箱撕胶带）
+    const activeColor = state.boxes[state.activeBoxIndex]?.color;
+    const clearCats = state.cats.filter(
+      (c) => !c.sleeping && !c.taped && checkForwardRayBlock(state, c).clear
     );
+    clearCats.sort((a, b) => (a.color === activeColor ? 0 : 1) - (b.color === activeColor ? 0 : 1));
+    const clearCat = clearCats[0];
     if (clearCat) {
       // 给无限槽位避免因猫垫满而误报空间死锁
       (state as { maxSlots: number }).maxSlots = 999;
@@ -61,9 +64,9 @@ export function hasBoardTopologicalDeadlock(initialState: GameState): boolean {
       }
     }
 
-    // 否则找可以撞醒呼呼睡猫的动作
+    // 否则找可以撞醒呼呼睡猫的动作（贴胶带猫无法移动）
     const wakeBumper = state.cats.find((c) => {
-      if (c.sleeping) return false;
+      if (c.sleeping || c.taped) return false;
       const check = checkForwardRayBlock(state, c);
       return Boolean(!check.clear && check.blockerCat?.sleeping);
     });
@@ -83,7 +86,7 @@ export function hasBoardTopologicalDeadlock(initialState: GameState): boolean {
 
 function serializeStateKey(state: GameState): string {
   const catsPart = state.cats
-    .map((c) => `${c.id}:${c.sleeping ? 1 : 0}`)
+    .map((c) => `${c.id}:${c.sleeping ? 1 : 0}${c.taped ? 1 : 0}`)
     .sort()
     .join('|');
   const tunnelsPart = state.tunnels.map((t) => `${t.id}:${t.queue.length}`).join('|');
@@ -162,10 +165,18 @@ class MinHeap {
 export function getLegalProgressActions(state: GameState): BoardCat[] {
   if (state.status !== 'playing') return [];
   const actions: BoardCat[] = [];
+  const slotsFull = state.slots.length >= state.maxSlots;
+  const activeBox = state.boxes[state.activeBoxIndex];
 
   for (const cat of state.cats) {
-    if (cat.sleeping) continue;
+    if (cat.sleeping || cat.taped) continue;
     const check = checkForwardRayBlock(state, cat);
+    if (slotsFull) {
+      if (check.clear && !cat.paperBag && activeBox && cat.color === activeBox.color) {
+        actions.push(cat);
+      }
+      continue;
+    }
     if (check.clear) {
       actions.push(cat);
     } else if (check.blockerCat && check.blockerCat.sleeping) {
@@ -185,7 +196,7 @@ export function solveStateAStar(
   options?: { maxExpandedStates?: number; maxAllowedPeakSlots?: number }
 ): AStarSolveResult {
   const maxExpanded = options?.maxExpandedStates ?? 25000;
-  const maxAllowedPeak = options?.maxAllowedPeakSlots ?? initialState.maxSlots - 1;
+  const maxAllowedPeak = options?.maxAllowedPeakSlots ?? initialState.maxSlots;
   const deadlock = hasBoardTopologicalDeadlock(initialState);
 
   if (deadlock) {
@@ -301,9 +312,10 @@ export function solveLevelAStar(
 export function isStateSolvable(state: GameState, maxExpandedStates = 12000): boolean {
   if (state.status === 'won') return true;
   if (state.status === 'lost') return false;
+  // 5/6 满垫绝境反杀规则下，tapCat 会在满垫且无直进箱猫时直接判 lost，因此真实合法峰值上限为 state.maxSlots
   const res = solveStateAStar(state, {
     maxExpandedStates,
-    maxAllowedPeakSlots: state.maxSlots - 1,
+    maxAllowedPeakSlots: state.maxSlots,
   });
   return res.solvable;
 }
@@ -312,7 +324,8 @@ export function applyVerifiedRevive(
   state: GameState,
   option: ReviveOptionType
 ): ReturnType<typeof applyRevive> {
-  return applyRevive(state, option, (cand) => isStateSolvable(cand, 10000));
+  // 统一采用真实合法峰值上限（state.maxSlots），A* 内部天然优先寻找更低峰值路径且耗时可控
+  return applyRevive(state, option, (cand) => isStateSolvable(cand, 4500));
 }
 
 /**
@@ -459,6 +472,175 @@ export function simulateGreedyBot(
           ? remainingOnBoardAndTunnels / state.totalCatsCount
           : 0;
       // 统计死局时盘面（含隧道）剩余猫比例（例如剩 20% 猫 = 已推进 80% 盘面进度惜败）
+      lossRemainingRatioSum += boardRemainingRatio;
+      lossProgressSum += 1 - boardRemainingRatio;
+    }
+  }
+
+  return {
+    runs,
+    wins,
+    winRate: wins / runs,
+    avgRemainingCatsRatioOnLoss: lossCount > 0 ? lossRemainingRatioSum / lossCount : 0,
+    avgProgressOnLoss: lossCount > 0 ? lossProgressSum / lossCount : 1,
+    avgMovesOnWin: wins > 0 ? winMovesSum / wins : 0,
+  };
+}
+
+/**
+ * Bot 3：聪明人类前瞻 Bot（真实高玩/专注休闲玩家模型）
+ * - 严格遵守信息隐藏（纸袋未探头不可偷看颜色；blindConveyor 开启时绝不偷看 activeBox+2 以后纸箱）；
+ * - 具备真实人类 2 层规划能力：
+ *   1. 有直配当前箱的无挡猫时 98% 直接点走入箱；
+ *   2. 否则追踪 2 层阻挡链（直接挡住当前箱目标猫、或挡住“挡路猫”的猫），优先清障；
+ *   3. 猫垫尚宽裕时兼顾下一箱预览色，临近 4/5 预警时强避开无用废色猫；
+ *   4. 仅在最高分 2 个候选间加入轻微人类失误扰动，用以校准真正有思考张力的波浪难度曲线。
+ */
+export function simulateSmartHumanBot(
+  level: LevelDefinition,
+  runs = 160,
+  seedInput: string | number = `smart-${level.id}`
+): GreedySimulationReport {
+  const rng = createRng(seedInput);
+  let wins = 0;
+  let lossRemainingRatioSum = 0;
+  let lossProgressSum = 0;
+  let lossCount = 0;
+  let winMovesSum = 0;
+
+  for (let episode = 0; episode < runs; episode++) {
+    let state = createGameState(level);
+    let safety = 0;
+
+    while (state.status === 'playing' && safety < 260) {
+      safety += 1;
+      const actions = getLegalProgressActions(state);
+      if (actions.length === 0) {
+        state.status = 'lost';
+        break;
+      }
+
+      const activeBox = state.boxes[state.activeBoxIndex];
+      const nextBox = state.boxes[state.activeBoxIndex + 1];
+      const thirdBox = state.blindConveyor ? undefined : state.boxes[state.activeBoxIndex + 2];
+      const activeColor = activeBox?.color;
+      const nextColor = nextBox?.color;
+      const thirdColor = thirdBox?.color;
+
+      // 1) 若存在能直飞当前打开纸箱的无挡明牌猫，98% 概率直接点走
+      const directMatches = actions.filter((cat) => {
+        if (cat.paperBag || cat.color !== activeColor) return false;
+        return checkForwardRayBlock(state, cat).clear;
+      });
+      if (directMatches.length > 0 && rng.next() < 0.98) {
+        const picked = directMatches[Math.floor(rng.next() * directMatches.length)]!;
+        state = tapCat(state, picked.id).state;
+        continue;
+      }
+
+      // 2) 构建 2 层阻挡图：谁挡住了当前箱所需明牌猫（layer1），谁又挡住了 layer1（layer2）
+      const layer1Blockers = new Set<string>();
+      const layer2Blockers = new Set<string>();
+      const targetCats = state.cats.filter(
+        (c) => !c.paperBag && !c.taped && c.color === activeColor
+      );
+      for (const tc of targetCats) {
+        const ch = checkForwardRayBlock(state, tc);
+        if (!ch.clear && ch.blockerCat) {
+          layer1Blockers.add(ch.blockerCat.id);
+        }
+      }
+      for (const l1Id of layer1Blockers) {
+        const l1Cat = state.cats.find((c) => c.id === l1Id);
+        if (!l1Cat) continue;
+        const ch = checkForwardRayBlock(state, l1Cat);
+        if (!ch.clear && ch.blockerCat) {
+          layer2Blockers.add(ch.blockerCat.id);
+        }
+      }
+
+      const slotsLeft = state.maxSlots - state.slots.length;
+      const scored = actions.map((cat) => {
+        const rayCheck = checkForwardRayBlock(state, cat);
+        const isWakeBump = !rayCheck.clear && Boolean(rayCheck.blockerCat?.sleeping);
+        let score = 0;
+
+        if (isWakeBump) {
+          const target = rayCheck.blockerCat!;
+          score += !target.paperBag && target.color === activeColor ? 26 : 9;
+          return { cat, score };
+        }
+
+        const knownColor = cat.paperBag ? null : cat.color;
+        if (knownColor === activeColor) {
+          score += 60;
+        }
+        if (layer1Blockers.has(cat.id)) {
+          score += 18;
+        } else if (layer2Blockers.has(cat.id)) {
+          score += 8;
+        }
+
+        // 结合剩余空猫垫数，评估提前垫下一箱/下下箱颜色的收益与风险
+        if (knownColor && knownColor === nextColor) {
+          score += slotsLeft >= 3 ? 11 : slotsLeft === 2 ? 7 : 2;
+        } else if (knownColor && thirdColor && knownColor === thirdColor) {
+          score += slotsLeft >= 4 ? 4 : -2;
+        } else if (knownColor !== activeColor) {
+          // 非近箱废色：剩余猫垫紧张时强力避让
+          score -= slotsLeft <= 2 ? 12 : 3;
+        }
+
+        // 顺手唤醒邻格睡猫或掀开牛皮纸袋有额外信息收益
+        const fromCells = getCatCells(cat);
+        const pathKeys = new Set<string>(
+          [...fromCells, ...rayCheck.rayCells].map((p) => `${p.x},${p.y}`)
+        );
+        const wakesActiveSleep = state.cats.some(
+          (other) =>
+            other.sleeping &&
+            !other.paperBag &&
+            other.color === activeColor &&
+            getCatCells(other).some(
+              (oc) =>
+                pathKeys.has(`${oc.x + 1},${oc.y}`) ||
+                pathKeys.has(`${oc.x - 1},${oc.y}`) ||
+                pathKeys.has(`${oc.x},${oc.y + 1}`) ||
+                pathKeys.has(`${oc.x},${oc.y - 1}`)
+            )
+        );
+        if (wakesActiveSleep) score += 16;
+
+        const revealsBag = state.cats.some((other) => {
+          if (!other.paperBag) return false;
+          const ch = checkForwardRayBlock(state, other);
+          return ch.blockerCat?.id === cat.id;
+        });
+        if (revealsBag) score += 5;
+
+        // 轻微人类直觉波动
+        score += (rng.next() - 0.5) * 3.6;
+        return { cat, score };
+      });
+
+      scored.sort((a, b) => b.score - a.score);
+      // 84% 选最高分最优直觉，16% 选次优（模拟真实玩家非机器完美计算）
+      const chosen =
+        scored.length > 1 && rng.next() < 0.16 ? scored[1]!.cat : scored[0]!.cat;
+      state = tapCat(state, chosen.id).state;
+    }
+
+    if (state.status === 'won') {
+      wins += 1;
+      winMovesSum += state.moveCount;
+    } else {
+      lossCount += 1;
+      const remainingOnBoardAndTunnels =
+        state.cats.length + state.tunnels.reduce((s, t) => s + t.queue.length, 0);
+      const boardRemainingRatio =
+        state.totalCatsCount > 0
+          ? remainingOnBoardAndTunnels / state.totalCatsCount
+          : 0;
       lossRemainingRatioSum += boardRemainingRatio;
       lossProgressSum += 1 - boardRemainingRatio;
     }

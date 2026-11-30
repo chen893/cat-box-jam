@@ -94,8 +94,9 @@
 | 接口/能力 | 是否使用 | 说明 |
 | :--- | :--- | :--- |
 | `wx.getStorage` / `wx.setStorage` | ✅ 使用 | 仅存本地关卡与容器进度，不上传 |
-| `canvas.toTempFilePath` | ✅ 使用 | 将本地面单离屏画布导出为临时 PNG 图片 |
-| `wx.saveImageToPhotosAlbum` | ✅ 使用 | 用户主动点击「保存面单」时写入相册，**仅写入、不读取** |
+| `canvas.toTempFilePath` | ✅ 使用 | 将本地面单与猫咪拍立得离屏画布导出为临时 PNG 图片 |
+| `wx.showShareImageMenu` | ✅ 使用 | 拉起官方原生图片分享/保存面板（带 `?cat=` 直达入口），不采集数据 |
+| `wx.saveImageToPhotosAlbum` | ✅ 使用 | 用户主动保存面单/拍立得（或低版本回退）时写入相册，**仅写入、不读取** |
 | `wx.createRewardedVideoAd` | ✅ 条件使用 | 仅在配置流量主广告位 ID 后触发，由微信平台托管数据 |
 | `wx.createWebAudioContext` | ✅ 使用 | 实时合成音效，不采集数据 |
 | `wx.vibrateShort` | ✅ 使用 | 轻触震动反馈，不采集数据 |
@@ -162,4 +163,5 @@
 ⑤ 24 小时内完成 12381 工信部短信核验，等待备案通过
 ⑥ 备案通过后：版本管理 → 提交审核（填版本更新说明与自审自查报告）
 ⑦ 审核通过 → 发布上线
+⑧ （可选增强）上线后在微信后台下载官方「小程序码（太阳码）」，放入 `apps/wechat-game/public/media/wx_miniprogram_code.png` 重新构建，撸猫室「拍立得晒猫」海报右下角即自动由预留章切换为可长按识别的官方太阳码
 ```

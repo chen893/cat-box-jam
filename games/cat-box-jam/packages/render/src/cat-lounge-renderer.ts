@@ -176,7 +176,7 @@ function resolveEarFill(spec: LoungeCatSpec, side: -1 | 1): string {
   if (spec.pattern === 'siamese' || spec.pattern === 'ragdoll' || spec.pattern === 'cow') {
     return spec.furAccentHex;
   }
-  if (spec.pattern === 'calico') {
+  if (spec.pattern === 'calico' || spec.pattern === 'lucky_koi') {
     return side === 1 ? spec.furSecondaryHex ?? spec.furAccentHex : spec.furAccentHex;
   }
   return spec.furBaseHex;
@@ -218,7 +218,8 @@ function drawFaceCoatMarkings(
       ctx.fill();
       break;
     }
-    case 'calico': {
+    case 'calico':
+    case 'lucky_koi': {
       ctx.fillStyle = spec.furAccentHex;
       ctx.beginPath();
       ctx.arc(-r * 0.56, -r * 0.26, r * 0.52, 0, Math.PI * 2);
@@ -227,6 +228,17 @@ function drawFaceCoatMarkings(
       ctx.beginPath();
       ctx.arc(r * 0.56, -r * 0.22, r * 0.46, 0, Math.PI * 2);
       ctx.fill();
+      if (spec.id === 'lucky_koi' || spec.pattern === 'lucky_koi') {
+        // 招财锦鲤眉心一枚赤金吉兆圆斑 + 额头金瓣锦鳞纹
+        ctx.fillStyle = '#F5B82E';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.36, r * 0.23, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#E8562A';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.36, r * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
       break;
     }
     case 'siamese':
