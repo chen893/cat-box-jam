@@ -1,6 +1,8 @@
 import {
   AdditiveBlending,
   BoxGeometry,
+  BufferAttribute,
+  BufferGeometry,
   CircleGeometry,
   DoubleSide,
   Group,
@@ -8,7 +10,6 @@ import {
   MeshBasicMaterial,
   PlaneGeometry,
   RingGeometry,
-  type BufferGeometry,
   type MeshLambertMaterial,
   type Texture,
 } from 'three';
@@ -21,6 +22,7 @@ export interface BakedModelLibrary {
   playerSword: BufferGeometry;
   playerGuns: Record<WeaponId, BufferGeometry>;
   pickups: Record<PickupKind, BufferGeometry>;
+  parryOrb: BufferGeometry;
   missile: BufferGeometry;
   enemies: Record<EnemyKind, BufferGeometry>;
   props: Record<PropKind, BufferGeometry>;
@@ -44,6 +46,7 @@ export function getBakedModelLibrary(): BakedModelLibrary {
       chest: bakeOrnateStarChest(),
       loot: bakeLootRelicCapsule(),
     },
+    parryOrb: bakeParrySunOrb(),
     missile: bakeHomingMissile(),
     enemies: {
       roller: bakeRollerGolem(),
@@ -63,322 +66,421 @@ export function getBakedModelLibrary(): BakedModelLibrary {
   return cachedLibrary;
 }
 
-/** Scheme A Hero: Celestial Kiln Artificer — tall inverted-triangle teal cloak, diamond prism hood, copper trims */
+/**
+ * Celestial Kiln Artificer — high-craft 18x24x18 micro-voxel vinyl hero:
+ * flared deep-teal & obsidian cloak, ivory tabard, forged-copper pauldrons,
+ * shadowed astrolabe brimmed hood with glowing cyan eyes, and glowing dorsal Star-Kiln lantern core!
+ */
 function bakeAstrolabeArtificerBody(): BufferGeometry {
-  const b = new VoxelGridBuilder(12, 16, 12);
-  // Dark obsidian boots
-  b.box(4, 0, 5, 5, 2, 6, 0x1d2336);
-  b.box(6, 0, 5, 7, 2, 6, 0x1d2336);
-  // Flowing deep-teal artificer cloak (flared silhouette, distinct from boxy dolls!)
-  b.box(3, 2, 4, 8, 7, 7, 0x1e5c6b);
-  b.box(4, 2, 3, 7, 6, 8, 0x174857);
-  // Ivory tunic chest front + forged copper belt & clasp
-  b.box(4, 3, 7, 7, 7, 7, 0xebe6db);
-  b.box(3, 4, 4, 8, 4, 7, 0xd98a36);
-  b.box(5, 4, 7, 6, 5, 8, 0xf5c676);
-  // Broad sculpted copper shoulder mantle (inverted triangle silhouette!)
-  b.box(2, 7, 4, 9, 9, 7, 0x236c7d);
-  b.box(1, 8, 4, 3, 9, 7, 0xd98a36);
-  b.box(8, 8, 4, 10, 9, 7, 0xd98a36);
-  // Diamond prism hood & glowing ice-cyan visor eyes
-  b.box(3, 10, 4, 8, 13, 8, 0x1b4e5c);
-  b.box(4, 14, 5, 7, 14, 7, 0x267487);
-  b.box(5, 15, 5, 6, 15, 6, 0xf5c676);
-  // Shadowed face cavity + crisp glowing cyan eyes
-  b.box(4, 10, 7, 7, 12, 8, 0x111726);
-  b.set(4, 11, 8, 0x4df0e6);
-  b.set(7, 11, 8, 0x4df0e6);
-  // Trailing cloak hem behind + bright ivory-jade dorsal star-crest (pops when facing north!)
-  b.box(4, 3, 2, 7, 7, 3, 0x1a5361);
-  b.box(5, 1, 1, 6, 4, 2, 0x143f4c);
-  b.box(4, 7, 3, 7, 9, 3, 0xf2ede2); // Ivory mantle collar on back
-  b.box(5, 5, 2, 6, 8, 2, 0xf5c676); // Gold dorsal spine trim
-  b.box(5, 6, 1, 6, 7, 1, 0x4df0e6); // Glowing jade dorsal star-core!
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(18, 24, 18);
+  // Obsidian artificer boots + brass toe-caps
+  b.box(5, 0, 7, 7, 3, 10, 0x1b2234);
+  b.box(10, 0, 7, 12, 3, 10, 0x1b2234);
+  b.box(5, 0, 10, 7, 1, 11, 0xc98232);
+  b.box(10, 0, 10, 12, 1, 11, 0xc98232);
+
+  // Flared deep-teal & twilight-indigo artificer coat skirt
+  b.box(4, 3, 6, 13, 10, 11, 0x1d5e6e);
+  b.box(5, 3, 5, 12, 9, 12, 0x164959);
+  b.box(3, 3, 7, 4, 6, 10, 0x164959);
+  b.box(13, 3, 7, 14, 6, 10, 0x164959);
+  // Gold hem trim & ivory front tabard
+  b.box(6, 4, 12, 11, 11, 12, 0xefe9dc);
+  b.box(7, 3, 12, 10, 3, 12, 0xd99238);
+  // Forged copper waist belt + glowing star-jade buckle
+  b.box(4, 6, 6, 13, 7, 12, 0xc98232);
+  b.box(8, 6, 12, 9, 7, 13, 0xf5c676);
+  b.set(8, 7, 13, 0x4df0e6, 0.9);
+  b.set(9, 7, 13, 0x4df0e6, 0.9);
+
+  // Upper torso & sculpted bronze-and-ivory shoulder pauldrons
+  b.box(4, 10, 6, 13, 13, 11, 0x247285);
+  b.box(2, 11, 6, 4, 13, 11, 0xd98a36);
+  b.box(13, 11, 6, 15, 13, 11, 0xd98a36);
+  b.box(2, 13, 7, 4, 14, 10, 0xf5c676);
+  b.box(13, 13, 7, 15, 14, 10, 0xf5c676);
+  b.box(5, 13, 5, 12, 14, 11, 0xefe9dc); // High ivory scarf collar
+
+  // Shadowed visage under conical astrolabe artificer hat/hood + glowing cyan eyes!
+  b.box(5, 14, 6, 12, 18, 11, 0x1b4d5c);
+  b.box(6, 14, 10, 11, 17, 12, 0x0f1524); // Deep shadowed face hollow
+  b.box(6, 15, 12, 7, 16, 12, 0x64fff6, 1.0); // Left glowing cyan eye
+  b.box(10, 15, 12, 11, 16, 12, 0x64fff6, 1.0); // Right glowing cyan eye
+  // Brimmed astrolabe hood & golden crown finial
+  b.box(4, 18, 5, 13, 19, 13, 0x1f5b6b);
+  b.box(5, 18, 13, 12, 18, 14, 0xd99238); // Golden front visor trim
+  b.box(5, 19, 6, 12, 20, 11, 0x28768a);
+  b.box(6, 21, 7, 11, 21, 10, 0x2f8599);
+  b.box(8, 22, 8, 9, 23, 9, 0xf5c676, 0.35);
+
+  // Dorsal Star-Kiln Lantern Backpack (looks rich & iconic from the gameplay rear camera!)
+  b.box(6, 7, 3, 11, 13, 5, 0x252e45);
+  b.box(6, 12, 3, 11, 13, 5, 0xd98a36);
+  b.box(6, 7, 3, 11, 7, 5, 0xd98a36);
+  b.box(7, 8, 2, 10, 11, 3, 0x4df0e6, 0.95); // Glowing star-kiln furnace core on back!
+  b.box(8, 9, 2, 9, 10, 2, 0xd8fffc, 1.0);
+  return b.bake(0.078);
 }
 
 function bakeCrystalLongblade(): BufferGeometry {
-  const b = new VoxelGridBuilder(4, 4, 14);
-  b.box(1, 1, 0, 2, 2, 2, 0xd98a36); // Copper hilt
-  b.box(0, 1, 2, 3, 2, 3, 0xf5c676); // Crossguard
-  b.box(1, 1, 4, 2, 2, 11, 0x4df0e6); // Aurora jade-cyan blade
-  b.box(1, 1, 12, 2, 1, 13, 0xd8fffc); // Tapered bright tip
-  return b.bake(0.095, true, false, 0);
+  const b = new VoxelGridBuilder(6, 4, 20);
+  b.box(2, 1, 0, 3, 2, 3, 0x5c3a24); // Wrapped grip
+  b.box(2, 1, 0, 3, 2, 0, 0xf5c676); // Pommel
+  b.box(0, 1, 4, 5, 2, 5, 0xd98a36); // Winged bronze crossguard
+  b.box(2, 1, 4, 3, 2, 5, 0x4df0e6, 0.9); // Guard gem
+  b.box(2, 1, 6, 3, 2, 16, 0x3ce8d8, 0.72); // Faceted aurora crystal blade
+  b.box(2, 2, 7, 3, 2, 17, 0xc8fffa, 1.0); // White-hot top razor spine
+  b.box(2, 1, 17, 3, 1, 19, 0xd8fffc, 1.0); // Tapered needle tip
+  return b.bake(0.068, true, false, 0);
 }
 
+/** High-Detail Steampunk Copper & Ivory Revolver ("星火双铳") — round glowing cyan cylinder + brass barrel */
 function bakeCopperSparkPistol(): BufferGeometry {
-  const b = new VoxelGridBuilder(4, 5, 8);
-  b.box(1, 0, 0, 2, 2, 1, 0x4b3326); // Grip
-  b.box(1, 2, 0, 2, 3, 5, 0x2b344a); // Obsidian receiver
-  b.box(0, 2, 2, 3, 3, 4, 0xd98a36); // Forged copper coil jacket
-  b.box(1, 2, 6, 2, 3, 7, 0x4df0e6); // Cyan plasma muzzle tip
-  return b.bake(0.095, true, false, 0);
+  const b = new VoxelGridBuilder(7, 9, 18);
+  // Ergonomic curved ivory grip + forged-brass buttplate
+  b.box(2, 0, 0, 4, 1, 2, 0xd98a36);
+  b.box(2, 1, 0, 4, 4, 3, 0xf0e9da);
+  // Brass trigger guard & dark forged-steel receiver frame (top & bottom straps frame the cylinder!)
+  b.box(3, 2, 3, 3, 3, 6, 0xc98232);
+  b.box(2, 4, 2, 4, 7, 9, 0x242d42);
+  b.box(2, 7, 4, 4, 7, 9, 0x35425e); // Steel top strap
+  b.box(2, 7, 1, 4, 8, 3, 0xf5c676); // Cocked brass hammer
+  // Recessed glowing 6-chamber cyan star-crystal cylinder (controlled outer glow so dark steel straps frame it crisply!)
+  b.box(2, 5, 4, 4, 6, 8, 0x3ad8d0, 0.68);
+  b.box(1, 5, 5, 5, 6, 7, 0x2ec0ba, 0.62);
+  b.box(1, 5, 6, 5, 6, 6, 0xb8fffa, 0.88);
+  // Sleek long forged-copper barrel shroud, dark steel underlug & golden sight rib
+  b.box(2, 5, 9, 4, 7, 16, 0xd98a36);
+  b.box(2, 4, 9, 4, 4, 15, 0x2c3750);
+  b.box(3, 8, 9, 3, 8, 16, 0xf5c676);
+  // Crisp plasma muzzle bore
+  b.box(2, 5, 17, 4, 7, 17, 0xe0ae52);
+  b.set(3, 6, 17, 0xb8fffa, 1.0);
+  return b.bake(0.064, true, false, 0);
 }
 
-/** Distinct Wide Twin-Barrel Brass Dragon-Breath Shotgun */
+/** High-Detail Twin-Barrel Brass Dragon-Breath Shotgun ("裂穹散弹") */
 function bakeDragonScatterShotgun(): BufferGeometry {
-  const b = new VoxelGridBuilder(6, 5, 10);
-  b.box(2, 0, 0, 3, 2, 2, 0x5c3a21); // Heavy stock
-  b.box(1, 2, 1, 4, 4, 5, 0x252c3f); // Broad breech block
-  b.box(0, 2, 3, 1, 3, 8, 0xd98a36); // Left brass barrel
-  b.box(4, 2, 3, 5, 3, 8, 0xd98a36); // Right brass barrel
-  b.box(1, 3, 4, 4, 4, 7, 0xf5c676); // Gold heat-shield bridge
-  b.box(0, 2, 9, 5, 3, 9, 0xff9c42); // Blazing flared dragon muzzle!
-  return b.bake(0.095, true, false, 0);
+  const b = new VoxelGridBuilder(11, 9, 19);
+  // Carved walnut stock + brass buttpad
+  b.box(4, 0, 0, 6, 2, 2, 0xc98232);
+  b.box(4, 1, 1, 6, 4, 5, 0x663f26);
+  // Heavy dark-iron breech receiver + glowing kiln magma vents!
+  b.box(3, 3, 4, 7, 6, 9, 0x232b40);
+  b.box(2, 4, 5, 8, 5, 8, 0xff9436, 0.92);
+  // Side-by-side heavy forged-copper twin barrels
+  b.box(1, 4, 8, 4, 7, 17, 0xd48832);
+  b.box(6, 4, 8, 9, 7, 17, 0xd48832);
+  // Dark iron under-barrel pump grip & top gold dragon rib
+  b.box(3, 3, 9, 7, 3, 14, 0x36415c);
+  b.box(4, 7, 8, 6, 8, 15, 0xf5c676);
+  // Flared golden dragon-muzzle collars + glowing ember bores
+  b.box(1, 4, 18, 4, 7, 18, 0xf5c676);
+  b.box(6, 4, 18, 9, 7, 18, 0xf5c676);
+  b.box(2, 5, 18, 3, 6, 18, 0xffe066, 1.0);
+  b.box(7, 5, 18, 8, 6, 18, 0xffe066, 1.0);
+  return b.bake(0.064, true, false, 0);
 }
 
-/** Distinct Long Hovering Electromagnetic Prism Rail-Lance */
+/** High-Detail Electromagnetic Prism Rail-Lance ("棱镜磁轨") */
 function bakePrismRailLance(): BufferGeometry {
-  const b = new VoxelGridBuilder(5, 5, 15);
-  b.box(2, 1, 0, 2, 3, 3, 0x252d42); // Rear capacitor grip
-  b.box(1, 2, 2, 3, 4, 5, 0xeae5da); // Ivory porcelain chamber
-  b.box(0, 2, 5, 0, 3, 13, 0x4df0e6); // Left glowing rail
-  b.box(4, 2, 5, 4, 3, 13, 0x4df0e6); // Right glowing rail
-  b.box(2, 2, 6, 2, 3, 11, 0xb68aff); // Floating violet plasma core
-  b.box(1, 2, 13, 3, 3, 14, 0xd8fffc); // Focused emitter tips
-  return b.bake(0.095, true, false, 0);
+  const b = new VoxelGridBuilder(9, 9, 23);
+  // Sleek dark-steel stock & ivory porcelain capacitor housing
+  b.box(3, 1, 0, 5, 4, 4, 0x242d42);
+  b.box(2, 3, 3, 6, 6, 9, 0xf0e9dc);
+  // Forged-copper optic scope with glowing cyan lens
+  b.box(3, 7, 4, 5, 8, 8, 0xd98a36);
+  b.set(4, 7, 8, 0x4df0e6, 1.0);
+  // Twin separated electromagnetic accelerator rails (dark steel outer + glowing cyan inner!)
+  b.box(0, 4, 8, 1, 6, 21, 0x2c3752);
+  b.box(7, 4, 8, 8, 6, 21, 0x2c3752);
+  b.box(1, 4, 9, 2, 6, 22, 0x4df0e6, 0.9);
+  b.box(6, 4, 9, 7, 6, 22, 0x4df0e6, 0.9);
+  // Suspended violet-magenta plasma core rod + golden coil rings
+  b.box(4, 4, 9, 4, 6, 20, 0xc278ff, 1.0);
+  b.box(2, 4, 11, 6, 6, 11, 0xf5c676);
+  b.box(2, 4, 15, 6, 6, 15, 0xf5c676);
+  b.box(3, 5, 21, 5, 5, 22, 0xe8ffff, 1.0);
+  return b.bake(0.062, true, false, 0);
 }
 
-/** Faceted Golden Stardust Crystal Spire (distinct from cubic debris!) */
+/** Faceted Golden Stardust Crystal Spire */
 function bakeStardustCrystal(): BufferGeometry {
-  const b = new VoxelGridBuilder(5, 7, 5);
-  b.box(2, 0, 2, 2, 6, 2, 0xfff3b0); // Bright central spire
-  b.box(1, 2, 2, 3, 4, 2, 0xf5c676); // Faceted X wings
-  b.box(2, 2, 1, 2, 4, 3, 0xf5a63d); // Faceted Z wings
-  return b.bake(0.095);
+  const b = new VoxelGridBuilder(7, 9, 7);
+  b.box(3, 0, 3, 3, 8, 3, 0xfff5b8, 0.95);
+  b.box(2, 2, 2, 4, 6, 4, 0xf5c676, 0.75);
+  b.box(1, 3, 3, 5, 5, 3, 0xffae34, 0.65);
+  b.box(3, 3, 1, 3, 5, 5, 0xffae34, 0.65);
+  return b.bake(0.075);
 }
 
 /** Sculpted Glowing Emerald Healing Crystal Heart-Vial */
 function bakeEmeraldHealCrystal(): BufferGeometry {
-  const b = new VoxelGridBuilder(6, 7, 6);
-  b.box(2, 0, 2, 3, 1, 3, 0x1e8f68); // Tapered emerald base
-  b.box(1, 2, 1, 4, 4, 4, 0x3df5b0); // Bright jade core body
-  b.box(2, 5, 2, 3, 6, 3, 0xf4f1ea); // Ivory stopper & cross highlight
-  b.box(0, 3, 2, 5, 3, 3, 0x9ffff0); // Horizontal luminous cross accent
-  b.box(2, 3, 0, 3, 3, 5, 0x9ffff0);
-  return b.bake(0.095);
+  const b = new VoxelGridBuilder(8, 9, 8);
+  b.box(3, 0, 3, 4, 1, 4, 0xd99238);
+  b.box(2, 2, 2, 5, 6, 5, 0x3df5b0, 0.88);
+  b.box(1, 3, 3, 6, 5, 4, 0x9ffff0, 1.0);
+  b.box(3, 3, 1, 4, 5, 6, 0x9ffff0, 1.0);
+  b.box(3, 7, 3, 4, 8, 4, 0xf6f2e8);
+  return b.bake(0.076);
 }
 
-/** Ornate Forged-Brass & Obsidian Star Reliquary Chest */
+/**
+ * Ornate Forged-Brass & Midnight-Obsidian Star Reliquary Coffer!
+ * Uses selective emissive ONLY on the golden seam & jade star-clasp so dark obsidian & gold stay ultra-crisp!
+ */
 function bakeOrnateStarChest(): BufferGeometry {
-  const b = new VoxelGridBuilder(10, 8, 8);
-  b.box(1, 0, 1, 8, 4, 6, 0x202940); // Obsidian chest body
-  b.box(0, 0, 0, 9, 1, 7, 0xd98a36); // Brass base trim
-  b.box(1, 4, 1, 8, 4, 6, 0xffe066); // Glowing golden seam!
-  b.box(1, 5, 1, 8, 6, 6, 0x2d3a58); // Vaulted lid
-  b.box(2, 7, 2, 7, 7, 5, 0xd98a36); // Gold lid crown
-  b.box(4, 3, 7, 5, 5, 7, 0xffe066); // Front golden clasp
-  b.box(1, 1, 0, 2, 6, 7, 0xf5c676); // Left brass strap
-  b.box(7, 1, 0, 8, 6, 7, 0xf5c676); // Right brass strap
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(14, 11, 11);
+  // Forged-brass footed base frame & deep midnight-obsidian chest body
+  b.box(0, 0, 0, 13, 1, 10, 0xc98232);
+  b.box(1, 1, 1, 12, 5, 9, 0x1a2338);
+  // Brilliant selective-emissive golden treasure seam!
+  b.box(1, 5, 1, 12, 5, 9, 0xffe066, 1.0);
+  // Vaulted obsidian-indigo lid + golden crown ridge
+  b.box(1, 6, 1, 12, 8, 9, 0x263452);
+  b.box(2, 9, 2, 11, 9, 8, 0x1e2942);
+  b.box(3, 10, 3, 10, 10, 7, 0xf5c676);
+  // Twin heavy forged-gold vertical straps
+  b.box(2, 1, 0, 3, 9, 10, 0xe8a844);
+  b.box(10, 1, 0, 11, 9, 10, 0xe8a844);
+  // Front ornate star-lock plate + glowing emerald-cyan core gem!
+  b.box(5, 3, 9, 8, 7, 10, 0xf5c676);
+  b.box(6, 4, 10, 7, 6, 10, 0x4df0e6, 1.0);
+  return b.bake(0.09);
 }
 
-/** Enemy 1: Obsidian-Copper Clockwork Roller Golem (fast compact barrel silhouette + crimson core eye) */
+/** Distinct Faceted Sun-Star Siege Orb (unmistakable golden parry target!) */
+function bakeParrySunOrb(): BufferGeometry {
+  const b = new VoxelGridBuilder(11, 11, 11);
+  b.ellipsoid(5, 5, 5, 3.6, 3.6, 3.6, 0xffe066, 0.95);
+  b.ellipsoid(5, 5, 5, 2.2, 2.2, 2.2, 0xffffff, 1.0);
+  // Equatorial forged-gold star spikes
+  b.box(0, 4, 4, 10, 6, 6, 0xffae34, 0.85);
+  b.box(4, 4, 0, 6, 6, 10, 0xffae34, 0.85);
+  b.box(4, 0, 4, 6, 10, 6, 0xfff2a6, 0.95);
+  return b.bake(0.088);
+}
+
+/** Enemy 1: Obsidian-Copper Clockwork Roller Golem */
 function bakeRollerGolem(): BufferGeometry {
-  const b = new VoxelGridBuilder(10, 11, 10);
-  // Twin copper roller treads
-  b.box(1, 0, 3, 2, 3, 7, 0xd98a36);
-  b.box(7, 0, 3, 8, 3, 7, 0xd98a36);
-  // Obsidian ceramic rounded body
-  b.box(2, 2, 2, 7, 8, 7, 0x252b3d);
-  b.box(3, 8, 3, 6, 9, 6, 0x353e56);
-  // Copper brow trim + crimson glowing mono-eye
-  b.box(2, 7, 7, 7, 7, 8, 0xd98a36);
-  b.box(3, 4, 7, 6, 6, 8, 0x141824);
-  b.box(4, 5, 8, 5, 5, 8, 0xff3e6c);
-  // Top clockwork key nub
-  b.box(4, 10, 4, 5, 10, 5, 0xf5c676);
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(14, 15, 14);
+  // Twin spoked copper roller wheels
+  b.box(1, 0, 3, 3, 5, 10, 0xc98232);
+  b.box(10, 0, 3, 12, 5, 10, 0xc98232);
+  b.box(0, 2, 5, 1, 3, 8, 0xf5c676);
+  b.box(12, 2, 5, 13, 3, 8, 0xf5c676);
+  // Rounded dark-obsidian & ivory-trimmed hull
+  b.ellipsoid(6.5, 6.5, 6.5, 4.4, 4.8, 4.4, 0x252d42);
+  b.box(4, 11, 4, 9, 12, 9, 0xdfd8cb);
+  // Forged copper visor brow + glowing crimson Cyclops eye
+  b.box(3, 8, 10, 10, 9, 11, 0xd98a36);
+  b.box(4, 5, 10, 9, 7, 11, 0x111522);
+  b.box(6, 6, 11, 7, 7, 11, 0xff3e6c, 1.0);
+  // Clockwork golden wind-up key on top
+  b.box(6, 13, 6, 7, 14, 7, 0xf5c676);
+  b.box(5, 14, 6, 8, 14, 7, 0xffe066, 0.4);
+  return b.bake(0.085);
 }
 
-/** Enemy 2: Floating Inverted-Pyramid Obsidian Prism Turret */
+/** Enemy 2: Floating Inverted-Pyramid Porcelain & Obsidian Prism Turret */
 function bakePrismTurret(): BufferGeometry {
-  const b = new VoxelGridBuilder(10, 13, 10);
-  // Hovering inverted-pyramid ceramic chassis
-  b.box(4, 2, 4, 5, 3, 5, 0xd98a36);
-  b.box(3, 4, 3, 6, 6, 6, 0x2b3348);
-  b.box(2, 7, 2, 7, 10, 7, 0x37425c);
-  b.box(3, 11, 3, 6, 11, 6, 0xe2ddd2); // Ivory porcelain crown cap
-  // Copper side fins
-  b.box(0, 7, 4, 1, 10, 5, 0xd98a36);
-  b.box(8, 7, 4, 9, 10, 5, 0xd98a36);
-  // Crimson firing eye aperture
-  b.box(4, 7, 7, 5, 9, 8, 0xff3e6c);
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(14, 17, 14);
+  b.box(6, 1, 6, 7, 3, 7, 0x4df0e6, 0.9); // Hover thruster crystal
+  b.box(5, 3, 5, 8, 5, 8, 0xc98232);
+  b.box(4, 6, 4, 9, 9, 9, 0x263047);
+  b.box(3, 10, 3, 10, 13, 10, 0x354260);
+  b.box(4, 14, 4, 9, 15, 9, 0xebe4d6); // Ivory porcelain crown
+  b.box(6, 16, 6, 7, 16, 7, 0xf5c676);
+  // Floating copper stabilizer fins
+  b.box(0, 9, 5, 2, 13, 8, 0xd98a36);
+  b.box(11, 9, 5, 13, 13, 8, 0xd98a36);
+  // Blazing crimson-magenta firing prism lens
+  b.box(5, 9, 10, 8, 12, 11, 0x141826);
+  b.box(6, 10, 11, 7, 11, 11, 0xff3e6c, 1.0);
+  return b.bake(0.085);
 }
 
-/** Enemy 3: Gilded Heavy Porcelain Sentinel Captain (wide armored trapezoid + golden siege cannon) */
+/** Enemy 3: Gilded Heavy Porcelain Sentinel Captain */
 function bakeGildedSentinel(): BufferGeometry {
-  const b = new VoxelGridBuilder(14, 16, 12);
-  // Heavy obsidian greaves
-  b.box(3, 0, 4, 5, 3, 7, 0x1d2334);
-  b.box(8, 0, 4, 10, 3, 7, 0x1d2334);
-  // Wide porcelain & obsidian armored torso
-  b.box(2, 3, 3, 11, 11, 8, 0x262d42);
-  b.box(4, 4, 8, 9, 10, 8, 0xdfd8cb); // Ivory breastplate
-  // Heavy gilded copper pauldrons + tall halo crest
-  b.box(0, 8, 3, 2, 12, 8, 0xd98a36);
-  b.box(11, 8, 3, 13, 12, 8, 0xd98a36);
-  b.box(4, 12, 4, 9, 13, 7, 0x1e2436);
-  b.box(5, 14, 5, 8, 15, 6, 0xffe066);
+  const b = new VoxelGridBuilder(18, 20, 16);
+  b.box(4, 0, 5, 7, 4, 9, 0x1d2334);
+  b.box(10, 0, 5, 13, 4, 9, 0x1d2334);
+  // Broad obsidian & glazed-ivory armored torso
+  b.box(3, 4, 4, 14, 14, 10, 0x252d44);
+  b.box(5, 5, 10, 12, 13, 11, 0xeae3d4);
+  b.box(7, 7, 11, 10, 10, 11, 0xd98a36);
+  // Heavy gilded pauldrons + tall imperial sun-crest
+  b.box(0, 10, 4, 3, 15, 10, 0xd98a36);
+  b.box(14, 10, 4, 17, 15, 10, 0xd98a36);
+  b.box(5, 14, 5, 12, 17, 9, 0x1c2336);
+  b.box(6, 18, 6, 11, 19, 8, 0xf5c676);
   // Glowing golden eyes
-  b.box(5, 12, 7, 5, 12, 8, 0xffe066);
-  b.box(8, 12, 7, 8, 12, 8, 0xffe066);
-  // Oversized gilded parryable-orb siege cannon on right arm
-  b.box(11, 6, 6, 13, 9, 11, 0xf0b849);
-  b.box(12, 7, 11, 12, 8, 11, 0xfff08a);
-  return b.bake(0.118);
+  b.set(6, 15, 10, 0xffe066, 1.0);
+  b.set(11, 15, 10, 0xffe066, 1.0);
+  // Arm-mounted golden parry-orb siege mortar
+  b.box(14, 7, 8, 17, 11, 15, 0xe6a63e);
+  b.box(15, 8, 15, 16, 10, 15, 0xfff08a, 1.0);
+  return b.bake(0.09);
 }
 
-/** Enemy 4: Tall Sleek Void Rail Sniper — narrow obsidian-violet spire with crimson targeting lens */
+/** Enemy 4: Royal Violet-Porcelain Void Rail Sniper (high-contrast against BOTH light & dark floors!) */
 function bakeVoidSniper(): BufferGeometry {
-  const b = new VoxelGridBuilder(8, 17, 10);
-  // Tripod basalt stabilizer legs
-  b.box(3, 0, 3, 4, 4, 5, 0x1d2336);
-  b.box(1, 0, 4, 2, 2, 5, 0x2c344d);
-  b.box(5, 0, 4, 6, 2, 5, 0x2c344d);
-  // Tall slender obsidian-violet sniper spire
-  b.box(2, 5, 3, 5, 13, 6, 0x2b2448);
-  b.box(3, 14, 3, 4, 16, 5, 0x453478);
-  // Glowing crimson laser aperture & long protruding rail barrel
-  b.box(3, 10, 6, 4, 12, 9, 0x1b1e2e);
-  b.box(3, 11, 9, 4, 11, 9, 0xff2a5f);
-  b.box(2, 9, 4, 5, 9, 6, 0xb68aff);
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(12, 21, 14);
+  // Stabilizer tripod legs with bronze feet
+  b.box(5, 0, 4, 6, 5, 7, 0x22293e);
+  b.box(2, 0, 5, 4, 3, 7, 0x353f5c);
+  b.box(7, 0, 5, 9, 3, 7, 0x353f5c);
+  // Slender royal-violet & ivory-porcelain chassis (never blends into dark floor!)
+  b.box(3, 5, 4, 8, 16, 8, 0x3d2e68);
+  b.box(4, 7, 8, 7, 14, 8, 0xe8e2d6); // Ivory front armor stripe
+  b.box(1, 11, 5, 2, 16, 7, 0xb68aff, 0.55); // Glowing violet left fin
+  b.box(9, 11, 5, 10, 16, 7, 0xb68aff, 0.55); // Glowing violet right fin
+  b.box(4, 17, 4, 7, 20, 7, 0x584294);
+  b.box(5, 20, 5, 6, 20, 6, 0xf5c676);
+  // Long precision rail barrel + blazing crimson targeting lens
+  b.box(5, 12, 8, 6, 14, 13, 0x22293e);
+  b.box(5, 13, 13, 6, 13, 13, 0xff2a5f, 1.0);
+  b.box(4, 15, 8, 7, 16, 9, 0xff2a5f, 1.0);
+  return b.bake(0.088);
 }
 
-/** Enemy 5: Volatile Kiln Bomber — round glowing orange-crimson ceramic bomb golem with live fuse */
+/** Enemy 5: Volatile Kiln Bomber — magma-cracked terracotta bomb pot with sparking fuse */
 function bakeKilnBomber(): BufferGeometry {
-  const b = new VoxelGridBuilder(10, 11, 10);
-  // Stubby scurrying feet
-  b.box(2, 0, 4, 3, 1, 6, 0x1e2436);
-  b.box(6, 0, 4, 7, 1, 6, 0x1e2436);
-  // Round glowing magma-glazed ceramic bomb belly
-  b.box(2, 2, 2, 7, 7, 7, 0xd63c32);
-  b.box(1, 3, 3, 8, 6, 6, 0xe85a2a);
-  b.box(3, 3, 1, 6, 6, 8, 0xe85a2a);
-  // Glowing fiery core cracks & angry eyes
-  b.box(3, 4, 8, 4, 5, 8, 0xffe066);
-  b.box(6, 4, 8, 7, 5, 8, 0xffe066);
-  // Copper collar & sparkling top fuse!
-  b.box(3, 8, 3, 6, 8, 6, 0xf5b952);
-  b.box(4, 9, 4, 5, 10, 5, 0xfff599);
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(14, 15, 14);
+  b.box(3, 0, 5, 5, 2, 8, 0x1e2436);
+  b.box(8, 0, 5, 10, 2, 8, 0x1e2436);
+  b.ellipsoid(6.5, 6.2, 6.5, 5.0, 4.6, 5.0, 0xc9382e);
+  // Glowing magma cracks & angry fiery eyes
+  b.box(2, 6, 6, 11, 6, 7, 0xffae34, 0.85);
+  b.box(4, 6, 11, 5, 7, 11, 0xffe066, 1.0);
+  b.box(8, 6, 11, 9, 7, 11, 0xffe066, 1.0);
+  // Forged brass rim & live sparking fuse
+  b.cylinderY(6.5, 6.5, 3.2, 10, 11, 0xd98a36);
+  b.box(6, 12, 6, 7, 14, 7, 0xfff599, 1.0);
+  return b.bake(0.084);
 }
 
-/** Enemy 6 (BOSS): Crimson-Copper Astrolabe Colossus — towering obsidian-forged sanctum guardian */
+/**
+ * Enemy 6 (BOSS): Crimson-Gold Astrolabe Sanctum Sovereign ("赤铜巨像") —
+ * 26x28x20 micro-voxel dreadnought with blazing furnace weakpoint, twin shoulder cannons & imperial crown!
+ */
 function bakeBossColossus(): BufferGeometry {
-  const b = new VoxelGridBuilder(20, 22, 16);
-  // Twin monumental basalt legs & copper knee-guards
-  b.box(4, 0, 5, 7, 5, 10, 0x1b2132);
-  b.box(12, 0, 5, 15, 5, 10, 0x1b2132);
-  b.box(4, 3, 10, 7, 4, 11, 0xd98a36);
-  b.box(12, 3, 10, 15, 4, 11, 0xd98a36);
-  // Broad armored obsidian torso with carved ivory ribs
-  b.box(3, 5, 4, 16, 15, 11, 0x22293e);
-  b.box(5, 6, 11, 14, 14, 12, 0xe4ddd0);
-  // Glowing exposed star-kiln reactor core (weakpoint!)
-  b.box(7, 8, 11, 12, 12, 13, 0x141928);
-  b.box(8, 9, 12, 11, 11, 13, 0xff3e6c);
-  b.box(9, 10, 13, 10, 10, 13, 0xffe066);
-  // Massive forged-copper astrolabe shoulder pauldrons + slam gauntlets
-  b.box(0, 11, 3, 3, 17, 12, 0xd98a36);
-  b.box(16, 11, 3, 19, 17, 12, 0xd98a36);
-  b.box(0, 16, 5, 2, 18, 10, 0xf5c676);
-  b.box(17, 16, 5, 19, 18, 10, 0xf5c676);
-  // Heavy fists flanking torso
-  b.box(0, 4, 7, 3, 10, 12, 0x2b344c);
-  b.box(16, 4, 7, 19, 10, 12, 0x2b344c);
-  b.box(0, 4, 11, 3, 6, 13, 0xf5b952);
-  b.box(16, 4, 11, 19, 6, 13, 0xf5b952);
-  // Crowned astrolabe head & twin golden horns
-  b.box(6, 15, 5, 13, 19, 10, 0x1a2030);
-  b.box(7, 17, 10, 12, 18, 11, 0x4df0e6); // Bright cyan-gold visor strip
-  b.box(5, 18, 6, 6, 21, 8, 0xf5c676);
-  b.box(13, 18, 6, 14, 21, 8, 0xf5c676);
-  b.box(9, 20, 7, 10, 21, 8, 0xffae34);
-  return b.bake(0.17);
+  const b = new VoxelGridBuilder(26, 28, 20);
+  // Stepped obsidian-crimson pillar greaves with bronze knee-guards
+  b.box(5, 0, 6, 10, 6, 13, 0x1b1528);
+  b.box(15, 0, 6, 20, 6, 13, 0x1b1528);
+  b.box(5, 3, 13, 10, 5, 14, 0xd98a36);
+  b.box(15, 3, 13, 20, 5, 14, 0xd98a36);
+
+  // Massive imperial crimson-lacquer & forged-bronze armored torso
+  b.box(4, 6, 5, 21, 19, 14, 0x3b182c);
+  b.box(6, 7, 14, 19, 18, 15, 0xd98f38);
+  b.box(6, 7, 4, 19, 17, 5, 0x6e2038);
+  // Exposed blazing Star-Kiln Furnace Reactor in chest!
+  b.box(9, 9, 14, 16, 15, 16, 0x160d1e);
+  b.box(10, 10, 15, 15, 14, 16, 0xff335f, 0.95);
+  b.box(11, 11, 16, 14, 13, 17, 0xffe678, 1.0);
+
+  // Towering twin shoulder-mounted siege plasma cannons
+  b.box(0, 15, 5, 4, 23, 13, 0x8f2238);
+  b.box(21, 15, 5, 25, 23, 13, 0x8f2238);
+  b.box(0, 18, 13, 4, 22, 18, 0xf5c676);
+  b.box(21, 18, 13, 25, 22, 18, 0xf5c676);
+  b.box(1, 19, 18, 3, 21, 19, 0xff3e6c, 1.0);
+  b.box(22, 19, 18, 24, 21, 19, 0xff3e6c, 1.0);
+
+  // Heavy articulated magma-slam gauntlets
+  b.box(0, 5, 8, 4, 13, 15, 0x261a32);
+  b.box(21, 5, 8, 25, 13, 15, 0x261a32);
+  b.box(0, 5, 14, 4, 9, 16, 0xffae34, 0.85);
+  b.box(21, 5, 14, 25, 9, 16, 0xffae34, 0.85);
+
+  // Sovereign 3-horned Astrolabe Crown & burning golden visor
+  b.box(8, 19, 6, 17, 23, 13, 0x1f142b);
+  b.box(9, 21, 13, 16, 22, 14, 0xffe066, 1.0);
+  b.box(6, 22, 8, 8, 27, 11, 0xf5c676);
+  b.box(17, 22, 8, 19, 27, 11, 0xf5c676);
+  b.box(12, 23, 8, 13, 27, 11, 0xff3e6c, 0.95);
+  return b.bake(0.142);
 }
 
 /** Directed sleek cyan-gold homing star-missile */
 function bakeHomingMissile(): BufferGeometry {
   const b = new VoxelGridBuilder(4, 4, 10);
-  b.box(1, 1, 0, 2, 2, 2, 0xffe066); // Thruster tail
-  b.box(1, 1, 3, 2, 2, 7, 0x4df0e6); // Cyan crystal body
-  b.box(0, 1, 3, 3, 2, 4, 0xd98a36); // Copper tail fins
-  b.box(1, 1, 8, 2, 2, 9, 0xffffff); // Bright nosecone
+  b.box(1, 1, 0, 2, 2, 2, 0xffe066, 1.0);
+  b.box(1, 1, 3, 2, 2, 7, 0x4df0e6, 0.8);
+  b.box(0, 1, 3, 3, 2, 4, 0xd98a36);
+  b.box(1, 1, 8, 2, 2, 9, 0xffffff, 1.0);
   return b.bake(0.095, true, true, 0);
 }
 
-/** Sculpted Voxel Relic Capsule (tinted per-instance by White/Green/Blue/Purple/Gold rarity!) */
+/** Faceted Jewel-Like Relic Capsule (tinted per-instance by White/Green/Blue/Purple/Gold rarity!) */
 function bakeLootRelicCapsule(): BufferGeometry {
-  const b = new VoxelGridBuilder(8, 10, 8);
-  // Crisp white/pearl core geometry so Three.js instanceColor multiplies cleanly into vivid rarity colors!
-  b.box(2, 0, 2, 5, 1, 5, 0x3b4459); // Dark obsidian foot
-  b.box(1, 2, 1, 6, 7, 6, 0xf2f6ff); // Faceted relic crystal body
-  b.box(2, 3, 2, 5, 6, 5, 0xffffff); // Inner bright core
-  b.box(1, 4, 1, 6, 4, 6, 0xd8dee9); // Equatorial ring trim
-  b.box(2, 8, 2, 5, 9, 5, 0xffffff); // Crown finial
-  return b.bake(0.115);
+  const b = new VoxelGridBuilder(10, 12, 10);
+  b.box(2, 0, 2, 7, 1, 7, 0x2b344a);
+  b.box(2, 2, 2, 7, 9, 7, 0xf2f6ff, 0.55);
+  b.box(3, 3, 1, 6, 8, 8, 0xffffff, 0.75);
+  b.box(1, 3, 3, 8, 8, 6, 0xffffff, 0.75);
+  b.box(1, 5, 1, 8, 6, 8, 0xe2e8f4, 0.35);
+  b.box(3, 10, 3, 6, 11, 6, 0xffffff, 0.95);
+  return b.bake(0.092);
 }
 
-/** Prop 1: Glazed Cobalt & Vermilion Porcelain Kiln Jars (hyper-satisfying ceramic shatter!) */
+/** Prop 1: Glazed Cobalt & Vermilion Porcelain Kiln Amphora Jars */
 function bakeGlazedCeramicJars(): BufferGeometry {
-  const b = new VoxelGridBuilder(10, 10, 10);
-  // Primary glazed ivory-and-cobalt amphora jar
-  b.box(2, 0, 2, 6, 1, 6, 0x8f4e32); // Terracotta foot
-  b.box(1, 2, 1, 7, 6, 7, 0xe8e2d5); // Glazed ivory porcelain belly
-  b.box(1, 4, 1, 7, 4, 7, 0x2b6cb0); // Cobalt glaze stripe
-  b.box(2, 7, 2, 6, 8, 6, 0xd98a36); // Copper neck collar
-  b.box(3, 9, 3, 5, 9, 5, 0x1d2336); // Open dark mouth
-  // Smaller companion vermilion ceramic urn tucked beside it
-  b.box(6, 0, 6, 9, 4, 9, 0xc9523b);
-  b.box(7, 5, 7, 8, 5, 8, 0xf5c676);
-  return b.bake(0.12);
+  const b = new VoxelGridBuilder(12, 13, 12);
+  // Primary glazed ivory-and-cobalt porcelain amphora
+  b.cylinderY(4.5, 4.5, 2.6, 0, 1, 0x8f4e32);
+  b.ellipsoid(4.5, 5.2, 4.5, 3.8, 3.8, 3.8, 0xefe9dc);
+  b.cylinderY(4.5, 4.5, 3.9, 5, 6, 0x2b6cb0); // Cobalt star-glaze band
+  b.cylinderY(4.5, 4.5, 2.4, 9, 10, 0xd98a36); // Forged copper neck
+  b.cylinderY(4.5, 4.5, 2.8, 11, 11, 0xebe3d3);
+  b.cylinderY(4.5, 4.5, 1.6, 11, 12, 0x1a2133);
+  // Companion vermilion kiln jar beside it
+  b.ellipsoid(8.8, 3.2, 8.5, 2.4, 2.8, 2.4, 0xc94e38);
+  b.box(8, 6, 8, 9, 6, 9, 0xf5c676);
+  return b.bake(0.102);
 }
 
-/** Prop 2: Fluted Ivory Travertine Ruin Pillar with Copper Ring & Golden Moss */
+/** Prop 2: Fluted Ivory Travertine Ruin Pillar with Copper Ring & Glowing Star Shard */
 function bakeTravertinePillar(): BufferGeometry {
-  const b = new VoxelGridBuilder(10, 16, 10);
-  b.box(1, 0, 1, 8, 2, 8, 0xb8ae9c); // Plinth
-  b.box(2, 3, 2, 7, 12, 7, 0xdcd5c7); // Shaft
-  // Fluted corner indents for crisp micro-AO shadows
-  b.box(2, 4, 2, 2, 11, 2, 0xc3b9a8);
-  b.box(7, 4, 7, 7, 11, 7, 0xc3b9a8);
-  b.box(2, 8, 2, 7, 8, 7, 0xd98a36); // Copper reinforcement band
-  b.box(1, 13, 1, 8, 14, 8, 0xc9c0b0); // Capital
-  b.box(3, 15, 3, 6, 15, 5, 0x4df0e6); // Tiny glowing crystal shard perched atop
-  return b.bake(0.125);
+  const b = new VoxelGridBuilder(12, 19, 12);
+  b.box(1, 0, 1, 10, 2, 10, 0xb8ae9c);
+  b.box(2, 3, 2, 9, 3, 9, 0xcbc2b0);
+  b.cylinderY(5.5, 5.5, 3.4, 4, 14, 0xe2dbcd);
+  b.cylinderY(5.5, 5.5, 3.7, 9, 10, 0xd48c34); // Forged bronze band
+  b.box(1, 15, 1, 10, 16, 10, 0xcfc6b4);
+  b.box(4, 17, 4, 7, 18, 7, 0x4df0e6, 0.85); // Glowing crystal crown
+  return b.bake(0.105);
 }
 
-/** Prop 3: Carved Cliffside Stone Parapet with Ice-Cyan Fracture Seam (break to open abyssal drop!) */
+/** Prop 3: Carved Cliffside Stone Parapet with Glowing Cyan Fracture Seam */
 function bakeCarvedParapet(): BufferGeometry {
-  const b = new VoxelGridBuilder(14, 9, 5);
-  b.box(0, 0, 0, 13, 1, 4, 0x3b4459); // Dark basalt sill
-  b.box(0, 2, 0, 13, 6, 4, 0xd4cdbf); // Carved ivory parapet wall
-  // Twin carved battlements + glowing cyan fracture fissure signaling breakability
-  b.box(1, 7, 0, 4, 8, 4, 0xe3ddd0);
-  b.box(9, 7, 0, 12, 8, 4, 0xe3ddd0);
-  b.box(5, 3, 0, 8, 4, 4, 0x4df0e6);
-  return b.bake(0.125);
+  const b = new VoxelGridBuilder(16, 10, 6);
+  b.box(0, 0, 0, 15, 2, 5, 0x353f57);
+  b.box(0, 3, 0, 15, 7, 5, 0xd8d0c0);
+  b.box(1, 8, 0, 5, 9, 5, 0xe8e1d2);
+  b.box(10, 8, 0, 14, 9, 5, 0xe8e1d2);
+  b.box(6, 4, 0, 9, 5, 5, 0x4df0e6, 0.85);
+  return b.bake(0.11);
 }
 
-/** Prop 4: Explosive Star-Crystal Copper Brazier (chain-reaction knockback bomb!) */
+/** Prop 4: Volatile Star-Crystal Copper Kiln Brazier */
 function bakeExplosiveBrazier(): BufferGeometry {
-  const b = new VoxelGridBuilder(8, 10, 8);
-  b.box(2, 0, 2, 5, 1, 5, 0x252b3d);
-  b.box(1, 2, 1, 6, 6, 6, 0xc8433c); // Crimson kiln vessel
-  b.box(1, 3, 1, 6, 3, 6, 0xd98a36); // Copper hoops
-  b.box(1, 6, 1, 6, 6, 6, 0xf5c676);
-  // Glowing golden-orange volatile crystal core peeking out top
-  b.box(2, 7, 2, 5, 8, 5, 0xffae34);
-  b.box(3, 9, 3, 4, 9, 4, 0xfff08a);
-  return b.bake(0.125);
+  const b = new VoxelGridBuilder(10, 13, 10);
+  b.box(2, 0, 2, 7, 2, 7, 0x252d42);
+  b.ellipsoid(4.5, 5.5, 4.5, 3.8, 3.5, 3.8, 0xc83e38);
+  b.cylinderY(4.5, 4.5, 4.0, 4, 4, 0xd98a36);
+  b.cylinderY(4.5, 4.5, 3.9, 8, 8, 0xf5c676);
+  b.box(3, 9, 3, 6, 11, 6, 0xff9e32, 0.95);
+  b.box(4, 11, 4, 5, 12, 5, 0xfff29c, 1.0);
+  return b.bake(0.102);
 }
 
 export interface PlayerVisual {
   root: Group;
   body: Group;
+  shadow: Mesh;
   bodyMesh: Mesh;
   bodyMat: MeshLambertMaterial;
   swordPivot: Group;
@@ -401,34 +503,64 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
 
   // Subtle grounding contact shadow
   const sh = new Mesh(
-    new PlaneGeometry(1.6, 1.6).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.72 }),
+    new PlaneGeometry(1.65, 1.65).rotateX(-Math.PI / 2),
+    new MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.74 }),
   );
   sh.position.y = 0.02;
   root.add(sh);
 
-  // High-contrast Astrolabe foot ring (dark outline + crisp white-cyan ring so it NEVER blends into Island 2!)
+  // High-contrast Astrolabe foot ring (merged into 1 vertex-colored BufferGeometry -> 1 draw call instead of 3!)
   const aimRing = new Group();
   aimRing.position.y = 0.04;
-  const darkRing = new Mesh(
-    new RingGeometry(0.68, 0.90, 24).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: 0x0b1020, side: DoubleSide, transparent: true, opacity: 0.68, depthWrite: false }),
+  const gDark = new RingGeometry(0.68, 0.9, 24).rotateX(-Math.PI / 2);
+  const gHex = new RingGeometry(0.74, 0.83, 6).rotateX(-Math.PI / 2);
+  gHex.translate(0, 0.005, 0);
+  const gPtr = new CircleGeometry(0.22, 3).rotateX(-Math.PI / 2);
+  gPtr.rotateY(Math.PI / 2);
+  gPtr.translate(0, 0.01, 1.06);
+  const aimParts: Array<{ geo: BufferGeometry; r: number; g: number; b: number }> = [
+    { geo: gDark, r: 0.05, g: 0.08, b: 0.16 },
+    { geo: gHex, r: 0.62, g: 1.0, b: 0.99 },
+    { geo: gPtr, r: 0.3, g: 0.94, b: 0.9 },
+  ];
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const pt of aimParts) {
+    totalVerts += pt.geo.getAttribute('position').count;
+    totalIdx += pt.geo.getIndex()!.count;
+  }
+  const aimPos = new Float32Array(totalVerts * 3);
+  const aimCol = new Float32Array(totalVerts * 3);
+  const aimIdx = new Uint16Array(totalIdx);
+  let vCursor = 0;
+  let iCursor = 0;
+  for (const pt of aimParts) {
+    const pa = pt.geo.getAttribute('position') as BufferAttribute;
+    const ia = pt.geo.getIndex()!;
+    aimPos.set(pa.array as Float32Array, vCursor * 3);
+    for (let k = 0; k < pa.count; k++) {
+      aimCol[(vCursor + k) * 3] = pt.r;
+      aimCol[(vCursor + k) * 3 + 1] = pt.g;
+      aimCol[(vCursor + k) * 3 + 2] = pt.b;
+    }
+    for (let k = 0; k < ia.count; k++) {
+      aimIdx[iCursor + k] = (ia.array as Uint16Array)[k]! + vCursor;
+    }
+    vCursor += pa.count;
+    iCursor += ia.count;
+    pt.geo.dispose();
+  }
+  const mergedAimGeo = new BufferGeometry();
+  mergedAimGeo.setAttribute('position', new BufferAttribute(aimPos, 3));
+  mergedAimGeo.setAttribute('color', new BufferAttribute(aimCol, 3));
+  mergedAimGeo.setIndex(new BufferAttribute(aimIdx, 1));
+  const mergedAimMesh = new Mesh(
+    mergedAimGeo,
+    new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, transparent: true, opacity: 0.88, depthWrite: false }),
   );
-  const ringMesh = new Mesh(
-    new RingGeometry(0.74, 0.83, 6).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: 0x9ffffc, side: DoubleSide, transparent: true, opacity: 0.92, depthWrite: false }),
-  );
-  ringMesh.position.y = 0.005;
-  const pointer = new Mesh(
-    new CircleGeometry(0.22, 3).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: 0x4df0e6, side: DoubleSide }),
-  );
-  pointer.position.set(0, 0.01, 1.06);
-  pointer.rotation.y = Math.PI / 2;
-  aimRing.add(darkRing, ringMesh, pointer);
+  aimRing.add(mergedAimMesh);
 
-  // Crisp manual drag-aim laser line (shown ONLY while right-thumb dragging Attack Stick!)
-  const aimLineGeo = new PlaneGeometry(0.18, 9.5).rotateX(-Math.PI / 2);
+  const aimLineGeo = new PlaneGeometry(0.16, 9.5).rotateX(-Math.PI / 2);
   aimLineGeo.translate(0, 0, 5.4);
   const aimLine = new Mesh(
     aimLineGeo,
@@ -457,7 +589,7 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   compassOutline.rotation.y = Math.PI / 2;
   compassOutline.renderOrder = 1;
   const compassArrow = new Mesh(
-    new CircleGeometry(0.40, 3).rotateX(-Math.PI / 2),
+    new CircleGeometry(0.4, 3).rotateX(-Math.PI / 2),
     new MeshBasicMaterial({ color: 0x4df0e6, side: DoubleSide, transparent: true, opacity: 0.98, depthWrite: false }),
   );
   compassArrow.position.set(0, 0.02, 2.05);
@@ -473,9 +605,8 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   bridgeCompass.visible = false;
   root.add(bridgeCompass);
 
-  // Dual-layer Dash-Slash Drag Preview Wedge!
   const chargeOuter = new Mesh(
-    new RingGeometry(3.45, 3.68, 22, 1, -Math.PI * 0.42, Math.PI * 0.84).rotateX(-Math.PI / 2),
+    new RingGeometry(3.45, 3.68, 24, 1, -Math.PI * 0.42, Math.PI * 0.84).rotateX(-Math.PI / 2),
     new MeshBasicMaterial({
       color: 0xf5b952,
       transparent: true,
@@ -490,7 +621,7 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   aimRing.add(chargeOuter);
 
   const chargeFill = new Mesh(
-    new RingGeometry(0.85, 3.5, 22, 1, -Math.PI * 0.42, Math.PI * 0.84).rotateX(-Math.PI / 2),
+    new RingGeometry(0.85, 3.5, 24, 1, -Math.PI * 0.42, Math.PI * 0.84).rotateX(-Math.PI / 2),
     new MeshBasicMaterial({
       color: 0x4df0e6,
       transparent: true,
@@ -511,35 +642,28 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   bodyMesh.receiveShadow = true;
   body.add(bodyMesh);
 
-  // Floating Aurora Jade Crystal Longblade
+  // Floating Aurora Jade Crystal Longblade (strapped to back in Lobby/Armory, drawn in Combat!)
   const swordPivot = new Group();
   swordPivot.position.set(0.56, 0.72, 0.08);
-  const swordMat = createStylizedVoxelMaterial({ emissiveHex: 0x2ceaa3, emissiveIntensity: 0.45 });
+  const swordMat = createStylizedVoxelMaterial();
   const swordMesh = new Mesh(lib.playerSword, swordMat);
-  swordMesh.castShadow = true;
   swordPivot.add(swordMesh);
   body.add(swordPivot);
 
-  // 3 Distinct Sculpted Voxel Weapons (visibly swapped & upgraded at T2 / T3!)
+  // 3 Distinct Sculpted Micro-Voxel Weapons (selective emissive keeps metal dark/rich and plasma glowing!)
   const gunPivot = new Group();
-  gunPivot.position.set(-0.54, 0.68, 0.22);
+  gunPivot.position.set(-0.56, 0.68, 0.24);
   const gunMat = createStylizedVoxelMaterial();
   const pistolMesh = new Mesh(lib.playerGuns.pistol, gunMat);
   const shotgunMesh = new Mesh(lib.playerGuns.shotgun, gunMat);
-  const railgunMesh = new Mesh(
-    lib.playerGuns.railgun,
-    createStylizedVoxelMaterial({ emissiveHex: 0x2a7a8c, emissiveIntensity: 0.35 }),
-  );
-  pistolMesh.castShadow = true;
-  shotgunMesh.castShadow = true;
-  railgunMesh.castShadow = true;
+  const railgunMesh = new Mesh(lib.playerGuns.railgun, gunMat);
   shotgunMesh.visible = false;
   railgunMesh.visible = false;
 
-  // Floating Evolution Gem above the equipped gun (hidden at T1, Golden at T2, Radiant Violet-Gold at T3!)
+  // Floating Octahedral-style Rarity Star Gem above the equipped gun
   const gunTierGemMat = new MeshBasicMaterial({ color: 0xffe066 });
-  const gunTierGem = new Mesh(new BoxGeometry(0.16, 0.16, 0.16), gunTierGemMat);
-  gunTierGem.position.set(0, 0.34, 0.35);
+  const gunTierGem = new Mesh(new BoxGeometry(0.14, 0.14, 0.14), gunTierGemMat);
+  gunTierGem.position.set(0, 0.36, 0.42);
   gunTierGem.visible = false;
 
   gunPivot.add(pistolMesh, shotgunMesh, railgunMesh, gunTierGem);
@@ -548,6 +672,7 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   return {
     root,
     body,
+    shadow: sh,
     bodyMesh,
     bodyMat,
     swordPivot,

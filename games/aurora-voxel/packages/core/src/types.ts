@@ -28,6 +28,7 @@ export interface VaultState {
   runs: number;
   extractions: number;
   totalLootValue: number;
+  discoveredValuables: ValuableKind[];
 }
 
 export interface PlayerLoadout {
@@ -225,6 +226,8 @@ export interface MetaBonus {
   dashLevel: number;
   reviveLevel: number;
   hpLevel: number;
+  attackLevel?: number;
+  fortuneLevel?: number;
 }
 
 export interface AutoTargetInfo {
@@ -248,6 +251,8 @@ export interface PlayerState {
   weapon: WeaponId;
   unlockedWeapons: WeaponId[];
   weaponTiers: Record<WeaponId, 1 | 2 | 3>;
+  /** Permanent rarity of each carried weapon for 3D visual flair */
+  weaponRarities: Record<WeaponId, LootRarity>;
   /** Damage multipliers derived from permanent equipped rarity (1.0 .. 2.42) */
   weaponPowerMults: Record<WeaponId, number>;
   /** Core relic bonuses derived from permanent vault loadout */
@@ -474,7 +479,7 @@ export type SimEvent =
   | { type: 'weapon_switched'; weapon: WeaponId }
   | { type: 'weapon_evolved'; weapon: WeaponId; tier: 1 | 2 | 3; isUnlock: boolean }
   | { type: 'loot_dropped'; item: GearItem; x: number; z: number }
-  | { type: 'loot_collected'; item: GearItem; inSafeBox: boolean; x: number; z: number }
+  | { type: 'loot_collected'; item: GearItem; inSafeBox: boolean; bouncedFromSafe?: GearItem; x: number; z: number }
   | { type: 'portal_activated'; stageIndex: number; x: number; z: number }
   | { type: 'extraction_complete'; stageIndex: number; keptCount: number; totalValue: number }
   | { type: 'emergency_revive_used'; x: number; z: number }
@@ -532,6 +537,10 @@ export interface HudViewModel {
   backpack: GearItem[];
   totalBagValue: number;
   safeBoxValue: number;
+  atRiskBagValue: number;
+  extractionBonusStardust: number;
+  nearestParryOrbDist: number;
+  lockedGateWorldPos: { x: number; z: number; remaining: number } | null;
   extracting: boolean;
   extractionProgress: number;
   extractionSecondsLeft: number;

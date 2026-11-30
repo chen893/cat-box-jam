@@ -2,6 +2,7 @@ import {
   ACESFilmicToneMapping,
   AdditiveBlending,
   BoxGeometry,
+  type BufferGeometry,
   CircleGeometry,
   Color,
   CylinderGeometry,
@@ -130,20 +131,23 @@ export class AuroraRenderer {
   private readonly projInst: Record<ProjectileKind, InstancedMesh>;
   private readonly projShadowInst: InstancedMesh;
   private readonly projParryRingInst: InstancedMesh;
-  private readonly projParryGlowInst: InstancedMesh;
 
   // Batched Sculpted Voxel Floor Pickups (Stardust Crystal, Emerald Heal Vial, Ornate Star Chest, Rarity Loot!)
   private readonly pickupInst: Record<PickupKind, InstancedMesh>;
   private readonly pickupRingInst: InstancedMesh;
   private readonly lootBeamInst: InstancedMesh;
-  private readonly chestBeacon: Mesh;
-  private readonly chestBeaconMat: MeshBasicMaterial;
+  private readonly heroOccPos = new Vector3(0, 0, 999);
 
-  // Grenade landing blast ring & Hero Parry/Overdrive aura ring
+  // Grenade landing blast ring, Hero Parry/Overdrive aura ring & Sovereign Boss Astrolabe Halo!
   private readonly grenadeRing: Mesh;
   private readonly grenadeRingMat: MeshBasicMaterial;
   private readonly heroAuraRing: Mesh;
   private readonly heroAuraMat: MeshBasicMaterial;
+  private readonly bossHaloGroup: Group;
+  private readonly bossHaloOuter: Mesh;
+  private readonly bossHaloInner: Mesh;
+  private readonly bossHaloOuterMat: MeshBasicMaterial;
+  private readonly bossHaloInnerMat: MeshBasicMaterial;
 
   // Auto-target reticle
   private readonly targetReticle: Mesh;
@@ -161,7 +165,7 @@ export class AuroraRenderer {
   private readonly camDesiredOffset = new Vector3(0, 14.5, 18.4);
   private readonly armoryTurntable: Group;
   private readonly armoryTurntableRing: Mesh;
-  private armoryYaw = 1.05;
+  private armoryYaw = 0.88;
   private baseFov = 29.0;
   private trauma = 0;
   private camKickX = 0;
@@ -223,7 +227,7 @@ export class AuroraRenderer {
     this.sky = createSkyBackdrop(world.getActiveZone().theme);
     this.scene.add(this.sky.group);
 
-    this.archipelago = createArchipelagoScene(world.map);
+    this.archipelago = createArchipelagoScene(world.map, this.heroOccPos);
     this.scene.add(this.archipelago.group);
 
     this.fx = new FxSystem(world.map, this.glowTex);
@@ -236,14 +240,17 @@ export class AuroraRenderer {
 
     const lib = getBakedModelLibrary();
     const sharedVoxelMat = createStylizedVoxelMaterial();
+    const occVoxelMat = createStylizedVoxelMaterial({ occlusionTarget: this.heroOccPos });
 
-    // 1. Batched Props
+    // 1. Batched Props (tall pillars use Bayer screen-door occlusion dithering when blocking hero!)
     const makePropInst = (kind: PropKind): InstancedMesh => {
-      const inst = new InstancedMesh(lib.props[kind], sharedVoxelMat, MAX_PROPS_PER_KIND);
-      inst.castShadow = true;
+      const mat = kind === 'pillar' ? occVoxelMat : sharedVoxelMat;
+      const inst = new InstancedMesh(lib.props[kind], mat, MAX_PROPS_PER_KIND);
+      inst.castShadow = kind === 'pillar';
       inst.receiveShadow = true;
       inst.frustumCulled = false;
       inst.count = 0;
+      inst.visible = false;
       inst.instanceMatrix.setUsage(DynamicDrawUsage);
       this.scene.add(inst);
       return inst;
@@ -266,17 +273,18 @@ export class AuroraRenderer {
     this.propShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
     this.scene.add(this.propShadowInst);
 
-    // 2. Batched Enemies (6 kinds!)
+    // 2. Batched Enemies (6 kinds! Towering Boss & Sentinels cast directional shadows; all 6 cast soft contact shadows)
     const makeEnemyInst = (kind: EnemyKind): InstancedMesh => {
       const inst = new InstancedMesh(
         lib.enemies[kind],
         sharedVoxelMat,
         kind === 'boss' ? 2 : MAX_ENEMIES_PER_KIND,
       );
-      inst.castShadow = true;
+      inst.castShadow = kind === 'boss' || kind === 'sentinel';
       inst.receiveShadow = true;
       inst.frustumCulled = false;
       inst.count = 0;
+      inst.visible = false;
       inst.instanceMatrix.setUsage(DynamicDrawUsage);
       this.scene.add(inst);
       return inst;
@@ -302,8 +310,15 @@ export class AuroraRenderer {
     this.scene.add(this.enemyShadowInst);
 
     this.enemyTelegraphInst = new InstancedMesh(
-      new RingGeometry(0.76, 1.08, 24).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, side: DoubleSide, depthWrite: false }),
+      new RingGeometry(0.89, 1.0, 28).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.72,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
       MAX_ENEMIES_PER_KIND * 2,
     );
     this.enemyTelegraphInst.frustumCulled = false;
@@ -333,13 +348,13 @@ export class AuroraRenderer {
 
     // 3. Batched Projectiles (9 kinds!)
     const makeProjInst = (
-      geo: BoxGeometry | SphereGeometry | ReturnType<typeof getBakedModelLibrary>['missile'],
+      geo: BoxGeometry | SphereGeometry | BufferGeometry,
       colorHex: number,
       useVoxelMat = false,
       additive = false,
     ): InstancedMesh => {
       const mat = useVoxelMat
-        ? createStylizedVoxelMaterial({ emissiveHex: 0x2ceaa3, emissiveIntensity: 0.55 })
+        ? sharedVoxelMat
         : new MeshBasicMaterial({
             color: colorHex,
             transparent: additive,
@@ -359,10 +374,10 @@ export class AuroraRenderer {
       player_overcharge: makeProjInst(new BoxGeometry(0.24, 0.24, 1.9), 0xffe066),
       player_rail: makeProjInst(new BoxGeometry(0.22, 0.22, 3.6), 0x9ffffc),
       player_missile: makeProjInst(lib.missile, 0xffffff, true),
-      enemy_orb: makeProjInst(new SphereGeometry(0.3, 10, 10), 0xff3e6c),
-      enemy_parryable: makeProjInst(new SphereGeometry(0.46, 12, 12), 0xffe066),
+      enemy_orb: makeProjInst(new SphereGeometry(0.29, 10, 10), 0xff3e6c),
+      enemy_parryable: makeProjInst(lib.parryOrb, 0xffe066, true),
       enemy_sniper: makeProjInst(new BoxGeometry(0.18, 0.18, 3.2), 0xff2a5f),
-      reflected_siege: makeProjInst(new SphereGeometry(0.64, 12, 12), 0x4df0e6),
+      reflected_siege: makeProjInst(new SphereGeometry(0.62, 12, 12), 0x4df0e6),
       grenade: makeProjInst(new SphereGeometry(0.32, 10, 10), 0xf5b952),
     };
 
@@ -377,11 +392,11 @@ export class AuroraRenderer {
     this.scene.add(this.projShadowInst);
 
     this.projParryRingInst = new InstancedMesh(
-      new RingGeometry(0.58, 0.70, 22).rotateX(-Math.PI / 2),
+      new RingGeometry(0.58, 0.78, 28).rotateX(-Math.PI / 2),
       new MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.56,
+        opacity: 0.84,
         side: DoubleSide,
         blending: AdditiveBlending,
         depthWrite: false,
@@ -390,26 +405,9 @@ export class AuroraRenderer {
     );
     this.projParryRingInst.frustumCulled = false;
     this.projParryRingInst.count = 0;
+    this.projParryRingInst.visible = false;
     this.projParryRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
     this.scene.add(this.projParryRingInst);
-
-    this.projParryGlowInst = new InstancedMesh(
-      new PlaneGeometry(1.75, 1.75),
-      new MeshBasicMaterial({
-        map: this.glowTex,
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.82,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      }),
-      MAX_PROJ_PER_KIND,
-    );
-    this.projParryGlowInst.frustumCulled = false;
-    this.projParryGlowInst.count = 0;
-    this.projParryGlowInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.projParryGlowInst);
 
     this.targetReticleMat = new MeshBasicMaterial({
       color: 0x4df0e6,
@@ -424,30 +422,31 @@ export class AuroraRenderer {
     this.targetReticle.visible = false;
     this.scene.add(this.targetReticle);
 
-    // 4. Batched Sculpted Voxel Floor Pickups (Stardust Crystal, Emerald Heal Vial, Ornate Star Chest, Rarity Loot!)
-    const makePickupInst = (kind: PickupKind, emissiveHex: number, emissiveIntensity: number): InstancedMesh => {
-      const mat = createStylizedVoxelMaterial({ emissiveHex, emissiveIntensity });
-      const inst = new InstancedMesh(lib.pickups[kind], mat, kind === 'chest' ? 12 : 36);
-      inst.castShadow = true;
+    // 4. Batched Sculpted Voxel Floor Pickups (selective per-voxel emissive keeps obsidian & brass ultra-crisp!)
+    const makePickupInst = (kind: PickupKind): InstancedMesh => {
+      const inst = new InstancedMesh(lib.pickups[kind], sharedVoxelMat, kind === 'chest' ? 12 : 36);
+      inst.castShadow = false;
+      inst.receiveShadow = kind === 'chest';
       inst.frustumCulled = false;
       inst.count = 0;
+      inst.visible = false;
       inst.instanceMatrix.setUsage(DynamicDrawUsage);
       this.scene.add(inst);
       return inst;
     };
     this.pickupInst = {
-      stardust: makePickupInst('stardust', 0xf5a63d, 0.45),
-      heal: makePickupInst('heal', 0x2ceaa3, 0.52),
-      chest: makePickupInst('chest', 0xf5c676, 0.35),
-      loot: makePickupInst('loot', 0x444c66, 0.25),
+      stardust: makePickupInst('stardust'),
+      heal: makePickupInst('heal'),
+      chest: makePickupInst('chest'),
+      loot: makePickupInst('loot'),
     };
 
     this.pickupRingInst = new InstancedMesh(
-      new RingGeometry(0.56, 0.68, 24).rotateX(-Math.PI / 2),
+      new RingGeometry(0.56, 0.70, 24).rotateX(-Math.PI / 2),
       new MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.56,
+        opacity: 0.64,
         side: DoubleSide,
         depthWrite: false,
       }),
@@ -455,16 +454,17 @@ export class AuroraRenderer {
     );
     this.pickupRingInst.frustumCulled = false;
     this.pickupRingInst.count = 0;
+    this.pickupRingInst.visible = false;
     this.pickupRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
     this.scene.add(this.pickupRingInst);
 
-    // Batched Vertical Rarity Loot Beams (Blue / Purple / Gold pillars over high-value drops!)
+    // Batched Vertical Rarity Loot & Star-Chest Beacons!
     this.lootBeamInst = new InstancedMesh(
-      new CylinderGeometry(0.14, 0.42, 5.4, 10, 1, true),
+      new CylinderGeometry(0.16, 0.44, 5.4, 10, 1, true),
       new MeshBasicMaterial({
         color: 0xffffff,
         transparent: true,
-        opacity: 0.26,
+        opacity: 0.24,
         side: DoubleSide,
         blending: AdditiveBlending,
         depthWrite: false,
@@ -473,21 +473,9 @@ export class AuroraRenderer {
     );
     this.lootBeamInst.frustumCulled = false;
     this.lootBeamInst.count = 0;
+    this.lootBeamInst.visible = false;
     this.lootBeamInst.instanceMatrix.setUsage(DynamicDrawUsage);
     this.scene.add(this.lootBeamInst);
-
-    // Soft additive vertical light beacon rising from Ornate Star Chest!
-    this.chestBeaconMat = new MeshBasicMaterial({
-      color: 0xffe066,
-      transparent: true,
-      opacity: 0.13,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    this.chestBeacon = new Mesh(new CylinderGeometry(0.32, 0.72, 6.2, 12, 1, true), this.chestBeaconMat);
-    this.chestBeacon.visible = false;
-    this.scene.add(this.chestBeacon);
 
     // 5. Grenade Landing Blast Ring & Hero Parry/Overdrive Aura
     this.grenadeRingMat = new MeshBasicMaterial({
@@ -506,15 +494,42 @@ export class AuroraRenderer {
     this.heroAuraMat = new MeshBasicMaterial({
       color: 0x4df0e6,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.62,
       side: DoubleSide,
       blending: AdditiveBlending,
       depthWrite: false,
     });
-    this.heroAuraRing = new Mesh(new RingGeometry(1.15, 1.42, 24).rotateX(-Math.PI / 2), this.heroAuraMat);
+    this.heroAuraRing = new Mesh(new RingGeometry(1.22, 1.36, 32).rotateX(-Math.PI / 2), this.heroAuraMat);
     this.heroAuraRing.position.y = 0.09;
     this.heroAuraRing.visible = false;
     this.scene.add(this.heroAuraRing);
+
+    // 5b. Sovereign Boss Imperial Ground Aura & Crown Astrolabe Halo (smooth 36-seg rings — zero shoulder clipping!)
+    this.bossHaloGroup = new Group();
+    this.bossHaloOuterMat = new MeshBasicMaterial({
+      color: 0xf5c676,
+      transparent: true,
+      opacity: 0.78,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.bossHaloInnerMat = new MeshBasicMaterial({
+      color: 0xff3e6c,
+      transparent: true,
+      opacity: 0.68,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.bossHaloOuter = new Mesh(new RingGeometry(2.45, 2.74, 36).rotateX(-Math.PI / 2), this.bossHaloOuterMat);
+    this.bossHaloOuter.position.y = 0.14;
+    this.bossHaloInner = new Mesh(new RingGeometry(1.42, 1.62, 32).rotateX(-Math.PI / 2), this.bossHaloInnerMat);
+    this.bossHaloInner.position.y = 4.15;
+    this.bossHaloInner.rotation.x = 0.18;
+    this.bossHaloGroup.add(this.bossHaloOuter, this.bossHaloInner);
+    this.bossHaloGroup.visible = false;
+    this.scene.add(this.bossHaloGroup);
 
     // 6. Sculpted 3D Armory Showcase Turntable Ring (visible in Lobby & Armory Close-Up!)
     this.armoryTurntable = new Group();
@@ -565,18 +580,22 @@ export class AuroraRenderer {
     this.scene.remove(this.archipelago.group);
     this.archipelago.dispose();
 
-    this.archipelago = createArchipelagoScene(world.map);
+    this.archipelago = createArchipelagoScene(world.map, this.heroOccPos);
     this.scene.add(this.archipelago.group);
 
     this.sky.setTheme(world.getActiveZone().theme);
     this.fx.setMap(world.map, world.unlockedStage);
 
     this.syncPropWobbleMap(world);
-    this.camLookAt.set(world.player.x, 0, world.player.z);
+    this.camLookAt.set(world.player.x, 0.72, world.player.z);
     this.trauma = 0;
     this.camKickX = 0;
     this.camKickZ = 0;
     this.fovOffset = 0;
+    this.gunRecoil = 0;
+    this.dashGhostTimer = 0;
+    this.playerVisual.bodyMat.userData.uFlash.value = 0;
+    this.bossHaloGroup.visible = false;
   }
 
   private syncPropWobbleMap(world: AuroraWorld): void {
@@ -620,7 +639,7 @@ export class AuroraRenderer {
   }
 
   resetArmoryYaw(): void {
-    this.armoryYaw = 1.05;
+    this.armoryYaw = 0.88;
   }
 
   triggerShowcaseSwap(world: AuroraWorld, colorHex = 0xffe066): void {
@@ -814,6 +833,11 @@ export class AuroraRenderer {
     const isArmoryShowcase = viewMode === 'armory';
     const t = world.simTime;
     const p = world.player;
+    if (isTitlePreview) {
+      this.heroOccPos.set(0, 0, 999);
+    } else {
+      this.heroOccPos.set(p.x, p.y, p.z);
+    }
     const hitstopped = world.isHitstopped();
     const fxDt = hitstopped ? dt * 0.12 : dt;
 
@@ -824,6 +848,7 @@ export class AuroraRenderer {
       world.map,
       world.extractingPortalStage,
       Math.min(1, world.extractionTimer / 3.0),
+      p.z,
     );
     this.fx.setUnlockedStage(world.unlockedStage);
     this.fx.syncBlackHoles(world.blackHoles, t);
@@ -852,6 +877,7 @@ export class AuroraRenderer {
       : Math.abs(Math.sin(p.walkCycle)) * 0.11;
 
     this.armoryTurntable.visible = isTitlePreview;
+    this.playerVisual.shadow.visible = isTitlePreview;
     if (isTitlePreview) {
       this.armoryTurntable.position.set(p.x, 0, p.z);
       this.armoryTurntableRing.rotation.y = t * (isArmoryShowcase ? 0.9 : 0.45);
@@ -863,22 +889,25 @@ export class AuroraRenderer {
     this.playerVisual.gunPivot.rotation.x = -this.gunRecoil * 0.32;
     this.playerVisual.body.rotation.x = -this.gunRecoil * 0.05;
 
-    // Sync REAL 3D Weapon Model + T1/T2/T3 Evolution Gem in hero's hand!
+    // Sync REAL 3D Weapon Model + Rarity-Colored Evolution Gem in hero's hand!
     const activeWpn = p.weapon;
     const wpnTier = p.weaponTiers[activeWpn];
+    const wpnRarity = p.weaponRarities[activeWpn] ?? 'common';
     for (let i = 0; i < WEAPON_IDS.length; i++) {
       const wid = WEAPON_IDS[i]!;
       this.playerVisual.gunMeshes[wid].visible = wid === activeWpn;
     }
-    const shotgunTrim = activeWpn === 'shotgun' ? 0.84 : 1.0;
-    const wpnScale = (wpnTier >= 3 ? 1.24 : wpnTier === 2 ? 1.15 : 1.06) * shotgunTrim;
+    const wpnScale = (wpnTier >= 3 ? 1.24 : wpnTier === 2 ? 1.15 : 1.08) * (isArmoryShowcase ? 1.12 : 1.0);
     this.playerVisual.gunPivot.scale.setScalar(wpnScale);
-    if (wpnTier >= 2) {
+    const showGem = wpnTier >= 2 || wpnRarity !== 'common';
+    if (showGem) {
       this.playerVisual.gunTierGem.visible = true;
       this.playerVisual.gunTierGem.rotation.set(t * 2.4, t * 4.2, 0);
-      this.playerVisual.gunTierGem.position.y = 0.34 + Math.sin(t * 6.0) * 0.05;
-      this.playerVisual.gunTierGemMat.color.setHex(wpnTier >= 3 ? 0xd98cff : 0xffe066);
-      this.playerVisual.gunTierGem.scale.setScalar(wpnTier >= 3 ? 1.35 : 1.0);
+      this.playerVisual.gunTierGem.position.y = 0.31 + Math.sin(t * 5.5) * 0.035;
+      this.playerVisual.gunTierGemMat.color.setHex(RARITY_META[wpnRarity].colorInt);
+      this.playerVisual.gunTierGem.scale.setScalar(
+        wpnRarity === 'legendary' ? 0.85 : wpnRarity === 'epic' ? 0.72 : wpnTier >= 2 ? 0.62 : 0.5,
+      );
     } else {
       this.playerVisual.gunTierGem.visible = false;
     }
@@ -895,16 +924,23 @@ export class AuroraRenderer {
       this.playerVisual.body.scale.lerp(this.unitScale, Math.min(1, dt * 15));
       this.playerVisual.body.rotation.z *= Math.pow(0.01, dt);
     }
-    this.playerVisual.bodyMat.userData.uFlash.value = p.hitFlash > 0 ? 0.9 : 0;
+    this.playerVisual.bodyMat.userData.uFlash.value = !isTitlePreview && p.hitFlash > 0 ? 0.9 : 0;
 
-    if (p.slashAnimTimer > 0) {
+    if (isTitlePreview) {
+      // Showcase pose: strap crystal blade diagonally across hero's back so the equipped firearm owns the spotlight!
+      this.playerVisual.swordPivot.position.set(0.24, 1.18, -0.32);
+      this.playerVisual.swordPivot.rotation.set(-0.92, 0.22, -0.78);
+      this.playerVisual.swordPivot.scale.setScalar(0.76);
+    } else if (p.slashAnimTimer > 0) {
+      this.playerVisual.swordPivot.position.set(0.56, 0.72, 0.08);
       const dur = p.slashHeavy ? 0.24 : 0.2;
       const prog = Math.min(1, 1 - p.slashAnimTimer / dur);
       const ease = 1 - Math.pow(2, -10 * prog);
-      this.playerVisual.swordPivot.rotation.y = -2.1 + ease * 4.0;
+      this.playerVisual.swordPivot.rotation.set(0, -2.1 + ease * 4.0, 0);
       this.playerVisual.swordPivot.scale.setScalar(p.slashHeavy ? 1.48 : 1.24);
     } else {
-      this.playerVisual.swordPivot.rotation.y = 0.28 + Math.sin(t * 3.2) * 0.08;
+      this.playerVisual.swordPivot.position.set(0.56, 0.72, 0.08);
+      this.playerVisual.swordPivot.rotation.set(0, 0.28 + Math.sin(t * 3.2) * 0.08, 0);
       this.playerVisual.swordPivot.scale.setScalar(1.0);
     }
 
@@ -962,13 +998,15 @@ export class AuroraRenderer {
       this.heroAuraRing.visible = false;
     }
 
-    // 2. Batched Props (all 4 islands!)
+    // 2. Batched Props (frustum-windowed around active island + neighbor island so zero off-screen waste!)
     const propCounts: Record<PropKind, number> = { jar: 0, pillar: 0, parapet: 0, brazier: 0 };
     let propShadowCount = 0;
 
+    const inFrustumZ = (z: number): boolean => z >= p.z - 40 && z <= p.z + 24;
     for (let i = 0; i < world.props.length; i++) {
       const prop = world.props[i]!;
       if (!prop.alive) continue;
+      if (!inFrustumZ(prop.z)) continue;
       const kind = prop.kind;
       const idx = propCounts[kind];
       if (idx >= MAX_PROPS_PER_KIND) continue;
@@ -1021,11 +1059,15 @@ export class AuroraRenderer {
       const kind = PROP_KINDS[i]!;
       const inst = this.propInst[kind];
       inst.count = propCounts[kind];
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.visible = propCounts[kind] > 0;
+      if (propCounts[kind] > 0) {
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      }
     }
     this.propShadowInst.count = propShadowCount;
-    this.propShadowInst.instanceMatrix.needsUpdate = true;
+    this.propShadowInst.visible = propShadowCount > 0;
+    if (propShadowCount > 0) this.propShadowInst.instanceMatrix.needsUpdate = true;
 
     // 3. Batched Enemies (6 kinds!)
     const enemyCounts: Record<EnemyKind, number> = {
@@ -1040,11 +1082,16 @@ export class AuroraRenderer {
     let telegraphCount = 0;
     let hpCount = 0;
     let bossSlamActive = false;
+    let liveBossVis: { x: number; y: number; z: number; phase2: boolean; stunned: boolean } | null = null;
 
     for (let i = 0; i < world.enemies.length; i++) {
       if (isTitlePreview) break; // Clean diorama title stage: never freeze purple spawn rings over props!
       const e = world.enemies[i]!;
       if (!e.alive) continue;
+      if (!inFrustumZ(e.z) && e.kind !== 'boss') continue;
+      if (e.kind === 'boss') {
+        liveBossVis = { x: e.x, y: e.y, z: e.z, phase2: e.bossPhase2Triggered, stunned: e.stunTimer > 0 };
+      }
       const kind = e.kind;
       const maxForKind = kind === 'boss' ? 2 : MAX_ENEMIES_PER_KIND;
       const idx = enemyCounts[kind];
@@ -1182,23 +1229,48 @@ export class AuroraRenderer {
       this.fx.syncBossSlamWarning(0, 0, 6.2, 0, false);
     }
 
+    if (liveBossVis) {
+      this.bossHaloGroup.visible = true;
+      this.bossHaloGroup.position.set(liveBossVis.x, liveBossVis.y, liveBossVis.z);
+      const spin = liveBossVis.phase2 ? 2.6 : 1.1;
+      this.bossHaloOuter.rotation.y = t * spin;
+      this.bossHaloInner.rotation.y = -t * spin * 1.45;
+      this.bossHaloOuterMat.color.setHex(
+        liveBossVis.stunned ? 0x4df0e6 : liveBossVis.phase2 ? 0xff3e6c : 0xf5c676,
+      );
+      this.bossHaloInnerMat.color.setHex(liveBossVis.phase2 ? 0xffe066 : 0xff3e6c);
+    } else {
+      this.bossHaloGroup.visible = false;
+    }
+
     for (let i = 0; i < ENEMY_KINDS.length; i++) {
       const kind = ENEMY_KINDS[i]!;
       const inst = this.enemyInst[kind];
       inst.count = enemyCounts[kind];
-      inst.instanceMatrix.needsUpdate = true;
-      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.visible = enemyCounts[kind] > 0;
+      if (enemyCounts[kind] > 0) {
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      }
     }
     this.enemyShadowInst.count = shadowCount;
-    this.enemyShadowInst.instanceMatrix.needsUpdate = true;
+    this.enemyShadowInst.visible = shadowCount > 0;
+    if (shadowCount > 0) this.enemyShadowInst.instanceMatrix.needsUpdate = true;
     this.enemyTelegraphInst.count = telegraphCount;
-    this.enemyTelegraphInst.instanceMatrix.needsUpdate = true;
-    if (this.enemyTelegraphInst.instanceColor) this.enemyTelegraphInst.instanceColor.needsUpdate = true;
+    this.enemyTelegraphInst.visible = telegraphCount > 0;
+    if (telegraphCount > 0) {
+      this.enemyTelegraphInst.instanceMatrix.needsUpdate = true;
+      if (this.enemyTelegraphInst.instanceColor) this.enemyTelegraphInst.instanceColor.needsUpdate = true;
+    }
     this.enemyHpBgInst.count = hpCount;
-    this.enemyHpBgInst.instanceMatrix.needsUpdate = true;
+    this.enemyHpBgInst.visible = hpCount > 0;
+    if (hpCount > 0) this.enemyHpBgInst.instanceMatrix.needsUpdate = true;
     this.enemyHpFillInst.count = hpCount;
-    this.enemyHpFillInst.instanceMatrix.needsUpdate = true;
-    if (this.enemyHpFillInst.instanceColor) this.enemyHpFillInst.instanceColor.needsUpdate = true;
+    this.enemyHpFillInst.visible = hpCount > 0;
+    if (hpCount > 0) {
+      this.enemyHpFillInst.instanceMatrix.needsUpdate = true;
+      if (this.enemyHpFillInst.instanceColor) this.enemyHpFillInst.instanceColor.needsUpdate = true;
+    }
 
     // 4. Batched Projectiles (9 kinds!)
     const projCounts: Record<ProjectileKind, number> = {
@@ -1219,8 +1291,10 @@ export class AuroraRenderer {
     let hasActiveGrenade = false;
 
     for (let i = 0; i < world.projectiles.length; i++) {
+      if (isTitlePreview) break;
       const proj = world.projectiles[i]!;
       if (!proj.alive) continue;
+      if (!inFrustumZ(proj.z)) continue;
       const kind = proj.kind;
       if (kind === 'grenade' && proj.targetX !== undefined && proj.targetZ !== undefined) {
         hasActiveGrenade = true;
@@ -1266,15 +1340,6 @@ export class AuroraRenderer {
         this.projParryRingInst.setMatrixAt(parryRingCount, this.dummy.matrix);
         const colHex = kind === 'reflected_siege' ? 0x4df0e6 : 0xffc94d;
         this.projParryRingInst.setColorAt(parryRingCount, this.tmpCol.setHex(colHex));
-
-        // Luminous additive radial bloom halo centered on the golden parry orb!
-        this.dummy.position.set(proj.x, proj.y, proj.z);
-        this.dummy.rotation.set(-0.68, 0, t * 2.2);
-        const gS = (kind === 'reflected_siege' ? 1.38 : 1.12) + Math.sin(t * 18 + proj.id) * 0.14;
-        this.dummy.scale.setScalar(gS);
-        this.dummy.updateMatrix();
-        this.projParryGlowInst.setMatrixAt(parryRingCount, this.dummy.matrix);
-        this.projParryGlowInst.setColorAt(parryRingCount, this.tmpCol.setHex(colHex));
         parryRingCount++;
       }
     }
@@ -1283,16 +1348,18 @@ export class AuroraRenderer {
       const kind = PROJ_KINDS[i]!;
       const inst = this.projInst[kind];
       inst.count = projCounts[kind];
-      inst.instanceMatrix.needsUpdate = true;
+      inst.visible = projCounts[kind] > 0;
+      if (projCounts[kind] > 0) inst.instanceMatrix.needsUpdate = true;
     }
     this.projShadowInst.count = projShadowCount;
-    this.projShadowInst.instanceMatrix.needsUpdate = true;
+    this.projShadowInst.visible = projShadowCount > 0;
+    if (projShadowCount > 0) this.projShadowInst.instanceMatrix.needsUpdate = true;
     this.projParryRingInst.count = parryRingCount;
-    this.projParryRingInst.instanceMatrix.needsUpdate = true;
-    if (this.projParryRingInst.instanceColor) this.projParryRingInst.instanceColor.needsUpdate = true;
-    this.projParryGlowInst.count = parryRingCount;
-    this.projParryGlowInst.instanceMatrix.needsUpdate = true;
-    if (this.projParryGlowInst.instanceColor) this.projParryGlowInst.instanceColor.needsUpdate = true;
+    this.projParryRingInst.visible = parryRingCount > 0;
+    if (parryRingCount > 0) {
+      this.projParryRingInst.instanceMatrix.needsUpdate = true;
+      if (this.projParryRingInst.instanceColor) this.projParryRingInst.instanceColor.needsUpdate = true;
+    }
 
     // 4b. Grenade Ground Blast Ring (live drag preview OR flying grenade landing point!)
     if (dragPreview?.kind === 'grenade') {
@@ -1315,11 +1382,12 @@ export class AuroraRenderer {
     const pickupCounts: Record<PickupKind, number> = { stardust: 0, heal: 0, chest: 0, loot: 0 };
     let pickupRingCount = 0;
     let lootBeamCount = 0;
-    let chestBeaconActive = false;
 
     for (let i = 0; i < world.pickups.length; i++) {
+      if (isTitlePreview) break;
       const item = world.pickups[i]!;
       if (!item.alive) continue;
+      if (!inFrustumZ(item.z)) continue;
       const k = item.kind;
       const limit = k === 'chest' ? 12 : 36;
       const idx = pickupCounts[k];
@@ -1353,12 +1421,14 @@ export class AuroraRenderer {
         this.pickupInst.loot.setColorAt(idx, this.tmpCol.setHex(rarityInt));
       }
 
-      if (isChest && !chestBeaconActive) {
-        chestBeaconActive = true;
-        this.chestBeacon.visible = true;
-        this.chestBeacon.position.set(item.x, 3.1, item.z);
-        this.chestBeacon.rotation.y = t * 1.4;
-        this.chestBeaconMat.opacity = 0.11 + Math.sin(t * 4.2) * 0.04;
+      if (isChest && lootBeamCount < 24) {
+        this.dummy.position.set(item.x, 2.75, item.z);
+        this.dummy.rotation.set(0, t * 1.4 + item.id, 0);
+        this.dummy.scale.set(1.38, 1.02, 1.38);
+        this.dummy.updateMatrix();
+        this.lootBeamInst.setMatrixAt(lootBeamCount, this.dummy.matrix);
+        this.lootBeamInst.setColorAt(lootBeamCount, this.tmpCol.setRGB(0.62, 0.52, 0.24));
+        lootBeamCount++;
       }
 
       if (isLoot && item.rarity && item.rarity !== 'common' && lootBeamCount < 24) {
@@ -1387,20 +1457,28 @@ export class AuroraRenderer {
         pickupRingCount++;
       }
     }
-    if (!chestBeaconActive) this.chestBeacon.visible = false;
-
     for (let i = 0; i < PICKUP_KINDS.length; i++) {
       const k = PICKUP_KINDS[i]!;
-      this.pickupInst[k].count = pickupCounts[k];
-      this.pickupInst[k].instanceMatrix.needsUpdate = true;
-      if (this.pickupInst[k].instanceColor) this.pickupInst[k].instanceColor!.needsUpdate = true;
+      const inst = this.pickupInst[k];
+      inst.count = pickupCounts[k];
+      inst.visible = pickupCounts[k] > 0;
+      if (pickupCounts[k] > 0) {
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      }
     }
     this.pickupRingInst.count = pickupRingCount;
-    this.pickupRingInst.instanceMatrix.needsUpdate = true;
-    if (this.pickupRingInst.instanceColor) this.pickupRingInst.instanceColor.needsUpdate = true;
+    this.pickupRingInst.visible = pickupRingCount > 0;
+    if (pickupRingCount > 0) {
+      this.pickupRingInst.instanceMatrix.needsUpdate = true;
+      if (this.pickupRingInst.instanceColor) this.pickupRingInst.instanceColor.needsUpdate = true;
+    }
     this.lootBeamInst.count = lootBeamCount;
-    this.lootBeamInst.instanceMatrix.needsUpdate = true;
-    if (this.lootBeamInst.instanceColor) this.lootBeamInst.instanceColor.needsUpdate = true;
+    this.lootBeamInst.visible = lootBeamCount > 0;
+    if (lootBeamCount > 0) {
+      this.lootBeamInst.instanceMatrix.needsUpdate = true;
+      if (this.lootBeamInst.instanceColor) this.lootBeamInst.instanceColor.needsUpdate = true;
+    }
 
     // 5. Seamless 3-Mode Cinematic Camera: Lobby Hero Courtyard <-> 3D Armory Close-Up Turntable <-> 38deg Combat!
     const isPortrait = this.host.getHeight() > this.host.getWidth();
@@ -1431,14 +1509,14 @@ export class AuroraRenderer {
       }
       modeFov = 27.5;
     } else if (isTitlePreview) {
-      // Heroic Courtyard Base Lobby Framing (close enough to admire hero + sculpted portal + temple flagstones!)
-      targetLookX = p.x;
-      targetLookY = 0.72;
-      targetLookZ = p.z - 0.35;
-      targetOffX = 0;
-      targetOffY = isPortrait ? 12.2 : 9.4;
-      targetOffZ = isPortrait ? 15.8 : 13.6;
-      modeFov = isPortrait ? 31.0 : 28.5;
+      // Iconic Floating-Island Diorama Framing: reveals astrolabe plaza, cliff edge, cosmic aurora & hero in one shot!
+      targetLookX = p.x - 2.6;
+      targetLookY = 0.65;
+      targetLookZ = p.z - 5.2;
+      targetOffX = isPortrait ? 2.4 : 6.4;
+      targetOffY = isPortrait ? 13.6 : 11.2;
+      targetOffZ = isPortrait ? 19.2 : 19.0;
+      modeFov = isPortrait ? 32.2 : 30.8;
     } else {
       const velMag = Math.hypot(p.vx, p.vz);
       const lookBiasX = velMag > 0.4 ? (p.vx / Math.max(9.4, velMag)) * 0.62 : 0;
@@ -1447,7 +1525,7 @@ export class AuroraRenderer {
       targetLookY = 0;
       targetLookZ = p.z + lookBiasZ;
 
-      // Smart Boss Arena Framing: keep towering Boss majestically visible in upper frame even while dodging south!
+      // Smart Boss Arena Framing: keep towering Boss + Crown Halo majestically visible in upper frame (zero head clipping!)
       let liveBoss: { x: number; z: number } | null = null;
       for (let i = 0; i < world.enemies.length; i++) {
         const e = world.enemies[i]!;
@@ -1457,10 +1535,14 @@ export class AuroraRenderer {
         }
       }
       if (liveBoss) {
-        targetLookX = targetLookX * 0.74 + liveBoss.x * 0.26;
-        targetLookZ = targetLookZ * 0.74 + liveBoss.z * 0.26;
-        targetOffY *= 1.14;
-        targetOffZ *= 1.14;
+        const distToBoss = Math.hypot(liveBoss.x - p.x, liveBoss.z - p.z);
+        const bossPull = Math.min(0.5, Math.max(0.38, distToBoss * 0.025));
+        targetLookX = targetLookX * (1 - bossPull) + liveBoss.x * bossPull;
+        targetLookY = 1.18;
+        targetLookZ = targetLookZ * (1 - bossPull) + (liveBoss.z - 1.6) * bossPull;
+        const zoomOut = 1.38 + Math.min(0.2, Math.max(0, (distToBoss - 10) * 0.016));
+        targetOffY *= zoomOut;
+        targetOffZ *= zoomOut;
       }
     }
 
@@ -1539,8 +1621,8 @@ export class AuroraRenderer {
     (this.enemyHpFillInst.material as MeshBasicMaterial).dispose();
     this.enemyHpFillInst.dispose();
     for (const k of PROJ_KINDS) {
-      if (k !== 'player_missile') this.projInst[k].geometry.dispose();
-      (this.projInst[k].material as MeshBasicMaterial).dispose();
+      if (k !== 'player_missile' && k !== 'enemy_parryable') this.projInst[k].geometry.dispose();
+      if (k !== 'player_missile' && k !== 'enemy_parryable') (this.projInst[k].material as MeshBasicMaterial).dispose();
       this.projInst[k].dispose();
     }
     this.projShadowInst.geometry.dispose();
@@ -1549,13 +1631,9 @@ export class AuroraRenderer {
     this.projParryRingInst.geometry.dispose();
     (this.projParryRingInst.material as MeshBasicMaterial).dispose();
     this.projParryRingInst.dispose();
-    this.projParryGlowInst.geometry.dispose();
-    (this.projParryGlowInst.material as MeshBasicMaterial).dispose();
-    this.projParryGlowInst.dispose();
     this.targetReticle.geometry.dispose();
     this.targetReticleMat.dispose();
     for (const k of PICKUP_KINDS) {
-      (this.pickupInst[k].material as MeshBasicMaterial).dispose();
       this.pickupInst[k].dispose();
     }
     this.pickupRingInst.geometry.dispose();
@@ -1564,12 +1642,14 @@ export class AuroraRenderer {
     this.lootBeamInst.geometry.dispose();
     (this.lootBeamInst.material as MeshBasicMaterial).dispose();
     this.lootBeamInst.dispose();
-    this.chestBeacon.geometry.dispose();
-    this.chestBeaconMat.dispose();
     this.grenadeRing.geometry.dispose();
     this.grenadeRingMat.dispose();
     this.heroAuraRing.geometry.dispose();
     this.heroAuraMat.dispose();
+    this.bossHaloOuter.geometry.dispose();
+    this.bossHaloOuterMat.dispose();
+    this.bossHaloInner.geometry.dispose();
+    this.bossHaloInnerMat.dispose();
     this.shadowTex.dispose();
     this.glowTex.dispose();
     this.renderer.renderLists.dispose();

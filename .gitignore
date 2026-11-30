@@ -4,3 +4,6 @@ playwright-report/
 test-results/
 .vercel
 .DS_Store
+games/abstract-td/docs/references/
+.qa-screenshots/
+games/aurora-voxel/.qa-screenshots/

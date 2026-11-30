@@ -4,15 +4,15 @@ import type { UpgradeDef, UpgradeId } from './types.ts';
  * 9 Combat Build Upgrades + 3 Progressive Weapon Unlock/Evolution Armory Cards!
  */
 export const UPGRADE_CATALOG: readonly UpgradeDef[] = [
-  // === Progressive Weapon Unlocks & T1 -> T2 -> T3 Evolutions ===
+  // === Progressive In-Run Weapon Overclock Evolutions (T1 -> T2 -> T3) ===
   {
     id: 'weapon_pistol',
     archetype: 'weapon',
-    archetypeLabel: '武器进化',
+    archetypeLabel: '局内超频',
     name: '星火双铳',
-    tag: '手枪升阶',
-    descLv1: '解锁星火短铳',
-    descLv2: 'T2 精工：双发并射+强穿透',
+    tag: '手枪超频',
+    descLv1: '解锁局内试用：高机动连射',
+    descLv2: 'T2 超频：双发并射 + 强穿透',
     descLv3: 'T3 觉醒：过载分裂追踪星弹',
     weaponId: 'pistol',
     accent: 'jade',
@@ -20,23 +20,23 @@ export const UPGRADE_CATALOG: readonly UpgradeDef[] = [
   {
     id: 'weapon_shotgun',
     archetype: 'weapon',
-    archetypeLabel: '武器进化',
+    archetypeLabel: '局内超频',
     name: '裂穹散弹炮',
-    tag: '新枪/升阶',
-    descLv1: '解锁新枪：5发近距破崖喷',
-    descLv2: 'T2 精工：7发龙息宽扇重击',
-    descLv3: 'T3 觉醒：附带近距震荡波踹崖',
+    tag: '散弹超频',
+    descLv1: '解锁局内试用：5发近距破崖喷',
+    descLv2: 'T2 超频：7发龙息宽扇重击',
+    descLv3: 'T3 觉醒：近距震荡波轰飞群敌',
     weaponId: 'shotgun',
     accent: 'gold',
   },
   {
     id: 'weapon_railgun',
     archetype: 'weapon',
-    archetypeLabel: '武器进化',
+    archetypeLabel: '局内超频',
     name: '棱镜磁轨枪',
-    tag: '新枪/升阶',
-    descLv1: '解锁新枪：4穿透激光磁轨',
-    descLv2: 'T2 精工：命中必触发连锁电弧',
+    tag: '磁轨超频',
+    descLv1: '解锁局内试用：4穿透激光磁轨',
+    descLv2: 'T2 超频：命中必触发连锁电弧',
     descLv3: 'T3 觉醒：末端微型坍缩爆破',
     weaponId: 'railgun',
     accent: 'violet',

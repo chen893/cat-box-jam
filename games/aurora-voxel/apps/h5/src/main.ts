@@ -1,17 +1,25 @@
 import './style.css';
 import {
   AuroraWorld,
-  CORE_RELIC_META,
+  computeLoadoutPreviewStats,
   countMergeableGroups,
   createStarterVault,
+  describeCoreStats,
+  DIFFICULTY_INFO,
+  equipBestInVault,
   getLoadoutPowerScore,
+  getZoneIndexAt,
+  getZoneSDF,
   mergeAllInVault,
   RARITY_META,
+  recordDiscoveredValuables,
   resolvePlayerLoadout,
   rollLootItem,
+  SAFEBOX_UPGRADE_COSTS,
   SeededRng,
   sellAllValuablesInVault,
   sortVaultItems,
+  VALUABLE_META,
   WEAPON_GEAR_META,
   type AutoTargetInfo,
   type DifficultyId,
@@ -20,16 +28,16 @@ import {
   type InputState,
   type MetaBonus,
   type SimEvent,
+  type ValuableKind,
   type VaultState,
   type WeaponId,
 } from '@aurora-voxel/core';
 import { SoundEngine } from '@aurora-voxel/audio';
 import { AuroraRenderer, type CameraViewMode, type DragPreviewState } from '@aurora-voxel/render';
-import { ART_ICONS, getGearIcon, ICONS, STUDIO_ICONS, UPGRADE_ICON, WEAPON_SHORT_NAME } from './icons.ts';
+import { getGearIcon, ICONS, STUDIO_ICONS, UPGRADE_ICON, WEAPON_SHORT_NAME } from './icons.ts';
 import { WebAudioBackend } from './web-audio.ts';
 
-const VAULT_SAVE_KEY = 'celestial_kiln_extraction_v3';
-const SAFEBOX_UPGRADE_COST = 220;
+const VAULT_SAVE_KEY = 'celestial_kiln_extraction_v4';
 const SUPPLY_CRATE_COST = 120;
 
 function loadVault(): VaultState {
@@ -41,19 +49,22 @@ function loadVault(): VaultState {
       const items = Array.isArray(parsed.items) && parsed.items.length > 0 ? parsed.items : starter.items;
       const v: VaultState = {
         stardustBank: typeof parsed.stardustBank === 'number' ? parsed.stardustBank : starter.stardustBank,
-        safeBoxSlots: Math.max(2, Math.min(3, parsed.safeBoxSlots ?? 2)),
+        safeBoxSlots: Math.max(1, Math.min(3, parsed.safeBoxSlots ?? 1)),
         items,
         equippedPrimaryUid: parsed.equippedPrimaryUid ?? starter.equippedPrimaryUid,
         equippedSecondaryUid: parsed.equippedSecondaryUid ?? starter.equippedSecondaryUid,
         equippedCoreUid: parsed.equippedCoreUid ?? starter.equippedCoreUid,
         meta: {
-          dashLevel: Math.min(1, Math.max(0, parsed.meta?.dashLevel ?? 0)),
-          reviveLevel: Math.min(1, Math.max(0, parsed.meta?.reviveLevel ?? 0)),
-          hpLevel: Math.min(3, Math.max(0, parsed.meta?.hpLevel ?? 0)),
+          dashLevel: Math.min(2, Math.max(0, parsed.meta?.dashLevel ?? 0)),
+          reviveLevel: Math.min(2, Math.max(0, parsed.meta?.reviveLevel ?? 0)),
+          hpLevel: Math.min(5, Math.max(0, parsed.meta?.hpLevel ?? 0)),
+          attackLevel: Math.min(5, Math.max(0, parsed.meta?.attackLevel ?? 0)),
+          fortuneLevel: Math.min(3, Math.max(0, parsed.meta?.fortuneLevel ?? 0)),
         },
         runs: parsed.runs ?? 0,
         extractions: parsed.extractions ?? 0,
         totalLootValue: parsed.totalLootValue ?? 0,
+        discoveredValuables: Array.isArray(parsed.discoveredValuables) ? parsed.discoveredValuables : [],
       };
       sortVaultItems(v);
       return v;
@@ -80,13 +91,53 @@ interface MetaShopItem {
   icon: string;
   maxLevel: number;
   costs: number[];
+  describe: (lvl: number) => string;
 }
 
 const META_ITEMS: readonly MetaShopItem[] = [
-  { key: 'dashLevel', name: '二段冲刺', icon: STUDIO_ICONS.relicDash, maxLevel: 1, costs: [75] },
-  { key: 'reviveLevel', name: '免死星盾', icon: STUDIO_ICONS.relicShield, maxLevel: 1, costs: [110] },
-  { key: 'hpLevel', name: '气血 +20', icon: STUDIO_ICONS.relicVital, maxLevel: 3, costs: [40, 60, 85] },
+  {
+    key: 'hpLevel',
+    name: '气血强化',
+    icon: STUDIO_ICONS.relicVital,
+    maxLevel: 5,
+    costs: [80, 140, 220, 340, 500],
+    describe: (l) => (l >= 5 ? '已满：气血 +100' : `当前 +${l * 20} → +${(l + 1) * 20} 血`),
+  },
+  {
+    key: 'attackLevel',
+    name: '星穹火力',
+    icon: STUDIO_ICONS.aim,
+    maxLevel: 5,
+    costs: [100, 180, 280, 420, 620],
+    describe: (l) => (l >= 5 ? '已满：伤害 +30%' : `当前 +${l * 6}% → +${(l + 1) * 6}% 伤`),
+  },
+  {
+    key: 'dashLevel',
+    name: '星步冲刺',
+    icon: STUDIO_ICONS.relicDash,
+    maxLevel: 2,
+    costs: [180, 420],
+    describe: (l) => (l === 0 ? '解锁二段冲刺充能' : l === 1 ? '下级：冲刺冷却 -15%' : '已满：二段+冷却-15%'),
+  },
+  {
+    key: 'reviveLevel',
+    name: '免死星盾',
+    icon: STUDIO_ICONS.relicShield,
+    maxLevel: 2,
+    costs: [260, 580],
+    describe: (l) => (l === 0 ? '每局濒死触发1次免死' : l === 1 ? '下级：触发回62%血+满盾' : '已满：回62%血+满盾'),
+  },
+  {
+    key: 'fortuneLevel',
+    name: '寻宝直觉',
+    icon: STUDIO_ICONS.stardust,
+    maxLevel: 3,
+    costs: [140, 280, 480],
+    describe: (l) => (l >= 3 ? '已满：星尘/古董 +30%' : `星尘/卖价 +${l * 10}%→+${(l + 1) * 10}%`),
+  },
 ];
+
+const CODEX_ORDER: readonly ValuableKind[] = ['shard', 'astrolabe', 'kiln_heart', 'celestial_seal'];
 
 let vault: VaultState = loadVault();
 let selectedDifficulty: DifficultyId = 'standard';
@@ -98,6 +149,7 @@ const minimapCtx = minimapCanvas.getContext('2d')!;
 const minimapPanel = document.getElementById('minimap-panel') as HTMLDivElement;
 const floatingLayer = document.getElementById('floating-text-layer') as HTMLDivElement;
 const portalWorldTag = document.getElementById('portal-world-tag') as HTMLDivElement;
+const gateWorldTag = document.getElementById('gate-world-tag') as HTMLDivElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLDivElement;
 
 // WeChat Mini-Game Top-Right System Capsule Safe Inset (prevents HUD buttons colliding with native capsule!)
@@ -129,6 +181,7 @@ const titleStardustBank = document.getElementById('title-stardust-bank') as HTML
 const lobbyPowerVal = document.getElementById('lobby-power-val') as HTMLElement;
 const lobbyLoadoutSlots = document.getElementById('lobby-loadout-slots') as HTMLDivElement;
 const lobbySafeText = document.getElementById('lobby-safe-text') as HTMLSpanElement;
+const lobbyDiffDetail = document.getElementById('lobby-diff-detail') as HTMLDivElement;
 
 // Seamless 3D Armory Stage DOM
 const armoryModal = document.getElementById('armory-modal') as HTMLDivElement;
@@ -137,25 +190,44 @@ const btnCloseArmory = document.getElementById('btn-close-armory') as HTMLButton
 const btnDeployFromArmory = document.getElementById('btn-deploy-from-armory') as HTMLButtonElement;
 const tabArmoryGear = document.getElementById('tab-armory-gear') as HTMLButtonElement;
 const tabArmoryWorkshop = document.getElementById('tab-armory-workshop') as HTMLButtonElement;
+const tabArmoryCodex = document.getElementById('tab-armory-codex') as HTMLButtonElement;
 const armoryPaneGear = document.getElementById('armory-pane-gear') as HTMLDivElement;
 const armoryPaneWorkshop = document.getElementById('armory-pane-workshop') as HTMLDivElement;
+const armoryPaneCodex = document.getElementById('armory-pane-codex') as HTMLDivElement;
 const armoryActiveWpnName = document.getElementById('armory-active-wpn-name') as HTMLElement;
 const armoryActiveWpnSpec = document.getElementById('armory-active-wpn-spec') as HTMLSpanElement;
+const armoryActiveWpnStats = document.getElementById('armory-active-wpn-stats') as HTMLElement;
 const armoryBankVal = document.getElementById('armory-bank-val') as HTMLElement;
 const armoryPowerVal = document.getElementById('armory-power-val') as HTMLElement;
+const armoryNextGoal = document.getElementById('armory-next-goal') as HTMLDivElement;
+const armoryCombatStats = document.getElementById('armory-combat-stats') as HTMLSpanElement;
 const armoryEquippedSlots = document.getElementById('armory-equipped-slots') as HTMLDivElement;
+const btnEquipBest = document.getElementById('btn-equip-best') as HTMLButtonElement;
 const armoryMetaGrid = document.getElementById('armory-meta-grid') as HTMLDivElement;
+const safeboxTitle = document.getElementById('safebox-title') as HTMLElement;
 const btnArmorySafeboxUp = document.getElementById('btn-armory-safebox-up') as HTMLButtonElement;
 const armoryVaultCount = document.getElementById('armory-vault-count') as HTMLSpanElement;
 const armoryVaultGrid = document.getElementById('armory-vault-grid') as HTMLDivElement;
+const armoryCodexGrid = document.getElementById('armory-codex-grid') as HTMLDivElement;
+const codexProgress = document.getElementById('codex-progress') as HTMLElement;
 const btnMergeAll = document.getElementById('btn-merge-all') as HTMLButtonElement;
 const btnSellValuables = document.getElementById('btn-sell-valuables') as HTMLButtonElement;
 const btnBuyCrate = document.getElementById('btn-buy-crate') as HTMLButtonElement;
+
+// Reward Reveal Celebration Modal DOM
+const rewardRevealModal = document.getElementById('reward-reveal-modal') as HTMLDivElement;
+const revealKicker = document.getElementById('reveal-kicker') as HTMLDivElement;
+const revealTitle = document.getElementById('reveal-title') as HTMLHeadingElement;
+const revealItemsEl = document.getElementById('reveal-items') as HTMLDivElement;
+const revealSub = document.getElementById('reveal-sub') as HTMLParagraphElement;
+const btnRevealEquip = document.getElementById('btn-reveal-equip') as HTMLButtonElement;
+const btnRevealClose = document.getElementById('btn-reveal-close') as HTMLButtonElement;
 
 // HUD DOM
 const hudRoot = document.getElementById('hud-root') as HTMLDivElement;
 const vitalChip = document.getElementById('vital-chip') as HTMLDivElement;
 const hudStage = document.getElementById('hud-stage') as HTMLSpanElement;
+const hudObjective = document.getElementById('hud-objective') as HTMLDivElement;
 const barHp = document.getElementById('bar-hp') as HTMLDivElement;
 const barHpGhost = document.getElementById('bar-hp-ghost') as HTMLDivElement;
 const barSh = document.getElementById('bar-sh') as HTMLDivElement;
@@ -177,9 +249,11 @@ const bossStatusEl = document.getElementById('boss-status') as HTMLSpanElement;
 const bossHpFill = document.getElementById('boss-hp-fill') as HTMLDivElement;
 const zoneToast = document.getElementById('zone-toast') as HTMLDivElement;
 const lootToast = document.getElementById('loot-toast') as HTMLDivElement;
+const ftueBanner = document.getElementById('ftue-banner') as HTMLDivElement;
 
 const btnRaidBag = document.getElementById('btn-raid-bag') as HTMLButtonElement;
 const hudSafeCount = document.getElementById('hud-safe-count') as HTMLSpanElement;
+const hudSafeVal = document.getElementById('hud-safe-val') as HTMLSpanElement;
 const hudBagVal = document.getElementById('hud-bag-val') as HTMLElement;
 const hudStardust = document.getElementById('hud-stardust') as HTMLElement;
 const statStardustBox = document.getElementById('stat-stardust-box') as HTMLDivElement;
@@ -210,6 +284,7 @@ const btnWeaponCycle = document.getElementById('btn-weapon-cycle') as HTMLButton
 const swapSvg = document.getElementById('swap-svg') as HTMLSpanElement;
 const swapLabel = document.getElementById('swap-label') as HTMLElement;
 const btnTactical = document.getElementById('btn-tactical') as HTMLButtonElement;
+const tacticalLabel = document.getElementById('tactical-label') as HTMLElement;
 const btnDash = document.getElementById('btn-dash') as HTMLButtonElement;
 const btnFire = document.getElementById('btn-fire') as HTMLButtonElement;
 const fireWpnSvg = document.getElementById('fire-wpn-svg') as HTMLSpanElement;
@@ -233,6 +308,7 @@ const summaryEmblem = document.getElementById('summary-emblem') as HTMLDivElemen
 const summarySub = document.getElementById('summary-sub') as HTMLSpanElement;
 const summaryTitle = document.getElementById('summary-title') as HTMLHeadingElement;
 const sumDust = document.getElementById('sum-dust') as HTMLElement;
+const sumDustSub = document.getElementById('sum-dust-sub') as HTMLSpanElement;
 const sumKeptVal = document.getElementById('sum-kept-val') as HTMLElement;
 const sumParry = document.getElementById('sum-parry') as HTMLElement;
 const settleKeptTitle = document.getElementById('settle-kept-title') as HTMLSpanElement;
@@ -241,6 +317,7 @@ const settleKeptList = document.getElementById('settle-kept-list') as HTMLDivEle
 const settleLostCol = document.getElementById('settle-lost-col') as HTMLDivElement;
 const settleLostCount = document.getElementById('settle-lost-count') as HTMLElement;
 const settleLostList = document.getElementById('settle-lost-list') as HTMLDivElement;
+const reviveNote = document.getElementById('revive-note') as HTMLParagraphElement;
 const btnEmergencyRevive = document.getElementById('btn-emergency-revive') as HTMLButtonElement;
 const btnOpenArmoryFromSum = document.getElementById('btn-open-armory-from-sum') as HTMLButtonElement;
 const btnPlayAgain = document.getElementById('btn-play-again') as HTMLButtonElement;
@@ -255,11 +332,12 @@ document.getElementById('title-ico-dust')!.innerHTML = STUDIO_ICONS.stardust;
 document.getElementById('armory-ico-dust')!.innerHTML = STUDIO_ICONS.stardust;
 document.getElementById('ico-armory-crest')!.innerHTML = STUDIO_ICONS.weapon.pistol;
 document.getElementById('ico-tab-workshop')!.innerHTML = STUDIO_ICONS.safebox;
+document.getElementById('ico-tab-codex')!.innerHTML = STUDIO_ICONS.stardust;
 document.getElementById('ico-armory-safebox')!.innerHTML = STUDIO_ICONS.safebox;
 document.getElementById('ico-btn-armory')!.innerHTML = STUDIO_ICONS.crate;
 document.getElementById('ico-lobby-safe')!.innerHTML = STUDIO_ICONS.safebox;
 document.getElementById('ico-hud-safe')!.innerHTML = STUDIO_ICONS.safebox;
-document.getElementById('ico-hud-bag')!.innerHTML = STUDIO_ICONS.crate;
+document.getElementById('ico-hud-bag')!.innerHTML = STUDIO_ICONS.bag;
 document.getElementById('ico-drawer-safe')!.innerHTML = STUDIO_ICONS.safebox;
 document.getElementById('ico-extract-portal')!.innerHTML = STUDIO_ICONS.portal;
 document.getElementById('sum-ico-dust')!.innerHTML = STUDIO_ICONS.stardust;
@@ -278,6 +356,7 @@ document.querySelectorAll<HTMLButtonElement>('.diff-opt').forEach((btn) => {
   btn.addEventListener('click', () => {
     selectedDifficulty = (btn.dataset.diff as DifficultyId) || 'standard';
     document.querySelectorAll('.diff-opt').forEach((b) => b.classList.toggle('active', b === btn));
+    renderLobby();
   });
 });
 
@@ -338,12 +417,16 @@ function popBagHud(): void {
   setTimeout(() => btnRaidBag.classList.remove('pop'), 220);
 }
 
-function showLootToast(item: GearItem, inSafeBox: boolean): void {
+function showLootToast(item: GearItem, inSafeBox: boolean, bouncedFromSafe?: GearItem): void {
   const rm = RARITY_META[item.rarity];
   lootToast.className = `loot-toast rarity-${item.rarity}`;
-  lootToast.innerHTML = `[${rm.label}] ${item.name} · ✦${item.value}${inSafeBox ? ' · 已入保险箱' : ''}`;
+  if (inSafeBox && bouncedFromSafe) {
+    lootToast.textContent = `[${rm.label}] ${item.name} 锁入保险箱（${bouncedFromSafe.name} 移入普通背包）`;
+  } else {
+    lootToast.textContent = `[${rm.label}] ${item.name} · ✦${item.value}${inSafeBox ? ' · 已入保险箱' : ' · 普通背包(在险)'}`;
+  }
   if (lootToastTimer) clearTimeout(lootToastTimer);
-  lootToastTimer = setTimeout(() => lootToast.classList.add('hidden'), 1800);
+  lootToastTimer = setTimeout(() => lootToast.classList.add('hidden'), 2400);
 }
 
 const MAX_FLOATING_POPUPS = 14;
@@ -382,17 +465,86 @@ function triggerVignette(kind: 'hit' | 'shield' | 'overdrive'): void {
 
 function getGearTraitHint(item: GearItem): string {
   if (item.category === 'weapon' && item.weaponId) return WEAPON_GEAR_META[item.weaponId].statHint;
-  if (item.category === 'core' && item.coreKind) return CORE_RELIC_META[item.coreKind].statHint;
+  if (item.category === 'core' && item.coreKind) return describeCoreStats(item.coreKind, item.rarity);
   return `估值 ✦${item.value}`;
 }
 
 // === Lobby & Armory Rendering ===
+function computeNextMilestoneText(): string {
+  const loadout = resolvePlayerLoadout(vault);
+  const power = getLoadoutPowerScore(loadout);
+  const merges = countMergeableGroups(vault);
+  if (merges > 0) return `下步目标：你有 ${merges} 组装备可「三合一」升阶，立刻点击合成提升战力！`;
+  const valSum = vault.items.filter((i) => i.category === 'valuable').reduce((s, i) => s + i.value, 0);
+  if (valSum > 0) return `下步目标：出售库存古董可获 ✦${Math.round(valSum * (1 + (vault.meta.fortuneLevel ?? 0) * 0.1))}，用于工坊升级或开箱`;
+  if (vault.safeBoxSlots < 3) {
+    const cost = SAFEBOX_UPGRADE_COSTS[vault.safeBoxSlots - 1] ?? 950;
+    const need = Math.max(0, cost - vault.stardustBank);
+    return need === 0
+      ? `下步目标：星尘已够！前往「工坊与保险箱」扩容第 ${vault.safeBoxSlots + 1} 格保险箱`
+      : `下步目标：再攒 ✦${need} 扩容第 ${vault.safeBoxSlots + 1} 格保险箱（阵亡保底更稳）`;
+  }
+  if (power < DIFFICULTY_INFO.hardcore.recommendedPower) {
+    return `下步目标：战力达到 ${DIFFICULTY_INFO.hardcore.recommendedPower}（当前 ${power}），挑战「高危深潜 1.5×」`;
+  }
+  if (power < DIFFICULTY_INFO.abyss.recommendedPower) {
+    return `下步目标：战力达到 ${DIFFICULTY_INFO.abyss.recommendedPower}（当前 ${power}），冲击「绝命金库 2.2×」`;
+  }
+  return `下步目标：点亮全部古董图鉴（${vault.discoveredValuables.length}/4）并冲刺绝命四岛传世装！`;
+}
+
+let pendingRevealEquipItem: GearItem | null = null;
+function openRewardReveal(
+  kicker: string,
+  title: string,
+  items: GearItem[],
+  subText: string,
+  equipCandidate: GearItem | null = null,
+  closeLabel = '收入仓库',
+): void {
+  pendingRevealEquipItem = equipCandidate;
+  revealKicker.textContent = kicker;
+  revealTitle.textContent = title;
+  revealSub.textContent = subText;
+  revealItemsEl.innerHTML = items
+    .map(
+      (item) => `
+      <div class="gear-card rarity-${item.rarity}">
+        <span class="gear-badge">${RARITY_META[item.rarity].label}</span>
+        <span class="gear-ico">${getGearIcon(item)}</span>
+        <span class="gear-name">${item.name}</span>
+        <span class="gear-trait">${getGearTraitHint(item)}</span>
+        <span class="gear-sub">${item.category === 'valuable' ? `古董 ✦${item.value}` : `战力 ${item.power}`}</span>
+      </div>`,
+    )
+    .join('');
+  btnRevealEquip.classList.toggle('hidden', !equipCandidate);
+  btnRevealClose.textContent = closeLabel;
+  rewardRevealModal.classList.remove('hidden');
+}
+
+btnRevealClose.addEventListener('click', () => {
+  pendingRevealEquipItem = null;
+  rewardRevealModal.classList.add('hidden');
+});
+btnRevealEquip.addEventListener('click', () => {
+  const item = pendingRevealEquipItem;
+  pendingRevealEquipItem = null;
+  rewardRevealModal.classList.add('hidden');
+  if (item) equipFromVault(item);
+});
+
 function renderLobby(): void {
   const loadout = resolvePlayerLoadout(vault);
   const power = getLoadoutPowerScore(loadout);
   titleStardustBank.textContent = String(vault.stardustBank);
   lobbyPowerVal.textContent = String(power);
-  lobbySafeText.textContent = `星穹保险箱 ${vault.safeBoxSlots}格 · 阵亡保底`;
+  lobbySafeText.textContent = `星穹保险箱 ${vault.safeBoxSlots}/3格 · 阵亡100%保底最高价战利品`;
+
+  const dInfo = DIFFICULTY_INFO[selectedDifficulty];
+  const underPowered = power < dInfo.recommendedPower;
+  lobbyDiffDetail.classList.toggle('warn', underPowered);
+  lobbyDiffDetail.textContent = `${underPowered ? '⚠ ' : ''}推荐战力 ${dInfo.recommendedPower}+ · 收益 ${dInfo.multLabel} · ${dInfo.dropSummary}`;
 
   const merges = countMergeableGroups(vault);
   const valCount = vault.items.filter((i) => i.category === 'valuable').length;
@@ -442,8 +594,16 @@ function equipFromVault(item: GearItem): void {
       vault.equippedPrimaryUid = item.uid;
       vault.equippedSecondaryUid = prevPrimary;
     } else {
-      // Equip into secondary if empty, else replace primary & demote old primary to secondary!
-      if (!vault.equippedSecondaryUid) {
+      const curPrimary = vault.items.find((i) => i.uid === vault.equippedPrimaryUid);
+      const curSecondary = vault.items.find((i) => i.uid === vault.equippedSecondaryUid);
+      if (curPrimary && curPrimary.weaponId === item.weaponId) {
+        // Same weapon type as primary -> upgrade/replace primary in place without overwriting distinct secondary
+        vault.equippedPrimaryUid = item.uid;
+      } else if (curSecondary && curSecondary.weaponId === item.weaponId) {
+        // Same weapon type as secondary -> promote to primary while keeping existing distinct primary as secondary
+        vault.equippedSecondaryUid = vault.equippedPrimaryUid;
+        vault.equippedPrimaryUid = item.uid;
+      } else if (!vault.equippedSecondaryUid) {
         vault.equippedSecondaryUid = item.uid;
       } else {
         const prevPrimary = vault.equippedPrimaryUid;
@@ -466,55 +626,68 @@ function equipFromVault(item: GearItem): void {
 function renderArmoryModal(): void {
   sortVaultItems(vault);
   const loadout = resolvePlayerLoadout(vault);
+  const previewStats = computeLoadoutPreviewStats(vault);
   armoryBankVal.textContent = String(vault.stardustBank);
   armoryPowerVal.textContent = String(getLoadoutPowerScore(loadout));
   armoryVaultCount.textContent = `${vault.items.length} 件`;
+  armoryNextGoal.textContent = computeNextMilestoneText();
+  armoryCombatStats.innerHTML = `血 <em>${previewStats.maxHp}</em> · 盾 <em>${previewStats.startShield}</em> · 伤 <em>×${previewStats.damageMult.toFixed(2)}</em>`;
 
   const prim = loadout.primary;
+  const wMeta = prim.weaponId ? WEAPON_GEAR_META[prim.weaponId] : null;
   armoryActiveWpnName.textContent = prim.name;
-  armoryActiveWpnSpec.textContent = `${RARITY_META[prim.rarity].label} · ${getGearTraitHint(prim)} · 战力 ${prim.power}`;
+  armoryActiveWpnSpec.textContent = `${RARITY_META[prim.rarity].label} · ${getGearTraitHint(prim)} · 战力 ${prim.power} (伤害 ×${RARITY_META[prim.rarity].powerMult.toFixed(2)})`;
+  armoryActiveWpnStats.textContent = wMeta
+    ? `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.roleDesc}`
+    : '';
 
-  // Safe Box 2 -> 3 upgrade button
+  // Safe Box 1 -> 2 -> 3 tiered progression
+  safeboxTitle.textContent = `星穹随身保险箱 · 当前 ${vault.safeBoxSlots}/3 格`;
   if (vault.safeBoxSlots >= 3) {
     btnArmorySafeboxUp.textContent = '保险箱 3/3 已满';
     btnArmorySafeboxUp.disabled = true;
   } else {
-    btnArmorySafeboxUp.textContent = `保险箱+1格 (✦${SAFEBOX_UPGRADE_COST})`;
-    btnArmorySafeboxUp.disabled = vault.stardustBank < SAFEBOX_UPGRADE_COST;
+    const sbCost = SAFEBOX_UPGRADE_COSTS[vault.safeBoxSlots - 1] ?? 950;
+    btnArmorySafeboxUp.textContent = `扩容至 ${vault.safeBoxSlots + 1} 格 (✦${sbCost})`;
+    btnArmorySafeboxUp.disabled = vault.stardustBank < sbCost;
   }
 
-  // Left: Equipped 3 slots
-  const eqSlots: Array<{ label: string; item: GearItem | null }> = [
+  // Top strip: Equipped 3 slots (clicking Secondary swaps with Primary immediately!)
+  const eqSlots: Array<{ label: string; item: GearItem | null; isSec?: boolean }> = [
     { label: '主武器', item: loadout.primary },
-    { label: '副武器', item: loadout.secondary },
+    { label: '副武器', item: loadout.secondary, isSec: true },
     { label: '圣物核', item: loadout.core },
   ];
   armoryEquippedSlots.innerHTML = '';
   for (const s of eqSlots) {
-    const div = document.createElement('div');
-    div.className = `gear-card equipped-mark${s.item ? ` rarity-${s.item.rarity}` : ''}`;
-    div.innerHTML = s.item
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `gear-card equipped-mark${s.item ? ` rarity-${s.item.rarity}` : ''}`;
+    btn.innerHTML = s.item
       ? `
         <span class="gear-badge">${RARITY_META[s.item.rarity].shortLabel}</span>
         <span class="gear-eq-tag">${s.label}</span>
         <span class="gear-ico">${getGearIcon(s.item)}</span>
         <span class="gear-name">${s.item.name}</span>
         <span class="gear-trait">${getGearTraitHint(s.item)}</span>
-        <span class="gear-sub">战力 ${s.item.power}</span>
+        <span class="gear-sub">${s.isSec ? `战力 ${s.item.power} · 点换主手` : `战力 ${s.item.power}`}</span>
       `
       : `
         <span class="gear-badge">${s.label}</span>
         <span class="gear-ico" style="opacity:0.25">${ICONS.crate}</span>
         <span class="gear-name" style="opacity:0.45">未装备</span>
-        <span class="gear-sub">点击右侧装配</span>
+        <span class="gear-sub">点击下方装配</span>
       `;
-    armoryEquippedSlots.appendChild(div);
+    if (s.item && s.isSec) {
+      btn.addEventListener('click', () => equipFromVault(s.item!));
+    }
+    armoryEquippedSlots.appendChild(btn);
   }
 
-  // Left bottom: Star Workshop Meta Relics
+  // Tab 2: 5-Track Star Workshop with concrete numeric effects
   armoryMetaGrid.innerHTML = '';
   for (const item of META_ITEMS) {
-    const lvl = vault.meta[item.key];
+    const lvl = vault.meta[item.key] ?? 0;
     const maxed = lvl >= item.maxLevel;
     const cost = maxed ? 0 : item.costs[lvl]!;
     const canBuy = !maxed && vault.stardustBank >= cost;
@@ -529,6 +702,7 @@ function renderArmoryModal(): void {
     btn.innerHTML = `
       <div class="relic-socket">${item.icon}</div>
       <span class="meta-tile-name">${item.name}</span>
+      <span class="meta-tile-desc">${item.describe(lvl)}</span>
       <div class="relic-pips">${pipsHtml}</div>
       <span class="relic-cta">${maxed ? '已满级' : `✦ ${cost}`}</span>
     `;
@@ -539,32 +713,26 @@ function renderArmoryModal(): void {
       vault.meta[item.key] = lvl + 1;
       persistVault(vault);
       sound.play('upgrade_pick', performance.now(), 0.9, 1.0, 50, 0);
+      renderer.triggerShowcaseSwap(world, 0x3df5b0);
       renderArmoryModal();
       renderLobby();
     });
     armoryMetaGrid.appendChild(btn);
   }
 
-  // Right: Permanent Vault Grid
+  // Tab 1 bottom: Deduplicated Permanent Inventory (excludes already-equipped 3 items so ZERO duplicate clutter!)
+  const eqUids = new Set([vault.equippedPrimaryUid, vault.equippedSecondaryUid, vault.equippedCoreUid].filter(Boolean));
+  const unequipped = vault.items.filter((it) => !eqUids.has(it.uid));
   armoryVaultGrid.innerHTML = '';
-  if (vault.items.length === 0) {
-    armoryVaultGrid.innerHTML = `<div class="empty-slot-hint">仓库空空如也，背装出征搜刮吧！</div>`;
+  if (unequipped.length === 0) {
+    armoryVaultGrid.innerHTML = `<div class="empty-slot-hint">当前全部装备均已穿戴！出征开箱或开启补给箱获取更多装备，3件同款同品质可「三合一」升阶。</div>`;
   } else {
-    for (const item of vault.items) {
-      const eqLabel =
-        item.uid === vault.equippedPrimaryUid
-          ? '主'
-          : item.uid === vault.equippedSecondaryUid
-            ? '副'
-            : item.uid === vault.equippedCoreUid
-              ? '核'
-              : '';
+    for (const item of unequipped) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `gear-card rarity-${item.rarity}${eqLabel ? ' equipped-mark' : ''}`;
+      btn.className = `gear-card rarity-${item.rarity}`;
       btn.innerHTML = `
         <span class="gear-badge">${RARITY_META[item.rarity].shortLabel}</span>
-        ${eqLabel ? `<span class="gear-eq-tag">${eqLabel}</span>` : ''}
         <span class="gear-ico">${getGearIcon(item)}</span>
         <span class="gear-name">${item.name}</span>
         <span class="gear-trait">${getGearTraitHint(item)}</span>
@@ -575,25 +743,62 @@ function renderArmoryModal(): void {
     }
   }
 
-  // Action buttons with cohesive studio hand-painted mini-icons
+  // Tab 3: Antique Collection Codex
+  const discovered = new Set(vault.discoveredValuables);
+  codexProgress.textContent = `${discovered.size}/${CODEX_ORDER.length}`;
+  armoryCodexGrid.innerHTML = '';
+  for (const vk of CODEX_ORDER) {
+    const vm = VALUABLE_META[vk];
+    const unlocked = discovered.has(vk);
+    const dummyItem: GearItem = {
+      uid: `codex_${vk}`,
+      category: 'valuable',
+      valuableKind: vk,
+      rarity: vm.minRarity,
+      name: vm.name,
+      value: Math.round(vm.baseValue * RARITY_META[vm.minRarity].valueMult),
+      power: 0,
+    };
+    const card = document.createElement('div');
+    card.className = `codex-card rarity-${vm.minRarity}${unlocked ? '' : ' locked'}`;
+    card.innerHTML = `
+      <div class="codex-ico">${getGearIcon(dummyItem)}</div>
+      <div class="codex-info">
+        <strong>${vm.name}</strong>
+        <span class="codex-badge">${unlocked ? `已点亮 · 基准估值 ✦${dummyItem.value}` : `未发现 · 首发现赏金 +✦${vm.firstBonus}`}</span>
+        <small>${vm.lore}</small>
+      </div>
+    `;
+    armoryCodexGrid.appendChild(card);
+  }
+
+  // Concise single-line action buttons (ZERO text wrapping!)
   const mergeable = countMergeableGroups(vault);
   btnMergeAll.disabled = mergeable === 0;
-  btnMergeAll.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.portal}</span><span>${mergeable > 0 ? `一键三合一 (${mergeable})` : '暂无3合1'}</span>`;
+  btnMergeAll.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.merge}</span><span>${mergeable > 0 ? `三合一 (${mergeable})` : '暂无3合1'}</span>`;
 
   const valuables = vault.items.filter((i) => i.category === 'valuable');
-  const valSum = valuables.reduce((s, i) => s + i.value, 0);
+  const fortuneMult = 1 + (vault.meta.fortuneLevel ?? 0) * 0.1;
+  const valSum = Math.round(valuables.reduce((s, i) => s + i.value, 0) * fortuneMult);
   btnSellValuables.disabled = valuables.length === 0;
-  btnSellValuables.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.stardust}</span><span>${valuables.length > 0 ? `出售古董 (+${valSum})` : '无古董'}</span>`;
+  btnSellValuables.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.stardust}</span><span>${valuables.length > 0 ? `卖古董 +${valSum}` : '无古董'}</span>`;
 
   btnBuyCrate.disabled = vault.stardustBank < SUPPLY_CRATE_COST;
   btnBuyCrate.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.crate}</span><span>补给箱 ✦${SUPPLY_CRATE_COST}</span>`;
 }
 
-function setArmoryTab(tab: 'gear' | 'workshop'): void {
+function setArmoryTab(tab: 'gear' | 'workshop' | 'codex'): void {
   tabArmoryGear.classList.toggle('active', tab === 'gear');
   tabArmoryWorkshop.classList.toggle('active', tab === 'workshop');
+  tabArmoryCodex.classList.toggle('active', tab === 'codex');
   armoryPaneGear.classList.toggle('hidden', tab !== 'gear');
   armoryPaneWorkshop.classList.toggle('hidden', tab !== 'workshop');
+  armoryPaneCodex.classList.toggle('hidden', tab !== 'codex');
+}
+
+function resetToCampScene(): void {
+  world = createRaidWorld(20261129);
+  renderer.rebuildWorld(world);
 }
 
 function openArmoryModal(): void {
@@ -601,6 +806,10 @@ function openArmoryModal(): void {
   armoryOpen = true;
   startOverlay.classList.add('hidden');
   summaryModal.classList.add('hidden');
+  floatingLayer.innerHTML = '';
+  portalWorldTag.classList.add('hidden');
+  gateWorldTag.classList.add('hidden');
+  resetToCampScene();
   renderer.resetArmoryYaw();
   setArmoryTab('gear');
   renderArmoryModal();
@@ -609,6 +818,7 @@ function openArmoryModal(): void {
 
 function closeArmoryModal(): void {
   armoryOpen = false;
+  rewardRevealModal.classList.add('hidden');
   armoryModal.classList.add('hidden');
   if (!started) {
     startOverlay.classList.remove('hidden');
@@ -618,6 +828,18 @@ function closeArmoryModal(): void {
 
 tabArmoryGear.addEventListener('click', () => setArmoryTab('gear'));
 tabArmoryWorkshop.addEventListener('click', () => setArmoryTab('workshop'));
+tabArmoryCodex.addEventListener('click', () => setArmoryTab('codex'));
+btnEquipBest.addEventListener('click', () => {
+  sound.unlock();
+  if (equipBestInVault(vault)) {
+    persistVault(vault);
+    sound.play('upgrade_pick', performance.now(), 0.9, 1.15, 40, 0);
+    renderArmoryModal();
+    renderLobby();
+    resetToCampScene();
+    renderer.triggerShowcaseSwap(world, 0x3df5b0);
+  }
+});
 btnDeployFromArmory.addEventListener('click', () => {
   sound.unlock();
   startNewRaid();
@@ -649,12 +871,15 @@ btnLobbyDust.addEventListener('click', openArmoryModal);
 btnCloseArmory.addEventListener('click', closeArmoryModal);
 
 btnArmorySafeboxUp.addEventListener('click', () => {
-  if (vault.safeBoxSlots >= 3 || vault.stardustBank < SAFEBOX_UPGRADE_COST) return;
+  if (vault.safeBoxSlots >= 3) return;
+  const sbCost = SAFEBOX_UPGRADE_COSTS[vault.safeBoxSlots - 1] ?? 950;
+  if (vault.stardustBank < sbCost) return;
   sound.unlock();
-  vault.stardustBank -= SAFEBOX_UPGRADE_COST;
-  vault.safeBoxSlots = 3;
+  vault.stardustBank -= sbCost;
+  vault.safeBoxSlots++;
   persistVault(vault);
   sound.playHighlight('parry_chime', performance.now(), 0);
+  renderer.triggerShowcaseSwap(world, 0x3df5b0);
   renderArmoryModal();
   renderLobby();
 });
@@ -667,6 +892,21 @@ btnMergeAll.addEventListener('click', () => {
     audioBackend.playStudioFanfare(0.75);
     renderArmoryModal();
     renderLobby();
+    resetToCampScene();
+    const top = res.created[res.created.length - 1]!;
+    const alreadyEquipped =
+      top.uid === vault.equippedPrimaryUid ||
+      top.uid === vault.equippedSecondaryUid ||
+      top.uid === vault.equippedCoreUid;
+    renderer.triggerShowcaseSwap(world, RARITY_META[top.rarity].colorInt);
+    openRewardReveal(
+      '三合一锻造成功',
+      `成功合成 ${res.mergedCount} 件高阶装备！`,
+      res.created,
+      alreadyEquipped ? '已自动同步升阶穿戴槽位，战力即刻生效！' : '新锻造高阶装备已入库，可立即穿戴或继续合成',
+      alreadyEquipped ? null : top,
+      alreadyEquipped ? '确认 · 已升阶穿戴' : '收入仓库',
+    );
   }
 });
 
@@ -676,8 +916,16 @@ btnSellValuables.addEventListener('click', () => {
   if (res.soldCount > 0) {
     persistVault(vault);
     sound.play('upgrade_pick', performance.now(), 0.9, 1.25, 40, 0);
+    renderer.triggerShowcaseSwap(world, 0xffe066);
     renderArmoryModal();
     renderLobby();
+    openRewardReveal(
+      '古董变现入账',
+      `出售 ${res.soldCount} 件古董 · +✦${res.stardustEarned}`,
+      [],
+      `当前星尘余额：✦${vault.stardustBank}（可用于工坊升级、保险箱扩容或抽补给箱）`,
+      null,
+    );
   }
 });
 
@@ -691,19 +939,40 @@ btnBuyCrate.addEventListener('click', () => {
   for (let tries = 0; tries < 5 && rolled.category === 'valuable'; tries++) {
     rolled = rollLootItem(rng, 2, 'crate', 'hardcore');
   }
+  const prevPower = getLoadoutPowerScore(resolvePlayerLoadout(vault));
   vault.items.push(rolled);
   sortVaultItems(vault);
   persistVault(vault);
-  sound.playHighlight('parry_chime', performance.now(), 0);
+  const rm = RARITY_META[rolled.rarity];
+  if (rolled.rarity === 'epic' || rolled.rarity === 'legendary') {
+    audioBackend.playStudioFanfare(0.75);
+  } else {
+    sound.playHighlight('parry_chime', performance.now(), 0);
+  }
+  renderer.triggerShowcaseSwap(world, rm.colorInt);
   renderArmoryModal();
   renderLobby();
+
+  const curLoadout = resolvePlayerLoadout(vault);
+  const currentSlotPower =
+    rolled.category === 'core'
+      ? (curLoadout.core?.power ?? 0)
+      : Math.min(curLoadout.primary.power, curLoadout.secondary?.power ?? 0);
+  const delta = rolled.power - currentSlotPower;
+  openRewardReveal(
+    '星穹补给箱开启',
+    `获得 [${rm.label}] ${rolled.name}`,
+    [rolled],
+    delta > 0 ? `比当前槽位高 +${delta} 战力（总战力 ${prevPower} → ${prevPower + delta}）` : '已收录至永久仓库，凑齐 3 件同款同品质可三合一升阶！',
+    rolled.category !== 'valuable' ? rolled : null,
+  );
 });
 
-// === Raid Bag Quick Drawer ===
+// === Raid Bag Quick Drawer (Separated Weapon Trial vs Safe-Box Lock!) ===
 function renderRaidBagDrawer(): void {
   const vm = world.getHudViewModel();
-  bagSafeCap.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}`;
-  bagPackCap.textContent = `${vm.backpack.length}/${vm.backpackMaxSlots}`;
+  bagSafeCap.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots} · 保底 ✦${vm.safeBoxValue}`;
+  bagPackCap.textContent = `${vm.backpack.length}/${vm.backpackMaxSlots} · 在险 ✦${vm.atRiskBagValue}`;
 
   const renderList = (container: HTMLElement, list: GearItem[], isSafe: boolean): void => {
     container.innerHTML = '';
@@ -713,23 +982,40 @@ function renderRaidBagDrawer(): void {
     }
     for (const item of list) {
       const pinned = world.player.pinnedSafeUids.includes(item.uid);
+      const isActiveWpn = item.category === 'weapon' && item.weaponId === world.player.weapon;
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `gear-card rarity-${item.rarity}`;
+      const lockBadge = pinned
+        ? `<span class="gear-eq-tag">锁保</span>`
+        : isSafe
+          ? `<span class="gear-eq-tag auto-safe">自动保</span>`
+          : '';
+      const trialHtml =
+        item.category === 'weapon'
+          ? `<span class="trial-pill${isActiveWpn ? ' active-wpn' : ''}" data-trial-uid="${item.uid}">${isActiveWpn ? '执握中' : '试用枪'}</span>`
+          : '';
       card.innerHTML = `
         <span class="gear-badge">${RARITY_META[item.rarity].shortLabel}</span>
-        ${pinned ? `<span class="gear-eq-tag">锁</span>` : isSafe ? `<span class="gear-eq-tag">保</span>` : ''}
+        ${lockBadge}
         <span class="gear-ico">${getGearIcon(item)}</span>
         <span class="gear-name">${item.name}</span>
-        <span class="gear-sub">${item.category === 'weapon' ? '点击试用/锁定' : `✦${item.value}`}</span>
+        <span class="gear-sub">✦${item.value}</span>
+        ${trialHtml}
       `;
-      card.addEventListener('click', () => {
+      card.addEventListener('click', (ev) => {
         sound.unlock();
-        if (item.category === 'weapon') {
+        const trialBtn = (ev.target as HTMLElement).closest('[data-trial-uid]');
+        if (trialBtn && item.category === 'weapon') {
+          ev.stopPropagation();
           world.fieldEquipLootedWeapon(item.uid);
+          sound.play('upgrade_pick', performance.now(), 0.82, 1.22, 40, 0);
+          renderRaidBagDrawer();
+          updateHud();
+          return;
         }
         world.togglePinSafeItem(item.uid);
-        sound.play('upgrade_pick', performance.now(), 0.72, 1.15, 40, 0);
+        sound.play('upgrade_pick', performance.now(), 0.72, 1.08, 40, 0);
         renderRaidBagDrawer();
         updateHud();
       });
@@ -763,13 +1049,36 @@ for (let i = 0; i < 4; i++) {
   edgeArrowPool.push(div);
 }
 
+let portalTagNearTopCenter = false;
+
 function updatePortalWorldTag(): void {
+  portalTagNearTopCenter = false;
   if (!started || raidBagOpen || armoryOpen || (world.phase !== 'combat' && world.phase !== 'bridge_open')) {
     portalWorldTag.classList.add('hidden');
+    gateWorldTag.classList.add('hidden');
     return;
   }
+
+  // Locked Bridge Gate World Tag (clearly tells player why the pink barrier is closed!)
+  const vm = world.getHudViewModel();
+  if (vm.lockedGateWorldPos) {
+    const gScr = renderer.projectToScreen(vm.lockedGateWorldPos.x, 2.35, vm.lockedGateWorldPos.z);
+    if (gScr.visible && gScr.x > 40 && gScr.x < window.innerWidth - 40 && gScr.y > 46 && gScr.y < window.innerHeight - 40) {
+      gateWorldTag.classList.remove('hidden');
+      gateWorldTag.textContent = `清敌解封石桥 · 剩 ${vm.enemiesRemaining} 敌`;
+      gateWorldTag.style.left = `${gScr.x}px`;
+      gateWorldTag.style.top = `${gScr.y}px`;
+    } else {
+      gateWorldTag.classList.add('hidden');
+    }
+  } else {
+    gateWorldTag.classList.add('hidden');
+  }
+
   const portal = world.getActiveZone().portal;
-  if (!portal.active) {
+  const channeling = world.extractingPortalStage === portal.stageIndex && world.extractionTimer > 0.02;
+  // Hide world tag while channeling (single clean top extract-banner, zero duplicate countdowns!)
+  if (!portal.active || channeling) {
     portalWorldTag.classList.add('hidden');
     return;
   }
@@ -779,14 +1088,12 @@ function updatePortalWorldTag(): void {
     portalWorldTag.classList.add('hidden');
     return;
   }
-  const channeling = world.extractingPortalStage === portal.stageIndex && world.extractionTimer > 0.02;
   portalWorldTag.classList.remove('hidden');
-  portalWorldTag.classList.toggle('channeling', channeling);
-  portalWorldTag.textContent = channeling
-    ? `撤离中 ${Math.max(0, 3.0 - world.extractionTimer).toFixed(1)}s`
-    : '撤离点 · 站3秒';
+  portalWorldTag.classList.remove('channeling');
+  portalWorldTag.textContent = '绿光撤离点 · 站3秒带回';
   portalWorldTag.style.left = `${scr.x}px`;
   portalWorldTag.style.top = `${scr.y}px`;
+  portalTagNearTopCenter = scr.y < 120 && Math.abs(scr.x - window.innerWidth * 0.5) < 190;
 }
 
 function updateEdgeIndicators(): void {
@@ -844,11 +1151,14 @@ function updateEdgeIndicators(): void {
   if (world.phase === 'combat') {
     const px = world.player.x;
     const pz = world.player.z;
-    for (let i = 0; i < world.enemies.length; i++) {
-      const e = world.enemies[i]!;
-      if (!e.alive || e.falling) continue;
+    const aliveList = world.enemies.filter((e) => e.alive && !e.falling);
+    const showAllFinalEnemies = !bossActive && aliveList.length <= 3;
+    for (let i = 0; i < aliveList.length; i++) {
+      const e = aliveList[i]!;
       if (e.kind === 'boss') {
         targets.push({ wx: e.x, wz: e.z, cls: 'boss', prio: 1.5 });
+      } else if (showAllFinalEnemies) {
+        targets.push({ wx: e.x, wz: e.z, cls: 'enemy', prio: 2.5 + Math.hypot(e.x - px, e.z - pz) * 0.01 });
       } else if (e.kind === 'sniper' && e.telegraphTimer > 0 && !bossActive) {
         targets.push({ wx: e.x, wz: e.z, cls: 'sniper', prio: 3 + Math.hypot(e.x - px, e.z - pz) * 0.01 });
       }
@@ -858,15 +1168,39 @@ function updateEdgeIndicators(): void {
 
   const placed: Array<{ x: number; y: number }> = [];
   let used = 0;
+  const pxNow = world.player.x;
+  const pzNow = world.player.z;
+  const hasCentralPit = activeZone.shape === 'twin_fortress' || activeZone.shape === 'ring';
+
   for (let i = 0; i < targets.length && used < edgeArrowPool.length; i++) {
     const t = targets[i]!;
     const s = renderer.projectToScreen(t.wx, 0.8, t.wz);
     const onScreen = s.visible && s.x >= padX && s.x <= w - padX && s.y >= padTop && s.y <= h - padBottom;
     if (onScreen) continue;
 
-    let dx = s.x - cx;
-    let dy = s.y - cy;
-    if (!s.visible) {
+    // Pit-Aware Tangent Guidance: if straight path crosses Island 2/3 central pit, guide around the walkable ring!
+    let guideWx = t.wx;
+    let guideWz = t.wz;
+    if (hasCentralPit && getZoneIndexAt(world.map, pxNow, pzNow) === activeZone.stageIndex) {
+      const midX = (pxNow + t.wx) * 0.5;
+      const midZ = (pzNow + t.wz) * 0.5;
+      if (getZoneSDF(activeZone, midX, midZ) < 0.35) {
+        const pAng = Math.atan2(pzNow - activeZone.cz, pxNow - activeZone.cx);
+        const tAng = Math.atan2(t.wz - activeZone.cz, t.wx - activeZone.cx);
+        let diff = tAng - pAng;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const stepAng = pAng + (diff >= 0 ? 0.95 : -0.95);
+        const safeR = activeZone.shape === 'ring' ? (activeZone.radius + activeZone.holeRadius) * 0.5 : 14.5;
+        guideWx = activeZone.cx + Math.cos(stepAng) * safeR;
+        guideWz = activeZone.cz + Math.sin(stepAng) * safeR;
+      }
+    }
+    const gs = guideWx === t.wx && guideWz === t.wz ? s : renderer.projectToScreen(guideWx, 0.8, guideWz);
+
+    let dx = gs.x - cx;
+    let dy = gs.y - cy;
+    if (!gs.visible) {
       dx = -dx;
       dy = -dy;
     }
@@ -878,9 +1212,12 @@ function updateEdgeIndicators(): void {
     let ex = cx + dx / scale;
     let ey = cy + dy / scale;
 
-    // Keep arrows cleanly clear of top-center Boss HP pill
+    // Keep arrows cleanly clear of top-center Boss HP pill and bottom-center FTUE banner
     if (bossActive && ey < 86 && ex > w * 0.28 && ex < w * 0.72) {
       ex = ex < cx ? w * 0.27 : w * 0.73;
+    }
+    if (!ftueBanner.classList.contains('hidden') && ey > h - 54 && ex > w * 0.18 && ex < w * 0.82) {
+      ey = h - 58;
     }
     if (ex > w - 190 && ey > h - 185) {
       ey = h - 190;
@@ -915,28 +1252,74 @@ function drawMinimap(): void {
   const H = minimapCanvas.height;
   ctx.clearRect(0, 0, W, H);
 
-  const scale = 0.54;
-  const toX = (wx: number): number => 36 + wx * scale;
-  const toY = (wz: number): number => H - 16 + wz * scale;
+  // Auto-frame all 4 islands cleanly with centered margins
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const z of world.map.zones) {
+    const rx = z.shape === 'twin_fortress' ? z.halfW : z.radius;
+    const rz = z.shape === 'twin_fortress' ? z.halfD : z.radius;
+    minX = Math.min(minX, z.cx - rx);
+    maxX = Math.max(maxX, z.cx + rx);
+    minZ = Math.min(minZ, z.cz - rz);
+    maxZ = Math.max(maxZ, z.cz + rz);
+  }
+  const pad = 15;
+  const spanX = Math.max(1, maxX - minX);
+  const spanZ = Math.max(1, maxZ - minZ);
+  const scale = Math.min((W - pad * 2) / spanX, (H - pad * 2) / spanZ);
+  const offX = (W - spanX * scale) * 0.5 - minX * scale;
+  const offY = (H - spanZ * scale) * 0.5 - minZ * scale;
+  const toX = (wx: number): number => offX + wx * scale;
+  const toY = (wz: number): number => offY + wz * scale;
 
+  // Subtle Celestial Astrolabe Radar Polar Rings
+  ctx.save();
+  ctx.strokeStyle = 'rgba(245, 198, 118, 0.10)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(W * 0.5, H * 0.5, W * 0.38, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(W * 0.5, H * 0.5, W * 0.22, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Draw Bridges (open glowing cyan conduit vs locked crimson barrier)
   for (const b of world.map.bridges) {
-    ctx.strokeStyle = world.unlockedStage >= b.toStage ? '#4df0e6' : 'rgba(255,62,108,0.55)';
-    ctx.lineWidth = Math.max(2.5, b.halfWidth * 2 * scale);
+    const open = world.unlockedStage >= b.toStage;
+    ctx.strokeStyle = open ? 'rgba(77, 240, 230, 0.85)' : 'rgba(255, 76, 106, 0.48)';
+    ctx.lineWidth = Math.max(4.5, b.halfWidth * 2 * scale);
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(toX(b.x1), toY(b.z1));
     ctx.lineTo(toX(b.x2), toY(b.z2));
     ctx.stroke();
+    if (!open) {
+      const gx = toX(b.gateX);
+      const gy = toY(b.gateZ);
+      ctx.strokeStyle = '#ff4c6a';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
+  // Draw All 4 Islands with Distinct Walkable Corridors & Glowing Pit Rims
   for (const z of world.map.zones) {
     const unlocked = world.unlockedStage >= z.stageIndex;
+    const isCurrent = world.stageIndex === z.stageIndex;
     ctx.fillStyle = z.cleared
-      ? 'rgba(61,245,176,0.22)'
-      : unlocked
-        ? 'rgba(245,198,118,0.28)'
-        : 'rgba(130,145,175,0.16)';
-    ctx.strokeStyle = unlocked ? '#f5c676' : 'rgba(160,175,200,0.35)';
-    ctx.lineWidth = 1;
+      ? 'rgba(61, 245, 176, 0.24)'
+      : isCurrent
+        ? 'rgba(245, 198, 118, 0.30)'
+        : unlocked
+          ? 'rgba(130, 185, 220, 0.22)'
+          : 'rgba(110, 128, 165, 0.14)';
+    ctx.strokeStyle = z.cleared ? '#3df5b0' : isCurrent ? '#ffe08a' : unlocked ? '#7ec8e3' : 'rgba(160, 175, 205, 0.32)';
+    ctx.lineWidth = isCurrent ? 2.0 : 1.3;
     const cx = toX(z.cx);
     const cy = toY(z.cz);
     if (z.shape === 'twin_fortress') {
@@ -944,17 +1327,25 @@ function drawMinimap(): void {
       const rh = z.halfD * 2 * scale;
       ctx.fillRect(cx - rw * 0.5, cy - rh * 0.5, rw, rh);
       ctx.strokeRect(cx - rw * 0.5, cy - rh * 0.5, rw, rh);
-      ctx.fillStyle = '#080d1a';
-      ctx.fillRect(cx - z.holeHalfW * scale, cy - z.holeHalfD * scale, z.holeHalfW * 2 * scale, z.holeHalfD * 2 * scale);
+      const hw = z.holeHalfW * 2 * scale;
+      const hh = z.holeHalfD * 2 * scale;
+      ctx.fillStyle = '#070b16';
+      ctx.fillRect(cx - hw * 0.5, cy - hh * 0.5, hw, hh);
+      ctx.strokeStyle = 'rgba(255, 140, 66, 0.78)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(cx - hw * 0.5, cy - hh * 0.5, hw, hh);
     } else if (z.shape === 'ring') {
       ctx.beginPath();
       ctx.arc(cx, cy, z.radius * scale, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#080d1a';
+      ctx.fillStyle = '#070b16';
       ctx.beginPath();
       ctx.arc(cx, cy, z.holeRadius * scale, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = 'rgba(77, 240, 230, 0.78)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     } else {
       ctx.beginPath();
       ctx.arc(cx, cy, z.radius * scale, 0, Math.PI * 2);
@@ -962,25 +1353,63 @@ function drawMinimap(): void {
       ctx.stroke();
     }
 
-    // Draw Extraction Portal Beacon on minimap
-    ctx.fillStyle = z.portal.active ? '#3df5b0' : 'rgba(61,245,176,0.28)';
+    // Extraction Portal Diamond Marker
+    const px = toX(z.portal.x);
+    const py = toY(z.portal.z);
+    const pr = z.portal.active ? 5.2 : 2.8;
+    ctx.fillStyle = z.portal.active ? '#3df5b0' : 'rgba(61, 245, 176, 0.34)';
     ctx.beginPath();
-    ctx.arc(toX(z.portal.x), toY(z.portal.z), z.portal.active ? 3.2 : 1.8, 0, Math.PI * 2);
+    ctx.moveTo(px, py - pr);
+    ctx.lineTo(px + pr, py);
+    ctx.lineTo(px, py + pr);
+    ctx.lineTo(px - pr, py);
+    ctx.closePath();
     ctx.fill();
   }
 
+  // Unopened Supply Chests (gold dots)
+  for (const pk of world.pickups) {
+    if (!pk.alive || pk.kind !== 'chest') continue;
+    ctx.fillStyle = '#ffe066';
+    ctx.fillRect(toX(pk.x) - 2, toY(pk.z) - 2, 4, 4);
+  }
+
+  // Enemies & Sovereign Boss
   for (const e of world.enemies) {
     if (!e.alive || e.falling) continue;
-    ctx.fillStyle = e.kind === 'boss' ? '#ffe066' : '#ff3e6c';
+    const ex = toX(e.x);
+    const ey = toY(e.z);
+    ctx.fillStyle = e.kind === 'boss' ? '#ffe066' : '#ff4571';
     ctx.beginPath();
-    ctx.arc(toX(e.x), toY(e.z), e.kind === 'boss' ? 3 : 1.7, 0, Math.PI * 2);
+    ctx.arc(ex, ey, e.kind === 'boss' ? 5.2 : 2.6, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.fillStyle = '#4df0e6';
+  // Player Directional Chevron
+  const hx = toX(world.player.x);
+  const hy = toY(world.player.z);
+  const ang = Math.atan2(world.player.aimZ, world.player.aimX);
+  ctx.save();
+  ctx.translate(hx, hy);
+  ctx.rotate(ang);
+  ctx.fillStyle = 'rgba(77, 240, 230, 0.18)';
   ctx.beginPath();
-  ctx.arc(toX(world.player.x), toY(world.player.z), 2.8, 0, Math.PI * 2);
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, 14, -0.45, 0.45);
+  ctx.closePath();
   ctx.fill();
+  ctx.fillStyle = '#64fff6';
+  ctx.strokeStyle = '#07101e';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(5.8, 0);
+  ctx.lineTo(-4.2, 4.0);
+  ctx.lineTo(-2.2, 0);
+  ctx.lineTo(-4.2, -4.0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 // === Brawl-Stars Dual-Mode Touch + Desktop Input Isolation ===
@@ -1061,21 +1490,40 @@ btnPauseReturn.addEventListener('click', () => {
   returnToBaseLobby();
 });
 
+let ftueHasMoved = false;
+let ftueHasFired = false;
+let ftueHasLooted = false;
+let parryTipShownThisRun = false;
+
+function clearTransientHudDom(): void {
+  ownedIconsEl.innerHTML = '';
+  floatingLayer.innerHTML = '';
+  lootToast.classList.add('hidden');
+  portalWorldTag.classList.add('hidden');
+  gateWorldTag.classList.add('hidden');
+  ftueBanner.classList.add('hidden');
+  btnDash.classList.remove('parry-alert');
+  lastRenderedUpgradeKey = '__dirty__';
+  lastOwnedUpgradeKey = '__dirty__';
+  lastWeaponKey = '__dirty__';
+}
+
 function returnToBaseLobby(): void {
   started = false;
   runSettled = false;
   paused = false;
   raidBagOpen = false;
   armoryOpen = false;
+  clearTransientHudDom();
   upgradeModal.classList.add('hidden');
   summaryModal.classList.add('hidden');
   raidBagModal.classList.add('hidden');
   pauseModal.classList.add('hidden');
   armoryModal.classList.add('hidden');
+  rewardRevealModal.classList.add('hidden');
   hudRoot.classList.add('hidden');
   startOverlay.classList.remove('hidden');
-  world = createRaidWorld(20261129);
-  renderer.rebuildWorld(world);
+  resetToCampScene();
   renderLobby();
 }
 
@@ -1084,12 +1532,15 @@ function startNewRaid(): void {
   paused = false;
   raidBagOpen = false;
   armoryOpen = false;
-  lastRenderedUpgradeKey = '';
-  lastOwnedUpgradeKey = '';
-  lastWeaponKey = '';
+  ftueHasMoved = false;
+  ftueHasFired = false;
+  ftueHasLooted = false;
+  parryTipShownThisRun = false;
+  clearTransientHudDom();
   upgradeModal.classList.add('hidden');
   summaryModal.classList.add('hidden');
   armoryModal.classList.add('hidden');
+  rewardRevealModal.classList.add('hidden');
   raidBagModal.classList.add('hidden');
   pauseModal.classList.add('hidden');
   world = createRaidWorld(20261129 + (Math.floor(performance.now()) % 100000));
@@ -1102,6 +1553,12 @@ function startNewRaid(): void {
 
 btnReset.addEventListener('click', () => {
   sound.unlock();
+  const hasHaul =
+    world.player.safeBox.length + world.player.backpack.length > 0 || world.player.stardust > 0;
+  if (started && !runSettled && hasHaul) {
+    setPaused(true);
+    return;
+  }
   returnToBaseLobby();
 });
 
@@ -1112,6 +1569,7 @@ btnPlayAgain.addEventListener('click', () => {
 
 btnOpenArmoryFromSum.addEventListener('click', () => {
   started = false;
+  clearTransientHudDom();
   hudRoot.classList.add('hidden');
   openArmoryModal();
 });
@@ -1231,6 +1689,7 @@ window.addEventListener('keyup', (e) => {
 
 canvas.addEventListener('pointermove', (e) => {
   if (e.pointerType !== 'mouse') return;
+  if (navigator.maxTouchPoints > 0 && window.innerWidth < 960) return;
   inputMode = 'kbm';
   mouseClientX = e.clientX;
   mouseClientY = e.clientY;
@@ -1561,9 +2020,10 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
         spawnFloatingText(ev.x, 1.6, ev.z, ev.item.rarity === 'legendary' ? '爆金装!!' : '爆紫装!', 'crit');
       }
     } else if (ev.type === 'loot_collected') {
+      ftueHasLooted = true;
       sound.play('upgrade_pick', nowMs, 0.85, ev.item.rarity === 'legendary' ? 1.35 : 1.12, 40, panOf(ev.x));
       popBagHud();
-      showLootToast(ev.item, ev.inSafeBox);
+      showLootToast(ev.item, ev.inSafeBox, ev.bouncedFromSafe);
       spawnFloatingText(
         ev.x,
         1.4,
@@ -1634,6 +2094,8 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
 
 let pendingDefeatCommitted = false;
 
+let lastCodexBonus = 0;
+
 function commitRaidToVault(): void {
   if (pendingDefeatCommitted) return;
   pendingDefeatCommitted = true;
@@ -1645,6 +2107,8 @@ function commitRaidToVault(): void {
   for (const item of s.keptItems) {
     vault.items.push(item);
   }
+  const codexRes = recordDiscoveredValuables(vault, s.keptItems);
+  lastCodexBonus = codexRes.bonusStardust;
   sortVaultItems(vault);
   persistVault(vault);
   renderLobby();
@@ -1654,6 +2118,7 @@ function openSummaryModal(extracted: boolean): void {
   if (runSettled) return;
   runSettled = true;
   pendingDefeatCommitted = false;
+  lastCodexBonus = 0;
   raidBagOpen = false;
   raidBagModal.classList.add('hidden');
   upgradeModal.classList.add('hidden');
@@ -1669,11 +2134,25 @@ function openSummaryModal(extracted: boolean): void {
 
   summaryCard.classList.toggle('victory-theme', extracted);
   summaryCard.classList.toggle('defeat-theme', !extracted);
-  summaryEmblem.innerHTML = extracted ? ART_ICONS.victoryCrest : STUDIO_ICONS.defeatCrest;
-  summarySub.textContent = `${vm.stageTitle} · ${extracted ? '安全撤离' : '保险箱已保全'}`;
-  summaryTitle.textContent = extracted ? '满载撤离成功' : '行动受挫 · 保底撤回';
+  summaryEmblem.innerHTML = extracted ? STUDIO_ICONS.victoryCrest : STUDIO_ICONS.defeatCrest;
+  summarySub.textContent = `${vm.stageTitle} · ${DIFFICULTY_INFO[vm.difficulty].label} ${DIFFICULTY_INFO[vm.difficulty].multLabel}`;
+  summaryTitle.textContent = extracted
+    ? s.keptItems.length >= 4
+      ? '满载撤离成功'
+      : '安全撤离成功'
+    : '行动受挫 · 保底撤回';
+  btnPlayAgain.textContent = `再次出征 · ${DIFFICULTY_INFO[vm.difficulty].multLabel}`;
 
-  sumDust.textContent = `+${s.keptStardust}`;
+  const totalDustShown = s.keptStardust + lastCodexBonus;
+  sumDust.textContent = `+${totalDustShown}`;
+  if (extracted) {
+    sumDustSub.textContent =
+      lastCodexBonus > 0
+        ? `含撤离+${s.extractionBonusStardust} / 图鉴+${lastCodexBonus}`
+        : `含安全撤离奖 +${s.extractionBonusStardust}`;
+  } else {
+    sumDustSub.textContent = s.keptStardust > 0 ? '阵亡保底 35%' : '未击敌无星尘';
+  }
   sumKeptVal.textContent = `✦${s.keptValue}`;
   sumParry.textContent = String(vm.kills);
 
@@ -1687,7 +2166,7 @@ function openSummaryModal(extracted: boolean): void {
               `<span class="settle-item-chip rarity-${it.rarity}"><span class="gear-ico">${getGearIcon(it)}</span>${it.name}</span>`,
           )
           .join('')
-      : `<span class="empty-slot-hint" style="padding:4px">本局未拾取装备，星尘已入账</span>`;
+      : `<span class="empty-slot-hint" style="padding:4px">${s.keptStardust > 0 ? '本局未拾取装备，星尘已入账' : '本局暂无战利品，请先清敌开金箱'}</span>`;
 
   settleLostCol.classList.toggle('hidden', extracted || s.lostItems.length === 0);
   if (!extracted && s.lostItems.length > 0) {
@@ -1700,16 +2179,19 @@ function openSummaryModal(extracted: boolean): void {
       .join('');
   }
 
-  // Context-Aware Rescue CTA: prominent Emerald rescue ONLY when backpack actually has loot at risk;
-  // calm secondary retry on Stage>=2 empty bag, hidden on Stage 1 empty bag!
+  // Honest, crystal-clear Emergency Airdrop Revive CTA + explanation note
   const showRescueBtn = canEmergencyRevive && (s.lostItems.length > 0 || vm.stageIndex >= 2);
   btnEmergencyRevive.classList.toggle('hidden', !showRescueBtn);
+  reviveNote.classList.toggle('hidden', !showRescueBtn);
   if (showRescueBtn) {
     const hasRiskLoot = s.lostItems.length > 0;
     btnEmergencyRevive.className = hasRiskLoot ? 'cta-btn emerald' : 'cta-btn subtle';
     btnEmergencyRevive.textContent = hasRiskLoot
-      ? `空投复活 · 保住 ✦${s.lostValue} 战利品`
-      : '原地满血再战 (1次)';
+      ? `免费复活 · 续战保 ✦${s.lostValue}`
+      : '免费应急复活 · 满血续战';
+    reviveNote.textContent = hasRiskLoot
+      ? '说明：本局免费 1 次原地满血+护盾复活，需继续抵达绿光撤离门方可带走背包内战利品。'
+      : '说明：本局免费 1 次原地满血+护盾复活，立刻重返当前浮岛继续战斗。';
   }
 
   summaryModal.classList.remove('hidden');
@@ -1764,10 +2246,39 @@ function syncUpgradeModal(vm: HudViewModel): void {
 
 function updateHud(): void {
   const vm = world.getHudViewModel();
+  if (Math.hypot(world.player.vx, world.player.vz) > 1.2) ftueHasMoved = true;
+  if (world.player.shotCounter > 0) ftueHasFired = true;
+  stickHint.classList.toggle('hidden', inputMode === 'kbm' || stickHintDismissed);
+
   hudStage.textContent = `${vm.stageIndex}/${vm.totalStages}`;
   hudStardust.textContent = String(vm.stardust);
   hudSafeCount.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}`;
-  hudBagVal.textContent = String(vm.totalBagValue);
+  hudSafeVal.textContent = `✦${vm.safeBoxValue}`;
+  hudBagVal.textContent = String(vm.atRiskBagValue);
+  btnRaidBag.classList.toggle('has-risk', vm.atRiskBagValue > 0);
+
+  // Live Stage Objective Pill (eliminates "why is the bridge locked?" & cross-bridge stale "safe" banner!)
+  const rawOnBridge = getZoneIndexAt(world.map, world.player.x, world.player.z) === 0;
+  const activeBridge = rawOnBridge
+    ? world.map.bridges.find(
+        (b) =>
+          world.player.z <= Math.max(b.z1, b.z2) + 2.5 &&
+          world.player.z >= Math.min(b.z1, b.z2) - 2.5,
+      )
+    : undefined;
+  const onBridge = Boolean(activeBridge && world.unlockedStage >= activeBridge.toStage);
+  const isCleared = !onBridge && (vm.bridgeOpen || world.getActiveZone().cleared);
+  hudObjective.classList.toggle('cleared', isCleared);
+  if (onBridge) {
+    hudObjective.textContent =
+      vm.enemiesRemaining > 0 ? `石桥遭遇战 · 剩 ${vm.enemiesRemaining} 敌` : '跨桥推进 · 前往下一浮岛';
+  } else if (isCleared) {
+    hudObjective.textContent = vm.stageIndex >= 4 ? '已清场 · 踩绿光撤离' : '已清场 · 绿光撤离 / 过桥';
+  } else if (vm.bossMaxHp > 0) {
+    hudObjective.textContent = `关底首领 · 剩 ${vm.enemiesRemaining} 敌`;
+  } else {
+    hudObjective.textContent = `${vm.stageTitle} · 波次 ${vm.waveInStage}/${vm.totalWavesInStage} · 剩 ${vm.enemiesRemaining} 敌`;
+  }
 
   const hpPct = (vm.hp / Math.max(1, vm.maxHp)) * 100;
   barHp.style.width = `${hpPct}%`;
@@ -1799,21 +2310,31 @@ function updateHud(): void {
   if (weaponKey !== lastWeaponKey) {
     lastWeaponKey = weaponKey;
     fireWpnSvg.innerHTML = STUDIO_ICONS.weapon[vm.weapon];
-    fireTierBadge.textContent = `T${vm.weaponTier}`;
+    fireTierBadge.textContent = `${WEAPON_SHORT_NAME[vm.weapon]}·T${vm.weaponTier}`;
     const hasSwap = vm.unlockedWeapons.length > 1;
     btnWeaponCycle.classList.toggle('hidden', !hasSwap);
     if (hasSwap) {
       const idx = vm.unlockedWeapons.indexOf(vm.weapon);
       const nextW = vm.unlockedWeapons[(idx + 1) % vm.unlockedWeapons.length]!;
-      swapLabel.textContent = WEAPON_SHORT_NAME[nextW];
+      swapLabel.textContent = `换${WEAPON_SHORT_NAME[nextW]}`;
     }
   }
+
+  tacticalLabel.textContent = world.hasUpgrade('black_hole_grenade') ? '黑洞雷' : '星晶雷';
 
   let pipsHtml = '';
   for (let i = 0; i < vm.maxDashCharges; i++) {
     pipsHtml += `<span class="dash-pip ${i < vm.dashCharges ? 'ready' : ''}"></span>`;
   }
   dashPips.innerHTML = pipsHtml;
+
+  // Live Golden Parry Alert Pulse: teaches players parry naturally in combat!
+  const parryOpportunity = vm.nearestParryOrbDist < 7.8 && vm.dashCharges > 0 && vm.phase === 'combat';
+  btnDash.classList.toggle('parry-alert', parryOpportunity);
+  if (parryOpportunity && !parryTipShownThisRun && vm.parries === 0) {
+    parryTipShownThisRun = true;
+    spawnFloatingText(world.player.x, 1.9, world.player.z, '金色巨弹！冲斩可弹反!', 'parry');
+  }
 
   const dashDeg = vm.dashCharges > 0 ? 0 : Math.round((1 - vm.dashReadyRatio) * 360);
   cdDash.style.setProperty('--cd', `${dashDeg}deg`);
@@ -1828,26 +2349,59 @@ function updateHud(): void {
     cdTacticalTxt.classList.add('hidden');
   }
 
-  const showToast = vm.extracting
-    ? ''
-    : vm.bridgeOpen
-      ? vm.stageIndex >= 4
-        ? '巨像倒下！捡满金装踩绿光撤离'
-        : '绿光撤离门已亮 · 或过桥博高危岛'
-      : vm.bannerText && vm.bossMaxHp === 0
-        ? vm.bannerText
-        : '';
+  const hasBoss = vm.bossMaxHp > 0 && (vm.phase === 'combat' || vm.phase === 'bridge_open');
+  hudRoot.classList.toggle('has-boss', hasBoss);
+
+  const showToast =
+    vm.extracting || hasBoss || portalTagNearTopCenter
+      ? ''
+      : onBridge
+        ? vm.enemiesRemaining > 0
+          ? '桥面伏兵来袭！迎战或冲向对岸'
+          : '已离开安全区 · 跨桥进入下一浮岛'
+        : vm.bridgeOpen
+          ? vm.stageIndex >= 4
+            ? '巨像倒下！捡满战利品踩绿光撤离'
+            : '本岛已安全！踩绿光撤离，或过桥挑战下岛'
+          : vm.bannerText
+            ? vm.bannerText
+            : '';
   zoneToast.classList.toggle('hidden', !showToast);
   if (showToast) zoneToast.textContent = showToast;
 
-  if (vm.bossMaxHp > 0 && (vm.phase === 'combat' || vm.phase === 'bridge_open')) {
+  if (hasBoss) {
     bossBarWrap.classList.remove('hidden');
     bossBarWrap.classList.toggle('stunned', vm.bossStunned);
     bossNameEl.textContent = vm.bossPhase2 ? '赤铜巨像 · 狂暴' : '赤铜巨像';
-    bossStatusEl.textContent = vm.bossStunned ? '破防 1.5×' : `弹反 ${vm.bossStaggerHits}/2`;
+    bossStatusEl.textContent = vm.bossStunned ? '破防 1.5×' : `冲斩弹反 ${vm.bossStaggerHits}/2`;
     bossHpFill.style.width = `${(vm.bossHp / vm.bossMaxHp) * 100}%`;
   } else {
     bossBarWrap.classList.add('hidden');
+  }
+
+  // Non-blocking First-Run Live FTUE Guide (only on first run & Stage 1, auto-advances!)
+  const showFtue =
+    vault.runs === 0 &&
+    vm.stageIndex === 1 &&
+    (vm.phase === 'combat' || vm.phase === 'bridge_open') &&
+    !vm.extracting &&
+    !raidBagOpen;
+  if (showFtue) {
+    let tip = '';
+    if (vm.phase === 'bridge_open') {
+      tip = '指引 3/3：清敌完成！踩绿光撤离门带回战利品，或过桥博 2 号岛高价货';
+    } else if (!ftueHasMoved || !ftueHasFired) {
+      tip =
+        inputMode === 'touch'
+          ? '指引 1/3：左屏拖动移动 · 按住右下键自动瞄射'
+          : '指引 1/3：WASD 移动 · 鼠标左键射击 · 空格冲斩弹反';
+    } else if (vm.phase === 'combat' && !ftueHasLooted) {
+      tip = '指引 2/3：靠近发光金箱自动搜宝 · 冲斩可反弹金色巨弹回盾';
+    }
+    ftueBanner.classList.toggle('hidden', !tip);
+    if (tip) ftueBanner.textContent = tip;
+  } else {
+    ftueBanner.classList.add('hidden');
   }
 
   const ownedKey = vm.ownedUpgrades.map((o) => `${o.def.id}:${o.level}`).join(',');
@@ -1987,8 +2541,8 @@ function tick(nowMs: number): void {
       world.player.x = z.cx - 14;
       world.player.z = z.cz + 3;
     } else if (stage === 3) {
-      world.player.x = z.cx + 17;
-      world.player.z = z.cz + 5;
+      world.player.x = z.cx + 12.2;
+      world.player.z = z.cz + 3.5;
     } else if (stage === 4) {
       world.player.x = z.cx;
       world.player.z = z.cz + 18;

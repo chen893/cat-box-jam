@@ -175,12 +175,12 @@ export function generateArchipelago(
   };
 
   const bridges: BridgeSpan[] = [
-    // Bridge 1: Island 1 NE rim -> Island 2 SW corner
-    makeBridge(1, 1, 2, 12.0, -11.5, 29.0, -23.5, 2.55),
+    // Bridge 1: Island 1 NE rim -> Island 2 SW corner (generous width for crisp movement)
+    makeBridge(1, 1, 2, 12.0, -11.5, 29.0, -23.5, 2.95),
     // Bridge 2: Island 2 NW edge -> Island 3 SE rim
-    makeBridge(2, 2, 3, 38.5, -45.5, 24.5, -62.5, 2.65),
+    makeBridge(2, 2, 3, 38.5, -45.5, 24.5, -62.5, 3.05),
     // Bridge 3: Island 3 North rim -> Island 4 South grand entrance
-    makeBridge(3, 3, 4, 14.0, -108.0, 14.0, -130.0, 3.1),
+    makeBridge(3, 3, 4, 14.0, -108.0, 14.0, -130.0, 3.4),
   ];
 
   const map: ArchipelagoMap = {
@@ -381,9 +381,12 @@ export function getBridgeSDF(bridge: BridgeSpan, x: number, z: number, unlockedS
   const along = rx * ux + rz * uz;
   const across = rx * px + rz * pz;
 
-  const maxAlong = unlockedStage >= bridge.toStage ? len + 2.6 : len * 0.2;
-  const dAlong = Math.min(along + 2.6, maxAlong - along);
-  const dAcross = bridge.halfWidth - Math.abs(across);
+  const maxAlong = unlockedStage >= bridge.toStage ? len + 3.4 : len * 0.22;
+  const dAlong = Math.min(along + 3.4, maxAlong - along);
+  // Subtle funnel flare at bridge mouths so diagonal walking onto/off bridges never snags!
+  const endProximity = Math.max(0, 1 - Math.min(Math.max(0, along), Math.max(0, len - along)) / 3.2);
+  const effectiveHalfW = bridge.halfWidth + endProximity * 0.75;
+  const dAcross = effectiveHalfW - Math.abs(across);
   return Math.min(dAlong, dAcross);
 }
 

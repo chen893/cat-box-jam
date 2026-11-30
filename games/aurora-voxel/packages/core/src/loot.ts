@@ -82,38 +82,133 @@ export const RARITY_META: Record<LootRarity, RarityMeta> = {
   },
 };
 
+export const SAFEBOX_UPGRADE_COSTS: readonly number[] = [380, 950];
+
+export interface DifficultyInfo {
+  id: DifficultyId;
+  label: string;
+  multLabel: string;
+  rewardMult: number;
+  recommendedPower: number;
+  dropSummary: string;
+  affixSummary: string;
+}
+
+export const DIFFICULTY_INFO: Record<DifficultyId, DifficultyInfo> = {
+  standard: {
+    id: 'standard',
+    label: '外围勘探',
+    multLabel: '1.0×',
+    rewardMult: 1.0,
+    recommendedPower: 280,
+    dropSummary: '稳出绿/蓝 · 深岛偶出紫金',
+    affixSummary: '标准敌群 · 适合发育摸金',
+  },
+  hardcore: {
+    id: 'hardcore',
+    label: '高危深潜',
+    multLabel: '1.5×',
+    rewardMult: 1.5,
+    recommendedPower: 420,
+    dropSummary: '高爆蓝/紫 · 巨像高概率金装',
+    affixSummary: '星尘×1.5 · 精英护卫增援',
+  },
+  abyss: {
+    id: 'abyss',
+    label: '绝命金库',
+    multLabel: '2.2×',
+    rewardMult: 2.2,
+    recommendedPower: 580,
+    dropSummary: '满地紫金 · 传世大金高爆',
+    affixSummary: '星尘×2.2 · 狂暴弹幕+双倍护卫',
+  },
+};
+
 export const WEAPON_GEAR_META: Record<
   WeaponId,
-  { name: string; baseValue: number; statHint: string }
+  { name: string; baseValue: number; statHint: string; rangeLabel: string; rateLabel: string; roleDesc: string }
 > = {
-  pistol: { name: '星火双铳', baseValue: 45, statHint: '连射高机动' },
-  shotgun: { name: '裂穹散弹', baseValue: 55, statHint: '破崖重击' },
-  railgun: { name: '棱镜磁轨', baseValue: 62, statHint: '穿透激光' },
+  pistol: {
+    name: '星火双铳',
+    baseValue: 36,
+    statHint: '连射高机动',
+    rangeLabel: '中距 14m',
+    rateLabel: '极快 · 移速+8%',
+    roleDesc: '每4发强化穿透弹，走射拉扯灵活',
+  },
+  shotgun: {
+    name: '裂穹散弹',
+    baseValue: 44,
+    statHint: '破崖重击',
+    rangeLabel: '近距 10m',
+    rateLabel: '中速 · 强击退',
+    roleDesc: '5~7发扇形重轰，专克近身群敌踹崖',
+  },
+  railgun: {
+    name: '棱镜磁轨',
+    baseValue: 52,
+    statHint: '穿透激光',
+    rangeLabel: '远距 18.5m',
+    rateLabel: '狙击 · 4连穿透',
+    roleDesc: '直线贯通多敌，清桥面与阵型利器',
+  },
 };
 
 export const CORE_RELIC_META: Record<
   CoreRelicKind,
   { name: string; baseValue: number; statHint: string }
 > = {
-  aegis: { name: '星穹护心镜', baseValue: 50, statHint: '气血 + 护盾' },
-  thruster: { name: '浮窑推进器', baseValue: 50, statHint: '移速 + 冲刺' },
-  prism: { name: '超载棱镜核', baseValue: 54, statHint: '伤害 + 手雷CD' },
+  aegis: { name: '星穹护心镜', baseValue: 40, statHint: '气血 + 护盾' },
+  thruster: { name: '浮窑推进器', baseValue: 40, statHint: '移速 + 冲刺' },
+  prism: { name: '超载棱镜核', baseValue: 44, statHint: '伤害 + 手雷CD' },
 };
+
+export function describeCoreStats(coreKind: CoreRelicKind, rarity: LootRarity): string {
+  const m = RARITY_META[rarity].powerMult;
+  if (coreKind === 'aegis') {
+    return `血+${Math.round(24 * m)} 盾+${Math.round(14 * m)}`;
+  }
+  if (coreKind === 'thruster') {
+    return `速+${Math.round(7 * m)}% 冲CD-${Math.round(((0.1 * m) / 1.02) * 100)}%`;
+  }
+  return `伤+${Math.round(11 * m)}% 雷CD-${Math.round(((0.45 * m) / 3.8) * 100)}%`;
+}
+
+export interface LoadoutPreviewStats {
+  maxHp: number;
+  startShield: number;
+  damageMult: number;
+  moveSpeedMult: number;
+  dashCharges: number;
+}
+
+export function computeLoadoutPreviewStats(vault: VaultState): LoadoutPreviewStats {
+  const loadout = resolvePlayerLoadout(vault);
+  const coreKind = loadout.core?.coreKind ?? null;
+  const coreMult = loadout.core ? RARITY_META[loadout.core.rarity].powerMult : 0;
+  const maxHp = 100 + vault.meta.hpLevel * 20 + (coreKind === 'aegis' ? Math.round(24 * coreMult) : 0);
+  const startShield = coreKind === 'aegis' ? Math.round(14 * coreMult) : 0;
+  const attackMetaMult = 1 + (vault.meta.attackLevel ?? 0) * 0.06;
+  const damageMult = (coreKind === 'prism' ? 1 + 0.11 * coreMult : 1.0) * attackMetaMult;
+  const moveSpeedMult = coreKind === 'thruster' ? 1 + 0.07 * coreMult : 1.0;
+  const dashCharges = vault.meta.dashLevel >= 1 ? 2 : 1;
+  return { maxHp, startShield, damageMult, moveSpeedMult, dashCharges };
+}
 
 export const VALUABLE_META: Record<
   ValuableKind,
-  { name: string; minRarity: LootRarity; baseValue: number }
+  { name: string; minRarity: LootRarity; baseValue: number; firstBonus: number; lore: string }
 > = {
-  shard: { name: '曜石窑片', minRarity: 'uncommon', baseValue: 38 },
-  astrolabe: { name: '青瓷星盘', minRarity: 'rare', baseValue: 48 },
-  kiln_heart: { name: '极光窑心', minRarity: 'epic', baseValue: 58 },
-  celestial_seal: { name: '传世天穹玺', minRarity: 'legendary', baseValue: 68 },
+  shard: { name: '曜石窑片', minRarity: 'uncommon', baseValue: 26, firstBonus: 35, lore: '浮窑崩落时残留的星釉碎片' },
+  astrolabe: { name: '青瓷星盘', minRarity: 'rare', baseValue: 34, firstBonus: 60, lore: '刻有航道星轨的古青瓷浑天盘' },
+  kiln_heart: { name: '极光窑心', minRarity: 'epic', baseValue: 42, firstBonus: 110, lore: '封存极光炉火的史诗结晶核心' },
+  celestial_seal: { name: '传世天穹玺', minRarity: 'legendary', baseValue: 50, firstBonus: 200, lore: '星穹古国传世玉玺，撤离最高悬赏' },
 };
 
 let uidSeq = 1;
 export function createGearUid(prefix = 'g'): string {
-  uidSeq = (uidSeq + 1) % 999999;
-  return `${prefix}_${Date.now().toString(36)}_${uidSeq.toString(36)}`;
+  uidSeq += 1;
+  return `${prefix}_${uidSeq.toString(36)}`;
 }
 
 export function getNextRarity(rarity: LootRarity): LootRarity | null {
@@ -184,58 +279,60 @@ export function rollLootRarity(
   source: 'enemy' | 'crate' | 'boss',
   difficulty: DifficultyId,
 ): LootRarity {
-  const diffBoost = difficulty === 'abyss' ? 0.14 : difficulty === 'hardcore' ? 0.07 : 0;
+  const diffBoost = difficulty === 'abyss' ? 0.22 : difficulty === 'hardcore' ? 0.11 : 0;
   const r = Math.min(0.9999, rng.next() + diffBoost);
 
   if (source === 'boss') {
-    if (r > 0.56) return 'legendary';
-    if (r > 0.14) return 'epic';
+    if (r > 0.82) return 'legendary';
+    if (r > 0.34) return 'epic';
     return 'rare';
   }
 
   if (source === 'crate') {
     if (stageIndex >= 4) {
-      if (r > 0.62) return 'legendary';
-      if (r > 0.18) return 'epic';
+      if (r > 0.84) return 'legendary';
+      if (r > 0.38) return 'epic';
       return 'rare';
     }
     if (stageIndex === 3) {
-      if (r > 0.84) return 'legendary';
-      if (r > 0.42) return 'epic';
-      return 'rare';
-    }
-    if (stageIndex === 2) {
-      if (r > 0.82) return 'epic';
-      if (r > 0.34) return 'rare';
+      if (r > 0.94) return 'legendary';
+      if (r > 0.58) return 'epic';
+      if (r > 0.16) return 'rare';
       return 'uncommon';
     }
-    // Island 1 crate: juicy green/blue starter loot!
-    if (r > 0.72) return 'rare';
-    if (r > 0.2) return 'uncommon';
+    if (stageIndex === 2) {
+      if (r > 0.9) return 'epic';
+      if (r > 0.46) return 'rare';
+      if (r > 0.1) return 'uncommon';
+      return 'common';
+    }
+    // Island 1 crate: clean Common/Uncommon starter loot with exciting 10% Rare jackpot!
+    if (r > 0.9) return 'rare';
+    if (r > 0.34) return 'uncommon';
     return 'common';
   }
 
   // Regular / Elite enemy drops
   if (stageIndex >= 4) {
-    if (r > 0.84) return 'legendary';
-    if (r > 0.48) return 'epic';
-    if (r > 0.16) return 'rare';
+    if (r > 0.93) return 'legendary';
+    if (r > 0.62) return 'epic';
+    if (r > 0.24) return 'rare';
     return 'uncommon';
   }
   if (stageIndex === 3) {
-    if (r > 0.92) return 'legendary';
-    if (r > 0.65) return 'epic';
-    if (r > 0.28) return 'rare';
+    if (r > 0.97) return 'legendary';
+    if (r > 0.76) return 'epic';
+    if (r > 0.36) return 'rare';
     return 'uncommon';
   }
   if (stageIndex === 2) {
-    if (r > 0.88) return 'epic';
-    if (r > 0.48) return 'rare';
-    if (r > 0.16) return 'uncommon';
+    if (r > 0.94) return 'epic';
+    if (r > 0.58) return 'rare';
+    if (r > 0.2) return 'uncommon';
     return 'common';
   }
-  if (r > 0.85) return 'rare';
-  if (r > 0.42) return 'uncommon';
+  if (r > 0.93) return 'rare';
+  if (r > 0.5) return 'uncommon';
   return 'common';
 }
 
@@ -270,22 +367,23 @@ export function rollLootItem(
   return makeCoreGear(c, rarity);
 }
 
-/** Starter vault for brand-new players: 1 equipped Uncommon Pistol + 1 Common Shotgun + 120 Stardust */
+/** Starter vault for brand-new players: 1 Safe-Box slot (1->2->3 progression!), Uncommon Pistol + Common Shotgun + Common Core + 120 Stardust */
 export function createStarterVault(): VaultState {
   const starterPistol = makeWeaponGear('pistol', 'uncommon', 'starter_pistol_1');
   const starterShotgun = makeWeaponGear('shotgun', 'common', 'starter_shotgun_1');
   const starterCore = makeCoreGear('aegis', 'common', 'starter_core_1');
   return {
     stardustBank: 120,
-    safeBoxSlots: 2,
+    safeBoxSlots: 1,
     items: [starterPistol, starterShotgun, starterCore],
     equippedPrimaryUid: starterPistol.uid,
     equippedSecondaryUid: starterShotgun.uid,
     equippedCoreUid: starterCore.uid,
-    meta: { dashLevel: 0, reviveLevel: 0, hpLevel: 0 },
+    meta: { dashLevel: 0, reviveLevel: 0, hpLevel: 0, attackLevel: 0, fortuneLevel: 0 },
     runs: 0,
     extractions: 0,
     totalLootValue: 0,
+    discoveredValuables: [],
   };
 }
 
@@ -307,8 +405,14 @@ export function resolvePlayerLoadout(vault: VaultState): PlayerLoadout {
     primary,
     secondary,
     core,
-    safeBoxSlots: Math.max(2, Math.min(3, vault.safeBoxSlots)),
-    meta: { ...vault.meta },
+    safeBoxSlots: Math.max(1, Math.min(3, vault.safeBoxSlots)),
+    meta: {
+      dashLevel: vault.meta.dashLevel ?? 0,
+      reviveLevel: vault.meta.reviveLevel ?? 0,
+      hpLevel: vault.meta.hpLevel ?? 0,
+      attackLevel: vault.meta.attackLevel ?? 0,
+      fortuneLevel: vault.meta.fortuneLevel ?? 0,
+    },
   };
 }
 
@@ -316,8 +420,59 @@ export function getLoadoutPowerScore(loadout: PlayerLoadout): number {
   const p = loadout.primary.power;
   const s = loadout.secondary ? loadout.secondary.power : 0;
   const c = loadout.core ? loadout.core.power : 0;
-  const m = loadout.meta.hpLevel * 20 + loadout.meta.dashLevel * 45 + loadout.meta.reviveLevel * 50;
+  const m =
+    loadout.meta.hpLevel * 18 +
+    loadout.meta.dashLevel * 40 +
+    loadout.meta.reviveLevel * 45 +
+    (loadout.meta.attackLevel ?? 0) * 24 +
+    (loadout.meta.fortuneLevel ?? 0) * 10;
   return p + s + c + m;
+}
+
+/** One-tap Equip Best: picks highest-power Primary weapon, distinct-type highest Secondary weapon, and best Core! */
+export function equipBestInVault(vault: VaultState): boolean {
+  const prevP = vault.equippedPrimaryUid;
+  const prevS = vault.equippedSecondaryUid;
+  const prevC = vault.equippedCoreUid;
+
+  const weapons = vault.items
+    .filter((i) => i.category === 'weapon')
+    .sort((a, b) => b.power - a.power || getRarityRank(b.rarity) - getRarityRank(a.rarity));
+  const cores = vault.items
+    .filter((i) => i.category === 'core')
+    .sort((a, b) => b.power - a.power || getRarityRank(b.rarity) - getRarityRank(a.rarity));
+
+  if (weapons.length > 0) {
+    vault.equippedPrimaryUid = weapons[0]!.uid;
+    const distinctSec = weapons.find((w) => w.uid !== weapons[0]!.uid && w.weaponId !== weapons[0]!.weaponId);
+    const anySec = weapons.find((w) => w.uid !== weapons[0]!.uid);
+    vault.equippedSecondaryUid = (distinctSec ?? anySec)?.uid ?? null;
+  }
+  if (cores.length > 0) {
+    vault.equippedCoreUid = cores[0]!.uid;
+  }
+  sortVaultItems(vault);
+  return vault.equippedPrimaryUid !== prevP || vault.equippedSecondaryUid !== prevS || vault.equippedCoreUid !== prevC;
+}
+
+/** Record newly extracted/collected antiques in the permanent Antique Codex & grant first-discovery bonus! */
+export function recordDiscoveredValuables(
+  vault: VaultState,
+  items: readonly GearItem[],
+): { newlyDiscovered: ValuableKind[]; bonusStardust: number } {
+  if (!Array.isArray(vault.discoveredValuables)) vault.discoveredValuables = [];
+  const newlyDiscovered: ValuableKind[] = [];
+  let bonusStardust = 0;
+  for (const it of items) {
+    if (it.category !== 'valuable' || !it.valuableKind) continue;
+    if (!vault.discoveredValuables.includes(it.valuableKind)) {
+      vault.discoveredValuables.push(it.valuableKind);
+      newlyDiscovered.push(it.valuableKind);
+      bonusStardust += VALUABLE_META[it.valuableKind].firstBonus;
+    }
+  }
+  vault.stardustBank += bonusStardust;
+  return { newlyDiscovered, bonusStardust };
 }
 
 /** Count how many 3-to-1 merges are currently available in the vault */
@@ -395,16 +550,18 @@ export function mergeAllInVault(vault: VaultState): {
 
 export function sellAllValuablesInVault(vault: VaultState): { soldCount: number; stardustEarned: number } {
   let soldCount = 0;
-  let stardustEarned = 0;
+  let rawSum = 0;
   const kept: GearItem[] = [];
   for (const item of vault.items) {
     if (item.category === 'valuable') {
       soldCount++;
-      stardustEarned += item.value;
+      rawSum += item.value;
     } else {
       kept.push(item);
     }
   }
+  const fortuneMult = 1 + (vault.meta.fortuneLevel ?? 0) * 0.1;
+  const stardustEarned = Math.round(rawSum * fortuneMult);
   vault.items = kept;
   vault.stardustBank += stardustEarned;
   return { soldCount, stardustEarned };

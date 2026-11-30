@@ -169,10 +169,13 @@ export const STUDIO_ICONS = {
   stardust: gearImg('ui_stardust.png'),
   safebox: gearImg('ui_safebox.png'),
   crate: gearImg('ui_crate.png'),
+  bag: gearImg('ui_bag.png'),
+  merge: gearImg('ui_merge.png'),
   portal: gearImg('ui_portal.png'),
   relicDash: gearImg('relic_dash.png'),
   relicShield: gearImg('relic_shield.png'),
   relicVital: gearImg('relic_vital.png'),
+  victoryCrest: gearImg('crest_victory.png', 'art-svg'),
   defeatCrest: gearImg('crest_defeat.png', 'art-svg'),
   weapon: {
     pistol: gearImg('wpn_pistol.png'),
@@ -183,16 +186,16 @@ export const STUDIO_ICONS = {
 
 export function getGearIcon(item: GearItem): string {
   if (item.category === 'weapon' && item.weaponId) {
-    return gearImg(`wpn_${item.weaponId}.png`);
+    return STUDIO_ICONS.weapon[item.weaponId];
   }
   if (item.category === 'core' && item.coreKind) {
     return gearImg(`core_${item.coreKind}.png`);
   }
   if (item.category === 'valuable' && item.valuableKind) {
-    if (item.valuableKind === 'celestial_seal' || item.valuableKind === 'kiln_heart') {
-      return gearImg('val_seal.png');
-    }
-    return gearImg('val_astrolabe.png');
+    if (item.valuableKind === 'celestial_seal') return gearImg('val_seal.png');
+    if (item.valuableKind === 'kiln_heart') return gearImg('val_kiln_heart.png');
+    if (item.valuableKind === 'astrolabe') return gearImg('val_astrolabe.png');
+    return gearImg('val_shard.png');
   }
   return STUDIO_ICONS.stardust;
 }
@@ -210,91 +213,24 @@ export const WEAPON_SHORT_NAME: Record<WeaponId, string> = {
 };
 
 export const UPGRADE_ICON: Record<UpgradeId, string> = {
-  weapon_pistol: ICONS.pistol,
-  weapon_shotgun: ICONS.shotgun,
-  weapon_railgun: ICONS.railgun,
-  multishot: ICONS.multishot,
-  ricochet_prism: ICONS.ricochet_prism,
-  homing_missiles: ICONS.homing_missiles,
-  chain_lightning: ICONS.chain_lightning,
-  black_hole_grenade: ICONS.black_hole_grenade,
-  explosive_chain: ICONS.explosive_chain,
-  gale_slash: ICONS.gale_slash,
-  parry_nova: ICONS.parry_nova,
-  wall_quake: ICONS.wall_quake,
+  weapon_pistol: STUDIO_ICONS.weapon.pistol,
+  weapon_shotgun: STUDIO_ICONS.weapon.shotgun,
+  weapon_railgun: STUDIO_ICONS.weapon.railgun,
+  multishot: gearImg('skill_multishot.png'),
+  ricochet_prism: gearImg('skill_ricochet_prism.png'),
+  homing_missiles: gearImg('skill_homing_missiles.png'),
+  chain_lightning: gearImg('skill_chain_lightning.png'),
+  black_hole_grenade: gearImg('skill_black_hole_grenade.png'),
+  explosive_chain: gearImg('skill_explosive_chain.png'),
+  gale_slash: gearImg('skill_gale_slash.png'),
+  parry_nova: gearImg('skill_parry_nova.png'),
+  wall_quake: gearImg('skill_wall_quake.png'),
 };
 
 /**
- * Multi-tone shaded & beveled SVG medallion art for Summary Modal & Star Workshop Relic Cards!
+ * Multi-tone shaded & beveled SVG medallion art for Star Workshop Relic Cards!
  */
 export const ART_ICONS = {
-  // Sculpted Cracked Porcelain Defeat Medallion inside a Forged-Bronze Astrolabe Ring
-  defeatCrest: `<svg class="art-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <defs>
-      <radialGradient id="dfBg" cx="50%" cy="42%" r="54%">
-        <stop offset="0%" stop-color="#4d182d"/>
-        <stop offset="70%" stop-color="#1b0e1e"/>
-        <stop offset="100%" stop-color="#0d0a16"/>
-      </radialGradient>
-      <linearGradient id="dfRim" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#f7d594"/>
-        <stop offset="50%" stop-color="#b56c35"/>
-        <stop offset="100%" stop-color="#5c2d1d"/>
-      </linearGradient>
-      <linearGradient id="dfBone" x1="0.2" y1="0" x2="0.8" y2="1">
-        <stop offset="0%" stop-color="#fff8ec"/>
-        <stop offset="65%" stop-color="#d8ccb8"/>
-        <stop offset="100%" stop-color="#8b7d72"/>
-      </linearGradient>
-    </defs>
-    <circle cx="32" cy="32" r="29" fill="url(#dfBg)" stroke="url(#dfRim)" stroke-width="2.4"/>
-    <circle cx="32" cy="32" r="24.5" stroke="#ff5c82" stroke-opacity="0.32" stroke-width="1" stroke-dasharray="3 3"/>
-    <polygon points="32,2 34.8,6.5 32,8.5 29.2,6.5" fill="#f7d594"/>
-    <polygon points="32,62 34.8,57.5 32,55.5 29.2,57.5" fill="#b56c35"/>
-    <polygon points="2,32 6.5,29.2 8.5,32 6.5,34.8" fill="#d99450"/>
-    <polygon points="62,32 57.5,29.2 55.5,32 57.5,34.8" fill="#d99450"/>
-    <path d="M32 14C21.5 14 16 20.8 16 29.5C16 35 18.8 39.2 22.8 41.5V46.5C22.8 48.2 24.1 49.5 25.8 49.5H38.2C39.9 49.5 41.2 48.2 41.2 46.5V41.5C45.2 39.2 48 35 48 29.5C48 20.8 42.5 14 32 14Z" fill="url(#dfBone)" stroke="#231824" stroke-width="1.6"/>
-    <path d="M36 15.5L32.5 22L35.2 25.2L31.5 29.5" stroke="#7a3242" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    <ellipse cx="25.8" cy="30.5" rx="4.2" ry="4.5" fill="#180e1c"/>
-    <ellipse cx="38.2" cy="30.5" rx="4.2" ry="4.5" fill="#180e1c"/>
-    <circle cx="25.8" cy="30.5" r="2.1" fill="#ff4571"/>
-    <circle cx="38.2" cy="30.5" r="2.1" fill="#ff4571"/>
-    <circle cx="25" cy="29.6" r="0.7" fill="#ffd2de"/>
-    <circle cx="37.4" cy="29.6" r="0.7" fill="#ffd2de"/>
-    <path d="M32 35.2L29.8 39.4H34.2L32 35.2Z" fill="#231628"/>
-    <rect x="26.5" y="43.5" width="2.2" height="5.4" rx="0.8" fill="#231628"/>
-    <rect x="30.9" y="43.5" width="2.2" height="5.4" rx="0.8" fill="#231628"/>
-    <rect x="35.3" y="43.5" width="2.2" height="5.4" rx="0.8" fill="#231628"/>
-  </svg>`,
-
-  // Sculpted Imperial Celestial Crown Medallion for Victory
-  victoryCrest: `<svg class="art-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <defs>
-      <radialGradient id="vcBg" cx="50%" cy="40%" r="55%">
-        <stop offset="0%" stop-color="#3a331a"/>
-        <stop offset="68%" stop-color="#152036"/>
-        <stop offset="100%" stop-color="#0b1020"/>
-      </radialGradient>
-      <linearGradient id="vcGold" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#fff4c4"/>
-        <stop offset="48%" stop-color="#f5c156"/>
-        <stop offset="100%" stop-color="#b86c16"/>
-      </linearGradient>
-      <linearGradient id="vcGem" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#c4fff9"/>
-        <stop offset="55%" stop-color="#4df0e6"/>
-        <stop offset="100%" stop-color="#198296"/>
-      </linearGradient>
-    </defs>
-    <circle cx="32" cy="32" r="29" fill="url(#vcBg)" stroke="url(#vcGold)" stroke-width="2.6"/>
-    <circle cx="32" cy="32" r="24.5" stroke="#ffe08a" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="4 3"/>
-    <path d="M14 43L18 22L26.5 31L32 16L37.5 31L46 22L50 43H14Z" fill="url(#vcGold)" stroke="#291907" stroke-width="1.6" stroke-linejoin="round"/>
-    <rect x="15.5" y="44.5" width="33" height="5.2" rx="2.4" fill="url(#vcGold)" stroke="#291907" stroke-width="1.4"/>
-    <polygon points="32,27 36,33.5 32,40 28,33.5" fill="url(#vcGem)" stroke="#0f3a47" stroke-width="1"/>
-    <circle cx="18" cy="20.5" r="2.4" fill="#fff4c4"/>
-    <circle cx="32" cy="14.5" r="3" fill="#4df0e6"/>
-    <circle cx="46" cy="20.5" r="2.4" fill="#fff4c4"/>
-  </svg>`,
 
   // Relic 1: Twin-Dash Winged Star Bolt (Multi-tone Jade + Gold)
   relicDash: `<svg class="art-svg" viewBox="0 0 36 36" fill="none" aria-hidden="true">

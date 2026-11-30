@@ -3,12 +3,14 @@ import {
   AuroraWorld,
   countMergeableGroups,
   createStarterVault,
+  equipBestInVault,
   getArchipelagoSDF,
   getZoneIndexAt,
   makeCoreGear,
   makeValuableGear,
   makeWeaponGear,
   mergeAllInVault,
+  recordDiscoveredValuables,
   resolvePlayerLoadout,
   sellAllValuablesInVault,
   type InputState,
@@ -80,6 +82,7 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     expect(getArchipelagoSDF(world.map, z3.cx, z3.cz, 4)).toBeLessThan(-6.0);
 
     const enemy = world.enemies[0]!;
+    enemy.spawnTimer = 0;
     enemy.x = z3.cx;
     enemy.z = z3.cz;
     let fell = false;
@@ -319,7 +322,7 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     expect(world.player.weaponTiers.railgun).toBe(3);
     expect(world.player.weaponPowerMults.railgun).toBeGreaterThan(1.8);
     expect(world.player.unlockedWeapons).toContain('shotgun');
-    expect(world.player.safeBoxSlots).toBe(2);
+    expect(world.player.safeBoxSlots).toBe(1);
 
     // Island 1 spawns 2 Raid Supply Crates!
     const crates = world.pickups.filter((pk) => pk.kind === 'chest');
@@ -361,8 +364,8 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     }
     world.step(1 / 60, IDLE_INPUT);
     expect(world.player.safeBox.some((it) => it.uid === 'leg_seal_1')).toBe(true);
-    expect(world.player.safeBox.length).toBe(2);
-    expect(world.player.backpack.length).toBeGreaterThanOrEqual(1);
+    expect(world.player.safeBox.length).toBe(1);
+    expect(world.player.backpack.length).toBeGreaterThanOrEqual(2);
 
     // Defeat settlement NEVER resets Safe Box to 0!
     world.phase = 'defeat';
@@ -422,7 +425,95 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     const prevBank = vault.stardustBank;
     const sellRes = sellAllValuablesInVault(vault);
     expect(sellRes.soldCount).toBe(2);
-    expect(sellRes.stardustEarned).toBeGreaterThan(800);
+    expect(sellRes.stardustEarned).toBeGreaterThan(600);
     expect(vault.stardustBank).toBe(prevBank + sellRes.stardustEarned);
+  });
+
+  it('keeps cleared islands 100% safe (delayed bridge ambush), blocks AFK zero-kill stardust, and clamps abyss pickups', () => {
+    const vault = createStarterVault();
+    const loadout = resolvePlayerLoadout(vault);
+    const world = new AuroraWorld(2026, loadout.meta, 'standard', 'pistol', loadout);
+
+    // Zero-kill defeat grants 0 stardust (no AFK farming exploit!)
+    world.phase = 'defeat';
+    expect(world.getRaidSettlement().keptStardust).toBe(0);
+
+    // Resume and clear Island 1 -> pick upgrade -> ZERO bridge ambush enemies spawn while player stays on Island 1!
+    world.phase = 'combat';
+    for (let w = 0; w < 2; w++) {
+      for (const e of world.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+    }
+    expect(world.phase).toBe('choosing_upgrade');
+    // With explicit loadout, blessing slot 1 MUST only offer carried weapons (pistol or shotgun), NOT unequipped railgun T1!
+    const slot0 = world.upgradeChoices[0];
+    if (slot0?.def.weaponId) {
+      expect(['pistol', 'shotgun']).toContain(slot0.def.weaponId);
+      expect(slot0.isNewWeapon).toBe(false);
+    }
+    expect(world.pickUpgrade(0)).toBe(true);
+    expect(world.enemies.filter((e) => e.alive).length).toBe(0);
+
+    // Stepping onto Bridge 1 triggers the 2 delayed bridge ambush guards!
+    const b1 = world.map.bridges[0]!;
+    const dx = b1.x2 - b1.x1;
+    const dz = b1.z2 - b1.z1;
+    const len = Math.hypot(dx, dz);
+    world.player.x = b1.x1 + (dx / len) * 4.0;
+    world.player.z = b1.z1 + (dz / len) * 4.0;
+    world.step(1 / 60, IDLE_INPUT);
+    expect(world.enemies.filter((e) => e.alive).length).toBe(2);
+
+    // Pickups spawned inside Island 3 hollow central pit are clamped onto walkable ground!
+    world.unlockedStage = 3;
+    const z3 = world.map.zones[2]!;
+    world.player.x = z3.cx + 16;
+    world.player.z = z3.cz;
+    world.pickups.push({
+      id: 98765,
+      kind: 'heal',
+      x: z3.cx,
+      y: 0.4,
+      z: z3.cz,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      value: 14,
+      age: 0.5,
+      alive: true,
+    });
+    world.step(1 / 60, IDLE_INPUT);
+    const healed = world.pickups.find((pk) => pk.id === 98765);
+    expect(healed).toBeDefined();
+    expect(getArchipelagoSDF(world.map, healed!.x, healed!.z, world.unlockedStage)).toBeGreaterThanOrEqual(0.3);
+  });
+
+  it('applies difficulty reward multipliers (1.0x/1.5x/2.2x), 5-track workshop bonuses, equipBestInVault & Antique Codex', () => {
+    const vault = createStarterVault();
+    const epicRail = makeWeaponGear('railgun', 'epic', 'ep_rail_best');
+    const rarePrism = makeCoreGear('prism', 'rare', 'rare_prism_best');
+    const seal = makeValuableGear('celestial_seal', 'legendary', 'seal_codex');
+    vault.items.push(epicRail, rarePrism, seal);
+
+    expect(equipBestInVault(vault)).toBe(true);
+    expect(vault.equippedPrimaryUid).toBe('ep_rail_best');
+    expect(vault.equippedCoreUid).toBe('rare_prism_best');
+
+    const prevDust = vault.stardustBank;
+    const codexRes = recordDiscoveredValuables(vault, [seal]);
+    expect(codexRes.newlyDiscovered).toEqual(['celestial_seal']);
+    expect(codexRes.bonusStardust).toBe(200);
+    expect(vault.stardustBank).toBe(prevDust + 200);
+    // Second time grants 0 duplicate bonus
+    expect(recordDiscoveredValuables(vault, [seal]).bonusStardust).toBe(0);
+
+    // Difficulty reward multipliers genuinely scale extraction bonus stardust!
+    const wStd = new AuroraWorld(42, { dashLevel: 0, reviveLevel: 0, hpLevel: 0 }, 'standard');
+    const wAbyss = new AuroraWorld(42, { dashLevel: 0, reviveLevel: 0, hpLevel: 0 }, 'abyss');
+    wStd.phase = 'extracted';
+    wAbyss.phase = 'extracted';
+    expect(wAbyss.getRaidSettlement().extractionBonusStardust).toBeGreaterThan(
+      wStd.getRaidSettlement().extractionBonusStardust * 2.0,
+    );
   });
 });

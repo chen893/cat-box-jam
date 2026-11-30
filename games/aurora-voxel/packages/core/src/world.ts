@@ -5,7 +5,7 @@ import {
   getZoneIndexAt,
   isInsidePool,
 } from './archipelago.ts';
-import { RARITY_META, rebalanceSafeBox, rollLootItem } from './loot.ts';
+import { DIFFICULTY_INFO, RARITY_META, rebalanceSafeBox, rollLootItem } from './loot.ts';
 import { SeededRng } from './prng.ts';
 import type {
   ArchipelagoMap,
@@ -20,6 +20,7 @@ import type {
   HudViewModel,
   InputState,
   IslandZone,
+  LootRarity,
   MetaBonus,
   OwnedUpgradeView,
   PickupEntity,
@@ -85,6 +86,10 @@ export class AuroraWorld {
   private tacticalBuffer = 0;
   private slashHitEnemies = new Set<number>();
   private slashHitProps = new Set<number>();
+  private bridgeAmbushTriggered = new Set<number>();
+  private hasExplicitLoadout = false;
+  private metaFortuneMult = 1.0;
+  private metaReviveLevel = 0;
 
   constructor(
     seed = 20261129,
@@ -95,6 +100,7 @@ export class AuroraWorld {
   ) {
     this.seed = seed;
     this.difficulty = difficulty;
+    this.hasExplicitLoadout = Boolean(loadout);
     this.rng = new SeededRng(seed);
     const { map, props } = generateArchipelago(seed, 1);
     this.map = map;
@@ -107,11 +113,13 @@ export class AuroraWorld {
     const primaryWeapon: WeaponId = loadout?.primary.weaponId ?? fallbackWeapon;
     const unlockedWeapons: WeaponId[] = [primaryWeapon];
     const weaponTiers: Record<WeaponId, 1 | 2 | 3> = { pistol: 1, shotgun: 1, railgun: 1 };
+    const weaponRarities: Record<WeaponId, LootRarity> = { pistol: 'common', shotgun: 'common', railgun: 'common' };
     const weaponPowerMults: Record<WeaponId, number> = { pistol: 1, shotgun: 1, railgun: 1 };
 
     if (loadout) {
       const pm = RARITY_META[loadout.primary.rarity];
       weaponTiers[primaryWeapon] = pm.weaponTier;
+      weaponRarities[primaryWeapon] = loadout.primary.rarity;
       weaponPowerMults[primaryWeapon] = pm.powerMult;
       if (loadout.secondary?.weaponId) {
         const sw = loadout.secondary.weaponId;
@@ -119,6 +127,7 @@ export class AuroraWorld {
         if (!unlockedWeapons.includes(sw)) unlockedWeapons.push(sw);
         if (sm.powerMult >= weaponPowerMults[sw]) {
           weaponTiers[sw] = sm.weaponTier;
+          weaponRarities[sw] = loadout.secondary.rarity;
           weaponPowerMults[sw] = sm.powerMult;
         }
       }
@@ -132,11 +141,16 @@ export class AuroraWorld {
     const aegisStartShield = coreKind === 'aegis' ? Math.round(14 * coreMult) : 0;
     const maxHp = 100 + meta.hpLevel * 20 + aegisHpBonus;
     const maxDashCharges = meta.dashLevel >= 1 ? 2 : 1;
-    const dashMaxCooldown = coreKind === 'thruster' ? Math.max(0.76, 1.02 - 0.1 * coreMult) : 1.02;
+    const dashCdMetaMult = meta.dashLevel >= 2 ? 0.85 : 1.0;
+    const dashMaxCooldown =
+      (coreKind === 'thruster' ? Math.max(0.76, 1.02 - 0.1 * coreMult) : 1.02) * dashCdMetaMult;
     const tacticalMaxCooldown = coreKind === 'prism' ? Math.max(2.5, 3.8 - 0.45 * coreMult) : 3.8;
     const moveSpeedMult = coreKind === 'thruster' ? 1 + 0.07 * coreMult : 1.0;
-    const damageMult = coreKind === 'prism' ? 1 + 0.11 * coreMult : 1.0;
+    const attackMetaMult = 1 + (meta.attackLevel ?? 0) * 0.06;
+    const damageMult = (coreKind === 'prism' ? 1 + 0.11 * coreMult : 1.0) * attackMetaMult;
     const revivesLeft = meta.reviveLevel >= 1 ? 1 : 0;
+    this.metaReviveLevel = meta.reviveLevel;
+    this.metaFortuneMult = 1 + (meta.fortuneLevel ?? 0) * 0.1;
     const rerollsRemaining = 1 + (meta.hpLevel >= 2 ? 1 : 0);
 
     return {
@@ -153,12 +167,13 @@ export class AuroraWorld {
       weapon: primaryWeapon,
       unlockedWeapons,
       weaponTiers,
+      weaponRarities,
       weaponPowerMults,
       coreKind,
       coreRarity,
       moveSpeedMult,
       damageMult,
-      safeBoxSlots: loadout ? loadout.safeBoxSlots : 2,
+      safeBoxSlots: loadout ? loadout.safeBoxSlots : 1,
       backpackMaxSlots: 6,
       safeBox: [],
       backpack: [],
@@ -254,6 +269,11 @@ export class AuroraWorld {
       dmg: base.dmg * (1 + (this.depthTier - 1) * 0.22),
       cd: Math.max(0.55, base.cd * Math.pow(0.92, this.depthTier - 1)),
     };
+  }
+
+  private stardustRewardMult(): number {
+    const depthMult = 1 + (this.depthTier - 1) * 0.45;
+    return DIFFICULTY_INFO[this.difficulty].rewardMult * this.metaFortuneMult * depthMult;
   }
 
   /** Smart auto-target finder for touch auto-aim */
@@ -407,17 +427,10 @@ export class AuroraWorld {
         z: bridge.gateZ,
         toStage: bridge.toStage,
       });
-      // Spawn 2 ambush guards right ON the newly unlocked narrow stone bridge!
-      const mx = bridge.x1 + (bridge.x2 - bridge.x1) * 0.56;
-      const mz = bridge.z1 + (bridge.z2 - bridge.z1) * 0.56;
-      const fx = bridge.x1 + (bridge.x2 - bridge.x1) * 0.78;
-      const fz = bridge.z1 + (bridge.z2 - bridge.z1) * 0.78;
-      this.spawnOneEnemy(bridge.toStage === 2 ? 'roller' : 'bomber', mx, mz, bridge.fromStage, false);
-      this.spawnOneEnemy(bridge.toStage === 4 ? 'sentinel' : 'sniper', fx, fz, bridge.fromStage, false);
     }
 
     const targetZone = this.map.zones[nextStage - 1]!;
-    this.bannerText = `撤离门已亮 · 或过桥闯 ${targetZone.title}`;
+    this.bannerText = `绿光撤离门已亮 · 或过桥闯 ${targetZone.title}`;
     this.bannerTimer = 4.2;
   }
 
@@ -503,6 +516,7 @@ export class AuroraWorld {
     keptItems: GearItem[];
     lostItems: GearItem[];
     keptStardust: number;
+    extractionBonusStardust: number;
     keptValue: number;
     lostValue: number;
   } {
@@ -511,16 +525,23 @@ export class AuroraWorld {
       ? [...this.player.safeBox, ...this.player.backpack]
       : [...this.player.safeBox];
     const lostItems = extracted ? [] : [...this.player.backpack];
+    const extractionBonusStardust = extracted
+      ? Math.round(40 * this.stageIndex * this.stardustRewardMult())
+      : 0;
+    const hasProgress = this.player.kills > 0 || this.player.stardust > 0;
     const keptStardust = extracted
-      ? this.player.stardust + 45 * this.stageIndex
-      : Math.max(15, Math.round(this.player.stardust * 0.35));
+      ? this.player.stardust + extractionBonusStardust
+      : hasProgress
+        ? Math.max(8, Math.round(this.player.stardust * 0.35))
+        : 0;
     const keptValue = keptItems.reduce((sum, it) => sum + it.value, 0);
     const lostValue = lostItems.reduce((sum, it) => sum + it.value, 0);
-    return { extracted, keptItems, lostItems, keptStardust, keptValue, lostValue };
+    return { extracted, keptItems, lostItems, keptStardust, extractionBonusStardust, keptValue, lostValue };
   }
 
   private collectLootItem(item: GearItem, x: number, z: number): void {
     const p = this.player;
+    const prevSafeUids = new Set(p.safeBox.map((it) => it.uid));
     const maxTotal = p.safeBoxSlots + p.backpackMaxSlots;
     const current = [...p.safeBox, ...p.backpack];
 
@@ -555,6 +576,9 @@ export class AuroraWorld {
     p.safeBox = res.safeBox;
     p.backpack = res.backpack;
     const inSafeBox = p.safeBox.some((it) => it.uid === item.uid);
+    const bouncedFromSafe = inSafeBox
+      ? p.backpack.find((it) => prevSafeUids.has(it.uid))
+      : undefined;
 
     // Auto-unlock new weapon type or higher power tier immediately if better than current!
     if (item.category === 'weapon' && item.weaponId) {
@@ -562,11 +586,12 @@ export class AuroraWorld {
       if (p.unlockedWeapons.length < 2 && !p.unlockedWeapons.includes(item.weaponId)) {
         p.unlockedWeapons.push(item.weaponId);
         p.weaponTiers[item.weaponId] = rm.weaponTier;
+        p.weaponRarities[item.weaponId] = item.rarity;
         p.weaponPowerMults[item.weaponId] = rm.powerMult;
       }
     }
 
-    this.pendingEvents.push({ type: 'loot_collected', item, inSafeBox, x, z });
+    this.pendingEvents.push({ type: 'loot_collected', item, inSafeBox, bouncedFromSafe, x, z });
   }
 
   rerollUpgrades(): boolean {
@@ -590,6 +615,7 @@ export class AuroraWorld {
     this.blackHoles.length = 0;
     this.pickups.length = 0;
     this.pendingChestUpgrade = false;
+    this.bridgeAmbushTriggered.clear();
     this.stageIndex = 1;
     this.unlockedStage = 1;
     this.player.x = 0;
@@ -638,6 +664,7 @@ export class AuroraWorld {
 
   getHudViewModel(): HudViewModel {
     let aliveEnemies = 0;
+    let aliveInStage = 0;
     let bossHp = 0;
     let bossMaxHp = 0;
     let bossStunned = false;
@@ -647,12 +674,37 @@ export class AuroraWorld {
       const e = this.enemies[i]!;
       if (!e.alive) continue;
       aliveEnemies++;
+      if (e.stageIndex === this.stageIndex) aliveInStage++;
       if (e.kind === 'boss') {
         bossHp = Math.ceil(e.hp);
         bossMaxHp = e.maxHp;
         bossStunned = e.stunTimer > 0;
         bossPhase2 = e.bossPhase2Triggered;
         bossStaggerHits = e.bossStaggerHits;
+      }
+    }
+
+    let nearestParryOrbDist = 999;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const pr = this.projectiles[i]!;
+      if (!pr.alive || pr.kind !== 'enemy_parryable') continue;
+      const d = Math.hypot(pr.x - this.player.x, pr.z - this.player.z);
+      if (d < nearestParryOrbDist) nearestParryOrbDist = d;
+    }
+
+    let lockedGateWorldPos: { x: number; z: number; remaining: number } | null = null;
+    if (this.phase === 'combat' && this.stageIndex < TOTAL_STAGES) {
+      const lockedBridge = this.map.bridges.find((b) => b.fromStage === this.stageIndex && this.unlockedStage < b.toStage);
+      if (lockedBridge) {
+        const distGate = Math.hypot(this.player.x - lockedBridge.gateX, this.player.z - lockedBridge.gateZ);
+        if (distGate < 9.5) {
+          const remainingWaves = Math.max(0, this.totalWavesInStage - this.waveInStage);
+          lockedGateWorldPos = {
+            x: lockedBridge.gateX,
+            z: lockedBridge.gateZ,
+            remaining: Math.max(1, aliveInStage) + remainingWaves * 5,
+          };
+        }
       }
     }
 
@@ -665,6 +717,10 @@ export class AuroraWorld {
       this.player.dashCharges >= this.player.maxDashCharges
         ? 1
         : 1 - Math.min(1, this.player.dashCooldown / this.player.dashMaxCooldown);
+
+    const safeBoxValue = this.player.safeBox.reduce((s, it) => s + it.value, 0);
+    const atRiskBagValue = this.player.backpack.reduce((s, it) => s + it.value, 0);
+    const extractionBonusStardust = Math.round(40 * this.stageIndex * this.stardustRewardMult());
 
     return {
       phase: this.phase,
@@ -718,10 +774,12 @@ export class AuroraWorld {
       backpackMaxSlots: this.player.backpackMaxSlots,
       safeBox: [...this.player.safeBox],
       backpack: [...this.player.backpack],
-      totalBagValue:
-        this.player.safeBox.reduce((s, it) => s + it.value, 0) +
-        this.player.backpack.reduce((s, it) => s + it.value, 0),
-      safeBoxValue: this.player.safeBox.reduce((s, it) => s + it.value, 0),
+      totalBagValue: safeBoxValue + atRiskBagValue,
+      safeBoxValue,
+      atRiskBagValue,
+      extractionBonusStardust,
+      nearestParryOrbDist,
+      lockedGateWorldPos,
       extracting: this.extractionTimer > 0.01,
       extractionProgress: Math.min(1, this.extractionTimer / EXTRACTION_DURATION),
       extractionSecondsLeft: Math.max(0, EXTRACTION_DURATION - this.extractionTimer),
@@ -800,7 +858,7 @@ export class AuroraWorld {
     for (let i = 0; i < this.map.zones.length; i++) {
       const portal = this.map.zones[i]!.portal;
       if (!portal.active) continue;
-      if (Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius + 0.45) {
+      if (Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius + 0.72) {
         insideStage = portal.stageIndex;
         break;
       }
@@ -910,7 +968,8 @@ export class AuroraWorld {
       this.startDashSlash(dX / dLen, dZ / dLen);
     }
 
-    const moveSpeed = (p.overdriveTimer > 0 ? 10.9 : 9.4) * p.moveSpeedMult;
+    const pistolMobility = p.weapon === 'pistol' ? 1.08 : 1.0;
+    const moveSpeed = (p.overdriveTimer > 0 ? 10.9 : 9.4) * p.moveSpeedMult * pistolMobility;
     if (p.dashTimer > 0) {
       p.vx *= Math.pow(0.05, dt);
       p.vz *= Math.pow(0.05, dt);
@@ -943,6 +1002,32 @@ export class AuroraWorld {
 
     if (p.parryWindowTimer > 0) {
       this.checkParryWindow();
+    }
+
+    // Delayed Bridge Ambush: triggers ONLY when player actively steps onto an unlocked bridge (cleared islands stay 100% safe!)
+    for (let bi = 0; bi < this.map.bridges.length; bi++) {
+      const br = this.map.bridges[bi]!;
+      if (this.unlockedStage < br.toStage || this.bridgeAmbushTriggered.has(br.id)) continue;
+      const bdx = br.x2 - br.x1;
+      const bdz = br.z2 - br.z1;
+      const blen = Math.hypot(bdx, bdz) || 1;
+      const ux = bdx / blen;
+      const uz = bdz / blen;
+      const rx = p.x - br.x1;
+      const rz = p.z - br.z1;
+      const along = rx * ux + rz * uz;
+      const across = Math.abs(rx * -uz + rz * ux);
+      if (along > 2.2 && along < blen - 1.5 && across <= br.halfWidth + 0.8) {
+        this.bridgeAmbushTriggered.add(br.id);
+        const mx = br.x1 + bdx * 0.66;
+        const mz = br.z1 + bdz * 0.66;
+        const fx = br.x1 + bdx * 0.86;
+        const fz = br.z1 + bdz * 0.86;
+        this.spawnOneEnemy(br.toStage === 2 ? 'roller' : 'bomber', mx, mz, br.toStage, false, 0.55, 0);
+        this.spawnOneEnemy(br.toStage === 4 ? 'sentinel' : 'sniper', fx, fz, br.toStage, false, 0.55, 1);
+        this.bannerText = '桥面伏兵来袭！';
+        this.bannerTimer = 1.8;
+      }
     }
 
     // Check seamlessly walking across a bridge onto the next unlocked island!
@@ -1057,20 +1142,20 @@ export class AuroraWorld {
     const gearDmgMult = (p.weaponPowerMults[p.weapon] ?? 1.0) * p.damageMult;
 
     if (p.weapon === 'shotgun') {
-      p.fireCooldown = (tier >= 2 ? 0.46 : 0.48) * odMult;
+      p.fireCooldown = (tier >= 2 ? 0.44 : 0.47) * odMult;
       const tierExtra = tier >= 2 ? 2 : 0; // T2 Dragon-Breath 7 pellets!
       const extra = tierExtra + (multiLvl >= 2 ? 4 : multiLvl === 1 ? 2 : 0);
       const count = 5 + extra;
-      const spreadSpan = 0.56 + extra * 0.055;
+      const spreadSpan = 0.48 + extra * 0.05;
       const dmg = Math.max(
-        5,
-        Math.round(((multiLvl >= 2 ? 6 : multiLvl === 1 ? 7 : 9) + (tier >= 3 ? 2 : tier === 2 ? 1 : 0)) * gearDmgMult),
+        6,
+        Math.round(((multiLvl >= 2 ? 7 : multiLvl === 1 ? 9 : 11) + (tier >= 3 ? 2 : tier === 2 ? 1 : 0)) * gearDmgMult),
       );
-      const knock = tier >= 2 ? 16.5 : 13.5;
+      const knock = tier >= 2 ? 20.5 : 17.0;
       const procCoeff = 0.25;
       for (let i = 0; i < count; i++) {
         const frac = count > 1 ? i / (count - 1) - 0.5 : 0;
-        const a = baseAngle + frac * spreadSpan + this.rng.range(-0.028, 0.028);
+        const a = baseAngle + frac * spreadSpan + this.rng.range(-0.022, 0.022);
         const dirX = Math.cos(a);
         const dirZ = Math.sin(a);
         this.projectiles.push({
@@ -1079,14 +1164,14 @@ export class AuroraWorld {
           x: p.x + dirX * 0.78,
           y: 0.8,
           z: p.z + dirZ * 0.78,
-          vx: dirX * 29,
+          vx: dirX * 30,
           vy: 0,
-          vz: dirZ * 29,
-          radius: 0.26,
+          vz: dirZ * 30,
+          radius: 0.27,
           damage: dmg,
           knockback: knock,
           life: 0,
-          maxLife: tier >= 2 ? 0.34 : 0.30,
+          maxLife: tier >= 2 ? 0.37 : 0.34,
           alive: true,
           bouncesLeft: ricochetBounces,
           piercesLeft: tier >= 2 ? 1 : 0,
@@ -1111,9 +1196,9 @@ export class AuroraWorld {
         weapon: 'shotgun',
       });
     } else if (p.weapon === 'railgun') {
-      p.fireCooldown = (tier >= 3 ? 0.44 : 0.48) * odMult;
+      p.fireCooldown = (tier >= 3 ? 0.52 : tier === 2 ? 0.55 : 0.58) * odMult;
       const rays = multiLvl >= 2 ? [-0.14, 0, 0.14] : multiLvl === 1 ? [-0.08, 0.08] : [0];
-      const baseDmg = tier >= 3 ? 60 : tier === 2 ? 52 : 44;
+      const baseDmg = tier >= 3 ? 62 : tier === 2 ? 54 : 46;
       const dmg = Math.round(baseDmg * (multiLvl >= 2 ? 0.6 : multiLvl === 1 ? 0.74 : 1.0) * gearDmgMult);
       for (let i = 0; i < rays.length; i++) {
         const a = baseAngle + rays[i]!;
@@ -1127,21 +1212,21 @@ export class AuroraWorld {
           x: sx,
           y: 0.82,
           z: sz,
-          vx: dirX * 58,
+          vx: dirX * 56,
           vy: 0,
-          vz: dirZ * 58,
+          vz: dirZ * 56,
           radius: tier >= 2 ? 0.38 : 0.34,
           damage: dmg,
-          knockback: tier >= 2 ? 16.0 : 13.5,
+          knockback: tier >= 2 ? 15.5 : 13.0,
           life: 0,
-          maxLife: 0.56,
+          maxLife: 0.34,
           alive: true,
           bouncesLeft: ricochetBounces,
           piercesLeft: 4 + (tier >= 2 ? 2 : 0),
           procCoeff: 0.9,
           lastHitId: -1,
         });
-        const beamLen = this.traceBeamLength(sx, sz, dirX, dirZ, 24);
+        const beamLen = this.traceBeamLength(sx, sz, dirX, dirZ, 18.5);
         const ex = sx + dirX * beamLen;
         const ez = sz + dirZ * beamLen;
         this.pendingEvents.push({
@@ -1170,7 +1255,7 @@ export class AuroraWorld {
       });
     } else {
       // Spark Pistol: T1 Precision -> T2 Twin Parallel Bolts -> T3 Overcharge Homing Star-Split!
-      p.fireCooldown = (tier >= 2 ? 0.15 : 0.16) * odMult;
+      p.fireCooldown = (tier >= 2 ? 0.14 : 0.148) * odMult;
       const overcharge = p.shotCounter % 4 === 0;
       const pellets =
         multiLvl >= 2
@@ -1201,10 +1286,10 @@ export class AuroraWorld {
             vy: 0,
             vz: dirZ * (overcharge ? 40 : 36),
             radius: overcharge ? 0.32 : 0.24,
-            damage: Math.max(5, Math.round((overcharge ? 24 : 12) * dmgMult * twinScale * gearDmgMult)),
+            damage: Math.max(6, Math.round((overcharge ? 28 : 13) * dmgMult * twinScale * gearDmgMult)),
             knockback: overcharge ? 9.5 : 4.8,
             life: 0,
-            maxLife: 0.72,
+            maxLife: 0.68,
             alive: true,
             bouncesLeft: ricochetBounces,
             piercesLeft: overcharge ? (tier >= 2 ? 2 : 1) : 0,
@@ -1832,21 +1917,21 @@ export class AuroraWorld {
       e.alive = false;
       this.player.kills++;
       this.registerComboAction(e.isElite ? 22 : e.kind === 'sentinel' ? 16 : 11);
-      const depthMult = 1 + (this.depthTier - 1) * 0.5;
-      const baseGain = e.kind === 'boss' ? 180 : e.isElite ? 45 : e.kind === 'sentinel' ? 24 : 12;
-      const stardustGain = Math.round(baseGain * depthMult);
+      const rewardMult = this.stardustRewardMult();
+      const baseGain = e.kind === 'boss' ? 120 : e.isElite ? 30 : e.kind === 'sentinel' ? 16 : 8;
+      const stardustGain = Math.round(baseGain * rewardMult);
       this.player.stardust += stardustGain;
       // Pop physical magnetic loot orbs & permanent gear drops on the floor!
       if (e.kind === 'boss') {
-        // Boss Jackpot Fountain: 3 guaranteed Epic/Legendary permanent items + Stardust shower!
+        // Boss Jackpot Fountain: 3 guaranteed Rare/Epic/Legendary permanent items + Stardust shower!
         for (let b = 0; b < 3; b++) {
           const loot = rollLootItem(this.rng, 4, 'boss', this.difficulty);
           this.spawnLootPickup(loot, e.x, e.z);
-          this.spawnPickup('stardust', e.x, e.z, 35);
+          this.spawnPickup('stardust', e.x, e.z, Math.round(22 * rewardMult));
         }
       } else {
-        this.spawnPickup('stardust', e.x, e.z, Math.max(6, Math.round(stardustGain * 0.45)));
-        const lootChance = e.isElite || e.kind === 'sentinel' ? 0.65 : 0.24;
+        this.spawnPickup('stardust', e.x, e.z, Math.max(4, Math.round(stardustGain * 0.42)));
+        const lootChance = e.isElite || e.kind === 'sentinel' ? 0.58 : 0.2;
         if (this.rng.next() < lootChance) {
           const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty);
           this.spawnLootPickup(loot, e.x, e.z);
@@ -2131,8 +2216,11 @@ export class AuroraWorld {
     if (p.hp <= 0) {
       if (p.revivesLeft > 0) {
         p.revivesLeft--;
-        p.hp = Math.round(p.maxHp * 0.42);
-        p.invulnTimer = 1.4;
+        p.hp = Math.round(p.maxHp * (this.metaReviveLevel >= 2 ? 0.62 : 0.42));
+        if (this.metaReviveLevel >= 2) {
+          p.shield = p.maxShield;
+        }
+        p.invulnTimer = 1.6;
         this.bannerText = '免死星盾触发!';
         this.bannerTimer = 2.2;
         this.pendingEvents.push({ type: 'revive_triggered', x: p.x, z: p.z });
@@ -2163,16 +2251,29 @@ export class AuroraWorld {
     }
   }
 
-  private spawnLootPickup(item: GearItem, x: number, z: number): void {
+  private clampToWalkableGround(x: number, z: number, minMargin = 0.85): { x: number; z: number } {
     let px = x;
     let pz = z;
-    if (getArchipelagoSDF(this.map, px, pz, this.unlockedStage) < 0.85) {
+    for (let iter = 0; iter < 5; iter++) {
+      const sdf = getArchipelagoSDF(this.map, px, pz, this.unlockedStage);
+      if (sdf >= minMargin) return { x: px, z: pz };
       const { nx, nz } = getArchipelagoInwardNormal(this.map, px, pz, this.unlockedStage);
-      px += nx * 1.6;
-      pz += nz * 1.6;
+      const push = Math.min(4.5, minMargin - sdf + 0.12);
+      px += nx * push;
+      pz += nz * push;
     }
+    if (getArchipelagoSDF(this.map, px, pz, this.unlockedStage) < 0.3) {
+      return { x: this.player.x, z: this.player.z };
+    }
+    return { x: px, z: pz };
+  }
+
+  private spawnLootPickup(item: GearItem, x: number, z: number): void {
+    const safe = this.clampToWalkableGround(x, z, 1.0);
+    const px = safe.x;
+    const pz = safe.z;
     const ang = this.rng.range(0, Math.PI * 2);
-    const spd = this.rng.range(2.6, 4.8);
+    const spd = this.rng.range(2.2, 4.0);
     this.pickups.push({
       id: this.nextEntityId++,
       kind: 'loot',
@@ -2192,16 +2293,11 @@ export class AuroraWorld {
   }
 
   private spawnPickup(kind: PickupKind, x: number, z: number, value: number): void {
-    // Clamp spawn slightly inward if right on cliff rim so loot stays reachable!
-    let px = x;
-    let pz = z;
-    if (getArchipelagoSDF(this.map, px, pz, this.unlockedStage) < 0.7) {
-      const { nx, nz } = getArchipelagoInwardNormal(this.map, px, pz, this.unlockedStage);
-      px += nx * 1.4;
-      pz += nz * 1.4;
-    }
+    const safe = this.clampToWalkableGround(x, z, 0.9);
+    const px = safe.x;
+    const pz = safe.z;
     const ang = this.rng.range(0, Math.PI * 2);
-    const spd = kind === 'chest' ? 0 : this.rng.range(2.2, 4.5);
+    const spd = kind === 'chest' ? 0 : this.rng.range(1.8, 3.6);
     this.pickups.push({
       id: this.nextEntityId++,
       kind,
@@ -2259,6 +2355,11 @@ export class AuroraWorld {
 
       item.x += item.vx * dt;
       item.z += item.vz * dt;
+      if (!isMagnetic && !isLootMagnet && item.kind !== 'chest') {
+        const grounded = this.clampToWalkableGround(item.x, item.z, 0.75);
+        item.x = grounded.x;
+        item.z = grounded.z;
+      }
 
       const collectDist = item.kind === 'chest' ? 1.65 : 1.2;
       if (dist <= collectDist && (item.kind !== 'chest' || item.age > 0.35) && (item.kind !== 'loot' || item.age > 0.25)) {
@@ -2282,7 +2383,7 @@ export class AuroraWorld {
             const gear = rollLootItem(this.rng, crateStage, 'crate', this.difficulty);
             this.spawnLootPickup(gear, item.x, item.z);
           }
-          this.spawnPickup('stardust', item.x, item.z, 16 + crateStage * 10);
+          this.spawnPickup('stardust', item.x, item.z, Math.round((12 + crateStage * 7) * this.stardustRewardMult()));
         }
         this.pickups.splice(i, 1);
       }
@@ -2324,15 +2425,15 @@ export class AuroraWorld {
           this.player.abyssCombo++;
           this.player.abyssComboTimer = 3.6;
           this.registerComboAction(20);
-          const depthMult = 1 + (this.depthTier - 1) * 0.5;
-          const baseBonus = e.isElite ? 70 : e.kind === 'sentinel' ? 42 : 22;
-          const bonus = Math.round((baseBonus + (this.player.abyssCombo > 1 ? 12 : 0)) * depthMult);
+          const rewardMult = this.stardustRewardMult();
+          const baseBonus = e.isElite ? 48 : e.kind === 'sentinel' ? 28 : 15;
+          const bonus = Math.round((baseBonus + (this.player.abyssCombo > 1 ? 8 : 0)) * rewardMult);
           this.player.stardust += bonus;
           // Cliff executions reward a clutch Heal Orb + chance for Loot near the player!
           if (this.player.hp < this.player.maxHp * 0.88) {
             this.spawnPickup('heal', this.player.x + (e.x - this.player.x) * 0.25, this.player.z + (e.z - this.player.z) * 0.25, 14);
           }
-          if (this.rng.next() < (e.isElite || e.kind === 'sentinel' ? 0.65 : 0.28)) {
+          if (this.rng.next() < (e.isElite || e.kind === 'sentinel' ? 0.58 : 0.22)) {
             const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty);
             this.spawnLootPickup(loot, this.player.x + (e.x - this.player.x) * 0.22, this.player.z + (e.z - this.player.z) * 0.22);
           }
@@ -3041,6 +3142,13 @@ export class AuroraWorld {
       }
     } else {
       zone.cleared = true;
+      // Clear lingering enemy bullets immediately so cleared island feels 100% safe!
+      for (let pi = this.projectiles.length - 1; pi >= 0; pi--) {
+        const pr = this.projectiles[pi]!;
+        if (pr.kind === 'enemy_orb' || pr.kind === 'enemy_parryable' || pr.kind === 'enemy_sniper') {
+          this.projectiles.splice(pi, 1);
+        }
+      }
       // Activate this Island's Emerald Extraction Portal so player can choose: Extract Safely OR Push Deeper!
       if (!zone.portal.active) {
         zone.portal.active = true;
@@ -3079,11 +3187,12 @@ export class AuroraWorld {
 
     const picked: UpgradeChoiceView[] = [];
 
-    // Slot 1: Progressive Weapon Unlock / T1->T2->T3 Evolution Offer!
+    // Slot 1: In-run Weapon Overclock (T1->T2->T3). When player brings a permanent vault loadout,
+    // ONLY offer evolutions for carried loadout weapons (no jarring unequipped T1 "new gun" popups!).
     const weaponCandidates = UPGRADE_CATALOG.filter((def) => {
       if (!def.weaponId || excludeIds.has(def.id)) return false;
       const unlocked = this.player.unlockedWeapons.includes(def.weaponId);
-      if (!unlocked) return true;
+      if (!unlocked) return !this.hasExplicitLoadout;
       return this.player.weaponTiers[def.weaponId] < 3;
     });
 
@@ -3250,25 +3359,34 @@ export class AuroraWorld {
       this.spawnOneEnemy('roller', zone.cx - 7.5, zone.cz + 2.5, 4, false, 0.72, 0);
       this.spawnOneEnemy('roller', zone.cx + 7.5, zone.cz + 2.5, 4, false, 0.72, 1);
       this.spawnOneEnemy('sniper', zone.cx - 11.5, zone.cz - 9.0, 4, false, 0.82, 2);
+      if (this.difficulty === 'abyss') {
+        this.spawnOneEnemy('sentinel', zone.cx + 11.0, zone.cz - 7.0, 4, true, 0.9, 3);
+      }
       return;
     }
 
-    // Island 1 Wave 1: Fair, readable 4-enemy opener (NO off-screen sniper on second 1!)
+    // Island 1 Wave 1: Fair, readable 4-enemy opener on Standard (breathing room to orient!), snappy on Hardcore/Abyss!
     if (zone.stageIndex === 1 && waveInStage === 1) {
-      this.spawnOneEnemy('roller', 10.5, 3.2, 1, false, 0.25, 0);
-      this.spawnOneEnemy('roller', 7.8, -4.6, 1, false, 0.25, 1);
-      this.spawnOneEnemy('prism', -5.4, -7.2, 1, false, 0.25, 2);
-      this.spawnOneEnemy('sentinel', 2.2, -9.8, 1, false, 0.25, 3);
+      const isStd = this.difficulty === 'standard';
+      const delay = isStd ? 0.95 : 0.3;
+      const extraStagger = isStd ? 2 : 0;
+      this.spawnOneEnemy('roller', isStd ? 11.8 : 10.5, isStd ? 2.4 : 3.2, 1, false, delay, 0 + extraStagger);
+      this.spawnOneEnemy('roller', isStd ? 9.2 : 7.8, isStd ? -6.2 : -4.6, 1, false, delay, 1 + extraStagger);
+      this.spawnOneEnemy('prism', isStd ? -7.2 : -5.4, isStd ? -8.6 : -7.2, 1, false, delay, 2 + extraStagger);
+      this.spawnOneEnemy('sentinel', 2.2, isStd ? -11.4 : -9.8, 1, this.difficulty === 'abyss', delay, 3 + extraStagger);
+      if (this.difficulty === 'abyss') {
+        this.spawnOneEnemy('bomber', -9.8, -2.0, 1, false, delay, 4);
+      }
       return;
     }
 
     const baseCount = zone.stageIndex === 1 ? 4 : zone.stageIndex === 2 ? 6 : 7;
-    const count = baseCount + (waveInStage > 1 ? 1 : 0) + (this.difficulty === 'abyss' ? 2 : 0);
+    const count = baseCount + (waveInStage > 1 ? 1 : 0) + (this.difficulty === 'abyss' ? 2 : this.difficulty === 'hardcore' ? 1 : 0);
 
     for (let i = 0; i < count; i++) {
       let kind: EnemyKind = 'roller';
       let isElite = false;
-      if (zone.stageIndex === 3 && waveInStage === 2 && i === 0) {
+      if ((zone.stageIndex === 3 && waveInStage === 2 && i === 0) || (this.difficulty !== 'standard' && zone.stageIndex >= 2 && i === 0)) {
         kind = 'sentinel';
         isElite = true;
       } else if (i === 0) {

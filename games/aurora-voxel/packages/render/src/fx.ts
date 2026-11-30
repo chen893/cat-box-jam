@@ -618,7 +618,7 @@ export class FxSystem {
 
       this.bounce[idx] = isStone ? 0.34 : 0.52;
       this.age[idx] = 0;
-      this.maxAge[idx] = 2.4 + this.rand() * 0.8;
+      this.maxAge[idx] = 1.7 + this.rand() * 0.55;
       this.sleepTime[idx] = 0;
       this.active[idx] = 1;
 
@@ -666,7 +666,7 @@ export class FxSystem {
       this.sz[idx] = s;
       this.bounce[idx] = 0.45;
       this.age[idx] = 0;
-      this.maxAge[idx] = 2.6 + this.rand() * 0.7;
+      this.maxAge[idx] = 1.85 + this.rand() * 0.5;
       this.sleepTime[idx] = 0;
       this.active[idx] = 1;
       const hex = colors[i % colors.length]!;
@@ -815,12 +815,12 @@ export class FxSystem {
   }
 
   spawnShockRing(x: number, y: number, z: number, color: number, endScale: number, maxAge: number, verticalDir?: { x: number; z: number }): void {
-    const geo = new RingGeometry(0.7, 1.0, 28);
+    const geo = new RingGeometry(0.87, 1.0, 32);
     if (!verticalDir) geo.rotateX(-Math.PI / 2);
     const mat = new MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.48,
       side: DoubleSide,
       blending: AdditiveBlending,
       depthWrite: false,
@@ -937,6 +937,7 @@ export class FxSystem {
   update(dt: number, playerX: number, playerZ: number): void {
     // 1. Debris pool
     let colorDirty = false;
+    let anyDebris = false;
     for (let i = 0; i < MAX_DEBRIS; i++) {
       if (!this.active[i]) continue;
       this.age[i]! += dt;
@@ -947,8 +948,10 @@ export class FxSystem {
         this.dummy.scale.set(0, 0, 0);
         this.dummy.updateMatrix();
         this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
+        this.debrisMesh.instanceMatrix.needsUpdate = true;
         continue;
       }
+      anyDebris = true;
 
       if (this.sleepTime[i]! <= 0) {
         this.vy[i]! -= 23.0 * dt;
@@ -1000,10 +1003,14 @@ export class FxSystem {
       this.dummy.updateMatrix();
       this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
     }
-    this.debrisMesh.instanceMatrix.needsUpdate = true;
-    if (colorDirty && this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
+    this.debrisMesh.visible = anyDebris;
+    if (anyDebris) {
+      this.debrisMesh.instanceMatrix.needsUpdate = true;
+      if (colorDirty && this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
+    }
 
     // 2. Stretched directional spark pool
+    let anySpark = false;
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (!this.spActive[i]) continue;
       this.spAge[i]! += dt;
@@ -1012,8 +1019,10 @@ export class FxSystem {
         this.dummy.scale.set(0, 0, 0);
         this.dummy.updateMatrix();
         this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
+        this.sparkMesh.instanceMatrix.needsUpdate = true;
         continue;
       }
+      anySpark = true;
       this.spVy[i]! -= 16 * dt;
       this.spX[i]! += this.spVx[i]! * dt;
       this.spY[i]! += this.spVy[i]! * dt;
@@ -1026,7 +1035,8 @@ export class FxSystem {
       this.dummy.updateMatrix();
       this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
     }
-    this.sparkMesh.instanceMatrix.needsUpdate = true;
+    this.sparkMesh.visible = anySpark;
+    if (anySpark) this.sparkMesh.instanceMatrix.needsUpdate = true;
 
     // 3. Sweeping crescent slashes
     for (let i = this.slashes.length - 1; i >= 0; i--) {

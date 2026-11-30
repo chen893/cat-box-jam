@@ -307,9 +307,9 @@ body {
 
 .owned-ico-badge {
   position: relative;
-  width: 26px;
-  height: 26px;
-  padding: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 2px;
   border-radius: 8px;
   background: linear-gradient(180deg, rgba(24, 32, 54, 0.9), rgba(12, 17, 30, 0.9));
   border: 1.5px solid var(--gold-line);
@@ -336,20 +336,21 @@ body {
   justify-content: center;
 }
 
-/* Top-Center: Boss Bar & Brief Toast */
+/* Top-Center: Boss Bar & Brief Toast — Dedicated Lower Lane (ZERO overlap with Top-Right Bag/Controls!) */
 .boss-pill {
   position: absolute;
-  top: max(10px, env(safe-area-inset-top));
+  top: max(50px, calc(env(safe-area-inset-top) + 46px));
   left: 50%;
   transform: translateX(-50%);
-  width: min(260px, 46vw);
-  padding: 6px 12px;
-  background: linear-gradient(180deg, rgba(36, 16, 28, 0.94), rgba(16, 10, 22, 0.94));
-  border: 1.5px solid rgba(255, 69, 113, 0.65);
+  width: min(256px, 54vw);
+  padding: 5px 12px 6px;
+  background: linear-gradient(180deg, rgba(38, 14, 28, 0.94), rgba(16, 10, 22, 0.95));
+  border: 1.5px solid rgba(255, 69, 113, 0.72);
   border-radius: 12px;
-  box-shadow: 0 3px 0 rgba(6, 9, 18, 0.85);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+  z-index: 13;
 }
-.boss-pill.stunned { border-color: #ffe066; }
+.boss-pill.stunned { border-color: #ffe066; box-shadow: 0 0 16px rgba(255, 224, 102, 0.45); }
 .boss-row {
   display: flex;
   justify-content: space-between;
@@ -359,23 +360,24 @@ body {
   margin-bottom: 4px;
 }
 .boss-stagger { color: var(--jade); font-size: 10px; }
-.boss-track { width: 100%; height: 8px; }
+.boss-track { width: 100%; height: 7px; }
 
 .zone-toast {
   position: absolute;
-  top: max(54px, calc(env(safe-area-inset-top) + 44px));
+  top: max(50px, calc(env(safe-area-inset-top) + 46px));
   left: 50%;
   transform: translateX(-50%);
   padding: 4px 14px;
   border-radius: 999px;
   background: linear-gradient(180deg, rgba(22, 34, 52, 0.92), rgba(10, 16, 28, 0.92));
   border: 1.5px solid rgba(77, 240, 230, 0.6);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 900;
-  letter-spacing: 0.8px;
+  letter-spacing: 0.6px;
   color: var(--ivory);
   white-space: nowrap;
-  box-shadow: 0 3px 0 rgba(6, 9, 18, 0.75);
+  box-shadow: 0 3px 10px rgba(6, 9, 18, 0.75);
+  z-index: 12;
 }
 
 /* Top-Right: Stardust + 3 Tactile Icon Buttons + Collapsible Minimap */
@@ -831,7 +833,7 @@ body {
   border: 1.5px solid rgba(255, 255, 255, 0.16);
   flex-shrink: 0;
 }
-.up-ico { width: 30px; height: 30px; }
+.up-ico { width: 42px; height: 42px; display: flex; align-items: center; justify-content: center; }
 .up-card.jade .up-ico { color: var(--jade); }
 .up-card.violet .up-ico { color: var(--violet); }
 .up-card.gold .up-ico { color: var(--gold); }
@@ -2278,5 +2280,736 @@ body {
     grid-template-columns: 1fr;
     grid-template-rows: 42vh 1fr;
     background: linear-gradient(180deg, rgba(8, 12, 24, 0) 0%, rgba(8, 12, 24, 0.25) 38%, rgba(8, 12, 24, 0.88) 52%);
+  }
+}
+
+
+/* ==========================================================================
+   Quality Overhaul V2: Zero-Overlap HUD, FTUE, Split Risk Bag, Armory Juice & Codex
+   ========================================================================== */
+
+/* Top-Left Objective Pill & Overdrive Micro-Label */
+.tl-sub-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.obj-chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(12, 18, 34, 0.88);
+  border: 1px solid rgba(245, 198, 118, 0.45);
+  color: #f6e7c6;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  white-space: nowrap;
+}
+.obj-chip.cleared {
+  border-color: rgba(61, 245, 176, 0.75);
+  color: #9effdc;
+  background: rgba(10, 32, 30, 0.9);
+}
+.od-tag {
+  font-size: 8.5px;
+  font-weight: 900;
+  color: rgba(255, 224, 102, 0.8);
+  letter-spacing: 0.3px;
+}
+
+/* Split Safe vs At-Risk Bag Capsule */
+.bag-safe-val {
+  color: #a6ffe0;
+  font-size: 10.5px;
+  font-weight: 900;
+}
+.bag-risk-tag {
+  font-size: 9.5px;
+  font-weight: 900;
+  color: #ffb84d;
+}
+.bag-risk-val {
+  color: #ffe08a;
+  font-size: 11.5px;
+}
+.bag-chip.has-risk {
+  border-color: rgba(245, 182, 72, 0.78);
+}
+
+/* Dedicated Lower Lane for Extraction Banner & Loot Toast (never collides with Boss Bar!) */
+.extract-banner {
+  top: max(50px, calc(env(safe-area-inset-top) + 46px));
+}
+.loot-toast {
+  top: max(84px, calc(env(safe-area-inset-top) + 78px));
+  max-width: 82vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud.has-boss .loot-toast {
+  top: max(100px, calc(env(safe-area-inset-top) + 94px));
+}
+
+/* Non-Blocking Live First-Run FTUE Onboarding Banner */
+.ftue-banner {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(16, 36, 48, 0.94), rgba(10, 18, 32, 0.96));
+  border: 1.5px solid rgba(77, 240, 230, 0.78);
+  color: #d8fffa;
+  font-size: 11.5px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 15;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 14px rgba(77, 240, 230, 0.28);
+}
+
+/* World-Space Locked Bridge Gate Callout */
+.gate-world-tag {
+  position: fixed;
+  z-index: 14;
+  transform: translate(-50%, -100%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(42, 12, 24, 0.92);
+  border: 1.5px solid rgba(255, 76, 106, 0.85);
+  color: #ffd0db;
+  font-size: 11px;
+  font-weight: 900;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(255, 62, 108, 0.35);
+}
+
+/* Off-Screen Final Enemy Edge Arrow */
+.edge-arrow.enemy {
+  color: #ff4571;
+  animation: edgePulse 0.75s infinite ease-in-out;
+}
+
+/* Higher Visibility First-Run Left Joystick Hint */
+.stick-hint {
+  opacity: 0.86;
+}
+.stick-hint-ring {
+  border-color: rgba(77, 240, 230, 0.8);
+}
+.stick-hint span {
+  font-size: 11px;
+  color: #e6fffb;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(10, 16, 30, 0.72);
+}
+
+/* Action Button Short Labels, Desktop Keybind Badges & Live Parry Alert Pulse */
+.action-lbl {
+  position: absolute;
+  bottom: 4px;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  color: #fff8e6;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+  pointer-events: none;
+  z-index: 3;
+  line-height: 1;
+}
+.arc-skill.slash .btn-ico-wrap {
+  width: 32px;
+  height: 32px;
+  margin-bottom: 10px;
+}
+.arc-skill.bomb .btn-ico-wrap {
+  width: 28px;
+  height: 28px;
+  margin-bottom: 9px;
+}
+.arc-skill.slash .dash-pips {
+  bottom: 15px;
+}
+.arc-skill.slash.parry-alert {
+  border-color: #ffe066;
+  box-shadow: 0 5px 0 #7a520c, 0 0 22px rgba(255, 224, 102, 0.92), inset 0 0 12px rgba(255, 224, 102, 0.5);
+  animation: parryPulse 0.42s infinite alternate ease-in-out;
+}
+@keyframes parryPulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.09); }
+}
+
+.key-badge {
+  display: none;
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(8, 12, 24, 0.86);
+  border: 1px solid rgba(245, 198, 118, 0.55);
+  color: #ffe8ad;
+  font-family: inherit;
+  font-size: 8px;
+  font-weight: 900;
+  line-height: 1.35;
+  pointer-events: none;
+  z-index: 6;
+}
+@media (pointer: fine) {
+  .key-badge { display: inline-block; }
+}
+
+/* Pause Controls Cheat Sheet */
+.controls-cheat-sheet {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px 12px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(7, 11, 22, 0.75);
+  border: 1px solid rgba(245, 198, 118, 0.25);
+  font-size: 11px;
+  color: var(--muted);
+  text-align: left;
+  margin-bottom: 10px;
+}
+.controls-cheat-sheet b {
+  color: var(--gold);
+}
+
+/* Honest Revive Explanation Note */
+.revive-note {
+  margin-top: 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #9efce0;
+  text-align: center;
+}
+
+/* Lobby Difficulty Info Strip */
+.lobby-diff-detail {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(10, 16, 30, 0.84);
+  border: 1px solid rgba(245, 198, 118, 0.35);
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #dbe6f6;
+  max-width: 440px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lobby-diff-detail.warn {
+  border-color: rgba(255, 156, 66, 0.72);
+  color: #ffd599;
+}
+
+/* Armory Enhancements: Next Goal Strip, Weapon Detail Specs, Non-Wrapping Action Bar & Custom Scrollbar */
+.next-goal-strip {
+  padding: 5px 10px;
+  margin-bottom: 6px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, rgba(61, 245, 176, 0.14), rgba(245, 198, 118, 0.1));
+  border: 1px solid rgba(61, 245, 176, 0.36);
+  color: #c8ffea;
+  font-size: 10.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wpn-detail-stats {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #b5cbe2;
+}
+.armory-action-bar {
+  flex-wrap: nowrap;
+}
+.armory-action-bar .pill-btn {
+  white-space: nowrap;
+  padding: 7px 6px;
+  font-size: 10.5px;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vault-grid::-webkit-scrollbar,
+.workshop-scroll::-webkit-scrollbar,
+.codex-grid::-webkit-scrollbar {
+  width: 5px;
+}
+.vault-grid::-webkit-scrollbar-track,
+.workshop-scroll::-webkit-scrollbar-track,
+.codex-grid::-webkit-scrollbar-track {
+  background: rgba(8, 12, 24, 0.55);
+  border-radius: 999px;
+}
+.vault-grid::-webkit-scrollbar-thumb,
+.workshop-scroll::-webkit-scrollbar-thumb,
+.codex-grid::-webkit-scrollbar-thumb {
+  background: rgba(245, 198, 118, 0.55);
+  border-radius: 999px;
+}
+
+/* 5-Track Workshop Scrollable Grid with Concrete Numeric Effect Lines */
+.workshop-scroll {
+  overflow-y: auto;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  padding-right: 3px;
+  flex: 1;
+  align-content: start;
+}
+.meta-tile-desc {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #9ec8e6;
+  line-height: 1.2;
+  text-align: center;
+  min-height: 22px;
+}
+
+/* Antique Codex Collection Grid */
+.codex-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  overflow-y: auto;
+  flex: 1;
+  padding-right: 3px;
+  align-content: start;
+}
+.codex-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24, 32, 54, 0.92), rgba(12, 17, 30, 0.95));
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+}
+.codex-card.locked {
+  opacity: 0.55;
+  filter: grayscale(0.8);
+}
+.codex-ico {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+.codex-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.codex-info strong {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: var(--ivory);
+}
+.codex-info small {
+  font-size: 8.8px;
+  color: var(--muted);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.codex-badge {
+  font-size: 9px;
+  font-weight: 900;
+  color: var(--emerald);
+}
+
+/* Reward Reveal Celebration Modal */
+.reward-reveal-card {
+  width: min(440px, 90vw);
+  text-align: center;
+  padding: 16px 18px;
+}
+.reveal-kicker {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: var(--jade);
+  margin-bottom: 3px;
+}
+.reveal-title {
+  font-size: 19px;
+  font-weight: 900;
+  color: #ffe89e;
+  margin-bottom: 10px;
+}
+.reveal-items {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.reveal-items .gear-card {
+  min-width: 108px;
+  padding: 9px 10px;
+  animation: revealPop 0.34s cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+@keyframes revealPop {
+  from { opacity: 0; transform: scale(0.72) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.reveal-sub {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #b8ffe4;
+  margin-bottom: 4px;
+}
+
+/* Cohesive Upgrade Blessing Pedestal */
+.up-pedestal {
+  width: 52px;
+  height: 52px;
+  background: radial-gradient(circle at 38% 28%, rgba(255, 240, 196, 0.24) 0%, rgba(18, 28, 48, 0.85) 68%, rgba(8, 12, 24, 0.96) 100%);
+  border: 1.5px solid rgba(245, 198, 118, 0.45);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55), 0 0 12px rgba(77, 240, 230, 0.14);
+}
+.up-card.weapon-card .up-ico {
+  width: 40px;
+  height: 40px;
+}
+
+/* Compact 844x390 Tuning for New HUD Elements */
+@media (max-height: 460px) {
+  .boss-pill {
+    top: max(46px, calc(env(safe-area-inset-top) + 42px));
+    padding: 4px 10px 5px;
+    width: min(240px, 50vw);
+  }
+  .zone-toast {
+    top: max(46px, calc(env(safe-area-inset-top) + 42px));
+  }
+  .extract-banner {
+    top: max(46px, calc(env(safe-area-inset-top) + 42px));
+  }
+  .workshop-scroll {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+  }
+  .workshop-scroll .meta-tile {
+    padding: 5px 4px;
+    gap: 2px;
+  }
+  .workshop-scroll .relic-socket {
+    width: 30px;
+    height: 30px;
+    padding: 4px;
+  }
+  .workshop-scroll .meta-tile-desc {
+    font-size: 8.5px;
+    min-height: 18px;
+  }
+  .next-goal-strip {
+    padding: 4px 8px;
+    margin-bottom: 4px;
+    font-size: 9.5px;
+  }
+  .armory-tab {
+    padding: 4px 8px;
+    font-size: 10.5px;
+  }
+  .bag-chip {
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 4px;
+  }
+}
+
+/* ==========================================================================
+   Visual Craft & Precision Polish V3:
+   Top-Lane Boss Bar, Zero-Clip 6-Slot Raid Bag (Separate Trial vs Lock),
+   Zero-Clip 5-Track Workshop, Live Loadout Stat Strip & Astrolabe Radar
+   ========================================================================== */
+
+h1, h2, h3 {
+  text-wrap: balance;
+}
+
+.modal-card {
+  max-block-size: min(93dvh, 93vh);
+  overscroll-behavior: contain;
+}
+
+.vault-grid,
+.workshop-scroll,
+.codex-grid,
+.loot-grid,
+.settle-chip-list {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.up-card {
+  overflow: clip;
+}
+
+/* Coarse-pointer touch spacing & expanded hit comfort on top-right controls */
+@media (pointer: coarse) {
+  .tr-row {
+    gap: 7px;
+  }
+  .icon-circle {
+    position: relative;
+  }
+  .icon-circle::after {
+    content: '';
+    position: absolute;
+    inset: -4px;
+  }
+}
+
+/* Dock Boss HP Pill cleanly into the empty top-center header channel on landscape (ZERO Boss head occlusion!) */
+@media (min-width: 660px) {
+  .boss-pill {
+    top: max(9px, env(safe-area-inset-top));
+    left: 35.5%;
+    transform: translateX(-50%);
+    width: min(194px, 23.5vw);
+    padding: 4px 10px 5px;
+  }
+  .hud.has-boss .loot-toast {
+    top: max(48px, calc(env(safe-area-inset-top) + 44px));
+  }
+}
+
+/* Astrolabe Tactical Star-Map Frame */
+.minimap-panel {
+  padding: 5px;
+  border-radius: 14px;
+  background: radial-gradient(circle at 50% 45%, rgba(16, 28, 48, 0.84), rgba(8, 13, 24, 0.92));
+  border: 1.5px solid rgba(245, 198, 118, 0.52);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6), inset 0 0 12px rgba(77, 240, 230, 0.1);
+}
+#minimap-canvas {
+  display: block;
+  width: 106px;
+  height: 120px;
+}
+@media (max-height: 460px) {
+  #minimap-canvas {
+    width: 92px;
+    height: 105px;
+  }
+}
+
+/* Live Loadout Combat Stat Strip in Armory (exposes HP / Shield / Damage trade-offs clearly!) */
+.armory-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.combat-stat-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(8, 15, 28, 0.85);
+  border: 1px solid rgba(77, 240, 230, 0.36);
+  color: #d6f6ff;
+  font-size: 9.5px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.combat-stat-strip em {
+  font-style: normal;
+  color: #ffe08a;
+}
+
+/* Improved contrast on Armory 360 turntable hint over bright courtyard tiles */
+.drag-360-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(8, 13, 25, 0.76);
+  border: 1px solid rgba(245, 198, 118, 0.3);
+  color: #e8f1ff;
+}
+
+/* Zero-Clip 6-Column In-Raid Backpack & Separate Weapon Trial Pill */
+.raid-bag-card {
+  width: min(596px, 95vw);
+  padding: 12px 15px 11px;
+}
+.loot-grid.safe-row {
+  grid-template-columns: repeat(3, minmax(0, 112px));
+  max-height: none;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+.loot-grid.pack-row {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  max-height: none;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+@media (max-width: 620px) {
+  .loot-grid.pack-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.raid-bag-card .gear-card {
+  padding: 6px 4px 5px;
+  gap: 2px;
+  min-width: 0;
+}
+.raid-bag-card .gear-ico {
+  width: 32px;
+  height: 32px;
+  margin-top: 7px;
+}
+.raid-bag-card .gear-name {
+  font-size: 9.5px;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gear-eq-tag.auto-safe {
+  background: rgba(61, 245, 176, 0.24);
+  color: #a6ffe0;
+  border: 1px solid rgba(61, 245, 176, 0.65);
+}
+.trial-pill {
+  margin-top: 1px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(44, 78, 98, 0.95), rgba(20, 42, 62, 0.98));
+  border: 1px solid rgba(77, 240, 230, 0.78);
+  color: #b8fffa;
+  font-size: 8.5px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+.trial-pill.active-wpn {
+  background: rgba(245, 198, 118, 0.22);
+  border-color: rgba(245, 198, 118, 0.8);
+  color: #ffe89e;
+}
+.trial-pill:active {
+  transform: scale(0.93);
+}
+
+/* Zero-Clip 5-Card Workshop Layout on 844x390 Landscape (both rows 100% visible above footer!) */
+@media (max-height: 460px) {
+  .safebox-upgrade-card {
+    padding: 6px 9px;
+    margin-bottom: 6px;
+  }
+  .safebox-up-ico {
+    width: 28px;
+    height: 28px;
+  }
+  .workshop-scroll {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    scrollbar-gutter: auto;
+  }
+  .workshop-scroll .meta-tile {
+    padding: 5px 5px 4px;
+    gap: 2px;
+    border-radius: 11px;
+  }
+  .workshop-scroll .relic-socket {
+    width: 24px;
+    height: 24px;
+    padding: 3px;
+  }
+  .workshop-scroll .meta-tile-name {
+    font-size: 10.5px;
+    line-height: 1.1;
+  }
+  .workshop-scroll .meta-tile-desc {
+    font-size: 8.5px;
+    line-height: 1.12;
+    min-height: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+  .workshop-scroll .relic-pips {
+    height: 6px;
+    gap: 4px;
+  }
+  .workshop-scroll .relic-pip {
+    width: 5.5px;
+    height: 5.5px;
+  }
+  .workshop-scroll .relic-cta {
+    margin-top: 1px;
+    padding: 2px 5px;
+    font-size: 10px;
+  }
+.raid-bag-card {
+  padding: 10px 14px 9px;
+}
+  .bag-section-label {
+    margin: 5px 0 4px;
+  }
+  .bag-tip {
+    margin-top: 5px;
+    font-size: 10px;
+  }
+}
+
+/* Zero-Wrap 3-Button Settlement Action Bar & Zero-Clip 6-Chip Settlement List */
+.summary-card {
+  width: min(556px, 95vw);
+}
+.summary-actions {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.summary-actions .cta-btn {
+  white-space: nowrap;
+  padding: 10px 11px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+@media (max-height: 460px) {
+  .settle-chip-list {
+    max-height: 68px;
+    gap: 4px;
+  }
+  .settle-item-chip {
+    padding: 3px 6px;
+    font-size: 9.5px;
+    gap: 3px;
+  }
+  .settle-item-chip .gear-ico {
+    width: 15px;
+    height: 15px;
+  }
+}
+@media (max-width: 520px) {
+  .summary-actions {
+    flex-wrap: wrap;
   }
 }
