@@ -1461,10 +1461,11 @@ body {
   transition: background-color 0.12s ease, color 0.12s ease;
 }
 .seg-btn.active {
-  background: var(--kiln-accent);
-  color: #14120d;
-  border-color: #ffe28a;
-  box-shadow: 0 2px 0 #9b6b12;
+  background: #343948;
+  color: var(--kiln-ink);
+  border-color: #4f5568;
+  border-bottom: 2px solid var(--kiln-accent);
+  box-shadow: 0 2px 0 #101217;
 }
 
 .title-cta-row {
@@ -1499,6 +1500,10 @@ body {
 
 .start-overlay .cta-btn.hero-cta,
 .armory-drawer .armory-deploy-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 9px 18px;
   border-radius: var(--kiln-radius);
   font-size: 14px;
@@ -1507,13 +1512,18 @@ body {
   color: #14120d;
   background: var(--kiln-accent);
   border: 1.5px solid var(--kiln-border-strong);
-  box-shadow: 0 3px 0 #9b6b12;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 3px 0 #9b6b12;
   white-space: nowrap;
+}
+.cta-arrow-ico {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
 }
 .start-overlay .cta-btn.hero-cta:active,
 .armory-drawer .armory-deploy-cta:active {
   transform: translateY(2px);
-  box-shadow: 0 1px 0 #9b6b12;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 0 #9b6b12;
 }
 
 @media (max-height: 460px) {
@@ -2272,7 +2282,7 @@ body {
   color: var(--kiln-ink-sub);
 }
 .lobby-deploy-dock .seg-btn.active small {
-  color: #2c2008;
+  color: var(--kiln-accent);
 }
 .lobby-deploy-dock .seg-btn.highest-unlocked:not(.active) {
   color: var(--kiln-ink);
@@ -2399,16 +2409,17 @@ body {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  padding: 6px 10px;
+  gap: 5px;
+  padding: 8px 11px;
   border-radius: var(--kiln-radius);
-  background: rgba(27, 29, 36, 0.94);
+  background: rgba(27, 29, 36, 0.95);
   border: 1.5px solid var(--kiln-border);
   box-shadow: var(--kiln-bevel);
 }
 .hero-wpn-head {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 .hero-wpn-head strong {
@@ -2417,13 +2428,42 @@ body {
   color: var(--kiln-ink);
   white-space: nowrap;
 }
-.hero-wpn-head > span {
-  font-size: 10.5px;
-  font-weight: 800;
+.inspect-rarity-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--kiln-surface-soft);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 9.5px;
+  font-weight: 900;
   color: var(--kiln-ink-sub);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+.inspect-rarity-badge.rarity-text-common { color: var(--r-common); }
+.inspect-rarity-badge.rarity-text-uncommon { color: var(--r-uncommon); }
+.inspect-rarity-badge.rarity-text-rare { color: var(--r-rare); }
+.inspect-rarity-badge.rarity-text-epic { color: var(--r-epic); }
+.inspect-rarity-badge.rarity-text-legendary { color: var(--r-legendary); }
+
+.inspect-status-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--kiln-ink-sub);
+  font-size: 9.5px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.inspect-status-pill.is-equipped {
+  background: rgba(61, 245, 176, 0.14);
+  color: #8df8cc;
+  border: 1px solid rgba(61, 245, 176, 0.35);
+}
+.inspect-status-pill.is-codex {
+  background: rgba(77, 200, 255, 0.14);
+  color: #9edfff;
+  border: 1px solid rgba(77, 200, 255, 0.35);
 }
 .turntable-rotate-cue {
   margin-left: auto;
@@ -2433,28 +2473,13 @@ body {
   opacity: 0.7;
   flex-shrink: 0;
 }
-.wpn-traits-toggle {
-  flex-shrink: 0;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--kiln-surface-elev);
-  border: 1px solid var(--kiln-border);
-  color: var(--kiln-accent);
-  font-size: 9.5px;
-  font-weight: 900;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.wpn-traits-toggle:active {
-  transform: translateY(1px);
-}
-.hero-wpn-detail {
-  margin-top: 5px;
-  padding-top: 5px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+.inspect-spec-line {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #d4d8e4;
+  line-height: 1.3;
 }
 .wpn-rarity-traits {
-  margin-top: 4px;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2488,95 +2513,126 @@ body {
   color: var(--kiln-ink);
   font-weight: 800;
 }
-
-.wpn-preview-bar {
-  pointer-events: auto;
+.inspect-actions {
   display: flex;
-  flex-wrap: nowrap;
-  gap: 4px;
-}
-.wpn-prev-pill {
-  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
-  height: 28px;
-  padding: 0 7px;
+  gap: 6px;
+  margin-top: 2px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.inspect-action-btn {
+  flex: 1;
+  padding: 5px 10px;
   border-radius: 6px;
-  background: rgba(27, 29, 36, 0.94);
-  border: 1.5px solid var(--kiln-border);
+  background: #343948;
+  border: 1.5px solid #52596d;
   color: var(--kiln-ink);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 900;
   cursor: pointer;
   white-space: nowrap;
   box-shadow: 0 2px 0 #101217;
 }
-.wpn-prev-pill.unowned {
-  opacity: 0.68;
+.inspect-action-btn.primary {
+  background: #383e50;
+  border-color: var(--kiln-accent);
+  color: #fff3cf;
 }
-.wpn-prev-pill.active {
-  background: var(--kiln-accent);
-  border-color: var(--kiln-border-strong);
-  color: #14120d;
-  box-shadow: 0 2px 0 #9b6b12;
+.inspect-action-btn:active {
+  transform: translateY(1px);
+  box-shadow: none;
 }
-.wpn-prev-ico {
-  width: 15px;
-  height: 15px;
-  display: inline-flex;
+.inspect-equipped-note {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #8df8cc;
 }
 
-/* Readable, Tappable Targeted Weapon Tracker Strip */
-.tracker-strip {
-  display: flex;
+/* Compact Wishlist Dropdown Pill + Inline Popover in Vault Header */
+.vault-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tracker-dropdown-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+.tracker-toggle-btn {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-top: 6px;
-  padding: 5px 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  overflow-x: auto;
-}
-.tracker-lbl {
-  font-size: 10px;
-  font-weight: 900;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--kiln-surface-elev);
+  border: 1px solid var(--kiln-border);
   color: var(--kiln-ink-sub);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
   white-space: nowrap;
-  margin-right: 2px;
+}
+.tracker-toggle-btn.has-wish {
+  background: #343948;
+  border-color: #c99e42;
+  color: var(--kiln-ink);
+}
+.tracker-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  width: 248px;
+  padding: 8px;
+  border-radius: var(--kiln-radius);
+  background: #1e212a;
+  border: 1.5px solid #4e5466;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.72);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tracker-popover-hint {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--kiln-ink-sub);
+  line-height: 1.3;
+}
+.tracker-popover-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
 }
 .tracker-pill {
-  flex: 1;
-  min-width: 44px;
-  min-height: 32px;
+  min-height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 3px 5px;
+  padding: 3px 4px;
   border-radius: 6px;
   background: var(--kiln-surface-elev);
   border: 1px solid var(--kiln-border);
   color: var(--kiln-ink);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
 }
 .tracker-pill.active {
-  background: var(--kiln-accent);
-  border-color: var(--kiln-border-strong);
-  color: #14120d;
-  box-shadow: 0 2px 0 #9b6b12;
+  background: #343948;
+  border-color: #555c72;
+  border-bottom: 2px solid var(--kiln-accent);
+  color: var(--kiln-ink);
 }
 .tracker-pill.clear-opt {
-  flex: 0 0 auto;
-  min-width: 38px;
-  padding: 3px 7px;
+  grid-column: span 2;
 }
 .trk-ico {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   display: inline-flex;
   flex-shrink: 0;
 }
@@ -2624,10 +2680,11 @@ body {
   white-space: nowrap;
 }
 .armory-tab.active {
-  background: var(--kiln-accent);
-  border-color: #ffe28a;
-  color: #14120d;
-  box-shadow: 0 2px 0 #9b6b12;
+  background: #343948;
+  border-color: #4f5568;
+  border-bottom: 2px solid var(--kiln-accent);
+  color: var(--kiln-ink);
+  box-shadow: 0 2px 0 #101217;
 }
 .armory-tab .inline-ico { width: 15px; height: 15px; }
 .armory-tab-bar .muted-cnt {
@@ -2683,6 +2740,13 @@ body {
   background: transparent;
   border: none;
 }
+.armory-drawer .vault-grid.is-empty {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .armory-drawer .gear-card {
   padding: 6px 5px 5px;
   border-radius: var(--kiln-radius);
@@ -2694,6 +2758,14 @@ body {
 }
 .armory-drawer .gear-card.equipped-mark {
   background: #2b2f3b;
+}
+.armory-drawer .gear-card.selected,
+.armory-drawer .codex-wpn-card.selected {
+  background: #343948 !important;
+  border-left-color: #555c72 !important;
+  border-right-color: #555c72 !important;
+  border-bottom: 2px solid var(--kiln-accent) !important;
+  box-shadow: inset 0 0 0 1px rgba(246, 196, 69, 0.28), 0 2px 0 #101217 !important;
 }
 .armory-drawer .gear-badge {
   background: rgba(16, 18, 23, 0.85);
@@ -2733,6 +2805,11 @@ body {
   border-color: var(--kiln-accent);
   color: var(--kiln-accent);
 }
+.armory-drawer .armory-action-bar #btn-buy-crate.is-affordable {
+  background: #2f3546;
+  border-color: #c99e42;
+  color: #f6e7be;
+}
 .armory-drawer .armory-action-bar .pill-btn:disabled {
   opacity: 0.42;
 }
@@ -2768,6 +2845,10 @@ body {
 }
 .safebox-upgrade-card .pill-btn:not(:disabled) {
   border-color: var(--kiln-accent);
+}
+.safebox-upgrade-card .pill-btn:disabled {
+  color: #a8abb8;
+  opacity: 0.72;
 }
 
 /* Bright, Interactive Workshop Cards inside Armory Drawer */
@@ -2913,12 +2994,13 @@ body {
   .armory-drawer .gear-ico { width: 30px; height: 30px; margin-top: 4px; }
   .armory-drawer-foot { margin-top: 6px; }
   .armory-deploy-cta { padding: 7px 14px; font-size: 13px; }
-  .hero-weapon-callout { padding: 5px 9px; }
+  .hero-weapon-callout { padding: 6px 9px; gap: 3px; }
   .hero-wpn-head strong { font-size: 12px; }
-  .wpn-prev-pill { height: 26px; padding: 0 6px; font-size: 9.5px; }
+  .inspect-spec-line { font-size: 9.5px; }
   .wpn-trait-line { font-size: 8.8px; }
-  .tracker-strip { margin-top: 4px; padding: 4px 0; }
-  .tracker-pill { min-height: 30px; padding: 2px 4px; font-size: 9.5px; }
+  .inspect-action-btn { padding: 4px 8px; font-size: 10px; }
+  .tracker-popover { width: 228px; padding: 6px; }
+  .tracker-pill { min-height: 26px; padding: 2px 4px; font-size: 9px; }
 }
 
 /* Portrait Phone Stack for Seamless 3D Armory Stage */
@@ -3416,14 +3498,20 @@ body {
   border-radius: 999px;
 }
 
-/* 5-Track Workshop Scrollable Grid with Concrete Numeric Effect Lines */
+/* 5-Track Workshop Scrollable Grid (Balanced 3+2 Layout, Zero Empty Hole) */
 .workshop-scroll {
   overflow-y: auto;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 7px;
   padding-right: 3px;
   flex: 1;
   align-content: start;
+}
+.workshop-scroll .meta-tile:nth-child(-n + 3) {
+  grid-column: span 2;
+}
+.workshop-scroll .meta-tile:nth-child(n + 4) {
+  grid-column: span 3;
 }
 .meta-tile-desc {
   font-size: 9.5px;
@@ -3434,8 +3522,46 @@ body {
   min-height: 22px;
 }
 
-/* Antique Codex 3-Column Relic Showcase Grid */
-.codex-grid {
+/* Codex Sub-Tabs (Antiques | Weapons) & 3-Column Showcase Grid */
+.codex-sub-head {
+  margin-bottom: 6px;
+}
+.codex-sub-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--kiln-surface-soft);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.codex-sub-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--kiln-ink-sub);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.codex-sub-tab span {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.codex-sub-tab.active {
+  background: #343948;
+  border-color: #4f5568;
+  border-bottom: 2px solid var(--kiln-accent);
+  color: var(--kiln-ink);
+}
+
+.codex-grid,
+.codex-weapons-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 7px;
@@ -3453,34 +3579,33 @@ body {
   padding: 8px 6px 6px;
   border-radius: var(--kiln-radius);
   background: var(--kiln-surface-elev);
-  border: 1.5px solid var(--kiln-border);
-  border-top: 3px solid var(--kiln-border);
-  box-shadow: 0 2px 0 #101217;
+  border: 1.5px solid var(--kiln-border) !important;
+  border-top: 3px solid var(--kiln-border) !important;
+  box-shadow: 0 2px 0 #101217 !important;
+  color: var(--kiln-ink);
 }
-.codex-card.rarity-common:not(.locked) {
-  border-top-color: var(--r-common);
+.codex-wpn-card {
+  cursor: pointer;
 }
-.codex-card.rarity-uncommon:not(.locked) {
-  border-top-color: var(--r-uncommon);
-}
-.codex-card.rarity-rare:not(.locked) {
-  border-top-color: var(--r-rare);
-}
-.codex-card.rarity-epic:not(.locked) {
-  border-top-color: var(--r-epic);
-}
-.codex-card.rarity-legendary:not(.locked) {
-  border-top-color: var(--r-legendary);
-}
+.codex-card.rarity-common:not(.locked) { border-top-color: var(--r-common) !important; }
+.codex-card.rarity-uncommon:not(.locked) { border-top-color: var(--r-uncommon) !important; }
+.codex-card.rarity-rare:not(.locked) { border-top-color: var(--r-rare) !important; }
+.codex-card.rarity-epic:not(.locked) { border-top-color: var(--r-epic) !important; }
+.codex-card.rarity-legendary:not(.locked) { border-top-color: var(--r-legendary) !important; }
+.codex-card.locked.rarity-common { border-top-color: rgba(207, 216, 232, 0.4) !important; }
+.codex-card.locked.rarity-uncommon { border-top-color: rgba(61, 245, 176, 0.4) !important; }
+.codex-card.locked.rarity-rare { border-top-color: rgba(77, 200, 255, 0.4) !important; }
+.codex-card.locked.rarity-epic { border-top-color: rgba(194, 120, 255, 0.4) !important; }
+.codex-card.locked.rarity-legendary { border-top-color: rgba(255, 216, 102, 0.4) !important; }
 .codex-card.locked {
-  opacity: 0.58;
+  opacity: 0.72;
   background: #20232c;
 }
 .codex-card.locked .codex-ico {
   filter: grayscale(0.85) brightness(0.75);
 }
 .codex-card.locked .codex-badge {
-  color: var(--kiln-ink-sub);
+  color: #b6bac8;
 }
 .codex-ico {
   width: 44px;
@@ -3494,7 +3619,7 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
   width: 100%;
 }
@@ -3508,7 +3633,7 @@ body {
   max-width: 100%;
 }
 .codex-badge {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 800;
   color: var(--kiln-accent);
   white-space: nowrap;
@@ -3586,7 +3711,7 @@ body {
     top: max(46px, calc(env(safe-area-inset-top) + 42px));
   }
   .workshop-scroll {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 5px;
   }
   .workshop-scroll .meta-tile {
@@ -3628,6 +3753,11 @@ body {
   .mini-upgrade-btn {
     padding: 2px 7px;
     font-size: 9.5px;
+  }
+  .combat-stat-strip {
+    padding: 2px 5px;
+    font-size: 8.8px;
+    gap: 3px;
   }
   .armory-drawer .gear-card {
     padding: 4px 4px 4px;
@@ -3681,6 +3811,7 @@ h1, h2, h3 {
 .vault-grid,
 .workshop-scroll,
 .codex-grid,
+.codex-weapons-grid,
 .loot-grid,
 .settle-chip-list {
   overscroll-behavior: contain;
@@ -3847,7 +3978,7 @@ h1, h2, h3 {
     height: 28px;
   }
   .workshop-scroll {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 5px;
     scrollbar-gutter: auto;
   }

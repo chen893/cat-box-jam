@@ -4,6 +4,7 @@ import {
   VALUABLE_IDS,
   WEAPON_IDS,
   countMergeableGroups,
+  makeCoreGear,
   makeValuableGear,
   makeWeaponGear,
   type InputState,
@@ -666,5 +667,75 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     });
     const protectedSession = new AuroraSession({ storage: badStorage });
     expect(protectedSession.readOnlyProtected).toBe(true);
+  });
+
+  it('supports explicit primary, secondary, and core slot equip/swap without losing the other slot', () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new AuroraSession({ storage });
+    const starterPrimaryUid = session.getVault().equippedPrimaryUid!;
+    const starterSecondaryUid = session.getVault().equippedSecondaryUid!;
+    const starterCoreUid = session.getVault().equippedCoreUid!;
+
+    const { runId } = session.dispatch({ type: 'start_raid', seedOffset: 101 }).raidOutcome!;
+    const railgun = makeWeaponGear('railgun', 'rare', `r${runId}_rail`);
+    const mortar = makeWeaponGear('mortar', 'epic', `r${runId}_mortar`);
+    const thruster = makeCoreGear('thruster', 'rare', `r${runId}_thrust`);
+    session.commitRaidSettlement(runId, {
+      extracted: true,
+      keptItems: [railgun, mortar, thruster],
+      lostItems: [],
+      keptStardust: 50,
+      extractionBonusStardust: 20,
+      keptValue: railgun.value + mortar.value + thruster.value,
+      lostValue: 0,
+    });
+
+    // Equipping an unequipped weapon to primary preserves the existing secondary slot
+    const eqPrimary = session.dispatch({ type: 'equip_item', uid: railgun.uid, slot: 'primary' });
+    expect(eqPrimary.ok).toBe(true);
+    expect(eqPrimary.persisted).toBe(true);
+    expect(session.getVault().equippedPrimaryUid).toBe(railgun.uid);
+    expect(session.getVault().equippedSecondaryUid).toBe(starterSecondaryUid);
+
+    // Re-equipping current primary is a no-op with persisted: false
+    const eqPrimarySame = session.dispatch({ type: 'equip_item', uid: railgun.uid, slot: 'primary' });
+    expect(eqPrimarySame.ok).toBe(true);
+    expect(eqPrimarySame.persisted).toBe(false);
+
+    // Equipping an unequipped weapon to secondary preserves the existing primary slot
+    const eqSecondary = session.dispatch({ type: 'equip_item', uid: mortar.uid, slot: 'secondary' });
+    expect(eqSecondary.ok).toBe(true);
+    expect(eqSecondary.persisted).toBe(true);
+    expect(session.getVault().equippedPrimaryUid).toBe(railgun.uid);
+    expect(session.getVault().equippedSecondaryUid).toBe(mortar.uid);
+
+    // Promoting secondary to primary swaps primary and secondary cleanly
+    const swapToPrimary = session.dispatch({ type: 'equip_item', uid: mortar.uid, slot: 'primary' });
+    expect(swapToPrimary.ok).toBe(true);
+    expect(swapToPrimary.persisted).toBe(true);
+    expect(session.getVault().equippedPrimaryUid).toBe(mortar.uid);
+    expect(session.getVault().equippedSecondaryUid).toBe(railgun.uid);
+
+    // Demoting primary to secondary swaps primary and secondary cleanly
+    const swapToSecondary = session.dispatch({ type: 'equip_item', uid: mortar.uid, slot: 'secondary' });
+    expect(swapToSecondary.ok).toBe(true);
+    expect(session.getVault().equippedPrimaryUid).toBe(railgun.uid);
+    expect(session.getVault().equippedSecondaryUid).toBe(mortar.uid);
+
+    // Explicit core equip replaces core and never toggle-unequips on repeat click
+    const eqCore = session.dispatch({ type: 'equip_item', uid: thruster.uid, slot: 'core' });
+    expect(eqCore.ok).toBe(true);
+    expect(eqCore.persisted).toBe(true);
+    expect(session.getVault().equippedCoreUid).toBe(thruster.uid);
+    expect(session.getVault().equippedCoreUid).not.toBe(starterCoreUid);
+
+    const eqCoreAgain = session.dispatch({ type: 'equip_item', uid: thruster.uid, slot: 'core' });
+    expect(eqCoreAgain.ok).toBe(true);
+    expect(eqCoreAgain.persisted).toBe(false);
+    expect(session.getVault().equippedCoreUid).toBe(thruster.uid);
+
+    // Cross-category slot mismatch is rejected
+    expect(session.dispatch({ type: 'equip_item', uid: starterPrimaryUid, slot: 'core' }).ok).toBe(false);
+    expect(session.dispatch({ type: 'equip_item', uid: thruster.uid, slot: 'primary' }).ok).toBe(false);
   });
 });

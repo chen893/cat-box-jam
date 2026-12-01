@@ -115,28 +115,33 @@ const tabArmoryCodex = document.getElementById('tab-armory-codex') as HTMLButton
 const armoryPaneGear = document.getElementById('armory-pane-gear') as HTMLDivElement;
 const armoryPaneWorkshop = document.getElementById('armory-pane-workshop') as HTMLDivElement;
 const armoryPaneCodex = document.getElementById('armory-pane-codex') as HTMLDivElement;
+const armoryHeroCallout = document.getElementById('armory-hero-callout') as HTMLDivElement;
 const armoryActiveWpnName = document.getElementById('armory-active-wpn-name') as HTMLElement;
-const armoryActiveWpnSpec = document.getElementById('armory-active-wpn-spec') as HTMLSpanElement;
-const armoryActiveWpnStats = document.getElementById('armory-active-wpn-stats') as HTMLElement;
-const armoryWpnDetail = document.getElementById('armory-wpn-detail') as HTMLDivElement;
-const btnToggleWpnTraits = document.getElementById('btn-toggle-wpn-traits') as HTMLButtonElement;
-const armoryWpnPreviewBar = document.getElementById('armory-wpn-preview-bar') as HTMLDivElement;
+const armoryInspectRarity = document.getElementById('armory-inspect-rarity') as HTMLSpanElement;
+const armoryInspectStatus = document.getElementById('armory-inspect-status') as HTMLSpanElement;
+const armoryActiveWpnSpec = document.getElementById('armory-active-wpn-spec') as HTMLDivElement;
 const armoryWpnTraits = document.getElementById('armory-wpn-traits') as HTMLDivElement;
+const armoryInspectActions = document.getElementById('armory-inspect-actions') as HTMLDivElement;
 const armoryBankVal = document.getElementById('armory-bank-val') as HTMLElement;
 const armoryPowerVal = document.getElementById('armory-power-val') as HTMLElement;
 const armoryStorageAlert = document.getElementById('armory-storage-alert') as HTMLDivElement;
 const armoryNextGoal = document.getElementById('armory-next-goal') as HTMLDivElement;
 const armoryCombatStats = document.getElementById('armory-combat-stats') as HTMLSpanElement;
 const armoryEquippedSlots = document.getElementById('armory-equipped-slots') as HTMLDivElement;
-const armoryTrackerStrip = document.getElementById('armory-tracker-strip') as HTMLDivElement;
+const btnTrackerToggle = document.getElementById('btn-tracker-toggle') as HTMLButtonElement;
+const armoryTrackerPopover = document.getElementById('armory-tracker-popover') as HTMLDivElement;
 const btnEquipBest = document.getElementById('btn-equip-best') as HTMLButtonElement;
 const armoryMetaGrid = document.getElementById('armory-meta-grid') as HTMLDivElement;
 const safeboxTitle = document.getElementById('safebox-title') as HTMLElement;
 const btnArmorySafeboxUp = document.getElementById('btn-armory-safebox-up') as HTMLButtonElement;
 const armoryVaultCount = document.getElementById('armory-vault-count') as HTMLSpanElement;
 const armoryVaultGrid = document.getElementById('armory-vault-grid') as HTMLDivElement;
+const tabCodexAntiques = document.getElementById('tab-codex-antiques') as HTMLButtonElement;
+const tabCodexWeapons = document.getElementById('tab-codex-weapons') as HTMLButtonElement;
 const armoryCodexGrid = document.getElementById('armory-codex-grid') as HTMLDivElement;
+const armoryCodexWeaponsGrid = document.getElementById('armory-codex-weapons-grid') as HTMLDivElement;
 const codexProgress = document.getElementById('codex-progress') as HTMLElement;
+const armoryDrawerFoot = document.getElementById('armory-drawer-foot') as HTMLDivElement;
 const btnMergeAll = document.getElementById('btn-merge-all') as HTMLButtonElement;
 const btnSellValuables = document.getElementById('btn-sell-valuables') as HTMLButtonElement;
 const btnBuyCrate = document.getElementById('btn-buy-crate') as HTMLButtonElement;
@@ -674,7 +679,10 @@ btnRevealEquip.addEventListener('click', () => {
   const item = pendingRevealEquipItem;
   pendingRevealEquipItem = null;
   rewardRevealModal.classList.add('hidden');
-  if (item) equipFromVault(item);
+  if (item) {
+    const slot = item.category === 'core' ? 'core' : 'primary';
+    equipFromVault(item, slot);
+  }
 });
 
 function renderLobby(): void {
@@ -777,7 +785,7 @@ function renderLobby(): void {
         <span class="lobby-slot-ico empty-ico">${ICONS.crate}</span>
         <span class="lobby-slot-name empty-name">空</span>
       `;
-    btn.addEventListener('click', openArmoryModal);
+    btn.addEventListener('click', () => openArmoryModal(s.item?.uid ?? null));
     lobbyLoadoutSlots.appendChild(btn);
   }
 }
@@ -823,30 +831,38 @@ btnClaimBounty.addEventListener('click', () => {
 });
 
 type ArmoryTabId = 'gear' | 'workshop' | 'codex';
+type CodexSubTabId = 'antiques' | 'weapons';
 
 interface ArmoryUiState {
   activeTab: ArmoryTabId;
-  previewWeaponId: WeaponId;
-  showWeaponTraits: boolean;
+  codexSubTab: CodexSubTabId;
+  selectedItemUid: string | null;
+  codexPreviewWeaponId: WeaponId;
+  trackerPopoverOpen: boolean;
 }
 
 const armoryUi: ArmoryUiState = {
   activeTab: 'gear',
-  previewWeaponId: 'pistol',
-  showWeaponTraits: false,
+  codexSubTab: 'antiques',
+  selectedItemUid: null,
+  codexPreviewWeaponId: 'pistol',
+  trackerPopoverOpen: false,
 };
 
-function syncArmoryTraitsDrawer(): void {
-  armoryWpnDetail.classList.toggle('hidden', !armoryUi.showWeaponTraits);
-  btnToggleWpnTraits.setAttribute('aria-expanded', armoryUi.showWeaponTraits ? 'true' : 'false');
-  btnToggleWpnTraits.textContent = armoryUi.showWeaponTraits ? '收起特技 ▴' : '紫/金特技 ▾';
+const CHAPTER_CIRCLED = ['①', '②', '③', '④', '⑤'] as const;
+
+function formatShortCodexSource(chapter: number, sourceKind: string, fallback: string): string {
+  const chTag = CHAPTER_CIRCLED[Math.max(0, Math.min(4, chapter - 1))] ?? `${chapter}`;
+  if (sourceKind === 'side_vault') return `${chTag}章 · 秘窖箱`;
+  if (sourceKind === 'boss') return `${chTag}章 · 首领`;
+  if (sourceKind === 'depth2') return `${chTag}章 · D2深潜`;
+  return fallback;
 }
 
-btnToggleWpnTraits.addEventListener('click', () => {
-  sound.unlock();
-  armoryUi.showWeaponTraits = !armoryUi.showWeaponTraits;
-  syncArmoryTraitsDrawer();
-});
+function formatCompactCoreStat(item: GearItem): string {
+  if (item.category !== 'core' || !item.coreKind) return '';
+  return describeCoreStats(item.coreKind, item.rarity).replace(/CD/g, '');
+}
 
 function findBestOwnedWeaponInVault(weaponId: WeaponId): GearItem | null {
   const vault = session.getVault();
@@ -861,23 +877,187 @@ function findBestOwnedWeaponInVault(weaponId: WeaponId): GearItem | null {
   return best;
 }
 
-function equipFromVault(item: GearItem): void {
+function resolveSelectedVaultItem(): GearItem | null {
+  if (!armoryUi.selectedItemUid) return null;
+  return session.getVault().items.find((it) => it.uid === armoryUi.selectedItemUid) ?? null;
+}
+
+function syncArmoryHeroWeapon(triggerFlash = false, flashColor?: number): void {
+  if (started) return;
+  const camp = session.getCampViewModel();
+  const loadout = camp.loadout;
+  let targetWeaponId: WeaponId = loadout.primary.weaponId ?? 'pistol';
+  let targetRarity = loadout.primary.rarity;
+
+  if (armoryUi.activeTab === 'gear') {
+    const selected = resolveSelectedVaultItem();
+    if (selected && selected.category === 'weapon' && selected.weaponId) {
+      targetWeaponId = selected.weaponId;
+      targetRarity = selected.rarity;
+    }
+  } else if (armoryUi.activeTab === 'codex' && armoryUi.codexSubTab === 'weapons') {
+    targetWeaponId = armoryUi.codexPreviewWeaponId;
+    const owned = findBestOwnedWeaponInVault(targetWeaponId);
+    targetRarity = owned?.rarity ?? 'common';
+  }
+
+  world.setWeapon(targetWeaponId);
+  world.player.weaponPermanentRarities[targetWeaponId] = targetRarity;
+  if (triggerFlash) {
+    renderer.triggerShowcaseSwap(world, flashColor ?? RARITY_META[targetRarity].colorInt);
+  }
+}
+
+function equipFromVault(item: GearItem, slot?: 'primary' | 'secondary' | 'core'): void {
   if (item.category === 'valuable') return;
   sound.unlock();
-  const res = session.dispatch({ type: 'equip_item', uid: item.uid });
+  const res = session.dispatch({ type: 'equip_item', uid: item.uid, slot });
   if (!res.ok) return;
-  if (item.category === 'weapon' && item.weaponId) {
-    armoryUi.previewWeaponId = item.weaponId;
-  }
+  armoryUi.selectedItemUid = item.uid;
+  armoryUi.trackerPopoverOpen = false;
   sound.play('upgrade_pick', performance.now(), 0.72, 1.12, 40, 0);
   if (!started) {
     world = session.createPreviewWorld(20261129);
-    world.setWeapon(armoryUi.previewWeaponId);
     renderer.rebuildWorld(world);
-    renderer.triggerShowcaseSwap(world, RARITY_META[item.rarity].colorInt);
+    syncArmoryHeroWeapon(true, RARITY_META[item.rarity].colorInt);
   }
   renderArmoryModal();
   renderLobby();
+}
+
+function renderArmoryInspector(): void {
+  const camp = session.getCampViewModel();
+  const loadout = camp.loadout;
+  const showCallout =
+    armoryUi.activeTab === 'gear' ||
+    (armoryUi.activeTab === 'codex' && armoryUi.codexSubTab === 'weapons');
+  armoryHeroCallout.classList.toggle('hidden', !showCallout);
+  if (!showCallout) return;
+
+  if (armoryUi.activeTab === 'codex' && armoryUi.codexSubTab === 'weapons') {
+    const wId = armoryUi.codexPreviewWeaponId;
+    const wMeta = WEAPON_GEAR_META[wId];
+    const owned = findBestOwnedWeaponInVault(wId);
+    const ownedRarity = owned?.rarity ?? null;
+    armoryActiveWpnName.textContent = wMeta.name;
+    armoryInspectRarity.className = `inspect-rarity-badge${owned ? ` rarity-text-${owned.rarity}` : ''}`;
+    armoryInspectRarity.textContent = owned ? RARITY_META[owned.rarity].label : '未拥有';
+    armoryInspectStatus.className = 'inspect-status-pill is-codex';
+    armoryInspectStatus.textContent = '图鉴预览';
+    armoryActiveWpnSpec.textContent = `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.statHint}`;
+
+    const epicUnlocked = ownedRarity === 'epic' || ownedRarity === 'legendary';
+    const legUnlocked = ownedRarity === 'legendary';
+    armoryWpnTraits.classList.remove('hidden');
+    armoryWpnTraits.innerHTML = `
+      <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
+        <span class="trait-tier">${epicUnlocked ? '✓紫阶' : '紫阶'}</span>
+        <span class="trait-desc">${wMeta.epicTrait}</span>
+      </div>
+      <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
+        <span class="trait-tier">${legUnlocked ? '✓金阶' : '金阶'}</span>
+        <span class="trait-desc">${wMeta.legendaryTrait}</span>
+      </div>
+    `;
+    armoryInspectActions.classList.add('hidden');
+    armoryInspectActions.innerHTML = '';
+    return;
+  }
+
+  let selected = resolveSelectedVaultItem();
+  if (!selected) {
+    selected = loadout.primary;
+    armoryUi.selectedItemUid = selected.uid;
+  }
+
+  const isPrimary = selected.uid === loadout.primary.uid;
+  const isSecondary = selected.uid === loadout.secondary?.uid;
+  const isCore = selected.uid === loadout.core?.uid;
+  const statusText = isPrimary
+    ? '当前出征主手'
+    : isSecondary
+      ? '当前副手'
+      : isCore
+        ? '当前圣物核'
+        : selected.category === 'valuable'
+          ? '古董藏品'
+          : '库存未穿戴';
+
+  armoryActiveWpnName.textContent = selected.name;
+  armoryInspectRarity.className = `inspect-rarity-badge rarity-text-${selected.rarity}`;
+  armoryInspectRarity.textContent = RARITY_META[selected.rarity].label;
+  armoryInspectStatus.className = `inspect-status-pill${isPrimary || isSecondary || isCore ? ' is-equipped' : ''}`;
+  armoryInspectStatus.textContent = statusText;
+
+  if (selected.category === 'weapon' && selected.weaponId) {
+    const wMeta = WEAPON_GEAR_META[selected.weaponId];
+    armoryActiveWpnSpec.textContent = `战力 ${selected.power} · ${wMeta.rangeLabel} · ${wMeta.rateLabel}`;
+    const epicUnlocked = selected.rarity === 'epic' || selected.rarity === 'legendary';
+    const legUnlocked = selected.rarity === 'legendary';
+    armoryWpnTraits.classList.remove('hidden');
+    armoryWpnTraits.innerHTML = `
+      <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
+        <span class="trait-tier">${epicUnlocked ? '✓紫阶' : '紫阶'}</span>
+        <span class="trait-desc">${wMeta.epicTrait}</span>
+      </div>
+      <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
+        <span class="trait-tier">${legUnlocked ? '✓金阶' : '金阶'}</span>
+        <span class="trait-desc">${wMeta.legendaryTrait}</span>
+      </div>
+    `;
+  } else if (selected.category === 'core' && selected.coreKind) {
+    armoryActiveWpnSpec.textContent = `战力 ${selected.power} · ${describeCoreStats(selected.coreKind, selected.rarity)}`;
+    armoryWpnTraits.classList.add('hidden');
+    armoryWpnTraits.innerHTML = '';
+  } else {
+    armoryActiveWpnSpec.textContent = `估值 ✦${selected.value} · 卖出换星尘（永久保留图鉴与3D展台）`;
+    armoryWpnTraits.classList.add('hidden');
+    armoryWpnTraits.innerHTML = '';
+  }
+
+  armoryInspectActions.classList.remove('hidden');
+  armoryInspectActions.innerHTML = '';
+
+  if (selected.category === 'weapon') {
+    if (isPrimary) {
+      armoryInspectActions.innerHTML = `<span class="inspect-equipped-note">已穿戴出征</span>`;
+    } else if (isSecondary) {
+      const btnPromote = document.createElement('button');
+      btnPromote.type = 'button';
+      btnPromote.className = 'inspect-action-btn primary';
+      btnPromote.textContent = '设为主手';
+      btnPromote.addEventListener('click', () => equipFromVault(selected!, 'primary'));
+      armoryInspectActions.appendChild(btnPromote);
+    } else {
+      const btnPrimary = document.createElement('button');
+      btnPrimary.type = 'button';
+      btnPrimary.className = 'inspect-action-btn primary';
+      btnPrimary.textContent = '装为主手';
+      btnPrimary.addEventListener('click', () => equipFromVault(selected!, 'primary'));
+
+      const btnSecondary = document.createElement('button');
+      btnSecondary.type = 'button';
+      btnSecondary.className = 'inspect-action-btn';
+      btnSecondary.textContent = '装为副手';
+      btnSecondary.addEventListener('click', () => equipFromVault(selected!, 'secondary'));
+
+      armoryInspectActions.appendChild(btnPrimary);
+      armoryInspectActions.appendChild(btnSecondary);
+    }
+  } else if (selected.category === 'core') {
+    if (isCore) {
+      armoryInspectActions.innerHTML = `<span class="inspect-equipped-note">已穿戴出征</span>`;
+    } else {
+      const btnCore = document.createElement('button');
+      btnCore.type = 'button';
+      btnCore.className = 'inspect-action-btn primary';
+      btnCore.textContent = '替换圣物核';
+      btnCore.addEventListener('click', () => equipFromVault(selected!, 'core'));
+      armoryInspectActions.appendChild(btnCore);
+    }
+  } else {
+    armoryInspectActions.innerHTML = `<span class="inspect-equipped-note">可在下方一键变现</span>`;
+  }
 }
 
 function renderArmoryModal(): void {
@@ -886,76 +1066,38 @@ function renderArmoryModal(): void {
   syncStorageWarningDom(camp.storageWarningText);
   const loadout = camp.loadout;
   const previewStats = camp.previewStats;
+
+  if (!resolveSelectedVaultItem()) {
+    armoryUi.selectedItemUid = loadout.primary.uid;
+  }
+
   armoryBankVal.textContent = String(camp.stardustBank);
   armoryPowerVal.textContent = String(camp.powerScore);
-  armoryVaultCount.textContent = `${camp.totalItemCount} 件`;
-  armoryNextGoal.textContent = camp.nextMilestoneText;
-  armoryNextGoal.classList.toggle('hidden', !camp.nextMilestoneText);
-  armoryCombatStats.innerHTML = `血 <em>${previewStats.maxHp}</em> · 盾 <em>${previewStats.startShield}</em> · 伤 <em>×${previewStats.damageMult.toFixed(2)}</em>`;
+  armoryVaultCount.textContent = `${camp.unequippedItems.length} 件`;
 
-  const prim = loadout.primary;
-  const inspectedWeaponId: WeaponId = armoryUi.previewWeaponId;
-  const wMeta = WEAPON_GEAR_META[inspectedWeaponId];
-  const ownedWeaponItem =
-    prim.weaponId === inspectedWeaponId
-      ? prim
-      : loadout.secondary?.weaponId === inspectedWeaponId
-        ? loadout.secondary
-        : findBestOwnedWeaponInVault(inspectedWeaponId);
+  const shortMilestone = camp.nextMilestoneText.replace(/^下步目标：/, '');
+  armoryNextGoal.textContent = shortMilestone;
+  armoryNextGoal.classList.toggle('hidden', !shortMilestone || armoryUi.activeTab === 'codex');
+  armoryDrawerFoot.classList.toggle('hidden', armoryUi.activeTab === 'codex');
 
-  armoryActiveWpnName.textContent = wMeta.name;
-  if (ownedWeaponItem) {
-    armoryActiveWpnSpec.textContent = `${RARITY_META[ownedWeaponItem.rarity].label} · 战力 ${ownedWeaponItem.power}`;
-  } else {
-    armoryActiveWpnSpec.textContent = `未拥有 · 试览`;
-  }
-  armoryActiveWpnStats.textContent = `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.statHint}`;
+  armoryCombatStats.innerHTML = `血 <em>${previewStats.maxHp}</em> · 盾 <em>${previewStats.startShield}</em> · 伤 <em>×${previewStats.damageMult.toFixed(2)}</em> · 速 <em>×${previewStats.moveSpeedMult.toFixed(2)}</em>`;
 
-  const ownedRarity = ownedWeaponItem?.rarity ?? null;
-  const epicUnlocked = ownedRarity === 'epic' || ownedRarity === 'legendary';
-  const legUnlocked = ownedRarity === 'legendary';
-  armoryWpnTraits.innerHTML = `
-    <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
-      <span class="trait-tier">${epicUnlocked ? '✓紫阶' : '紫阶'}</span>
-      <span class="trait-desc">${wMeta.epicTrait}</span>
-    </div>
-    <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
-      <span class="trait-tier">${legUnlocked ? '✓金阶' : '金阶'}</span>
-      <span class="trait-desc">${wMeta.legendaryTrait}</span>
-    </div>
-  `;
-  syncArmoryTraitsDrawer();
+  renderArmoryInspector();
 
-  armoryWpnPreviewBar.innerHTML = '';
-  for (let i = 0; i < WEAPON_IDS.length; i++) {
-    const wId = WEAPON_IDS[i]!;
-    const owned = findBestOwnedWeaponInVault(wId);
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `wpn-prev-pill${wId === inspectedWeaponId ? ' active' : ''}${owned ? '' : ' unowned'}`;
-    btn.setAttribute('role', 'tab');
-    btn.setAttribute('aria-selected', wId === inspectedWeaponId ? 'true' : 'false');
-    btn.innerHTML = `<span class="wpn-prev-ico">${STUDIO_ICONS.weapon[wId]}</span><span>${WEAPON_SHORT_NAME[wId]}</span>`;
-    btn.addEventListener('click', () => {
-      sound.unlock();
-      armoryUi.previewWeaponId = wId;
-      if (!started) {
-        world.setWeapon(wId);
-        world.player.weaponPermanentRarities[wId] = owned?.rarity ?? 'common';
-        renderer.triggerShowcaseSwap(world, owned ? RARITY_META[owned.rarity].colorInt : 0x4df0e6);
-      }
-      sound.play('upgrade_pick', performance.now(), 0.72, 1.16, 35, 0);
-      renderArmoryModal();
-    });
-    armoryWpnPreviewBar.appendChild(btn);
-  }
+  const wishLabel = camp.trackedWeaponId ? WEAPON_SHORT_NAME[camp.trackedWeaponId] : '不限';
+  btnTrackerToggle.textContent = `掉落许愿：${wishLabel} ▾`;
+  btnTrackerToggle.classList.toggle('has-wish', camp.trackedWeaponId !== null);
+  btnTrackerToggle.setAttribute('aria-expanded', armoryUi.trackerPopoverOpen ? 'true' : 'false');
+  armoryTrackerPopover.classList.toggle('hidden', !armoryUi.trackerPopoverOpen);
 
-  armoryTrackerStrip.innerHTML = '';
-  const trkLabel = document.createElement('span');
-  trkLabel.className = 'tracker-lbl';
-  trkLabel.textContent = '追踪';
-  armoryTrackerStrip.appendChild(trkLabel);
+  armoryTrackerPopover.innerHTML = '';
+  const popoverHint = document.createElement('div');
+  popoverHint.className = 'tracker-popover-hint';
+  popoverHint.textContent = '提高局内宝箱与补给箱掉落该武器的权重，不影响当前穿戴';
+  armoryTrackerPopover.appendChild(popoverHint);
 
+  const popoverGrid = document.createElement('div');
+  popoverGrid.className = 'tracker-popover-grid';
   const trkOptions: Array<{ weaponId: WeaponId | null; label: string; iconHtml: string }> = [
     ...WEAPON_IDS.map((wId) => ({
       weaponId: wId,
@@ -974,22 +1116,18 @@ function renderArmoryModal(): void {
     pill.innerHTML = opt.iconHtml
       ? `<span class="trk-ico">${opt.iconHtml}</span><span>${opt.label}</span>`
       : `<span>${opt.label}</span>`;
-    pill.addEventListener('click', () => {
+    pill.addEventListener('click', (ev) => {
+      ev.stopPropagation();
       sound.unlock();
-      const nextTarget =
-        opt.weaponId !== null && camp.trackedWeaponId === opt.weaponId ? null : opt.weaponId;
-      session.dispatch({ type: 'set_tracked_weapon', weaponId: nextTarget });
-      if (nextTarget !== null && !started) {
-        armoryUi.previewWeaponId = nextTarget;
-        world.setWeapon(nextTarget);
-        renderer.triggerShowcaseSwap(world, 0xffe066);
-      }
+      session.dispatch({ type: 'set_tracked_weapon', weaponId: opt.weaponId });
+      armoryUi.trackerPopoverOpen = false;
       sound.play('upgrade_pick', performance.now(), 0.76, 1.18, 40, 0);
       renderArmoryModal();
       renderLobby();
     });
-    armoryTrackerStrip.appendChild(pill);
+    popoverGrid.appendChild(pill);
   }
+  armoryTrackerPopover.appendChild(popoverGrid);
 
   safeboxTitle.textContent = `保险箱 ${camp.safeBoxSlots}/${camp.safeBoxMaxSlots} 格`;
   if (camp.safeBoxUpgradeCost === null) {
@@ -1000,41 +1138,49 @@ function renderArmoryModal(): void {
     btnArmorySafeboxUp.disabled = !camp.canUpgradeSafeBox;
   }
 
-  const eqSlots: Array<{ label: string; item: GearItem | null; isSec?: boolean }> = [
+  const eqSlots: Array<{ label: string; item: GearItem | null }> = [
     { label: '主', item: loadout.primary },
-    { label: '副', item: loadout.secondary, isSec: true },
+    { label: '副', item: loadout.secondary },
     { label: '核', item: loadout.core },
   ];
   armoryEquippedSlots.innerHTML = '';
   for (const s of eqSlots) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `gear-card equipped-mark${s.item ? ` rarity-${s.item.rarity}` : ''}`;
-    btn.innerHTML = s.item
-      ? `
+    const isSelected = Boolean(s.item && armoryUi.selectedItemUid === s.item.uid);
+    btn.className = `gear-card equipped-mark${s.item ? ` rarity-${s.item.rarity}` : ''}${isSelected ? ' selected' : ''}`;
+    if (s.item) {
+      const coreLine =
+        s.item.category === 'core' && s.item.coreKind
+          ? `<span class="gear-trait">${formatCompactCoreStat(s.item)}</span>`
+          : '';
+      btn.innerHTML = `
         <span class="gear-badge">${RARITY_META[s.item.rarity].shortLabel}</span>
         <span class="gear-eq-tag">${s.label}</span>
         <span class="gear-ico">${getGearIcon(s.item)}</span>
         <span class="gear-name">${s.item.name}</span>
-        <span class="gear-sub">${s.isSec ? `换主 · ${s.item.power}` : `战力 ${s.item.power}`}</span>
-      `
-      : `
+        ${coreLine}
+        <span class="gear-sub">战力 ${s.item.power}</span>
+      `;
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        const prevUid = armoryUi.selectedItemUid;
+        armoryUi.selectedItemUid = s.item!.uid;
+        armoryUi.trackerPopoverOpen = false;
+        if (prevUid !== s.item!.uid) {
+          sound.play('upgrade_pick', performance.now(), 0.56, 1.15, 30, 0);
+        }
+        syncArmoryHeroWeapon(s.item!.category === 'weapon' && prevUid !== s.item!.uid);
+        renderArmoryModal();
+      });
+    } else {
+      btn.innerHTML = `
         <span class="gear-badge">${s.label}</span>
         <span class="gear-ico" style="opacity:0.25">${ICONS.crate}</span>
         <span class="gear-name" style="opacity:0.45">空槽</span>
         <span class="gear-sub">待装配</span>
       `;
-    if (s.item && s.isSec) {
-      btn.addEventListener('click', () => equipFromVault(s.item!));
-    } else if (s.item && s.item.weaponId) {
-      btn.addEventListener('click', () => {
-        armoryUi.previewWeaponId = s.item!.weaponId!;
-        if (!started) {
-          world.setWeapon(armoryUi.previewWeaponId);
-          renderer.triggerShowcaseSwap(world, RARITY_META[s.item!.rarity].colorInt);
-        }
-        renderArmoryModal();
-      });
+      btn.disabled = true;
     }
     armoryEquippedSlots.appendChild(btn);
   }
@@ -1069,37 +1215,89 @@ function renderArmoryModal(): void {
   }
 
   armoryVaultGrid.innerHTML = '';
-  if (camp.unequippedItems.length === 0) {
-    armoryVaultGrid.innerHTML = `<div class="empty-slot-hint">暂无闲置装备</div>`;
+  const isVaultEmpty = camp.unequippedItems.length === 0;
+  armoryVaultGrid.classList.toggle('is-empty', isVaultEmpty);
+  if (isVaultEmpty) {
+    armoryVaultGrid.innerHTML = `<div class="empty-slot-hint">暂无闲置装备 · 开启补给箱或撤离带回战利品</div>`;
   } else {
     for (const item of camp.unequippedItems) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `gear-card rarity-${item.rarity}`;
+      const isSelected = armoryUi.selectedItemUid === item.uid;
+      btn.className = `gear-card rarity-${item.rarity}${isSelected ? ' selected' : ''}`;
+      const coreLine =
+        item.category === 'core' && item.coreKind
+          ? `<span class="gear-trait">${formatCompactCoreStat(item)}</span>`
+          : '';
       btn.innerHTML = `
         <span class="gear-badge">${RARITY_META[item.rarity].shortLabel}</span>
         <span class="gear-ico">${getGearIcon(item)}</span>
         <span class="gear-name">${item.name}</span>
+        ${coreLine}
         <span class="gear-sub">${item.category === 'valuable' ? `古董 ✦${item.value}` : `战力 ${item.power}`}</span>
       `;
-      btn.addEventListener('click', () => equipFromVault(item));
+      btn.addEventListener('click', () => {
+        sound.unlock();
+        const prevUid = armoryUi.selectedItemUid;
+        armoryUi.selectedItemUid = item.uid;
+        armoryUi.trackerPopoverOpen = false;
+        if (prevUid !== item.uid) {
+          sound.play('upgrade_pick', performance.now(), 0.56, 1.12, 30, 0);
+        }
+        syncArmoryHeroWeapon(item.category === 'weapon' && prevUid !== item.uid);
+        renderArmoryModal();
+      });
       armoryVaultGrid.appendChild(btn);
     }
   }
 
   codexProgress.textContent = `${camp.codexUnlockedCount}/${camp.codexTotalCount}`;
+  tabCodexAntiques.classList.toggle('active', armoryUi.codexSubTab === 'antiques');
+  tabCodexAntiques.setAttribute('aria-selected', armoryUi.codexSubTab === 'antiques' ? 'true' : 'false');
+  tabCodexWeapons.classList.toggle('active', armoryUi.codexSubTab === 'weapons');
+  tabCodexWeapons.setAttribute('aria-selected', armoryUi.codexSubTab === 'weapons' ? 'true' : 'false');
+  armoryCodexGrid.classList.toggle('hidden', armoryUi.codexSubTab !== 'antiques');
+  armoryCodexWeaponsGrid.classList.toggle('hidden', armoryUi.codexSubTab !== 'weapons');
+
   armoryCodexGrid.innerHTML = '';
   for (const cx of camp.codexItems) {
     const card = document.createElement('div');
     card.className = `codex-card rarity-${cx.rarity}${cx.unlocked ? '' : ' locked'}`;
+    const shortSource = formatShortCodexSource(cx.chapter, cx.sourceKind, cx.sourceHint);
     card.innerHTML = `
       <div class="codex-ico">${getGearIcon(cx.placeholderItem)}</div>
       <div class="codex-info">
         <strong>${cx.name}</strong>
-        <span class="codex-badge">${cx.unlocked ? `✓ ✦${cx.baseDisplayValue}` : cx.sourceHint}</span>
+        <span class="codex-badge">${cx.unlocked ? `✓ ✦${cx.baseDisplayValue}` : shortSource}</span>
       </div>
     `;
     armoryCodexGrid.appendChild(card);
+  }
+
+  armoryCodexWeaponsGrid.innerHTML = '';
+  for (let i = 0; i < WEAPON_IDS.length; i++) {
+    const wId = WEAPON_IDS[i]!;
+    const wMeta = WEAPON_GEAR_META[wId];
+    const owned = findBestOwnedWeaponInVault(wId);
+    const isSel = armoryUi.codexPreviewWeaponId === wId;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `codex-card codex-wpn-card${owned ? ` rarity-${owned.rarity}` : ' locked'}${isSel ? ' selected' : ''}`;
+    card.innerHTML = `
+      <div class="codex-ico">${STUDIO_ICONS.weapon[wId]}</div>
+      <div class="codex-info">
+        <strong>${wMeta.name}</strong>
+        <span class="codex-badge">${owned ? `${RARITY_META[owned.rarity].shortLabel} · 战力 ${owned.power}` : `${wMeta.rangeLabel} · 未拥有`}</span>
+      </div>
+    `;
+    card.addEventListener('click', () => {
+      sound.unlock();
+      armoryUi.codexPreviewWeaponId = wId;
+      syncArmoryHeroWeapon(true, owned ? RARITY_META[owned.rarity].colorInt : 0x4df0e6);
+      sound.play('upgrade_pick', performance.now(), 0.7, 1.16, 35, 0);
+      renderArmoryModal();
+    });
+    armoryCodexWeaponsGrid.appendChild(card);
   }
 
   btnMergeAll.disabled = camp.mergeableGroups === 0;
@@ -1111,17 +1309,27 @@ function renderArmoryModal(): void {
   btnSellValuables.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.stardust}</span><span>${camp.valuableCount > 0 ? `卖古董 +${camp.valuableSellPreview}` : '卖古董'}</span>`;
 
   btnBuyCrate.disabled = !camp.canBuySupplyCrate;
+  btnBuyCrate.classList.toggle('is-affordable', camp.canBuySupplyCrate);
   btnBuyCrate.innerHTML = `<span class="btn-mini-art">${STUDIO_ICONS.crate}</span><span>补给箱 ✦${camp.supplyCrateCost}</span>`;
 }
 
 function setArmoryTab(tab: ArmoryTabId): void {
   armoryUi.activeTab = tab;
+  armoryUi.trackerPopoverOpen = false;
   tabArmoryGear.classList.toggle('active', tab === 'gear');
   tabArmoryWorkshop.classList.toggle('active', tab === 'workshop');
   tabArmoryCodex.classList.toggle('active', tab === 'codex');
   armoryPaneGear.classList.toggle('hidden', tab !== 'gear');
   armoryPaneWorkshop.classList.toggle('hidden', tab !== 'workshop');
   armoryPaneCodex.classList.toggle('hidden', tab !== 'codex');
+  syncArmoryHeroWeapon(false);
+  renderArmoryModal();
+}
+
+function setCodexSubTab(sub: CodexSubTabId): void {
+  armoryUi.codexSubTab = sub;
+  syncArmoryHeroWeapon(false);
+  renderArmoryModal();
 }
 
 function resetToCampScene(): void {
@@ -1139,11 +1347,15 @@ function hideAllWorldCallouts(): void {
   chestLockTag.classList.add('hidden');
 }
 
-function openArmoryModal(): void {
+function openArmoryModal(initialSelectedUid: string | null = null): void {
   sound.unlock();
+  const camp = session.getCampViewModel();
   armoryOpen = true;
-  armoryUi.previewWeaponId = session.getCampViewModel().loadout.primary.weaponId ?? 'pistol';
-  armoryUi.showWeaponTraits = false;
+  armoryUi.activeTab = 'gear';
+  armoryUi.codexSubTab = 'antiques';
+  armoryUi.selectedItemUid = initialSelectedUid ?? camp.loadout.primary.uid;
+  armoryUi.codexPreviewWeaponId = camp.loadout.primary.weaponId ?? 'pistol';
+  armoryUi.trackerPopoverOpen = false;
   raidAppraisalOpen = false;
   startOverlay.classList.add('hidden');
   summaryModal.classList.add('hidden');
@@ -1152,19 +1364,20 @@ function openArmoryModal(): void {
   resetToCampScene();
   renderer.resetArmoryYaw();
   setArmoryTab('gear');
-  renderArmoryModal();
   armoryModal.classList.remove('hidden');
 }
 
 function closeArmoryModal(): void {
   cancelActiveInlineAd();
   armoryOpen = false;
-  armoryUi.previewWeaponId = session.getCampViewModel().loadout.primary.weaponId ?? 'pistol';
-  armoryUi.showWeaponTraits = false;
+  armoryUi.trackerPopoverOpen = false;
+  const primaryWeaponId = session.getCampViewModel().loadout.primary.weaponId ?? 'pistol';
+  armoryUi.codexPreviewWeaponId = primaryWeaponId;
   rewardRevealModal.classList.add('hidden');
   armoryModal.classList.add('hidden');
   if (!started) {
     resetToCampScene();
+    world.setWeapon(primaryWeaponId);
     startOverlay.classList.remove('hidden');
     renderLobby();
   }
@@ -1173,12 +1386,32 @@ function closeArmoryModal(): void {
 tabArmoryGear.addEventListener('click', () => setArmoryTab('gear'));
 tabArmoryWorkshop.addEventListener('click', () => setArmoryTab('workshop'));
 tabArmoryCodex.addEventListener('click', () => setArmoryTab('codex'));
+tabCodexAntiques.addEventListener('click', () => setCodexSubTab('antiques'));
+tabCodexWeapons.addEventListener('click', () => setCodexSubTab('weapons'));
+
+btnTrackerToggle.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  sound.unlock();
+  armoryUi.trackerPopoverOpen = !armoryUi.trackerPopoverOpen;
+  renderArmoryModal();
+});
+
+document.addEventListener('pointerdown', (ev) => {
+  if (!armoryOpen || !armoryUi.trackerPopoverOpen) return;
+  const target = ev.target as HTMLElement | null;
+  if (!target) return;
+  if (target.closest('#armory-tracker-popover') || target.closest('#btn-tracker-toggle')) return;
+  armoryUi.trackerPopoverOpen = false;
+  renderArmoryModal();
+});
 
 btnEquipBest.addEventListener('click', () => {
   sound.unlock();
   const res = session.dispatch({ type: 'equip_best' });
   if (res.ok) {
-    armoryUi.previewWeaponId = session.getCampViewModel().loadout.primary.weaponId ?? 'pistol';
+    const camp = session.getCampViewModel();
+    armoryUi.selectedItemUid = camp.loadout.primary.uid;
+    armoryUi.codexPreviewWeaponId = camp.loadout.primary.weaponId ?? 'pistol';
     sound.play('upgrade_pick', performance.now(), 0.9, 1.15, 40, 0);
     resetToCampScene();
     renderArmoryModal();
@@ -1188,6 +1421,8 @@ btnEquipBest.addEventListener('click', () => {
 });
 btnDeployFromArmory.addEventListener('click', () => {
   sound.unlock();
+  const primaryWeaponId = session.getCampViewModel().loadout.primary.weaponId ?? 'pistol';
+  world.setWeapon(primaryWeaponId);
   startNewRaid();
 });
 
@@ -1212,8 +1447,8 @@ const releaseTurntable = (e: PointerEvent): void => {
 armoryTurntableZone.addEventListener('pointerup', releaseTurntable);
 armoryTurntableZone.addEventListener('pointercancel', releaseTurntable);
 
-btnOpenArmory.addEventListener('click', openArmoryModal);
-btnLobbyDust.addEventListener('click', openArmoryModal);
+btnOpenArmory.addEventListener('click', () => openArmoryModal(null));
+btnLobbyDust.addEventListener('click', () => openArmoryModal(null));
 btnCloseArmory.addEventListener('click', closeArmoryModal);
 
 btnArmorySafeboxUp.addEventListener('click', () => {
@@ -1273,13 +1508,15 @@ btnBuyCrate.addEventListener('click', () => {
   const outcome = res.crateOutcome;
   if (!res.ok || !outcome) return;
   const rolled = outcome.item;
+  armoryUi.selectedItemUid = rolled.uid;
+  armoryUi.trackerPopoverOpen = false;
   const rm = RARITY_META[rolled.rarity];
   if (rolled.rarity === 'epic' || rolled.rarity === 'legendary') {
     audioBackend.playStudioFanfare(0.75);
   } else {
     sound.playHighlight('parry_chime', performance.now(), 0);
   }
-  renderer.triggerShowcaseSwap(world, rm.colorInt);
+  syncArmoryHeroWeapon(true, rm.colorInt);
   renderArmoryModal();
   renderLobby();
 

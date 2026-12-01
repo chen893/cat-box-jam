@@ -165,7 +165,7 @@ export type SessionCommand =
   | { type: 'select_difficulty'; difficulty: DifficultyId }
   | { type: 'select_chapter'; chapter: number }
   | { type: 'set_tracked_weapon'; weaponId: WeaponId | null }
-  | { type: 'equip_item'; uid: string }
+  | { type: 'equip_item'; uid: string; slot?: 'primary' | 'secondary' | 'core' }
   | { type: 'equip_best' }
   | { type: 'upgrade_workshop'; key: keyof MetaBonus }
   | { type: 'upgrade_safebox' }
@@ -731,28 +731,72 @@ export class AuroraSession {
           return { ok: false, persisted: false };
         }
         if (item.category === 'core') {
-          this.vault.equippedCoreUid = this.vault.equippedCoreUid === item.uid ? null : item.uid;
-        } else if (item.category === 'weapon') {
-          if (this.vault.equippedPrimaryUid === item.uid) {
-            // Already primary: keep equipped
-          } else if (this.vault.equippedSecondaryUid === item.uid) {
-            const prevPrimary = this.vault.equippedPrimaryUid;
-            this.vault.equippedPrimaryUid = item.uid;
-            this.vault.equippedSecondaryUid = prevPrimary;
+          if (command.slot && command.slot !== 'core') {
+            return { ok: false, persisted: false };
+          }
+          if (command.slot === 'core') {
+            if (this.vault.equippedCoreUid === item.uid) {
+              return { ok: true, persisted: false };
+            }
+            this.vault.equippedCoreUid = item.uid;
           } else {
-            const curPrimary = this.vault.items.find((i) => i.uid === this.vault.equippedPrimaryUid);
-            const curSecondary = this.vault.items.find((i) => i.uid === this.vault.equippedSecondaryUid);
-            if (curPrimary && curPrimary.weaponId === item.weaponId) {
-              this.vault.equippedPrimaryUid = item.uid;
-            } else if (curSecondary && curSecondary.weaponId === item.weaponId) {
-              this.vault.equippedSecondaryUid = this.vault.equippedPrimaryUid;
-              this.vault.equippedPrimaryUid = item.uid;
-            } else if (!this.vault.equippedSecondaryUid) {
-              this.vault.equippedSecondaryUid = item.uid;
-            } else {
+            this.vault.equippedCoreUid = this.vault.equippedCoreUid === item.uid ? null : item.uid;
+          }
+        } else if (item.category === 'weapon') {
+          if (command.slot === 'core') {
+            return { ok: false, persisted: false };
+          }
+          if (command.slot === 'primary') {
+            if (this.vault.equippedPrimaryUid === item.uid) {
+              return { ok: true, persisted: false };
+            }
+            if (this.vault.equippedSecondaryUid === item.uid) {
               const prevPrimary = this.vault.equippedPrimaryUid;
               this.vault.equippedPrimaryUid = item.uid;
               this.vault.equippedSecondaryUid = prevPrimary;
+            } else {
+              const prevPrimary = this.vault.equippedPrimaryUid;
+              this.vault.equippedPrimaryUid = item.uid;
+              if (!this.vault.equippedSecondaryUid && prevPrimary) {
+                this.vault.equippedSecondaryUid = prevPrimary;
+              }
+            }
+          } else if (command.slot === 'secondary') {
+            if (this.vault.equippedSecondaryUid === item.uid) {
+              return { ok: true, persisted: false };
+            }
+            if (this.vault.equippedPrimaryUid === item.uid) {
+              if (!this.vault.equippedSecondaryUid) {
+                return { ok: false, persisted: false };
+              }
+              const prevSecondary = this.vault.equippedSecondaryUid;
+              this.vault.equippedSecondaryUid = item.uid;
+              this.vault.equippedPrimaryUid = prevSecondary;
+            } else {
+              this.vault.equippedSecondaryUid = item.uid;
+            }
+          } else {
+            if (this.vault.equippedPrimaryUid === item.uid) {
+              // Already primary: keep equipped
+            } else if (this.vault.equippedSecondaryUid === item.uid) {
+              const prevPrimary = this.vault.equippedPrimaryUid;
+              this.vault.equippedPrimaryUid = item.uid;
+              this.vault.equippedSecondaryUid = prevPrimary;
+            } else {
+              const curPrimary = this.vault.items.find((i) => i.uid === this.vault.equippedPrimaryUid);
+              const curSecondary = this.vault.items.find((i) => i.uid === this.vault.equippedSecondaryUid);
+              if (curPrimary && curPrimary.weaponId === item.weaponId) {
+                this.vault.equippedPrimaryUid = item.uid;
+              } else if (curSecondary && curSecondary.weaponId === item.weaponId) {
+                this.vault.equippedSecondaryUid = this.vault.equippedPrimaryUid;
+                this.vault.equippedPrimaryUid = item.uid;
+              } else if (!this.vault.equippedSecondaryUid) {
+                this.vault.equippedSecondaryUid = item.uid;
+              } else {
+                const prevPrimary = this.vault.equippedPrimaryUid;
+                this.vault.equippedPrimaryUid = item.uid;
+                this.vault.equippedSecondaryUid = prevPrimary;
+              }
             }
           }
         }

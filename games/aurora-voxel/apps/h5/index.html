@@ -331,16 +331,14 @@
           <div id="armory-hero-callout" class="hero-weapon-callout">
             <div class="hero-wpn-head">
               <strong id="armory-active-wpn-name">星火双铳</strong>
-              <span id="armory-active-wpn-spec">精良 · 战力 124</span>
+              <span id="armory-inspect-rarity" class="inspect-rarity-badge">精良</span>
+              <span id="armory-inspect-status" class="inspect-status-pill">当前主手</span>
               <span class="turntable-rotate-cue" aria-hidden="true">↔</span>
-              <button id="btn-toggle-wpn-traits" class="wpn-traits-toggle" type="button" aria-expanded="false">紫/金特技 ▾</button>
             </div>
-            <div id="armory-wpn-detail" class="hero-wpn-detail hidden">
-              <small id="armory-active-wpn-stats" class="wpn-detail-stats">中距 14m · 极快 · 移速+8%</small>
-              <div id="armory-wpn-traits" class="wpn-rarity-traits"></div>
-            </div>
+            <div id="armory-active-wpn-spec" class="inspect-spec-line">战力 124 · 中距 14m · 极快</div>
+            <div id="armory-wpn-traits" class="wpn-rarity-traits"></div>
+            <div id="armory-inspect-actions" class="inspect-actions"></div>
           </div>
-          <div id="armory-wpn-preview-bar" class="wpn-preview-bar" role="tablist" aria-label="六大军械3D枪模预览"></div>
         </div>
       </div>
 
@@ -358,7 +356,6 @@
               <span id="ico-tab-codex" class="inline-ico"></span>图鉴
             </button>
           </div>
-          <span id="armory-vault-count" class="muted-cnt">3 件</span>
         </div>
 
         <!-- Inline Storage Protection Alert (only shown on read-only lock or write quota failure) -->
@@ -367,19 +364,25 @@
         <!-- Subtle Next Milestone Caption -->
         <div id="armory-next-goal" class="next-goal-strip"></div>
 
-        <!-- Tab 1: Equipped 3D Loadout + Targeted Weapon Tracker + Deduplicated Inventory + 3-to-1 Forge -->
+        <!-- Tab 1: Equipped 3D Loadout + Compact Wishlist Popover + Deduplicated Inventory + 3-to-1 Forge -->
         <div id="armory-pane-gear" class="armory-pane">
           <div class="armory-sub-head">
             <span>出征配装</span>
             <div class="armory-head-actions">
-              <span id="armory-combat-stats" class="combat-stat-strip">血 124 · 盾 14 · 伤 ×1.00</span>
+              <span id="armory-combat-stats" class="combat-stat-strip">血 124 · 盾 14 · 伤 ×1.00 · 速 ×1.00</span>
               <button id="btn-equip-best" class="mini-upgrade-btn" type="button">一键最强</button>
             </div>
           </div>
           <div id="armory-equipped-slots" class="equipped-slots"></div>
-          <div id="armory-tracker-strip" class="tracker-strip" aria-label="定向追踪武器"></div>
           <div class="armory-sub-head armory-vault-head">
-            <span>仓库库存</span>
+            <div class="vault-head-left">
+              <span>仓库库存</span>
+              <span id="armory-vault-count" class="muted-cnt">0 件</span>
+            </div>
+            <div class="tracker-dropdown-wrap">
+              <button id="btn-tracker-toggle" class="tracker-toggle-btn" type="button" aria-expanded="false">掉落许愿：不限 ▾</button>
+              <div id="armory-tracker-popover" class="tracker-popover hidden" role="dialog" aria-label="掉落许愿"></div>
+            </div>
           </div>
           <div id="armory-vault-grid" class="vault-grid"></div>
           <div class="armory-action-bar">
@@ -404,17 +407,27 @@
           <div id="armory-meta-grid" class="meta-grid workshop-scroll"></div>
         </div>
 
-        <!-- Tab 3: Antique Collection Codex (Permanent Mid-Term Chase!) -->
+        <!-- Tab 3: Antique Collection & Weapons Codex (Permanent Mid-Term Chase!) -->
         <div id="armory-pane-codex" class="armory-pane hidden">
-          <div class="armory-sub-head">
-            <span>藏品陈列柜</span>
-            <strong id="codex-progress" class="power-badge">0/15</strong>
+          <div class="armory-sub-head codex-sub-head">
+            <div class="codex-sub-tabs" role="tablist" aria-label="图鉴分类">
+              <button id="tab-codex-antiques" class="codex-sub-tab active" type="button" role="tab" aria-selected="true">
+                藏品 <span id="codex-progress">0/15</span>
+              </button>
+              <button id="tab-codex-weapons" class="codex-sub-tab" type="button" role="tab" aria-selected="false">
+                武器图鉴 <span>6</span>
+              </button>
+            </div>
           </div>
           <div id="armory-codex-grid" class="codex-grid"></div>
+          <div id="armory-codex-weapons-grid" class="codex-weapons-grid hidden"></div>
         </div>
 
-        <div class="armory-drawer-foot">
-          <button id="btn-deploy-from-armory" class="cta-btn armory-deploy-cta" type="button">背装出征 →</button>
+        <div id="armory-drawer-foot" class="armory-drawer-foot">
+          <button id="btn-deploy-from-armory" class="cta-btn armory-deploy-cta" type="button">
+            <span>背装出征</span>
+            <svg class="cta-arrow-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9M8.5 3.5L13 8l-4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
       </div>
     </div>
@@ -468,7 +481,10 @@
               <span>仓库整备</span>
               <em id="armory-red-dot" class="red-dot hidden"></em>
             </button>
-            <button id="btn-start" class="cta-btn hero-cta" type="button">背装出征 →</button>
+            <button id="btn-start" class="cta-btn hero-cta" type="button">
+              <span>背装出征</span>
+              <svg class="cta-arrow-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9M8.5 3.5L13 8l-4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
           </div>
         </div>
       </div>
