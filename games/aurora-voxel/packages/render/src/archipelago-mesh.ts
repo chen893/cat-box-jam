@@ -3,10 +3,10 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  CircleGeometry,
   Color,
   CylinderGeometry,
   DoubleSide,
+  DynamicDrawUsage,
   Group,
   InstancedMesh,
   Mesh,
@@ -55,24 +55,23 @@ export interface ArchipelagoScene {
 
 interface BridgeBarrierVisual {
   bridgeIndex: number;
-  barrierMesh: Mesh;
-  barrierMat: ShaderMaterial;
-  guideMesh: Mesh;
-  guideMat: ShaderMaterial;
+  len: number;
+  halfWidth: number;
+  angle: number;
+  mx: number;
+  mz: number;
+  gateX: number;
+  gateZ: number;
+  guideColorHex: number;
+  isSideVault: boolean;
 }
 
 interface ExtractionPortalVisual {
   zoneIdx: number;
   stageIndex: number;
   kind: 'extract' | 'descent';
-  outerRing: Mesh;
-  outerMat: MeshBasicMaterial;
-  innerDisc: Mesh;
-  innerMat: MeshBasicMaterial;
-  progressRing: Mesh;
-  progressMat: MeshBasicMaterial;
-  beamMesh: Mesh;
-  beamMat: ShaderMaterial;
+  x: number;
+  z: number;
 }
 
 export function createArchipelagoScene(
@@ -589,22 +588,23 @@ export function createArchipelagoScene(
     for (const l of zone.lights) allLanterns.push({ x: l.x, z: l.z, color: l.color });
   }
 
-  // === 2. Build ALL 3 Sculpted Flagstone & Bronze Causeway Bridges + Rune Energy Barriers! ===
+  // === 2. Build ALL Sculpted Flagstone & Bronze Causeway Bridges + Batched Rune Barriers & Chevron Guides! ===
   const bridgeBarriers: BridgeBarrierVisual[] = [];
   const bridgeMat = new MeshLambertMaterial({ color: 0xffffff });
-  bridgeMat.customProgramCacheKey = () => 'aurora-causeway-bridge-v3';
+  bridgeMat.customProgramCacheKey = () => 'aurora-causeway-bridge-v4';
   bridgeMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        attribute vec3 aLocalPos;
         varying vec3 vLocalPos;
         varying vec3 vBridgeWorld;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vLocalPos = position;
+        vLocalPos = aLocalPos;
         vBridgeWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -656,6 +656,8 @@ export function createArchipelagoScene(
     isSideVault: boolean;
     grp: Group;
   }> = [];
+  const mainDeckGeos: BufferGeometry[] = [];
+
   for (let bi = 0; bi < map.bridges.length; bi++) {
     const bridge = map.bridges[bi]!;
     const isSideVault = bridge.routeKind === 'side_vault';
@@ -673,14 +675,22 @@ export function createArchipelagoScene(
     group.add(bGrp);
     bridgeVisualGroups.push({ bridgeIndex: bi, mx, mz, isSideVault, grp: bGrp });
 
-    // Main walkable causeway deck slab (flush at y=-0.015 beneath island flagstones)
+    // Main walkable causeway deck slab (merged into 1 static mesh for all main bridges -> saves 3-5 DCs!)
     const deckGeo = new BoxGeometry(len + 2.4, 0.56, bridge.halfWidth * 2);
-    const deckMesh = new Mesh(deckGeo, bridgeMat);
-    deckMesh.position.set(mx, -0.295, mz);
-    deckMesh.rotation.y = -angle;
-    deckMesh.receiveShadow = true;
-    bGrp.add(deckMesh);
-    disposables.push(deckGeo);
+    const rawPos = deckGeo.getAttribute('position') as BufferAttribute;
+    deckGeo.setAttribute('aLocalPos', new BufferAttribute(new Float32Array(rawPos.array as Float32Array), 3));
+    if (isSideVault) {
+      const deckMesh = new Mesh(deckGeo, bridgeMat);
+      deckMesh.position.set(mx, -0.295, mz);
+      deckMesh.rotation.y = -angle;
+      deckMesh.receiveShadow = true;
+      bGrp.add(deckMesh);
+      disposables.push(deckGeo);
+    } else {
+      deckGeo.rotateY(-angle);
+      deckGeo.translate(mx, -0.295, mz);
+      mainDeckGeos.push(deckGeo);
+    }
 
     // Sculpted side balustrades & underside stone arch piers along main bridge spans
     const segCount = Math.max(4, Math.round(len / 3.4));
@@ -744,45 +754,6 @@ export function createArchipelagoScene(
       });
     }
 
-    // Feathered Runic Forcefield Barrier Shader (replaces flat solid pink rectangle!)
-    const barrierGeo = new PlaneGeometry(bridge.halfWidth * 2.02, 2.35);
-    const barrierMat = new ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      uniforms: {
-        uTime: timeUniform,
-        uPulse: { value: 0.65 },
-      },
-      vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `
-        precision highp float;
-        uniform float uTime;
-        uniform float uPulse;
-        varying vec2 vUv;
-        void main() {
-          float topFade = pow(1.0 - vUv.y, 1.45);
-          float sideEdge = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
-          float pillarGlow = smoothstep(0.18, 0.0, min(vUv.x, 1.0 - vUv.x));
-          float scan = 0.55 + 0.45 * sin(vUv.y * 26.0 - uTime * 5.0);
-          float lattice = smoothstep(0.75, 0.96, abs(sin((vUv.x * 8.0 + vUv.y * 4.0) * 3.14159)) + abs(sin((vUv.x * 8.0 - vUv.y * 4.0) * 3.14159)) * 0.5);
-          float baseSeal = smoothstep(0.11, 0.015, vUv.y);
-          vec3 col = mix(vec3(1.0, 0.16, 0.38), vec3(1.0, 0.72, 0.36), lattice * 0.52);
-          col = mix(col, vec3(1.0, 0.10, 0.32), baseSeal * 0.85);
-          float alpha = (topFade * sideEdge * (0.30 + 0.28 * scan + 0.35 * lattice) + pillarGlow * topFade * 0.35 + baseSeal * sideEdge * 0.62) * uPulse;
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    const barrierMesh = new Mesh(barrierGeo, barrierMat);
-    barrierMesh.position.set(bridge.gateX, 1.16, bridge.gateZ);
-    barrierMesh.rotation.y = -angle + Math.PI * 0.5;
-    barrierMesh.visible = !isSideVault && bridge.fromZoneId === 0;
-    bGrp.add(barrierMesh);
-    disposables.push(barrierGeo, barrierMat);
-
-    // Animated Chevron Starlight Conduit Strip (color-coded for Weapon vs Treasure vs Side-Vault!)
     const guideColorHex =
       bridge.routeKind === 'weapon'
         ? 0x4df0e6
@@ -791,50 +762,155 @@ export function createArchipelagoScene(
           : bridge.routeKind === 'side_vault'
             ? 0xd896ff
             : 0x3df5b0;
-    const guideGeo = new PlaneGeometry(len * 0.86, 0.82).rotateX(-Math.PI / 2);
-    const guideMat = new ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      uniforms: {
-        uTime: timeUniform,
-        uTint: { value: new Color(guideColorHex) },
-      },
-      vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-      fragmentShader: `
-        precision highp float;
-        uniform float uTime;
-        uniform vec3 uTint;
-        varying vec2 vUv;
-        void main() {
-          float endFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
-          float crossY = abs(vUv.y - 0.5) * 2.0;
-          float sideFade = pow(max(0.0, 1.0 - crossY), 1.8);
-          float chevron = sin((vUv.x * 16.0 - crossY * 1.4 - uTime * 3.2) * 3.14159) * 0.5 + 0.5;
-          vec3 col = mix(uTint, vec3(1.0, 0.94, 0.72), pow(chevron, 2.0) * 0.45);
-          float alpha = endFade * sideFade * (0.20 + 0.48 * pow(chevron, 2.2));
-          gl_FragColor = vec4(col, alpha);
-        }
-      `,
-    });
-    const guideMesh = new Mesh(guideGeo, guideMat);
-    guideMesh.position.set(mx, 0.022, mz);
-    guideMesh.rotation.y = -angle;
-    guideMesh.visible = false;
-    bGrp.add(guideMesh);
-    disposables.push(guideGeo, guideMat);
 
     bridgeBarriers.push({
       bridgeIndex: bi,
-      barrierMesh,
-      barrierMat,
-      guideMesh,
-      guideMat,
+      len,
+      halfWidth: bridge.halfWidth,
+      angle,
+      mx,
+      mz,
+      gateX: bridge.gateX,
+      gateZ: bridge.gateZ,
+      guideColorHex,
+      isSideVault,
     });
   }
 
-  // === 2b. Build Sculpted 3D Extraction & Abyss-Descent Portals (Stage 1 has NO portal; Stage 4 has Left Green + Right Red!) ===
+  if (mainDeckGeos.length > 0) {
+    let totalV = 0;
+    let totalI = 0;
+    for (let i = 0; i < mainDeckGeos.length; i++) {
+      totalV += mainDeckGeos[i]!.getAttribute('position').count;
+      totalI += mainDeckGeos[i]!.getIndex()!.count;
+    }
+    const mPos = new Float32Array(totalV * 3);
+    const mNrm = new Float32Array(totalV * 3);
+    const mLoc = new Float32Array(totalV * 3);
+    const mIdx = new Uint16Array(totalI);
+    let vOff = 0;
+    let iOff = 0;
+    for (let i = 0; i < mainDeckGeos.length; i++) {
+      const g = mainDeckGeos[i]!;
+      const pa = g.getAttribute('position') as BufferAttribute;
+      const na = g.getAttribute('normal') as BufferAttribute;
+      const la = g.getAttribute('aLocalPos') as BufferAttribute;
+      const ia = g.getIndex()!;
+      mPos.set(pa.array as Float32Array, vOff * 3);
+      mNrm.set(na.array as Float32Array, vOff * 3);
+      mLoc.set(la.array as Float32Array, vOff * 3);
+      for (let k = 0; k < ia.count; k++) {
+        mIdx[iOff + k] = (ia.array as Uint16Array)[k]! + vOff;
+      }
+      vOff += pa.count;
+      iOff += ia.count;
+      g.dispose();
+    }
+    const mergedDeckGeo = new BufferGeometry();
+    mergedDeckGeo.setAttribute('position', new BufferAttribute(mPos, 3));
+    mergedDeckGeo.setAttribute('normal', new BufferAttribute(mNrm, 3));
+    mergedDeckGeo.setAttribute('aLocalPos', new BufferAttribute(mLoc, 3));
+    mergedDeckGeo.setIndex(new BufferAttribute(mIdx, 1));
+    const mergedDeckMesh = new Mesh(mergedDeckGeo, bridgeMat);
+    mergedDeckMesh.receiveShadow = true;
+    group.add(mergedDeckMesh);
+    disposables.push(mergedDeckGeo);
+  }
+
+  // Batched Runic Forcefield Barriers (1 InstancedMesh across all bridges -> max 1 DC!)
+  const sharedBarrierGeo = new PlaneGeometry(1.0, 2.35);
+  const sharedBarrierMat = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    uniforms: { uTime: timeUniform },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          mvPos = instanceMatrix * mvPos;
+        #endif
+        gl_Position = projectionMatrix * modelViewMatrix * mvPos;
+      }`,
+    fragmentShader: `
+      precision highp float;
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        float pulse = 0.58 + 0.16 * sin(uTime * 4.8);
+        float topFade = pow(1.0 - vUv.y, 1.45);
+        float sideEdge = smoothstep(0.0, 0.12, vUv.x) * smoothstep(1.0, 0.88, vUv.x);
+        float pillarGlow = smoothstep(0.18, 0.0, min(vUv.x, 1.0 - vUv.x));
+        float scan = 0.55 + 0.45 * sin(vUv.y * 26.0 - uTime * 5.0);
+        float lattice = smoothstep(0.75, 0.96, abs(sin((vUv.x * 8.0 + vUv.y * 4.0) * 3.14159)) + abs(sin((vUv.x * 8.0 - vUv.y * 4.0) * 3.14159)) * 0.5);
+        float baseSeal = smoothstep(0.11, 0.015, vUv.y);
+        vec3 col = mix(vec3(1.0, 0.16, 0.38), vec3(1.0, 0.72, 0.36), lattice * 0.52);
+        col = mix(col, vec3(1.0, 0.10, 0.32), baseSeal * 0.85);
+        float alpha = (topFade * sideEdge * (0.30 + 0.28 * scan + 0.35 * lattice) + pillarGlow * topFade * 0.35 + baseSeal * sideEdge * 0.62) * pulse;
+        gl_FragColor = vec4(col, alpha);
+      }`,
+  });
+  const bridgeBarrierInst = new InstancedMesh(sharedBarrierGeo, sharedBarrierMat, Math.max(1, map.bridges.length));
+  bridgeBarrierInst.frustumCulled = false;
+  bridgeBarrierInst.count = 0;
+  bridgeBarrierInst.visible = false;
+  bridgeBarrierInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  group.add(bridgeBarrierInst);
+  disposables.push(sharedBarrierGeo, sharedBarrierMat, bridgeBarrierInst);
+
+  // Batched Chevron Starlight Conduit Strips (1 InstancedMesh across all unlocked bridges -> max 1 DC!)
+  const sharedGuideGeo = new PlaneGeometry(1.0, 0.82).rotateX(-Math.PI / 2);
+  const sharedGuideMat = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    uniforms: { uTime: timeUniform },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vTint;
+      void main() {
+        vUv = uv;
+        vTint = vec3(0.3, 0.94, 0.9);
+        #ifdef USE_INSTANCING_COLOR
+          vTint = instanceColor;
+        #endif
+        vec4 mvPos = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          mvPos = instanceMatrix * mvPos;
+        #endif
+        gl_Position = projectionMatrix * modelViewMatrix * mvPos;
+      }`,
+    fragmentShader: `
+      precision highp float;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vTint;
+      void main() {
+        float endFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
+        float crossY = abs(vUv.y - 0.5) * 2.0;
+        float sideFade = pow(max(0.0, 1.0 - crossY), 1.8);
+        float chevron = sin((vUv.x * 16.0 - crossY * 1.4 - uTime * 3.2) * 3.14159) * 0.5 + 0.5;
+        vec3 col = mix(vTint, vec3(1.0, 0.94, 0.72), pow(chevron, 2.0) * 0.45);
+        float alpha = endFade * sideFade * (0.20 + 0.48 * pow(chevron, 2.2));
+        gl_FragColor = vec4(col, alpha);
+      }`,
+  });
+  const bridgeGuideInst = new InstancedMesh(sharedGuideGeo, sharedGuideMat, Math.max(1, map.bridges.length));
+  bridgeGuideInst.frustumCulled = false;
+  bridgeGuideInst.count = 0;
+  bridgeGuideInst.visible = false;
+  bridgeGuideInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  for (let i = 0; i < Math.max(1, map.bridges.length); i++) {
+    bridgeGuideInst.setColorAt(i, tmpColor.setHex(0xffffff));
+  }
+  group.add(bridgeGuideInst);
+  disposables.push(sharedGuideGeo, sharedGuideMat, bridgeGuideInst);
+
+  // === 2b. Build Sculpted 3D Extraction & Abyss-Descent Portals (Batched into 2 InstancedMeshes -> 0 DC when inactive!) ===
   const portalVisuals: ExtractionPortalVisual[] = [];
   const portalObelisks: Array<{ x: number; z: number; ry: number; c: number }> = [];
   const portalEntries: Array<{
@@ -855,32 +931,20 @@ export function createArchipelagoScene(
   }
 
   const portalBaseGeo = bakePortalPedestalGeometry();
-  const portalOuterGeo = new RingGeometry(1.72, 2.02, 36).rotateX(-Math.PI / 2);
-  const portalInnerGeo = new CircleGeometry(1.7, 28).rotateX(-Math.PI / 2);
-  const portalProgGeo = new RingGeometry(1.12, 1.7, 36).rotateX(-Math.PI / 2);
+  const portalRingGeo = new RingGeometry(0.84, 1.0, 36).rotateX(-Math.PI / 2);
   const portalBeamGeo = new CylinderGeometry(1.52, 2.02, 8.2, 24, 1, true);
-  disposables.push(portalBaseGeo, portalOuterGeo, portalInnerGeo, portalProgGeo, portalBeamGeo);
+  disposables.push(portalBaseGeo, portalRingGeo, portalBeamGeo);
 
   const voxelMat = createStylizedVoxelMaterial();
   const occVoxelMat = createStylizedVoxelMaterial({ occlusionTarget: heroOccPos });
   disposables.push(voxelMat, occVoxelMat);
 
-  // Batch all enabled Portal Pedestals into ONE InstancedMesh
   const portalBaseInst = new InstancedMesh(portalBaseGeo, voxelMat, Math.max(1, portalEntries.length));
   portalBaseInst.frustumCulled = false;
-  portalBaseInst.receiveShadow = true;
   for (let pi = 0; pi < portalEntries.length; pi++) {
     const entry = portalEntries[pi]!;
     const pt = entry.spec;
     const isDescent = entry.kind === 'descent';
-    dummy.position.set(pt.x, -0.02, pt.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.setScalar(1.0);
-    dummy.updateMatrix();
-    portalBaseInst.setMatrixAt(pi, dummy.matrix);
-    portalBaseInst.setColorAt(pi, tmpColor.setHex(isDescent ? 0xff7088 : 0xffffff));
-
-    // 4 Sculpted Voxel Obelisks flanking each portal pad rim
     for (let k = 0; k < 4; k++) {
       const a = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
       portalObelisks.push({
@@ -890,99 +954,81 @@ export function createArchipelagoScene(
         c: isDescent ? 0xff5474 : 0xffffff,
       });
     }
-
-    const outerMat = new MeshBasicMaterial({
-      color: isDescent ? 0xff3b6b : 0x3df5b0,
-      transparent: true,
-      opacity: 0.28,
-      side: DoubleSide,
-      depthWrite: false,
-    });
-    const pGrp = zoneVisualGroups[entry.zoneIdx]!.grp;
-    const outerRing = new Mesh(portalOuterGeo, outerMat);
-    outerRing.position.set(pt.x, 0.13, pt.z);
-    pGrp.add(outerRing);
-
-    const innerMat = new MeshBasicMaterial({
-      color: isDescent ? 0xff4d6d : 0x2ceaa3,
-      transparent: true,
-      opacity: 0.1,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const innerDisc = new Mesh(portalInnerGeo, innerMat);
-    innerDisc.position.set(pt.x, 0.11, pt.z);
-    innerDisc.visible = false;
-    pGrp.add(innerDisc);
-
-    const progressMat = new MeshBasicMaterial({
-      color: isDescent ? 0xff8c38 : 0xffe066,
-      transparent: true,
-      opacity: 0.0,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const progressRing = new Mesh(portalProgGeo, progressMat);
-    progressRing.position.set(pt.x, 0.15, pt.z);
-    progressRing.visible = false;
-    pGrp.add(progressRing);
-
-    const beamMat = new ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      uniforms: {
-        uTime: timeUniform,
-        uColor: { value: new Color(isDescent ? 0xff3b6b : 0x3df5b0) },
-        uIntensity: { value: 0.42 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: `
-        precision highp float;
-        uniform float uTime;
-        uniform vec3 uColor;
-        uniform float uIntensity;
-        varying vec2 vUv;
-        void main() {
-          float bottomFade = smoothstep(0.0, 0.14, vUv.y);
-          float topFade = pow(1.0 - vUv.y, 1.85);
-          float streak1 = sin(vUv.x * 25.1327 + vUv.y * 5.0 - uTime * 3.6) * 0.5 + 0.5;
-          float streak2 = sin(vUv.x * 50.2655 - vUv.y * 8.0 - uTime * 5.2) * 0.5 + 0.5;
-          float rib = 0.42 + 0.40 * pow(streak1, 2.0) + 0.25 * pow(streak2, 3.0);
-          float alpha = bottomFade * topFade * rib * uIntensity;
-          gl_FragColor = vec4(uColor * (0.95 + 0.4 * (1.0 - vUv.y)), alpha);
-        }`,
-    });
-    const beamMesh = new Mesh(portalBeamGeo, beamMat);
-    beamMesh.position.set(pt.x, 4.15, pt.z);
-    beamMesh.visible = false;
-    pGrp.add(beamMesh);
-
-    disposables.push(outerMat, innerMat, progressMat, beamMat);
     portalVisuals.push({
       zoneIdx: entry.zoneIdx,
       stageIndex: entry.stageIndex,
       kind: entry.kind,
-      outerRing,
-      outerMat,
-      innerDisc,
-      innerMat,
-      progressRing,
-      progressMat,
-      beamMesh,
-      beamMat,
+      x: pt.x,
+      z: pt.z,
     });
   }
-  portalBaseInst.count = portalEntries.length;
-  portalBaseInst.visible = portalEntries.length > 0;
+  portalBaseInst.count = 0;
+  portalBaseInst.visible = false;
+
+  const portalRingMat = new MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.85,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    depthWrite: false,
+  });
+  const portalRingInst = new InstancedMesh(portalRingGeo, portalRingMat, Math.max(2, portalEntries.length * 3));
+  portalRingInst.frustumCulled = false;
+  portalRingInst.count = 0;
+  portalRingInst.visible = false;
+  portalRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  for (let i = 0; i < Math.max(2, portalEntries.length * 3); i++) {
+    portalRingInst.setColorAt(i, tmpColor.setHex(0xffffff));
+  }
+  group.add(portalRingInst);
+
+  const portalBeamMat = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    uniforms: { uTime: timeUniform },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vCol;
+      void main() {
+        vUv = uv;
+        vCol = vec3(0.24, 0.96, 0.69);
+        #ifdef USE_INSTANCING_COLOR
+          vCol = instanceColor;
+        #endif
+        vec4 mvPos = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          mvPos = instanceMatrix * mvPos;
+        #endif
+        gl_Position = projectionMatrix * modelViewMatrix * mvPos;
+      }`,
+    fragmentShader: `
+      precision highp float;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vCol;
+      void main() {
+        float bottomFade = smoothstep(0.0, 0.14, vUv.y);
+        float topFade = pow(1.0 - vUv.y, 1.85);
+        float streak1 = sin(vUv.x * 25.1327 + vUv.y * 5.0 - uTime * 3.6) * 0.5 + 0.5;
+        float streak2 = sin(vUv.x * 50.2655 - vUv.y * 8.0 - uTime * 5.2) * 0.5 + 0.5;
+        float rib = 0.42 + 0.40 * pow(streak1, 2.0) + 0.25 * pow(streak2, 3.0);
+        float alpha = bottomFade * topFade * rib * 0.52;
+        gl_FragColor = vec4(vCol * (0.95 + 0.4 * (1.0 - vUv.y)), alpha);
+      }`,
+  });
+  const portalBeamInst = new InstancedMesh(portalBeamGeo, portalBeamMat, Math.max(1, portalEntries.length));
+  portalBeamInst.frustumCulled = false;
+  portalBeamInst.count = 0;
+  portalBeamInst.visible = false;
+  portalBeamInst.instanceMatrix.setUsage(DynamicDrawUsage);
+  for (let i = 0; i < Math.max(1, portalEntries.length); i++) {
+    portalBeamInst.setColorAt(i, tmpColor.setHex(0xffffff));
+  }
+  group.add(portalBeamInst);
+  disposables.push(portalRingMat, portalRingInst, portalBeamMat, portalBeamInst, portalBaseInst);
   portalBaseInst.instanceMatrix.needsUpdate = true;
   if (portalBaseInst.instanceColor) portalBaseInst.instanceColor.needsUpdate = true;
   group.add(portalBaseInst);
@@ -1270,7 +1316,13 @@ export function createArchipelagoScene(
   // Hide standalone portalBaseInst since all portal pedestals are now merged into their zone trim mesh (0 extra DC!)
   group.remove(portalBaseInst);
 
+  // Per-zone static foliage/trim meshes (2D culled per island so triangles stay ~34k-44k << 65k AND DCs stay <= 45!)
   for (let zi = 0; zi < zoneVisualGroups.length; zi++) {
+    const zInfo = map.zones[zi];
+    if (zInfo?.isSideVault && zoneOccBuckets[zi]!.length > 0) {
+      zoneTrimBuckets[zi]!.push(...zoneOccBuckets[zi]!);
+      zoneOccBuckets[zi]!.length = 0;
+    }
     const occMerged = bakeMergedVoxelPlacements(zoneOccBuckets[zi]!);
     if (occMerged) {
       const m = new Mesh(occMerged, occVoxelMat);
@@ -1311,7 +1363,7 @@ export function createArchipelagoScene(
   disposables.push(glowTex, lanternGlowGeo, lanternGlowMat, lanternGlowInst);
 
   const inViewXZ = (focusX: number, focusZ: number, x: number, z: number, padX = 0, padZ = 0): boolean =>
-    Math.abs(x - focusX) <= 21 + padX && z >= focusZ - 26 - padZ && z <= focusZ + 15 + padZ;
+    Math.abs(x - focusX) <= 18.5 + padX && z >= focusZ - 22.5 - padZ && z <= focusZ + 12.5 + padZ;
 
   let lastWindowX = 1e9;
   let lastWindowZ = 1e9;
@@ -1322,8 +1374,8 @@ export function createArchipelagoScene(
 
     for (let i = 0; i < zoneVisualGroups.length; i++) {
       const zg = zoneVisualGroups[i]!;
-      const px = Math.max(12.5, zg.radius * 0.56);
-      const pz = Math.max(13, zg.radius * 0.54);
+      const px = Math.max(10.5, zg.radius * 0.48);
+      const pz = Math.max(11.0, zg.radius * 0.46);
       zg.grp.visible = inViewXZ(focusX, focusZ, zg.cx, zg.cz, px, pz);
     }
     for (let i = 0; i < bridgeVisualGroups.length; i++) {
@@ -1429,6 +1481,8 @@ export function createArchipelagoScene(
       }
 
       let sealedGateCount = 0;
+      let barrierCount = 0;
+      let guideCount = 0;
       for (let i = 0; i < bridgeBarriers.length; i++) {
         const bb = bridgeBarriers[i]!;
         const liveBridge = liveMap.bridges[bb.bridgeIndex];
@@ -1438,28 +1492,50 @@ export function createArchipelagoScene(
         const toZone = liveMap.zones[liveBridge.toZoneId];
 
         if (liveBridge.routeKind === 'side_vault') {
-          bb.barrierMesh.visible = false;
           const inWin = inViewXZ(focusX, focusZ, bg.mx, bg.mz, 12, 11);
           if (liveBridge.unlocked) {
             bg.grp.visible = inWin;
             bg.grp.position.y += (0 - bg.grp.position.y) * 0.16;
             if (Math.abs(bg.grp.position.y) < 0.01) bg.grp.position.y = 0;
-            bb.guideMesh.visible = inWin;
+            if (inWin) {
+              dummy.position.set(bb.mx, bg.grp.position.y + 0.022, bb.mz);
+              dummy.rotation.set(0, -bb.angle, 0);
+              dummy.scale.set(bb.len * 0.86, 1, 1);
+              dummy.updateMatrix();
+              bridgeGuideInst.setMatrixAt(guideCount, dummy.matrix);
+              bridgeGuideInst.setColorAt(guideCount, tmpColor.setHex(bb.guideColorHex));
+              guideCount++;
+            }
           } else {
             bg.grp.position.y = -6.2;
             bg.grp.visible = false;
-            bb.guideMesh.visible = false;
           }
           continue;
         }
 
         const isOpen = (liveBridge.unlocked || unlockedStage >= liveBridge.toStage) && !liveBridge.sealedByChoice;
-        const showBarrier = !isOpen && !liveBridge.sealedByChoice && Boolean(fromZone?.activated);
-        bb.barrierMesh.visible = showBarrier;
+        const showBarrier =
+          !isOpen &&
+          !liveBridge.sealedByChoice &&
+          Boolean(fromZone?.activated) &&
+          inViewXZ(focusX, focusZ, bb.gateX, bb.gateZ, 9, 9);
         if (showBarrier) {
-          bb.barrierMat.uniforms.uPulse!.value = 0.58 + Math.sin(time * 4.8 + i) * 0.16;
+          dummy.position.set(bb.gateX, 1.16, bb.gateZ);
+          dummy.rotation.set(0, -bb.angle + Math.PI * 0.5, 0);
+          dummy.scale.set(bb.halfWidth * 2.02, 1, 1);
+          dummy.updateMatrix();
+          bridgeBarrierInst.setMatrixAt(barrierCount++, dummy.matrix);
         }
-        bb.guideMesh.visible = isOpen && !toZone?.activated;
+
+        if (isOpen && !toZone?.activated && inViewXZ(focusX, focusZ, bb.mx, bb.mz, 12, 11)) {
+          dummy.position.set(bb.mx, 0.022, bb.mz);
+          dummy.rotation.set(0, -bb.angle, 0);
+          dummy.scale.set(bb.len * 0.86, 1, 1);
+          dummy.updateMatrix();
+          bridgeGuideInst.setMatrixAt(guideCount, dummy.matrix);
+          bridgeGuideInst.setColorAt(guideCount, tmpColor.setHex(bb.guideColorHex));
+          guideCount++;
+        }
 
         if (
           liveBridge.sealedByChoice &&
@@ -1475,6 +1551,17 @@ export function createArchipelagoScene(
           sealedGateCount++;
         }
       }
+      bridgeBarrierInst.count = barrierCount;
+      bridgeBarrierInst.visible = barrierCount > 0;
+      if (barrierCount > 0) bridgeBarrierInst.instanceMatrix.needsUpdate = true;
+
+      bridgeGuideInst.count = guideCount;
+      bridgeGuideInst.visible = guideCount > 0;
+      if (guideCount > 0) {
+        bridgeGuideInst.instanceMatrix.needsUpdate = true;
+        if (bridgeGuideInst.instanceColor) bridgeGuideInst.instanceColor.needsUpdate = true;
+      }
+
       sealedGateInst.count = sealedGateCount;
       sealedGateInst.visible = sealedGateCount > 0;
       if (sealedGateCount > 0) {
@@ -1482,59 +1569,84 @@ export function createArchipelagoScene(
         if (sealedGateInst.instanceColor) sealedGateInst.instanceColor.needsUpdate = true;
       }
 
+      let pRingCount = 0;
+      let pBeamCount = 0;
       for (let i = 0; i < portalVisuals.length; i++) {
         const pv = portalVisuals[i]!;
         const zone = liveMap.zones[pv.zoneIdx];
         const isDescent = pv.kind === 'descent';
         const spec = isDescent ? zone?.descentPortal : zone?.portal;
         const active = Boolean(spec?.active && spec?.enabled);
+        if (!active || !inViewXZ(focusX, focusZ, pv.x, pv.z, 10, 10)) continue;
+
         const matchExtract =
           extractingZoneId >= 0
             ? pv.zoneIdx === extractingZoneId
             : extractingStage === pv.stageIndex;
         const prog = isDescent ? descentProgress : matchExtract ? extractionProgress : 0;
         const channeling = active && prog > 0.01;
+        const ringHex = isDescent
+          ? channeling
+            ? 0xff9b38
+            : 0xff3b6b
+          : channeling
+            ? 0xffe066
+            : pv.stageIndex === 4
+              ? 0x42ffc0
+              : 0x3df5b0;
 
-        pv.outerRing.visible = active;
-        if (active) {
-          pv.outerRing.rotation.y = time * (channeling ? 4.0 : 1.6);
-          if (isDescent) {
-            pv.outerMat.color.setHex(channeling ? 0xff9b38 : 0xff3b6b);
-          } else {
-            pv.outerMat.color.setHex(channeling ? 0xffe066 : pv.stageIndex === 4 ? 0x42ffc0 : 0x3df5b0);
-          }
-          pv.outerMat.opacity = 0.8 + Math.sin(time * 5.5) * 0.16;
-        }
-        pv.innerDisc.visible = active;
-        if (active) {
-          pv.innerMat.opacity = 0.28 + Math.sin(time * 4.8) * 0.09;
-        }
+        dummy.position.set(pv.x, 0.13, pv.z);
+        dummy.rotation.set(0, time * (channeling ? 4.0 : 1.6), 0);
+        dummy.scale.setScalar(2.02);
+        dummy.updateMatrix();
+        portalRingInst.setMatrixAt(pRingCount, dummy.matrix);
+        portalRingInst.setColorAt(pRingCount, tmpColor.setHex(ringHex));
+        pRingCount++;
 
-        pv.beamMesh.visible = active;
-        if (active) {
-          pv.beamMesh.rotation.y = time * (channeling ? 2.5 : 0.9) * (isDescent ? -1 : 1);
-          const sc = channeling ? 1.0 + prog * 0.26 : 1.0;
-          pv.beamMesh.scale.set(sc, 1, sc);
-          (pv.beamMat.uniforms.uColor!.value as Color).setHex(
-            isDescent
-              ? channeling
-                ? 0xff9436
-                : 0xff3b6b
-              : channeling
-                ? 0xffe066
-                : 0x3df5b0,
-          );
-          pv.beamMat.uniforms.uIntensity!.value = channeling
-            ? 0.62 + prog * 0.34
-            : 0.4 + Math.sin(time * 4.0) * 0.07;
-        }
+        dummy.position.set(pv.x, 0.11, pv.z);
+        dummy.rotation.set(0, -time * 2.2, 0);
+        dummy.scale.setScalar(1.38);
+        dummy.updateMatrix();
+        portalRingInst.setMatrixAt(pRingCount, dummy.matrix);
+        portalRingInst.setColorAt(pRingCount, tmpColor.setHex(isDescent ? 0xff4d6d : 0x2ceaa3));
+        pRingCount++;
 
-        pv.progressRing.visible = channeling;
         if (channeling) {
-          const progScale = 0.3 + prog * 0.92;
-          pv.progressRing.scale.set(progScale, 1, progScale);
-          pv.progressMat.opacity = 0.9;
+          const progScale = 0.55 + prog * 1.45;
+          dummy.position.set(pv.x, 0.15, pv.z);
+          dummy.rotation.set(0, time * 5.2, 0);
+          dummy.scale.setScalar(progScale);
+          dummy.updateMatrix();
+          portalRingInst.setMatrixAt(pRingCount, dummy.matrix);
+          portalRingInst.setColorAt(pRingCount, tmpColor.setHex(isDescent ? 0xff8c38 : 0xffe066));
+          pRingCount++;
         }
+
+        const sc = channeling ? 1.0 + prog * 0.26 : 1.0;
+        dummy.position.set(pv.x, 4.15, pv.z);
+        dummy.rotation.set(0, time * (channeling ? 2.5 : 0.9) * (isDescent ? -1 : 1), 0);
+        dummy.scale.set(sc, 1, sc);
+        dummy.updateMatrix();
+        portalBeamInst.setMatrixAt(pBeamCount, dummy.matrix);
+        portalBeamInst.setColorAt(
+          pBeamCount,
+          tmpColor.setHex(
+            isDescent ? (channeling ? 0xff9436 : 0xff3b6b) : channeling ? 0xffe066 : 0x3df5b0,
+          ),
+        );
+        pBeamCount++;
+      }
+      portalRingInst.count = pRingCount;
+      portalRingInst.visible = pRingCount > 0;
+      if (pRingCount > 0) {
+        portalRingInst.instanceMatrix.needsUpdate = true;
+        if (portalRingInst.instanceColor) portalRingInst.instanceColor.needsUpdate = true;
+      }
+      portalBeamInst.count = pBeamCount;
+      portalBeamInst.visible = pBeamCount > 0;
+      if (pBeamCount > 0) {
+        portalBeamInst.instanceMatrix.needsUpdate = true;
+        if (portalBeamInst.instanceColor) portalBeamInst.instanceColor.needsUpdate = true;
       }
 
       // Ch 2: Animate live molten-glaze fuse pulses racing along channels!

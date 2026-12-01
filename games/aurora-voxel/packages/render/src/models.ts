@@ -42,6 +42,9 @@ export function getBakedModelLibrary(): BakedModelLibrary {
       pistol: bakeCopperSparkPistol(),
       shotgun: bakeDragonScatterShotgun(),
       railgun: bakePrismRailLance(),
+      chakram: bakeMoonChakramLauncher(),
+      mortar: bakeGlazeMortarCannon(),
+      tether: bakeStarTetherCaster(),
     },
     pickups: {
       stardust: bakeStardustCrystal(),
@@ -220,6 +223,77 @@ function bakePrismRailLance(): BufferGeometry {
   b.box(2, 4, 15, 6, 6, 15, 0xf5c676);
   b.box(3, 5, 21, 5, 5, 22, 0xe8ffff, 1.0);
   return b.bake(0.062, true, false, 0);
+}
+
+/** High-Detail Moon Chakram Launcher ("回月轮刃") — ornate bronze crescent cradle holding a glowing cyan-jade lunar disc */
+function bakeMoonChakramLauncher(): BufferGeometry {
+  const b = new VoxelGridBuilder(15, 8, 19);
+  // Sculpted ivory & forged-bronze gauntlet grip
+  b.box(6, 0, 0, 8, 3, 3, 0xf0e9dc);
+  b.box(5, 3, 1, 9, 5, 6, 0x263047);
+  b.box(5, 5, 2, 9, 6, 5, 0xd98a36);
+  // Wide crescent-ring bronze launcher yoke cradling the disc on left & right
+  b.box(2, 3, 5, 12, 5, 7, 0xd48832);
+  b.box(1, 3, 6, 3, 5, 13, 0xc98232);
+  b.box(11, 3, 6, 13, 5, 13, 0xc98232);
+  b.box(2, 5, 6, 3, 6, 11, 0xf5c676);
+  b.box(11, 5, 6, 12, 6, 11, 0xf5c676);
+  // Glowing cyan-jade Lunar Chakram disc with ivory bevels & white-hot razor rim!
+  b.ellipsoid(7, 4, 12, 5.2, 0.9, 5.2, 0x4df0e6, 0.92);
+  b.ellipsoid(7, 4, 12, 3.8, 1.1, 3.8, 0xf2ece0, 0.25);
+  b.ellipsoid(7, 4, 12, 2.2, 1.2, 2.2, 0x1e283d, 0); // Hollow ring hub
+  b.box(6, 4, 11, 8, 5, 13, 0xbffffa, 1.0); // Levitating star-axis core
+  b.box(4, 4, 17, 10, 4, 18, 0xd8fffc, 1.0); // Front crescent razor edge
+  return b.bake(0.06, true, false, 0);
+}
+
+/** High-Detail Glaze Mortar Bombard ("封釉迫击炮") — chunky brass & dark-iron siege bombard with flared bell muzzle & molten kiln vents */
+function bakeGlazeMortarCannon(): BufferGeometry {
+  const b = new VoxelGridBuilder(13, 11, 18);
+  // Heavy walnut & brass recoil brace
+  b.box(4, 0, 0, 8, 3, 3, 0x663f26);
+  b.box(4, 0, 0, 8, 1, 1, 0xc98232);
+  // Bulbous dark-iron & glazed-obsidian siege breech chamber (angled slightly upward!)
+  b.box(3, 2, 3, 9, 8, 10, 0x222a3e);
+  b.box(2, 3, 4, 10, 7, 9, 0x2d3752);
+  // Glowing molten amber-orange kiln vents along both flanks & top sight!
+  b.box(1, 4, 5, 11, 6, 8, 0xff8c2b, 0.95);
+  b.box(5, 8, 5, 7, 9, 8, 0xffe066, 0.9);
+  // Forged-brass reinforcing barrel hoops & chunky elevated tube
+  b.box(3, 3, 9, 9, 9, 14, 0xd48832);
+  b.box(4, 4, 10, 8, 8, 15, 0x252e44);
+  b.box(2, 3, 11, 10, 9, 12, 0xf5c676);
+  // Wide flared bell muzzle + molten glaze furnace bore!
+  b.box(2, 2, 14, 10, 10, 16, 0xe09a3e);
+  b.box(3, 3, 16, 9, 9, 17, 0xf5c676);
+  b.box(4, 4, 16, 8, 8, 17, 0xffaa38, 0.95);
+  b.box(5, 5, 17, 7, 7, 17, 0xfff0a6, 1.0);
+  return b.bake(0.062, true, false, 0);
+}
+
+/** High-Detail Star Tether Caster ("牵星索炮") — forged-bronze & gunmetal harpoon gun with twin electric plasma coils & barbed star-anchor */
+function bakeStarTetherCaster(): BufferGeometry {
+  const b = new VoxelGridBuilder(13, 9, 21);
+  // Gunmetal stock & ivory insulated grip
+  b.box(5, 0, 0, 7, 3, 4, 0xf0e9dc);
+  b.box(4, 3, 2, 8, 6, 11, 0x252f47);
+  b.box(5, 6, 3, 7, 7, 10, 0xd98a36); // Bronze top rail
+  // Twin side-mounted electric violet & cyan plasma spool coils!
+  b.box(0, 3, 5, 3, 6, 9, 0xc98232);
+  b.box(9, 3, 5, 12, 6, 9, 0xc98232);
+  b.box(0, 4, 6, 2, 5, 8, 0xc278ff, 0.96);
+  b.box(10, 4, 6, 12, 5, 8, 0x4df0e6, 0.96);
+  // Crossbow-like forged-bronze magnetic limbs forward of the coils
+  b.box(1, 4, 11, 11, 5, 13, 0xe09a3e);
+  b.box(0, 4, 12, 1, 5, 15, 0xf5c676);
+  b.box(11, 4, 12, 12, 5, 15, 0xf5c676);
+  b.box(5, 3, 11, 7, 6, 16, 0x2d3956); // Harpoon launch track
+  // Front barbed star-anchor harpoon head!
+  b.box(6, 4, 14, 6, 5, 20, 0xbffffa, 1.0);
+  b.box(3, 4, 16, 9, 5, 17, 0xf5c676);
+  b.box(4, 4, 18, 8, 5, 18, 0x4df0e6, 0.95);
+  b.box(5, 4, 19, 7, 5, 20, 0xe8ffff, 1.0);
+  return b.bake(0.061, true, false, 0);
 }
 
 /** Faceted Golden Stardust Crystal Spire */
@@ -915,15 +989,21 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   swordPivot.add(swordMesh);
   body.add(swordPivot);
 
-  // 3 Distinct Sculpted Micro-Voxel Weapons (selective emissive keeps metal dark/rich and plasma glowing!)
+  // 6 Distinct Sculpted Micro-Voxel Weapons (selective emissive keeps metal dark/rich and plasma glowing!)
   const gunPivot = new Group();
   gunPivot.position.set(-0.56, 0.68, 0.24);
   const gunMat = createStylizedVoxelMaterial();
   const pistolMesh = new Mesh(lib.playerGuns.pistol, gunMat);
   const shotgunMesh = new Mesh(lib.playerGuns.shotgun, gunMat);
   const railgunMesh = new Mesh(lib.playerGuns.railgun, gunMat);
+  const chakramMesh = new Mesh(lib.playerGuns.chakram, gunMat);
+  const mortarMesh = new Mesh(lib.playerGuns.mortar, gunMat);
+  const tetherMesh = new Mesh(lib.playerGuns.tether, gunMat);
   shotgunMesh.visible = false;
   railgunMesh.visible = false;
+  chakramMesh.visible = false;
+  mortarMesh.visible = false;
+  tetherMesh.visible = false;
 
   // Floating Octahedral-style Rarity Star Gem above the equipped gun
   const gunTierGemMat = new MeshBasicMaterial({ color: 0xffe066 });
@@ -931,7 +1011,15 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   gunTierGem.position.set(0, 0.36, 0.42);
   gunTierGem.visible = false;
 
-  gunPivot.add(pistolMesh, shotgunMesh, railgunMesh, gunTierGem);
+  gunPivot.add(
+    pistolMesh,
+    shotgunMesh,
+    railgunMesh,
+    chakramMesh,
+    mortarMesh,
+    tetherMesh,
+    gunTierGem,
+  );
   body.add(gunPivot);
 
   return {
@@ -942,7 +1030,14 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
     bodyMat,
     swordPivot,
     gunPivot,
-    gunMeshes: { pistol: pistolMesh, shotgun: shotgunMesh, railgun: railgunMesh },
+    gunMeshes: {
+      pistol: pistolMesh,
+      shotgun: shotgunMesh,
+      railgun: railgunMesh,
+      chakram: chakramMesh,
+      mortar: mortarMesh,
+      tether: tetherMesh,
+    },
     gunTierGem,
     gunTierGemMat,
     aimRing,

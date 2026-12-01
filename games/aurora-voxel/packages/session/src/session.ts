@@ -11,6 +11,7 @@ import {
   equipBestInVault,
   getChapterInfo,
   getLoadoutPowerScore,
+  makeWeaponGear,
   mergeAllInVault,
   RARITY_META,
   RARITY_ORDER,
@@ -23,6 +24,7 @@ import {
   sortVaultItems,
   VALUABLE_META,
   WEAPON_GEAR_META,
+  WEAPON_IDS,
   type ChapterId,
   type ChapterInfo,
   type CoreRelicKind,
@@ -56,7 +58,7 @@ import {
 } from './meta.ts';
 
 const VALID_CATEGORIES: readonly GearCategory[] = ['weapon', 'core', 'valuable'];
-const VALID_WEAPONS: readonly WeaponId[] = ['pistol', 'shotgun', 'railgun'];
+const VALID_WEAPONS: readonly WeaponId[] = WEAPON_IDS;
 const VALID_CORES: readonly CoreRelicKind[] = ['aegis', 'thruster', 'prism'];
 const VALID_VALUABLES: readonly ValuableKind[] = ['shard', 'astrolabe', 'kiln_heart', 'celestial_seal'];
 const MAX_STORED_AD_KEYS = 96;
@@ -188,6 +190,7 @@ export interface CommitSettlementOutcome {
   duplicate: boolean;
   codexBonusStardust: number;
   newlyDiscovered: ValuableKind[];
+  tutorialBonusItems: GearItem[];
 }
 
 export interface SessionCommandResult {
@@ -881,12 +884,25 @@ export class AuroraSession {
   commitRaidSettlement(runId: number, settlement: RaidSettlement): CommitSettlementOutcome {
     const validRunId = Math.floor(runId);
     if (!Number.isFinite(validRunId) || validRunId < 1) {
-      return { committed: false, duplicate: false, codexBonusStardust: 0, newlyDiscovered: [] };
+      return {
+        committed: false,
+        duplicate: false,
+        codexBonusStardust: 0,
+        newlyDiscovered: [],
+        tutorialBonusItems: [],
+      };
     }
     if (this.vault.committedRunIds.indexOf(validRunId) >= 0) {
-      return { committed: false, duplicate: true, codexBonusStardust: 0, newlyDiscovered: [] };
+      return {
+        committed: false,
+        duplicate: true,
+        codexBonusStardust: 0,
+        newlyDiscovered: [],
+        tutorialBonusItems: [],
+      };
     }
 
+    const prevExtractions = this.vault.extractions;
     this.vault.committedRunIds.push(validRunId);
     if (this.vault.committedRunIds.length > MAX_STORED_COMMITTED_RUNS) {
       this.vault.committedRunIds.splice(0, this.vault.committedRunIds.length - MAX_STORED_COMMITTED_RUNS);
@@ -924,6 +940,16 @@ export class AuroraSession {
       this.vault.items.push(cloneGearItem(kept));
     }
 
+    // First-Extraction Tutorial Merge Bonus: grant 2 Uncommon Pistols on very first successful extraction (1+2=3 -> Rare Blue!)
+    const tutorialBonusItems: GearItem[] = [];
+    if (prevExtractions === 0 && settlement.extracted) {
+      for (let b = 0; b < 2; b++) {
+        const bonusGear = makeWeaponGear('pistol', 'uncommon', this.vault);
+        this.vault.items.push(bonusGear);
+        tutorialBonusItems.push(cloneGearItem(bonusGear));
+      }
+    }
+
     const codexRes = recordDiscoveredValuables(this.vault, settlement.keptItems);
     sortVaultItems(this.vault);
     this.persist();
@@ -933,6 +959,7 @@ export class AuroraSession {
       duplicate: false,
       codexBonusStardust: codexRes.bonusStardust,
       newlyDiscovered: codexRes.newlyDiscovered,
+      tutorialBonusItems,
     };
   }
 

@@ -29,6 +29,7 @@ import {
   CHEST_LOCKPICK_DURATION,
   HOLDOUT_EXTRACTION_DURATION,
   RARITY_META,
+  WEAPON_IDS,
   type AuroraWorld,
   type AutoTargetInfo,
   type BossId,
@@ -36,7 +37,6 @@ import {
   type PickupKind,
   type PropKind,
   type SimEvent,
-  type WeaponId,
 } from '@aurora-voxel/core';
 import { createArchipelagoScene, type ArchipelagoScene } from './archipelago-mesh.ts';
 import { FxSystem } from './fx.ts';
@@ -101,6 +101,9 @@ interface PropWobbleState {
 const MAX_ENEMIES_PER_KIND = 20;
 const MAX_PROPS_PER_KIND = 64;
 const MAX_PROJ_PER_KIND = 72;
+const MAX_BOLT_INST = 320;
+const MAX_ORB_INST = 192;
+const MAX_GROUND_RINGS = 224;
 const REGULAR_ENEMY_KINDS: readonly Exclude<EnemyKind, 'boss'>[] = [
   'roller',
   'prism',
@@ -110,7 +113,6 @@ const REGULAR_ENEMY_KINDS: readonly Exclude<EnemyKind, 'boss'>[] = [
 ];
 const PROP_KINDS: readonly PropKind[] = ['jar', 'pillar', 'parapet', 'brazier', 'vault_seal'];
 const PICKUP_KINDS: readonly PickupKind[] = ['stardust', 'heal', 'chest', 'loot'];
-const WEAPON_IDS: readonly WeaponId[] = ['pistol', 'shotgun', 'railgun'];
 
 export class AuroraRenderer {
   private readonly host: RenderHost;
@@ -300,7 +302,7 @@ export class AuroraRenderer {
         blending: AdditiveBlending,
         depthWrite: false,
       }),
-      192,
+      MAX_GROUND_RINGS,
     );
     this.groundRingInst.frustumCulled = false;
     this.groundRingInst.count = 0;
@@ -356,7 +358,7 @@ export class AuroraRenderer {
     this.boltProjInst = new InstancedMesh(
       new BoxGeometry(1, 1, 1),
       new MeshBasicMaterial({ color: 0xffffff }),
-      MAX_PROJ_PER_KIND * 3,
+      MAX_BOLT_INST,
     );
     this.boltProjInst.frustumCulled = false;
     this.boltProjInst.count = 0;
@@ -367,7 +369,7 @@ export class AuroraRenderer {
     this.orbProjInst = new InstancedMesh(
       new SphereGeometry(1, 10, 10),
       new MeshBasicMaterial({ color: 0xffffff }),
-      MAX_PROJ_PER_KIND * 2,
+      MAX_ORB_INST,
     );
     this.orbProjInst.frustumCulled = false;
     this.orbProjInst.count = 0;
@@ -667,12 +669,35 @@ export class AuroraRenderer {
         this.fx.spawnParryStarburst(world.player.x, 1.2, world.player.z, 0xffe066);
         this.fx.spawnShockRing(world.player.x, 0.18, world.player.z, 0x4df0e6, 3.8, 0.32);
         this.addTrauma(0.22, 0, 0);
+      } else if (ev.type === 'synergy_awakened') {
+        const sx = ev.x ?? world.player.x;
+        const sz = ev.z ?? world.player.z;
+        this.fx.spawnParryStarburst(sx, 1.38, sz, 0xffe066);
+        this.fx.spawnShockRing(sx, 0.2, sz, 0xffe066, 5.8, 0.44);
+        this.fx.spawnShockRing(sx, 0.28, sz, 0x4df0e6, 4.2, 0.32);
+        this.fx.spawnDirectionalSparks(sx, 0.9, sz, 0, 0, 0xffe066, 20, 3.14);
+        this.addTrauma(0.32, 0, 0);
+      } else if (ev.type === 'chakram_slapshot') {
+        this.fx.spawnParryStarburst(ev.x, 0.92, ev.z, 0xffe066);
+        this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0x64fff6, 3.4, 0.28);
+        this.fx.spawnDirectionalSparks(ev.x, 0.85, ev.z, ev.dirX, ev.dirZ, 0xffe066, 12, 0.9);
+      } else if (ev.type === 'tether_snapped') {
+        this.fx.spawnParryStarburst(ev.x, 0.95, ev.z, 0xc278ff);
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0xc278ff, 3.6, 0.3);
+        this.fx.spawnDirectionalSparks(ev.x, 0.85, ev.z, 0, 0, 0x64fff6, 14, 3.14);
+        this.addTrauma(0.22, 0, 0);
       } else if (ev.type === 'shot') {
         // CIVILIZED MOBILE CAMERA BUDGET: ZERO full-screen shake on regular shots!
         // Sell impact via local gun recoil + crisp muzzle flash + tiny directional kick only on heavy weapons!
-        this.gunRecoil = ev.weapon === 'shotgun' || ev.weapon === 'railgun' ? 1.55 : ev.overcharge ? 1.25 : 0.92;
+        const isHeavyGun =
+          ev.weapon === 'shotgun' || ev.weapon === 'railgun' || ev.weapon === 'mortar';
+        this.gunRecoil = isHeavyGun
+          ? 1.55
+          : ev.weapon === 'chakram' || ev.weapon === 'tether' || ev.overcharge
+            ? 1.25
+            : 0.92;
         this.fx.spawnMuzzleFlash(ev.x, ev.y, ev.z, ev.dirX, ev.dirZ, ev.overcharge);
-        if (ev.weapon === 'shotgun' || ev.weapon === 'railgun') {
+        if (isHeavyGun) {
           this.camKickX = Math.max(-0.08, Math.min(0.08, this.camKickX - ev.dirX * 0.05));
           this.camKickZ = Math.max(-0.08, Math.min(0.08, this.camKickZ - ev.dirZ * 0.05));
         }
@@ -687,7 +712,7 @@ export class AuroraRenderer {
       } else if (ev.type === 'lightning_arc') {
         this.fx.spawnLightningArc(ev.x1, ev.y1, ev.z1, ev.x2, ev.y2, ev.z2);
       } else if (ev.type === 'rail_beam') {
-        this.fx.spawnRailBeam(ev.x1, ev.y1, ev.z1, ev.x2, ev.y2, ev.z2);
+        this.fx.spawnRailBeam(ev.x1, ev.y1, ev.z1, ev.x2, ev.y2, ev.z2, ev.colorHex);
       } else if (ev.type === 'pickup_collected') {
         const col = ev.kind === 'heal' ? 0x3df5b0 : 0xffe066;
         this.fx.spawnShockRing(ev.x, 0.25, ev.z, col, 1.35, 0.2);
@@ -1031,7 +1056,7 @@ export class AuroraRenderer {
       autoTarget &&
       viewMode === 'combat' &&
       (world.phase === 'combat' || world.phase === 'bridge_open') &&
-      groundRingCount < 192
+      groundRingCount < MAX_GROUND_RINGS
     ) {
       this.dummy.position.set(autoTarget.x, 0.08, autoTarget.z);
       this.dummy.rotation.set(0, t * 2.8, 0);
@@ -1132,7 +1157,7 @@ export class AuroraRenderer {
       else this.tmpCol.setRGB(1, 1, 1);
       this.propInst[kind].setColorAt(idx, this.tmpCol);
 
-      if (kind === 'vault_seal' && !prop.sealExpired && groundRingCount < 192) {
+      if (kind === 'vault_seal' && !prop.sealExpired && groundRingCount < MAX_GROUND_RINGS) {
         this.dummy.position.set(prop.x, 0.07, prop.z);
         this.dummy.rotation.set(0, t * 3.0, 0);
         this.dummy.scale.setScalar(1.45 + Math.sin(t * 8.0) * 0.1);
@@ -1335,7 +1360,7 @@ export class AuroraRenderer {
             const halfArc = e.bossTelegraphKind === 'judgment_sweep' ? 0.72 : 0.24;
             const col = e.bossTelegraphKind === 'glide_sweep' ? 0x5ef7e2 : 0xff3e6c;
             this.fx.syncBossConeWarning(e.x, e.z, e.facingX, e.facingZ, halfArc, 13.5, col, prog, true);
-          } else if (groundRingCount < 192) {
+          } else if (groundRingCount < MAX_GROUND_RINGS) {
             const ringScale = 2.8 * (1.0 + Math.sin(t * 28) * 0.16);
             this.dummy.position.set(e.x, 0.08, e.z);
             this.dummy.rotation.set(0, 0, 0);
@@ -1409,7 +1434,7 @@ export class AuroraRenderer {
           this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
         }
 
-        if (e.spawnTimer > 0 && groundRingCount < 192) {
+        if (e.spawnTimer > 0 && groundRingCount < MAX_GROUND_RINGS) {
           const prog = 1 - e.spawnTimer / Math.max(0.05, e.spawnDuration);
           const ringScale = 1.45 * (1.35 - prog * 0.45);
           this.dummy.position.set(e.x, 0.08, e.z);
@@ -1419,7 +1444,7 @@ export class AuroraRenderer {
           this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
           this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0xb68aff));
           groundRingCount++;
-        } else if (e.telegraphTimer > 0 && kind !== 'sniper' && groundRingCount < 192) {
+        } else if (e.telegraphTimer > 0 && kind !== 'sniper' && groundRingCount < MAX_GROUND_RINGS) {
           const ringScale =
             (kind === 'bomber' ? 3.2 : e.isElite ? 1.45 : 1.05) * (1.0 + Math.sin(t * 28) * 0.16);
           this.dummy.position.set(e.x, 0.08, e.z);
@@ -1468,7 +1493,7 @@ export class AuroraRenderer {
     this.bossHaloGroup.visible = false;
     if (liveBossVis) {
       const spin = liveBossVis.phase2 ? 2.6 : 1.1;
-      if (groundRingCount + 1 < 192) {
+      if (groundRingCount + 1 < MAX_GROUND_RINGS) {
         this.dummy.position.set(liveBossVis.x, liveBossVis.y + 0.14, liveBossVis.z);
         this.dummy.rotation.set(0, t * spin, 0);
         this.dummy.scale.setScalar(2.74);
@@ -1538,9 +1563,11 @@ export class AuroraRenderer {
         kind === 'player_spark' ||
         kind === 'player_overcharge' ||
         kind === 'player_rail' ||
+        kind === 'player_tether' ||
+        kind === 'player_astral_spear' ||
         kind === 'enemy_sniper'
       ) {
-        if (boltCount < MAX_PROJ_PER_KIND * 3) {
+        if (boltCount < MAX_BOLT_INST) {
           this.dummy.rotation.set(0, Math.atan2(proj.vx, proj.vz), 0);
           if (kind === 'player_spark') {
             this.dummy.scale.set(0.16, 0.16, 1.45);
@@ -1551,6 +1578,12 @@ export class AuroraRenderer {
           } else if (kind === 'player_rail') {
             this.dummy.scale.set(0.22, 0.22, 3.6);
             this.tmpCol.setHex(0x9ffffc);
+          } else if (kind === 'player_tether') {
+            this.dummy.scale.set(0.24, 0.24, 2.35);
+            this.tmpCol.setHex(0xc278ff);
+          } else if (kind === 'player_astral_spear') {
+            this.dummy.scale.set(0.34, 0.34, 4.4);
+            this.tmpCol.setHex(0xffe066);
           } else {
             this.dummy.scale.set(0.18, 0.18, 3.2);
             this.tmpCol.setHex(0xff2a5f);
@@ -1559,6 +1592,67 @@ export class AuroraRenderer {
           this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
           this.boltProjInst.setColorAt(boltCount, this.tmpCol);
           boltCount++;
+        }
+      } else if (kind === 'player_chakram') {
+        const bladeCol = proj.chakramSlapshot
+          ? 0xffe066
+          : proj.chakramReturning
+            ? 0x98fff8
+            : 0x4df0e6;
+        const bSpan = Math.max(0.95, proj.radius * 2.15);
+        for (let bIdx = 0; bIdx < 2 && boltCount < MAX_BOLT_INST; bIdx++) {
+          this.dummy.position.set(proj.x, proj.y, proj.z);
+          this.dummy.rotation.set(0, t * 18 + proj.id + bIdx * (Math.PI * 0.5), 0);
+          this.dummy.scale.set(bSpan, 0.14, bSpan * 0.24);
+          this.dummy.updateMatrix();
+          this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
+          this.boltProjInst.setColorAt(boltCount, this.tmpCol.setHex(bladeCol));
+          boltCount++;
+        }
+        if (groundRingCount < MAX_GROUND_RINGS) {
+          const vortexActive =
+            Boolean(proj.chakramReturning) && world.hasPermanentWeaponTrait('chakram', 'epic');
+          this.dummy.position.set(proj.x, vortexActive ? 0.12 : proj.y, proj.z);
+          this.dummy.rotation.set(0, -t * 14, 0);
+          this.dummy.scale.setScalar(vortexActive ? 2.65 : proj.radius * 1.65);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(
+            groundRingCount,
+            this.tmpCol.setHex(proj.chakramSlapshot ? 0xffe066 : vortexActive ? 0xc278ff : 0x4df0e6),
+          );
+          groundRingCount++;
+        }
+      } else if (kind === 'player_mortar') {
+        if (orbCount < MAX_ORB_INST) {
+          const mRad = proj.isClusterMini ? 0.3 : 0.44;
+          this.dummy.position.set(proj.x, proj.y, proj.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.setScalar(mRad);
+          this.dummy.updateMatrix();
+          this.orbProjInst.setMatrixAt(orbCount, this.dummy.matrix);
+          this.orbProjInst.setColorAt(
+            orbCount,
+            this.tmpCol.setHex(proj.isClusterMini ? 0xffe066 : 0xff9c36),
+          );
+          orbCount++;
+        }
+        if (
+          proj.targetX !== undefined &&
+          proj.targetZ !== undefined &&
+          groundRingCount < MAX_GROUND_RINGS
+        ) {
+          const ringR = (proj.blastRadius ?? 3.1) * (0.94 + Math.sin(t * 20 + proj.id) * 0.06);
+          this.dummy.position.set(proj.targetX, 0.08, proj.targetZ);
+          this.dummy.rotation.set(0, t * 3.5, 0);
+          this.dummy.scale.setScalar(ringR);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(
+            groundRingCount,
+            this.tmpCol.setHex(proj.isClusterMini ? 0xffe066 : 0xff8c2b),
+          );
+          groundRingCount++;
         }
       } else if (kind === 'player_missile') {
         if (missileCount < MAX_PROJ_PER_KIND) {
@@ -1574,7 +1668,7 @@ export class AuroraRenderer {
           this.dummy.updateMatrix();
           this.parryOrbProjInst.setMatrixAt(parryOrbCount++, this.dummy.matrix);
         }
-      } else if (boltCount < MAX_PROJ_PER_KIND * 3) {
+      } else if (boltCount < MAX_BOLT_INST) {
         this.dummy.rotation.set(t * 4, t * 7.5 + proj.id, 0);
         const rad = kind === 'reflected_siege' ? 0.92 : kind === 'grenade' ? 0.48 : 0.44;
         const col = kind === 'reflected_siege' ? 0x4df0e6 : kind === 'grenade' ? 0xf5b952 : 0xff3e6c;
@@ -1594,7 +1688,7 @@ export class AuroraRenderer {
         this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
       }
 
-      if ((kind === 'enemy_parryable' || kind === 'reflected_siege') && groundRingCount < 192) {
+      if ((kind === 'enemy_parryable' || kind === 'reflected_siege') && groundRingCount < MAX_GROUND_RINGS) {
         const rS = (kind === 'reflected_siege' ? 1.05 : 0.85) + Math.sin(t * 20) * 0.08;
         this.dummy.position.set(proj.x, 0.08, proj.z);
         this.dummy.rotation.set(0, t * 4, 0);
@@ -1604,6 +1698,148 @@ export class AuroraRenderer {
         const colHex = kind === 'reflected_siege' ? 0x4df0e6 : 0xffc94d;
         this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(colHex));
         groundRingCount++;
+      }
+    }
+
+    // 4a. Batched Active TetherLinks (+ Epic Tripwires), RailArcZones & GlazePoolZones (0 extra Draw Calls!)
+    if (!isTitlePreview) {
+      for (let i = 0; i < world.tetherLinks.length; i++) {
+        const lk = world.tetherLinks[i]!;
+        const dx = lk.anchorX - p.x;
+        const dz = lk.anchorZ - p.z;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen > 0.15 && boltCount < MAX_BOLT_INST) {
+          this.dummy.position.set((p.x + lk.anchorX) * 0.5, 0.82, (p.z + lk.anchorZ) * 0.5);
+          this.dummy.rotation.set(0, Math.atan2(dx, dz), 0);
+          const pulseW = 0.13 + Math.sin(t * 28 + lk.id) * 0.03;
+          this.dummy.scale.set(pulseW, pulseW, segLen);
+          this.dummy.updateMatrix();
+          this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
+          this.boltProjInst.setColorAt(
+            boltCount,
+            this.tmpCol.setHex(Math.sin(t * 24 + lk.id) > 0 ? 0x64fff6 : 0xc278ff),
+          );
+          boltCount++;
+        }
+        if (groundRingCount < MAX_GROUND_RINGS) {
+          this.dummy.position.set(lk.anchorX, 0.09, lk.anchorZ);
+          this.dummy.rotation.set(0, -t * 6, 0);
+          this.dummy.scale.setScalar(1.22 + Math.sin(t * 16 + lk.id) * 0.08);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0xc278ff));
+          groundRingCount++;
+        }
+      }
+
+      if (world.hasPermanentWeaponTrait('tether', 'epic') && world.tetherLinks.length >= 2) {
+        for (let a = 0; a < world.tetherLinks.length; a++) {
+          for (let b = a + 1; b < world.tetherLinks.length; b++) {
+            const la = world.tetherLinks[a]!;
+            const lb = world.tetherLinks[b]!;
+            const sdx = lb.anchorX - la.anchorX;
+            const sdz = lb.anchorZ - la.anchorZ;
+            const sLen = Math.hypot(sdx, sdz);
+            if (sLen > 0.25 && sLen <= 10.0 && boltCount < MAX_BOLT_INST) {
+              this.dummy.position.set(
+                (la.anchorX + lb.anchorX) * 0.5,
+                0.76,
+                (la.anchorZ + lb.anchorZ) * 0.5,
+              );
+              this.dummy.rotation.set(0, Math.atan2(sdx, sdz), 0);
+              this.dummy.scale.set(0.18, 0.14, sLen);
+              this.dummy.updateMatrix();
+              this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
+              this.boltProjInst.setColorAt(
+                boltCount,
+                this.tmpCol.setHex(Math.sin(t * 32 + a) > 0 ? 0xffe066 : 0x64fff6),
+              );
+              boltCount++;
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < world.railArcZones.length; i++) {
+        const rz = world.railArcZones[i]!;
+        const sdx = rz.x2 - rz.x1;
+        const sdz = rz.z2 - rz.z1;
+        const sLen = Math.hypot(sdx, sdz);
+        if (sLen > 0.2 && boltCount < MAX_BOLT_INST) {
+          this.dummy.position.set((rz.x1 + rz.x2) * 0.5, 0.14, (rz.z1 + rz.z2) * 0.5);
+          this.dummy.rotation.set(0, Math.atan2(sdx, sdz), 0);
+          this.dummy.scale.set(0.28, 0.09, sLen);
+          this.dummy.updateMatrix();
+          this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
+          this.boltProjInst.setColorAt(
+            boltCount,
+            this.tmpCol.setHex(Math.sin(t * 30 + rz.id) > 0 ? 0xc278ff : 0x64fff6),
+          );
+          boltCount++;
+        }
+      }
+
+      for (let i = 0; i < world.blackHoles.length; i++) {
+        const bh = world.blackHoles[i]!;
+        const lifeRatio = Math.min(1, bh.life / Math.max(0.01, bh.maxLife));
+        const pulse = 1 + Math.sin(t * 24 + bh.id) * 0.08;
+        if (orbCount < MAX_ORB_INST) {
+          const coreScale = 0.54 + lifeRatio * 0.4;
+          this.dummy.position.set(bh.x, 0.76, bh.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.setScalar(coreScale);
+          this.dummy.updateMatrix();
+          this.orbProjInst.setMatrixAt(orbCount, this.dummy.matrix);
+          this.orbProjInst.setColorAt(orbCount, this.tmpCol.setHex(0x12082a));
+          orbCount++;
+        }
+        if (groundRingCount + 1 < MAX_GROUND_RINGS) {
+          const outerScale = bh.radius * (0.94 - lifeRatio * 0.18) * pulse;
+          this.dummy.position.set(bh.x, 0.14, bh.z);
+          this.dummy.rotation.set(0, t * 4.5, 0);
+          this.dummy.scale.setScalar(outerScale);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0x9b5cff));
+          groundRingCount++;
+
+          const innerScale = bh.radius * 0.55 * (1 - lifeRatio * 0.35);
+          this.dummy.position.set(bh.x, 0.28, bh.z);
+          this.dummy.rotation.set(0, -t * 7.5, 0);
+          this.dummy.scale.setScalar(innerScale);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0x4df0e6));
+          groundRingCount++;
+        }
+      }
+
+      for (let i = 0; i < world.glazePools.length; i++) {
+        const gp = world.glazePools[i]!;
+        if (groundRingCount + 1 < MAX_GROUND_RINGS) {
+          const fade = Math.max(0.35, 1 - gp.life / Math.max(0.1, gp.maxLife));
+          this.dummy.position.set(gp.x, 0.075, gp.z);
+          this.dummy.rotation.set(0, t * 2.4 + gp.id, 0);
+          this.dummy.scale.setScalar(gp.radius * (0.96 + Math.sin(t * 12 + gp.id) * 0.04));
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(
+            groundRingCount,
+            this.tmpCol.setRGB(1.0 * fade, 0.48 * fade, 0.16 * fade),
+          );
+          groundRingCount++;
+
+          this.dummy.position.set(gp.x, 0.085, gp.z);
+          this.dummy.rotation.set(0, -t * 4.0 + gp.id, 0);
+          this.dummy.scale.setScalar(gp.radius * 0.55);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(
+            groundRingCount,
+            this.tmpCol.setRGB(1.0 * fade, 0.84 * fade, 0.34 * fade),
+          );
+          groundRingCount++;
+        }
       }
     }
 
@@ -1627,7 +1863,7 @@ export class AuroraRenderer {
     if (parryOrbCount > 0) this.parryOrbProjInst.instanceMatrix.needsUpdate = true;
 
     // 4b. Grenade Ground Blast Ring (live drag preview OR flying grenade landing point!)
-    if ((dragPreview?.kind === 'grenade' || hasActiveGrenade) && groundRingCount < 192) {
+    if ((dragPreview?.kind === 'grenade' || hasActiveGrenade) && groundRingCount < MAX_GROUND_RINGS) {
       const gx = dragPreview?.kind === 'grenade' ? dragPreview.targetX : activeGrenadeX;
       const gz = dragPreview?.kind === 'grenade' ? dragPreview.targetZ : activeGrenadeZ;
       const pulse = 4.4 + Math.sin(t * 20) * 0.16;
@@ -1718,7 +1954,7 @@ export class AuroraRenderer {
         lootBeamCount++;
       }
 
-      if ((isHeal || isChest || isLoot) && groundRingCount < 192) {
+      if ((isHeal || isChest || isLoot) && groundRingCount < MAX_GROUND_RINGS) {
         const rs = (isChest ? (isGrandChest ? 2.15 : 1.95) : isLoot ? 1.0 : 0.76) + Math.sin(t * 7 + item.id) * 0.07;
         this.dummy.position.set(item.x, 0.06, item.z);
         this.dummy.rotation.set(0, t * 2.2, 0);
@@ -1734,7 +1970,7 @@ export class AuroraRenderer {
         groundRingCount++;
       }
 
-      if (isChest && lockProg > 0 && groundRingCount < 192) {
+      if (isChest && lockProg > 0 && groundRingCount < MAX_GROUND_RINGS) {
         const chargeR = 0.42 + lockProg * (isGrandChest ? 1.72 : 1.52);
         this.dummy.position.set(item.x, 0.095, item.z);
         this.dummy.rotation.set(0, -t * 6.5, 0);
@@ -1796,12 +2032,12 @@ export class AuroraRenderer {
         targetOffY = 4.2;
         targetOffZ = 9.2;
       } else {
-        targetLookX = p.x + 2.05;
-        targetLookY = 0.92;
+        targetLookX = p.x + 2.02;
+        targetLookY = 0.54;
         targetLookZ = p.z;
         targetOffX = -0.35;
-        targetOffY = 3.55;
-        targetOffZ = 8.8;
+        targetOffY = 3.72;
+        targetOffZ = 9.15;
       }
       modeFov = 27.5;
     } else if (isTitlePreview) {

@@ -26,9 +26,15 @@ import {
   sellAllValuablesInVault,
   SIDE_VAULT_CHEST_DURATION,
   SIDE_VAULT_SEAL_DURATION,
+  SYNERGY_DEFS,
+  SYNERGY_IDS,
+  WEAPON_GEAR_META,
+  WEAPON_IDS,
   type ChapterId,
   type DifficultyId,
   type InputState,
+  type SynergyId,
+  type WeaponId,
 } from '@aurora-voxel/core';
 import { bakeSfxBank, encodeWavPcm16, SAMPLE_RATE } from '@aurora-voxel/audio';
 
@@ -424,6 +430,9 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     for (let w = 0; w < 2; w++) {
       for (const e of world.enemies) e.alive = false;
       for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+      if (w === 0 && world.phase === 'choosing_upgrade') {
+        expect(world.pickUpgrade(0)).toBe(true);
+      }
     }
     expect(z2.portal.enabled).toBe(true);
     expect(z2.portal.active).toBe(true);
@@ -873,6 +882,9 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     for (let w = 0; w < 2; w++) {
       for (const e of world.enemies) e.alive = false;
       for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+      if (w === 0 && world.phase === 'choosing_upgrade') {
+        expect(world.pickUpgrade(0)).toBe(true);
+      }
     }
     expect(world.pickUpgrade(0)).toBe(true);
     expect(z2.portal.active).toBe(true);
@@ -1270,6 +1282,9 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     for (let w = 0; w < 2; w++) {
       for (const e of wExpire.enemies) e.alive = false;
       for (let i = 0; i < 110; i++) wExpire.step(1 / 60, IDLE_INPUT);
+      if (w === 0 && wExpire.phase === 'choosing_upgrade') {
+        expect(wExpire.pickUpgrade(0)).toBe(true);
+      }
     }
     expect(wExpire.phase).toBe('choosing_upgrade');
     expect(wExpire.pickUpgrade(0)).toBe(true);
@@ -1406,4 +1421,732 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     expect(world.descendToNextDepth()).toBe(true);
     expect(world.doubleChestAppraisalUsed).toBe(true);
   });
+
+  it('implements all 6 distinct weapons (chakram return homing + catch refund, mortar high-parabola over cover, tether anchor shock & pull)', () => {
+    expect(WEAPON_IDS).toEqual(['pistol', 'shotgun', 'railgun', 'chakram', 'mortar', 'tether']);
+    for (const wid of WEAPON_IDS) {
+      expect(WEAPON_GEAR_META[wid].epicTrait.length).toBeGreaterThan(8);
+      expect(WEAPON_GEAR_META[wid].legendaryTrait.length).toBeGreaterThan(8);
+    }
+
+    const world = new AuroraWorld(9001);
+    world.enemies.length = 0;
+    world.props.length = 0;
+    world.player.x = 0;
+    world.player.z = 4.0;
+
+    // 1. CHAKRAM: outbound pierce -> live homing return curve to moved player + catch fireCooldown refund!
+    world.setWeapon('chakram');
+    world.enemies.push({
+      ...createDummyEnemy(9101, 0, -2.5, 400),
+    });
+    world.player.fireCooldown = 0;
+    world.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    const chakram = world.projectiles.find((p) => p.kind === 'player_chakram')!;
+    expect(chakram).toBeDefined();
+
+    // Step outbound until enemy is pierced once and chakram transitions to returning
+    const dummy = world.enemies[0]!;
+    for (let i = 0; i < 32; i++) world.step(1 / 60, IDLE_INPUT);
+    const hpAfterOutbound = dummy.hp;
+    expect(hpAfterOutbound).toBeLessThan(400);
+    expect(chakram.chakramReturning).toBe(true);
+
+    // Move player laterally to x = +5.0 -> returning chakram curves toward live player x and catches for CD refund!
+    world.player.x = 5.0;
+    world.player.z = 4.0;
+    world.player.fireCooldown = 0.85;
+    let caught = false;
+    for (let i = 0; i < 55; i++) {
+      const cdBefore = world.player.fireCooldown;
+      world.step(1 / 60, IDLE_INPUT);
+      if (!chakram.alive) {
+        // Catch refunded ~0.12s on top of normal 1/60s dt tick!
+        expect(cdBefore - world.player.fireCooldown).toBeGreaterThan(0.11);
+        caught = true;
+        break;
+      }
+    }
+    expect(caught).toBe(true);
+
+    // Overclock T3 Chakram throws twin blades
+    world.player.weaponOverclockTiers.chakram = 3;
+    world.player.fireCooldown = 0;
+    world.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    expect(world.projectiles.filter((p) => p.kind === 'player_chakram').length).toBe(2);
+    world.projectiles.length = 0;
+
+    // 2. MORTAR: high-parabola vy arc clears blocking pillar & parapet mid-flight, explodes on landing & ignites brazier!
+    world.setWeapon('mortar');
+    world.player.x = 0;
+    world.player.z = 5.5;
+    world.props.push({
+      id: 9201,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'pillar',
+      x: 0,
+      z: 2.2,
+      radius: 1.15,
+      height: 4.2,
+      rotationY: 0,
+      hp: 80,
+      maxHp: 80,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: 1,
+      damageStage: 0,
+    });
+    const targetBrazier = {
+      id: 9202,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'brazier' as const,
+      x: 0,
+      z: -4.8,
+      radius: 0.75,
+      height: 1.2,
+      rotationY: 0,
+      hp: 18,
+      maxHp: 18,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: 1,
+      damageStage: 0 as const,
+    };
+    world.props.push(targetBrazier);
+    const mortarEnemy = createDummyEnemy(9203, 0.8, -4.6, 260);
+    world.enemies.length = 0;
+    world.enemies.push(mortarEnemy);
+    world.player.fireCooldown = 0;
+    world.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    const shell = world.projectiles.find((p) => p.kind === 'player_mortar')!;
+    expect(shell).toBeDefined();
+    expect(shell.vy).toBeGreaterThan(5);
+
+    let peakY = shell.y;
+    for (let i = 0; i < 45; i++) {
+      world.step(1 / 60, IDLE_INPUT);
+      if (shell.alive && shell.y > peakY) peakY = shell.y;
+    }
+    expect(peakY).toBeGreaterThan(2.0); // True parabolic arc!
+    expect(shell.alive).toBe(false);
+    expect(world.props[0]!.alive).toBe(true); // Blocking pillar was cleared overhead!
+    expect(targetBrazier.alive).toBe(false); // Brazier ignited on landing!
+    expect(mortarEnemy.hp).toBeLessThan(260);
+
+    // 3. TETHER: anchors onto pillar OR enemy, pulses 0.45s shock damage & pulls enemies toward anchored pillar!
+    world.props.length = 0;
+    world.enemies.length = 0;
+    world.setWeapon('tether');
+    world.player.x = 0;
+    world.player.z = 5.0;
+    const anchorPillar = {
+      id: 9301,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'pillar' as const,
+      x: 0,
+      z: -1.0,
+      radius: 1.0,
+      height: 4.0,
+      rotationY: 0,
+      hp: 90,
+      maxHp: 90,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: 1,
+      damageStage: 0 as const,
+    };
+    world.props.push(anchorPillar);
+    const pulledEnemy = createDummyEnemy(9302, 4.2, -1.0, 300);
+    world.enemies.push(pulledEnemy);
+    world.player.fireCooldown = 0;
+    world.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    for (let i = 0; i < 15; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(world.tetherLinks.length).toBe(1);
+    expect(world.tetherLinks[0]!.anchorKind).toBe('prop');
+
+    const startDistToPillar = Math.hypot(pulledEnemy.x - anchorPillar.x, pulledEnemy.z - anchorPillar.z);
+    for (let i = 0; i < 32; i++) world.step(1 / 60, IDLE_INPUT);
+    const afterDistToPillar = Math.hypot(pulledEnemy.x - anchorPillar.x, pulledEnemy.z - anchorPillar.z);
+    expect(afterDistToPillar).toBeLessThan(startDistToPillar - 0.4);
+
+    // Direct enemy tether pulses shock every 0.45s
+    world.tetherLinks.length = 0;
+    world.props.length = 0;
+    pulledEnemy.x = 0;
+    pulledEnemy.z = 0;
+    const hpBeforeShock = pulledEnemy.hp;
+    world.player.fireCooldown = 0;
+    world.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    for (let i = 0; i < 12; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(world.tetherLinks.some((lk) => lk.anchorKind === 'enemy' && lk.anchorId === pulledEnemy.id)).toBe(true);
+    const hpAfterHarpoon = pulledEnemy.hp;
+    expect(hpAfterHarpoon).toBeLessThan(hpBeforeShock);
+    for (let i = 0; i < 32; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(pulledEnemy.hp).toBeLessThan(hpAfterHarpoon); // 0.45s shock tick landed!
+  });
+
+  it('strictly gates all 12 Purple (epic) & Gold (legendary) weapon traits on permanent rarity (never temporary T3 overclock)', () => {
+    const makeTraitWorld = (weapon: WeaponId, rarity: 'rare' | 'epic' | 'legendary', chapter: ChapterId = 1) => {
+      const vault = createStarterVault();
+      const gear = makeWeaponGear(weapon, rarity, `perm_${weapon}_${rarity}`);
+      vault.items.push(gear);
+      vault.equippedPrimaryUid = gear.uid;
+      const loadout = resolvePlayerLoadout(vault);
+      const w = new AuroraWorld(9400, loadout.meta, 'standard', weapon, loadout, 1, chapter);
+      w.enemies.length = 0;
+      w.props.length = 0;
+      w.player.x = 0;
+      w.player.z = 4.0;
+      return w;
+    };
+
+    // 0. NEGATIVE GUARDRAIL: Rare permanent weapon + T3 temporary in-run overclock NEVER unlocks Epic or Legendary traits!
+    for (const wid of WEAPON_IDS) {
+      const rareW = makeTraitWorld(wid, 'rare');
+      rareW.player.weaponOverclockTiers[wid] = 3;
+      expect(rareW.hasPermanentWeaponTrait(wid, 'epic')).toBe(false);
+      expect(rareW.hasPermanentWeaponTrait(wid, 'legendary')).toBe(false);
+    }
+    const rareMortar = makeTraitWorld('mortar', 'rare');
+    rareMortar.player.weaponOverclockTiers.mortar = 3;
+    rareMortar.enemies.push(createDummyEnemy(9401, 0, -2.5, 400));
+    rareMortar.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    for (let i = 0; i < 50; i++) rareMortar.step(1 / 60, IDLE_INPUT);
+    expect(rareMortar.glazePools.length).toBe(0); // No Epic glaze pool on Rare+T3!
+
+    // 1 & 2. PISTOL Epic (4th shot 3.5s sparkMarkTimer: +25% vuln & -35% slow) + Legendary (slash mark detonation 3.4m)
+    const legPistol = makeTraitWorld('pistol', 'legendary');
+    const pTarget = createDummyEnemy(9411, 0, 1.2, 500);
+    const pBystander = createDummyEnemy(9412, 2.4, 1.2, 500);
+    legPistol.enemies.push(pTarget, pBystander);
+    legPistol.player.shotCounter = 3; // Next shot is 4th overcharge!
+    legPistol.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    for (let i = 0; i < 10; i++) legPistol.step(1 / 60, IDLE_INPUT);
+    expect(pTarget.sparkMarkTimer ?? 0).toBeGreaterThan(3.0);
+
+    // Marked enemy takes +25% vulnerability compared to unmarked bystander
+    const unmarkedCheck = createDummyEnemy(9413, -2.4, 1.2, 500);
+    legPistol.enemies.push(unmarkedCheck);
+    legPistol.projectiles.push(
+      makeTestBullet(9414, 0, 1.2, 0, -20, 20),
+      makeTestBullet(9415, -2.4, 1.2, 0, -20, 20),
+    );
+    legPistol.step(1 / 60, IDLE_INPUT);
+    expect(500 - unmarkedCheck.hp).toBe(20);
+    // pTarget lost 25 from that 20-dmg test bullet!
+    const bystanderBeforeSlash = pBystander.hp;
+    legPistol.player.x = 0;
+    legPistol.player.z = 2.8;
+    legPistol.performSlash(0, -1);
+    for (let i = 0; i < 8; i++) legPistol.step(1 / 60, IDLE_INPUT);
+    expect(pTarget.sparkMarkTimer ?? 0).toBe(0); // Consumed!
+    expect(pBystander.hp).toBeLessThan(bystanderBeforeSlash); // 3.4m mark blast hit bystander!
+
+    // 3 & 4. SHOTGUN Epic (>=3 pellets bowling ram) + Legendary (close >=4 pellets / prop shatter 6.5m shockwave)
+    const legShotgun = makeTraitWorld('shotgun', 'legendary');
+    const frontRam = createDummyEnemy(9421, 0, 1.8, 500);
+    const rearPin = createDummyEnemy(9422, 0, -0.2, 500);
+    const farWaveTarget = createDummyEnemy(9423, 1.8, -1.6, 500);
+    legShotgun.enemies.push(frontRam, rearPin, farWaveTarget);
+    legShotgun.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    let sawRam = false;
+    for (let i = 0; i < 20; i++) {
+      legShotgun.step(1 / 60, IDLE_INPUT);
+      if ((frontRam.ramTimer ?? 0) > 0) sawRam = true;
+    }
+    expect(sawRam).toBe(true);
+    expect(rearPin.hp).toBeLessThan(500); // Bowling ram + shockwave hit rear enemy!
+    expect(farWaveTarget.hp).toBeLessThan(500); // 6.5m cliff-breaker shockwave reached far target!
+
+    // 5 & 6. RAILGUN Epic (pierces jar/parapet & ignites brazier) + Legendary (pillar/mirror 1.35x ricochet + 2.2s RailArcZone)
+    const legRail = makeTraitWorld('railgun', 'legendary');
+    const lowParapet = {
+      id: 9431,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'parapet' as const,
+      x: 0,
+      z: 1.5,
+      radius: 0.9,
+      height: 1.1,
+      rotationY: 0,
+      hp: 32,
+      maxHp: 32,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: -1,
+      damageStage: 0 as const,
+    };
+    const inlineBrazier = {
+      id: 9432,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'brazier' as const,
+      x: 0,
+      z: 0.2,
+      radius: 0.75,
+      height: 1.2,
+      rotationY: 0,
+      hp: 18,
+      maxHp: 18,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: -1,
+      damageStage: 0 as const,
+    };
+    const bouncePillar = {
+      id: 9433,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'pillar' as const,
+      x: 0,
+      z: -6.2,
+      radius: 1.05,
+      height: 4.0,
+      rotationY: 0,
+      hp: 220,
+      maxHp: 220,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: -1,
+      damageStage: 0 as const,
+    };
+    legRail.props.push(lowParapet, inlineBrazier, bouncePillar);
+    const reflectedTarget = createDummyEnemy(9434, 5.5, -1.5, 400);
+    legRail.enemies.push(reflectedTarget);
+    legRail.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    for (let i = 0; i < 24; i++) legRail.step(1 / 60, IDLE_INPUT);
+    expect(inlineBrazier.alive).toBe(false); // Epic ignited brazier!
+    expect(legRail.railArcZones.length).toBeGreaterThanOrEqual(1); // Legendary left 2.2s RailArcZone!
+    expect(reflectedTarget.hp).toBeLessThan(400); // Ricochet beam struck off-axis enemy!
+
+    // Verify RailArcZone shocks enemies crossing it
+    const zoneCrosser = createDummyEnemy(
+      9435,
+      (legRail.railArcZones[0]!.x1 + legRail.railArcZones[0]!.x2) * 0.5,
+      (legRail.railArcZones[0]!.z1 + legRail.railArcZones[0]!.z2) * 0.5,
+      300,
+    );
+    legRail.enemies.push(zoneCrosser);
+    for (let i = 0; i < 25; i++) legRail.step(1 / 60, IDLE_INPUT);
+    expect(zoneCrosser.hp).toBeLessThan(300);
+
+    // 7 & 8. CHAKRAM Epic (3.2m returning vortex pull) + Legendary (Full-Moon Slapshot <=3.6m at 1.8x speed & 1.75x dmg)
+    const legChakram = makeTraitWorld('chakram', 'legendary');
+    legChakram.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    const chk = legChakram.projectiles.find((p) => p.kind === 'player_chakram')!;
+    for (let i = 0; i < 30; i++) {
+      legChakram.step(1 / 60, IDLE_INPUT);
+      if (chk.chakramReturning) break;
+    }
+    expect(chk.chakramReturning).toBe(true);
+    const vortexMob = createDummyEnemy(9441, chk.x + 1.4, chk.z + 2.0, 400);
+    vortexMob.stunTimer = 5.0;
+    const startVortexX = vortexMob.x;
+    legChakram.enemies.push(vortexMob);
+    for (let i = 0; i < 10; i++) legChakram.step(1 / 60, IDLE_INPUT);
+    expect(vortexMob.x).toBeLessThan(startVortexX - 0.08); // Pulled inward toward returning blade path!
+
+    // Step until returning chakram is within 3.6m of player, then performSlash -> Full-Moon Slapshot!
+    for (let i = 0; i < 30; i++) {
+      if (Math.hypot(chk.x - legChakram.player.x, chk.z - legChakram.player.z) <= 3.4) break;
+      legChakram.step(1 / 60, IDLE_INPUT);
+    }
+    const dmgBeforeSlap = chk.damage;
+    legChakram.consumeEvents();
+    legChakram.performSlash(0, -1);
+    expect(chk.chakramSlapshot).toBe(true);
+    expect(chk.chakramReturning).toBe(false);
+    expect(chk.damage).toBeGreaterThanOrEqual(Math.round(dmgBeforeSlap * 1.7));
+    expect(Math.hypot(chk.vx, chk.vz)).toBeGreaterThan(45);
+    expect(legChakram.consumeEvents().some((ev) => ev.type === 'chakram_slapshot')).toBe(true);
+
+    // 9 & 10. MORTAR Epic (2.5s GlazePoolZone: 40% slow + 0.4s burn + 3.6m brazier ignite) + Legendary (3x 120deg cluster shells)
+    const legMortar = makeTraitWorld('mortar', 'legendary');
+    const nearbyBrazier = {
+      id: 9451,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'brazier' as const,
+      x: 3.4,
+      z: -4.8,
+      radius: 0.75,
+      height: 1.2,
+      rotationY: 0,
+      hp: 18,
+      maxHp: 18,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: -1,
+      damageStage: 0 as const,
+    };
+    legMortar.props.push(nearbyBrazier);
+    legMortar.step(1 / 60, { ...IDLE_INPUT, aimX: 0, aimY: -1, firing: true });
+    let sawClusterShells = 0;
+    for (let i = 0; i < 45; i++) {
+      legMortar.step(1 / 60, IDLE_INPUT);
+      const clusters = legMortar.projectiles.filter((p) => p.kind === 'player_mortar' && p.isClusterMini).length;
+      if (clusters > sawClusterShells) sawClusterShells = clusters;
+    }
+    expect(legMortar.glazePools.length).toBe(1);
+    expect(sawClusterShells).toBe(3); // Legendary 3 cluster mini-shells!
+    expect(nearbyBrazier.alive).toBe(false); // Ignited within 3.6m of GlazePool!
+
+    const poolWalker = createDummyEnemy(9452, legMortar.glazePools[0]!.x, legMortar.glazePools[0]!.z, 300);
+    legMortar.enemies.push(poolWalker);
+    for (let i = 0; i < 30; i++) legMortar.step(1 / 60, IDLE_INPUT);
+    expect(poolWalker.hp).toBeLessThan(300); // 0.4s burn tick!
+
+    // 11 & 12. TETHER Epic (<=10m dual-anchor tripwire shock/slow) + Legendary (performSlash Tangent Overload snap)
+    const legTether = makeTraitWorld('tether', 'legendary');
+    legTether.player.weaponOverclockTiers.tether = 2;
+    const anchorA = createDummyEnemy(9461, -2.5, 0, 500);
+    const anchorB = createDummyEnemy(9462, 2.5, 0, 500);
+    const wireCrosser = createDummyEnemy(9463, 0, 0, 500);
+    legTether.enemies.push(anchorA, anchorB, wireCrosser);
+    legTether.player.fireCooldown = 0;
+    legTether.step(1 / 60, { ...IDLE_INPUT, aimX: -0.6, aimY: -0.8, firing: true });
+    for (let i = 0; i < 12; i++) legTether.step(1 / 60, IDLE_INPUT);
+    legTether.player.fireCooldown = 0;
+    legTether.step(1 / 60, { ...IDLE_INPUT, aimX: 0.6, aimY: -0.8, firing: true });
+    for (let i = 0; i < 28; i++) legTether.step(1 / 60, IDLE_INPUT);
+    expect(legTether.tetherLinks.length).toBe(2);
+    expect(wireCrosser.hp).toBeLessThan(500); // Shocked by Epic tripwire between anchorA & anchorB!
+
+    // Perform slash -> Tangent Overload snaps all active tethers & hurls anchored enemies!
+    const hpABeforeSnap = anchorA.hp;
+    legTether.consumeEvents();
+    legTether.performSlash(1, 0);
+    expect(legTether.tetherLinks.length).toBe(0);
+    expect(anchorA.hp).toBeLessThan(hpABeforeSnap);
+    expect(Math.hypot(anchorA.vx, anchorA.vz)).toBeGreaterThan(15);
+    expect(legTether.consumeEvents().some((ev) => ev.type === 'tether_snapped')).toBe(true);
+  });
+
+  it('delivers 5 blessing choices per 4-island run, 3.5x recipe pair-weighting, and all 4 Dual-Lv.2 Synergy Super-Weapons', () => {
+    expect(SYNERGY_IDS).toEqual(['syn_cliff_plow', 'syn_kiln_nova', 'syn_astral_spear', 'syn_prism_fan']);
+
+    // 1. Verify 5-Blessing Cadence across Stages 1..3 before entering Stage 4 Boss!
+    const runWorld = new AuroraWorld(9501);
+    let totalBlessingsPicked = 0;
+
+    // Stage 1: 2 waves -> Pick 1 (Island Clear)
+    for (let w = 0; w < 2; w++) {
+      for (const e of runWorld.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) runWorld.step(1 / 60, IDLE_INPUT);
+    }
+    expect(runWorld.phase).toBe('choosing_upgrade');
+    expect(runWorld.getHudViewModel().midStageAltar).toBe(false);
+    expect(runWorld.chooseUpgrade(0)).toBe(true);
+    totalBlessingsPicked++;
+    expect(runWorld.phase).toBe('bridge_open');
+
+    // Enter Stage 2 (left weapon island) -> Wave 1 Clear = Pick 2 (Mid-Stage Altar -> resumes Wave 2!) -> Wave 2 Clear = Pick 3!
+    const z2 = runWorld.map.zones[1]!;
+    runWorld.player.x = z2.cx;
+    runWorld.player.z = z2.cz;
+    runWorld.step(1 / 60, IDLE_INPUT);
+    expect(runWorld.stageIndex).toBe(2);
+    for (const e of runWorld.enemies) e.alive = false;
+    for (let i = 0; i < 60; i++) runWorld.step(1 / 60, IDLE_INPUT);
+    expect(runWorld.phase).toBe('choosing_upgrade');
+    expect(runWorld.getHudViewModel().midStageAltar).toBe(true);
+    expect(runWorld.chooseUpgrade(0)).toBe(true);
+    totalBlessingsPicked++;
+    expect(runWorld.phase).toBe('combat');
+    expect(runWorld.waveInStage).toBe(2);
+    expect(runWorld.enemies.filter((e) => e.alive).length).toBeGreaterThan(0);
+
+    for (const e of runWorld.enemies) e.alive = false;
+    for (let i = 0; i < 60; i++) runWorld.step(1 / 60, IDLE_INPUT);
+    expect(runWorld.phase).toBe('choosing_upgrade');
+    expect(runWorld.chooseUpgrade(0)).toBe(true);
+    totalBlessingsPicked++;
+    expect(runWorld.phase).toBe('bridge_open');
+
+    // Enter Stage 3 -> Wave 1 Clear = Pick 4 (Mid-Stage Altar) -> Wave 2 Clear = Pick 5!
+    const outBridge = runWorld.map.bridges.find((b) => b.fromZoneId === z2.zoneId && b.unlocked)!;
+    const z3 = runWorld.map.zones[outBridge.toZoneId]!;
+    runWorld.player.x = z3.cx;
+    runWorld.player.z = z3.cz + (z3.shape === 'ring' ? 12 : 0);
+    runWorld.step(1 / 60, IDLE_INPUT);
+    expect(runWorld.stageIndex).toBe(3);
+    for (const e of runWorld.enemies) e.alive = false;
+    for (let i = 0; i < 60; i++) runWorld.step(1 / 60, IDLE_INPUT);
+    expect(runWorld.phase).toBe('choosing_upgrade');
+    expect(runWorld.getHudViewModel().midStageAltar).toBe(true);
+    expect(runWorld.chooseUpgrade(0)).toBe(true);
+    totalBlessingsPicked++;
+    expect(runWorld.phase).toBe('combat');
+    expect(runWorld.waveInStage).toBe(2);
+
+    for (const e of runWorld.enemies) e.alive = false;
+    for (let i = 0; i < 60; i++) runWorld.step(1 / 60, IDLE_INPUT);
+    expect(runWorld.phase).toBe('choosing_upgrade');
+    expect(runWorld.chooseUpgrade(0)).toBe(true);
+    totalBlessingsPicked++;
+    expect(totalBlessingsPicked).toBe(5);
+    expect(runWorld.unlockedStage).toBe(4);
+
+    // 2. Pair-Weighting (3.5x) & `completesSynergy` tag check
+    const weightWorld = new AuroraWorld(9502);
+    weightWorld.upgradeOfferSeq = 2;
+    weightWorld.player.upgrades.push('parry_nova');
+    weightWorld.player.upgradeLevels.parry_nova = 2;
+    weightWorld.player.upgrades.push('homing_missiles');
+    weightWorld.player.upgradeLevels.homing_missiles = 1;
+    let missileLv2Offers = 0;
+    let sawCompletesBadge = false;
+    for (let t = 0; t < 120; t++) {
+      const choices = weightWorld.rollUpgradeChoices();
+      const hit = choices.find((c) => c.def.id === 'homing_missiles');
+      if (hit) {
+        missileLv2Offers++;
+        if (hit.completesSynergy === 'syn_astral_spear') sawCompletesBadge = true;
+      }
+    }
+    // Unweighted uniform 2-3 of 8 remaining blessings would be ~30%; 3.5x pair-weighting pushes it > 62%!
+    expect(missileLv2Offers / 120).toBeGreaterThan(0.58);
+    expect(sawCompletesBadge).toBe(true);
+
+    // 3. Auto-awakening + Combat Verification for ALL 4 Super-Weapons!
+    const grantSynergy = (w: AuroraWorld, synId: SynergyId) => {
+      const [a, b] = SYNERGY_DEFS[synId].recipe;
+      w.player.upgrades = [a, b];
+      w.player.upgradeLevels[a] = 2;
+      w.player.upgradeLevels[b] = 1;
+      w.phase = 'choosing_upgrade';
+      w.upgradeChoices = [
+        {
+          def: {
+            id: b,
+            archetype: 'storm',
+            archetypeLabel: 'test',
+            name: b,
+            tag: 'test',
+            descLv1: '',
+            descLv2: '',
+            accent: 'gold',
+          },
+          nextLevel: 2,
+          desc: '',
+          completesSynergy: synId,
+        },
+      ];
+      w.consumeEvents();
+      expect(w.chooseUpgrade(0)).toBe(true);
+      expect(w.player.activeSynergies).toContain(synId);
+      expect(w.getHudViewModel().activeSynergies).toContain(synId);
+      expect(w.consumeEvents().some((ev) => ev.type === 'synergy_awakened' && ev.synergyId === synId)).toBe(true);
+      w.phase = 'combat';
+      w.enemies.length = 0;
+      w.props.length = 0;
+      w.projectiles.length = 0;
+    };
+
+    // (a) syn_cliff_plow: 1.45x enlarged slash range + striking pillar triggers cross-shockwave & 1.1s lightning stun
+    const wPlow = new AuroraWorld(9510);
+    grantSynergy(wPlow, 'syn_cliff_plow');
+    wPlow.player.x = 0;
+    wPlow.player.z = 4.0;
+    wPlow.props.push({
+      id: 9511,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'pillar',
+      x: 0,
+      z: -1.5,
+      radius: 1.0,
+      height: 4.0,
+      rotationY: 0,
+      hp: 90,
+      maxHp: 90,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 0,
+      hitDirZ: -1,
+      damageStage: 0,
+    });
+    const lateralEnemy = createDummyEnemy(9512, 4.2, -1.5, 400);
+    wPlow.enemies.push(lateralEnemy);
+    wPlow.performSlash(0, -1);
+    expect(wPlow.player.slashRange).toBeGreaterThan(7.8); // 3.45 * 1.6 * 1.45 = 8.0m!
+    for (let i = 0; i < 6; i++) wPlow.step(1 / 60, IDLE_INPUT);
+    expect(lateralEnemy.hp).toBeLessThan(400);
+    expect(lateralEnemy.stunTimer).toBeGreaterThanOrEqual(1.0); // 1.1s lightning stun!
+
+    // (b) syn_kiln_nova: black hole collapse triggers 6.2m Supernova + chain blasts + ignites braziers <= 8.5m
+    const wNova = new AuroraWorld(9520);
+    grantSynergy(wNova, 'syn_kiln_nova');
+    const farBrazier = {
+      id: 9521,
+      stageIndex: 1,
+      zoneId: 0,
+      kind: 'brazier' as const,
+      x: 7.8,
+      z: 0,
+      radius: 0.75,
+      height: 1.2,
+      rotationY: 0,
+      hp: 18,
+      maxHp: 18,
+      alive: true,
+      hitFlash: 0,
+      hitDirX: 1,
+      hitDirZ: 0,
+      damageStage: 0 as const,
+    };
+    wNova.props.push(farBrazier);
+    const novaEnemy = createDummyEnemy(9522, 4.8, 0, 500);
+    wNova.enemies.push(novaEnemy);
+    wNova.blackHoles.push({ id: 9523, x: 0, z: 0, radius: 7.6, life: 1.24, maxLife: 1.25 });
+    wNova.step(1 / 60, IDLE_INPUT);
+    expect(farBrazier.alive).toBe(false); // Ignited at 7.8m (<= 8.5m)!
+    expect(novaEnemy.hp).toBeLessThan(380); // Supernova + pulled-enemy chain blast!
+
+    // (c) syn_astral_spear: golden-orb parry restores 100% maxShield + fires 3 high-pierce player_astral_spear lances
+    const wSpear = new AuroraWorld(9530);
+    wSpear.enemies.length = 0;
+    wSpear.props.length = 0;
+    grantSynergy(wSpear, 'syn_astral_spear');
+    wSpear.player.x = 0;
+    wSpear.player.z = 4.0;
+    wSpear.player.maxShield = 60;
+    wSpear.player.shield = 0;
+    const lineE1 = createDummyEnemy(9531, 0, 0.5, 900);
+    const lineE2 = createDummyEnemy(9532, 0, -9.5, 500);
+    lineE1.stunTimer = 5.0;
+    lineE2.stunTimer = 5.0;
+    wSpear.enemies.push(lineE1, lineE2);
+    wSpear.projectiles.push({
+      id: 9533,
+      kind: 'enemy_parryable',
+      x: 0,
+      y: 0.9,
+      z: 2.2,
+      vx: 0,
+      vy: 0,
+      vz: 10,
+      radius: 0.5,
+      damage: 20,
+      knockback: 6,
+      life: 0,
+      maxLife: 2.5,
+      alive: true,
+      bouncesLeft: 0,
+      piercesLeft: 0,
+      procCoeff: 0,
+      lastHitId: -1,
+    });
+    wSpear.performSlash(0, -1);
+    expect(wSpear.player.shield).toBe(60); // 100% maxShield restored!
+    expect(wSpear.projectiles.filter((p) => p.kind === 'player_astral_spear').length).toBe(3);
+    for (let i = 0; i < 45; i++) wSpear.step(1 / 60, IDLE_INPUT);
+    expect(lineE1.hp).toBeLessThan(900);
+    expect(lineE2.hp).toBeLessThan(500); // Skewered in line!
+
+    // (d) syn_prism_fan: multishot hitting multiple targets weaves refracted rail_beam laser web slicing enemies between!
+    const wFan = new AuroraWorld(9540);
+    wFan.enemies.length = 0;
+    wFan.props.length = 0;
+    grantSynergy(wFan, 'syn_prism_fan');
+    wFan.player.x = 0;
+    wFan.player.z = 5.0;
+    const leftHit = createDummyEnemy(9541, -1.5, -0.5, 400);
+    const rightHit = createDummyEnemy(9542, 1.5, -0.5, 400);
+    const midWebTarget = createDummyEnemy(9543, 0, -0.5, 400);
+    wFan.enemies.push(leftHit, rightHit, midWebTarget);
+    // Fire two side bolts that strike leftHit & rightHit without directly touching midWebTarget
+    wFan.projectiles.push(
+      makeTestBullet(9544, -1.5, 0.2, 0, -25, 14),
+      makeTestBullet(9545, 1.5, 0.2, 0, -25, 14),
+    );
+    wFan.consumeEvents();
+    for (let i = 0; i < 5; i++) wFan.step(1 / 60, IDLE_INPUT);
+    const fanEvents = wFan.consumeEvents();
+    expect(fanEvents.some((ev) => ev.type === 'rail_beam' && ev.colorHex === 0x7efbff)).toBe(true);
+    expect(midWebTarget.hp).toBeLessThan(400); // Sliced by the woven prism laser beam between leftHit & rightHit!
+  });
 });
+
+function createDummyEnemy(id: number, x: number, z: number, hp: number) {
+  return {
+    id,
+    stageIndex: 1,
+    zoneId: 0,
+    kind: 'sentinel' as const,
+    isElite: false,
+    x,
+    y: 0,
+    z,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    radius: 0.72,
+    hp,
+    maxHp: hp,
+    facingX: 0,
+    facingZ: 1,
+    attackCooldown: 99,
+    telegraphTimer: 0,
+    telegraphDuration: 0.5,
+    chargeState: 'idle' as const,
+    chargeDirX: 0,
+    chargeDirZ: 1,
+    chargeTimer: 0,
+    sniperAimX: 0,
+    sniperAimZ: 1,
+    sniperLocked: false,
+    bomberFuse: 0,
+    bossPatternIndex: 0,
+    bossTelegraphKind: 'none' as const,
+    bossStaggerHits: 0,
+    bossPhase2Triggered: false,
+    hitFlash: 0,
+    hitDirX: 0,
+    hitDirZ: 1,
+    microStunTimer: 0,
+    stunTimer: 0,
+    falling: false,
+    fallTimer: 0,
+    fallSpinX: 0,
+    fallSpinZ: 0,
+    spawnTimer: 0,
+    spawnDuration: 0.1,
+    alive: true,
+    walkCycle: 0,
+  };
+}
+
+function makeTestBullet(id: number, x: number, z: number, vx: number, vz: number, damage: number) {
+  return {
+    id,
+    kind: 'player_spark' as const,
+    x,
+    y: 0.8,
+    z,
+    vx,
+    vy: 0,
+    vz,
+    radius: 0.25,
+    damage,
+    knockback: 2,
+    life: 0,
+    maxLife: 0.5,
+    alive: true,
+    bouncesLeft: 0,
+    piercesLeft: 0,
+    procCoeff: 0,
+    lastHitId: -1,
+  };
+}

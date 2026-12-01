@@ -8,19 +8,23 @@ import {
   isBridgePassable,
   isZoneWalkable,
   RARITY_META,
+  SYNERGY_DEFS,
   WEAPON_GEAR_META,
+  WEAPON_IDS,
   type AutoTargetInfo,
   type ChestVariant,
   type GearItem,
   type HudViewModel,
   type InputState,
   type SimEvent,
+  type SynergyId,
   type WeaponId,
 } from '@aurora-voxel/core';
 import { SoundEngine } from '@aurora-voxel/audio';
 import { AuroraRenderer, type CameraViewMode, type DragPreviewState } from '@aurora-voxel/render';
 import {
   AuroraSession,
+  type CommitSettlementOutcome,
   type RewardedAdAdapter,
   type RewardedAdPlacement,
   type RewardedAdRequest,
@@ -110,13 +114,15 @@ const armoryPaneCodex = document.getElementById('armory-pane-codex') as HTMLDivE
 const armoryActiveWpnName = document.getElementById('armory-active-wpn-name') as HTMLElement;
 const armoryActiveWpnSpec = document.getElementById('armory-active-wpn-spec') as HTMLSpanElement;
 const armoryActiveWpnStats = document.getElementById('armory-active-wpn-stats') as HTMLElement;
+const armoryWpnPreviewBar = document.getElementById('armory-wpn-preview-bar') as HTMLDivElement;
+const armoryWpnTraits = document.getElementById('armory-wpn-traits') as HTMLDivElement;
 const armoryBankVal = document.getElementById('armory-bank-val') as HTMLElement;
 const armoryPowerVal = document.getElementById('armory-power-val') as HTMLElement;
 const armoryStorageAlert = document.getElementById('armory-storage-alert') as HTMLDivElement;
 const armoryNextGoal = document.getElementById('armory-next-goal') as HTMLDivElement;
 const armoryCombatStats = document.getElementById('armory-combat-stats') as HTMLSpanElement;
 const armoryEquippedSlots = document.getElementById('armory-equipped-slots') as HTMLDivElement;
-const btnTrackWeapon = document.getElementById('btn-track-weapon') as HTMLButtonElement;
+const armoryTrackerStrip = document.getElementById('armory-tracker-strip') as HTMLDivElement;
 const btnEquipBest = document.getElementById('btn-equip-best') as HTMLButtonElement;
 const armoryMetaGrid = document.getElementById('armory-meta-grid') as HTMLDivElement;
 const safeboxTitle = document.getElementById('safebox-title') as HTMLElement;
@@ -181,6 +187,7 @@ const btnMute = document.getElementById('btn-mute') as HTMLButtonElement;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
 const pauseModal = document.getElementById('pause-modal') as HTMLDivElement;
+const pauseSynergiesEl = document.getElementById('pause-synergies') as HTMLDivElement;
 const btnResumeRaid = document.getElementById('btn-resume-raid') as HTMLButtonElement;
 const btnPauseReturn = document.getElementById('btn-pause-return') as HTMLButtonElement;
 
@@ -237,6 +244,8 @@ const settleKeptList = document.getElementById('settle-kept-list') as HTMLDivEle
 const settleLostCol = document.getElementById('settle-lost-col') as HTMLDivElement;
 const settleLostCount = document.getElementById('settle-lost-count') as HTMLElement;
 const settleLostList = document.getElementById('settle-lost-list') as HTMLDivElement;
+const summarySynergiesEl = document.getElementById('summary-synergies') as HTMLDivElement;
+const summaryTutorialBonusEl = document.getElementById('summary-tutorial-bonus') as HTMLDivElement;
 const reviveNote = document.getElementById('revive-note') as HTMLParagraphElement;
 const summaryAdSlot = document.getElementById('summary-ad-slot') as HTMLDivElement;
 const btnEmergencyRevive = document.getElementById('btn-emergency-revive') as HTMLButtonElement;
@@ -754,19 +763,40 @@ function renderLobby(): void {
   }
 }
 
+let armoryPreviewWeaponId: WeaponId | null = null;
+
+function findBestOwnedWeaponInVault(weaponId: WeaponId): GearItem | null {
+  const vault = session.getVault();
+  let best: GearItem | null = null;
+  for (let i = 0; i < vault.items.length; i++) {
+    const it = vault.items[i]!;
+    if (it.category !== 'weapon' || it.weaponId !== weaponId) continue;
+    if (!best || it.power > best.power) {
+      best = it;
+    }
+  }
+  return best;
+}
+
 function equipFromVault(item: GearItem): void {
   if (item.category === 'valuable') return;
   sound.unlock();
   const res = session.dispatch({ type: 'equip_item', uid: item.uid });
   if (!res.ok) return;
+  if (item.category === 'weapon' && item.weaponId) {
+    armoryPreviewWeaponId = item.weaponId;
+  }
   sound.play('upgrade_pick', performance.now(), 0.72, 1.12, 40, 0);
-  renderArmoryModal();
-  renderLobby();
   if (!started) {
     world = session.createPreviewWorld(20261129);
+    if (armoryPreviewWeaponId) {
+      world.setWeapon(armoryPreviewWeaponId);
+    }
     renderer.rebuildWorld(world);
     renderer.triggerShowcaseSwap(world, RARITY_META[item.rarity].colorInt);
   }
+  renderArmoryModal();
+  renderLobby();
 }
 
 function renderArmoryModal(): void {
@@ -779,17 +809,111 @@ function renderArmoryModal(): void {
   armoryVaultCount.textContent = `${camp.totalItemCount} 件`;
   armoryNextGoal.textContent = camp.nextMilestoneText;
   armoryCombatStats.innerHTML = `血 <em>${previewStats.maxHp}</em> · 盾 <em>${previewStats.startShield}</em> · 伤 <em>×${previewStats.damageMult.toFixed(2)}</em>`;
-  btnTrackWeapon.textContent = camp.trackedWeaponId
-    ? `追踪:${WEAPON_SHORT_NAME[camp.trackedWeaponId]}`
-    : '追踪:无';
 
   const prim = loadout.primary;
-  const wMeta = prim.weaponId ? WEAPON_GEAR_META[prim.weaponId] : null;
-  armoryActiveWpnName.textContent = prim.name;
-  armoryActiveWpnSpec.textContent = `${RARITY_META[prim.rarity].label} · ${getGearTraitHint(prim)} · 战力 ${prim.power} (伤害 ×${RARITY_META[prim.rarity].powerMult.toFixed(2)})`;
-  armoryActiveWpnStats.textContent = wMeta
-    ? `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.roleDesc}`
-    : '';
+  const inspectedWeaponId: WeaponId = armoryPreviewWeaponId ?? prim.weaponId ?? 'pistol';
+  const wMeta = WEAPON_GEAR_META[inspectedWeaponId];
+  const ownedWeaponItem =
+    prim.weaponId === inspectedWeaponId
+      ? prim
+      : loadout.secondary?.weaponId === inspectedWeaponId
+        ? loadout.secondary
+        : findBestOwnedWeaponInVault(inspectedWeaponId);
+
+  armoryActiveWpnName.textContent = wMeta.name;
+  if (ownedWeaponItem) {
+    const isEq =
+      ownedWeaponItem.uid === prim.uid
+        ? '主手穿戴'
+        : ownedWeaponItem.uid === loadout.secondary?.uid
+          ? '副手穿戴'
+          : '库存持有';
+    armoryActiveWpnSpec.textContent = `${RARITY_META[ownedWeaponItem.rarity].label}（${isEq}）· ${wMeta.statHint} · 战力 ${ownedWeaponItem.power} (伤害 ×${RARITY_META[ownedWeaponItem.rarity].powerMult.toFixed(2)})`;
+  } else {
+    armoryActiveWpnSpec.textContent = `图鉴试览（可设右侧定向追踪刷取）· ${wMeta.statHint}`;
+  }
+  armoryActiveWpnStats.textContent = `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.roleDesc}`;
+
+  const ownedRarity = ownedWeaponItem?.rarity ?? null;
+  const epicUnlocked = ownedRarity === 'epic' || ownedRarity === 'legendary';
+  const legUnlocked = ownedRarity === 'legendary';
+  armoryWpnTraits.innerHTML = `
+    <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
+      <span class="trait-tier">${epicUnlocked ? '✓紫阶' : '紫阶'}</span>
+      <span class="trait-desc">${wMeta.epicTrait}</span>
+    </div>
+    <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
+      <span class="trait-tier">${legUnlocked ? '✓金阶' : '金阶'}</span>
+      <span class="trait-desc">${wMeta.legendaryTrait}</span>
+    </div>
+  `;
+
+  // Left 3D Stage: 6-Weapon 3D Showcase Switcher Bar
+  armoryWpnPreviewBar.innerHTML = '';
+  for (let i = 0; i < WEAPON_IDS.length; i++) {
+    const wId = WEAPON_IDS[i]!;
+    const owned = findBestOwnedWeaponInVault(wId);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `wpn-prev-pill${wId === inspectedWeaponId ? ' active' : ''}${owned ? '' : ' unowned'}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', wId === inspectedWeaponId ? 'true' : 'false');
+    btn.innerHTML = `<span class="wpn-prev-ico">${STUDIO_ICONS.weapon[wId]}</span><span>${WEAPON_SHORT_NAME[wId]}</span>`;
+    btn.addEventListener('click', () => {
+      sound.unlock();
+      armoryPreviewWeaponId = wId;
+      if (!started) {
+        world.setWeapon(wId);
+        world.player.weaponPermanentRarities[wId] = owned?.rarity ?? 'common';
+        renderer.triggerShowcaseSwap(world, owned ? RARITY_META[owned.rarity].colorInt : 0x4df0e6);
+      }
+      sound.play('upgrade_pick', performance.now(), 0.72, 1.16, 35, 0);
+      renderArmoryModal();
+    });
+    armoryWpnPreviewBar.appendChild(btn);
+  }
+
+  // Right Armory Drawer: Clean 6-Weapon + Clear Targeted Weapon Tracker Strip!
+  armoryTrackerStrip.innerHTML = '';
+  const trkLabel = document.createElement('span');
+  trkLabel.className = 'tracker-lbl';
+  trkLabel.textContent = '定向追踪';
+  armoryTrackerStrip.appendChild(trkLabel);
+
+  const trkOptions: Array<{ weaponId: WeaponId | null; label: string; iconHtml: string }> = [
+    ...WEAPON_IDS.map((wId) => ({
+      weaponId: wId,
+      label: WEAPON_SHORT_NAME[wId],
+      iconHtml: STUDIO_ICONS.weapon[wId],
+    })),
+    { weaponId: null, label: '不限', iconHtml: '' },
+  ];
+  for (let i = 0; i < trkOptions.length; i++) {
+    const opt = trkOptions[i]!;
+    const isSel = camp.trackedWeaponId === opt.weaponId;
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = `tracker-pill${isSel ? ' active' : ''}${opt.weaponId === null ? ' clear-opt' : ''}`;
+    pill.dataset.trackWeapon = opt.weaponId ?? 'none';
+    pill.innerHTML = opt.iconHtml
+      ? `<span class="trk-ico">${opt.iconHtml}</span><span>${opt.label}</span>`
+      : `<span>${opt.label}</span>`;
+    pill.addEventListener('click', () => {
+      sound.unlock();
+      const nextTarget =
+        opt.weaponId !== null && camp.trackedWeaponId === opt.weaponId ? null : opt.weaponId;
+      session.dispatch({ type: 'set_tracked_weapon', weaponId: nextTarget });
+      if (nextTarget !== null && !started) {
+        armoryPreviewWeaponId = nextTarget;
+        world.setWeapon(nextTarget);
+        renderer.triggerShowcaseSwap(world, 0xffe066);
+      }
+      sound.play('upgrade_pick', performance.now(), 0.76, 1.18, 40, 0);
+      renderArmoryModal();
+      renderLobby();
+    });
+    armoryTrackerStrip.appendChild(pill);
+  }
 
   // Safe Box 1 -> 2 -> 3 tiered progression
   safeboxTitle.textContent = `星穹随身保险箱 · 当前 ${camp.safeBoxSlots}/${camp.safeBoxMaxSlots} 格`;
@@ -801,7 +925,7 @@ function renderArmoryModal(): void {
     btnArmorySafeboxUp.disabled = !camp.canUpgradeSafeBox;
   }
 
-  // Top strip: Equipped 3 slots (clicking Secondary swaps with Primary immediately!)
+  // Top strip: Equipped 3 slots (clicking Primary previews it; clicking Secondary swaps with Primary immediately!)
   const eqSlots: Array<{ label: string; item: GearItem | null; isSec?: boolean }> = [
     { label: '主武器', item: loadout.primary },
     { label: '副武器', item: loadout.secondary, isSec: true },
@@ -829,6 +953,15 @@ function renderArmoryModal(): void {
       `;
     if (s.item && s.isSec) {
       btn.addEventListener('click', () => equipFromVault(s.item!));
+    } else if (s.item && s.item.weaponId) {
+      btn.addEventListener('click', () => {
+        armoryPreviewWeaponId = s.item!.weaponId!;
+        if (!started) {
+          world.setWeapon(armoryPreviewWeaponId);
+          renderer.triggerShowcaseSwap(world, RARITY_META[s.item!.rarity].colorInt);
+        }
+        renderArmoryModal();
+      });
     }
     armoryEquippedSlots.appendChild(btn);
   }
@@ -939,6 +1072,7 @@ function hideAllWorldCallouts(): void {
 function openArmoryModal(): void {
   sound.unlock();
   armoryOpen = true;
+  armoryPreviewWeaponId = null;
   raidAppraisalOpen = false;
   startOverlay.classList.add('hidden');
   summaryModal.classList.add('hidden');
@@ -954,9 +1088,11 @@ function openArmoryModal(): void {
 function closeArmoryModal(): void {
   cancelActiveInlineAd();
   armoryOpen = false;
+  armoryPreviewWeaponId = null;
   rewardRevealModal.classList.add('hidden');
   armoryModal.classList.add('hidden');
   if (!started) {
+    resetToCampScene();
     startOverlay.classList.remove('hidden');
     renderLobby();
   }
@@ -965,25 +1101,16 @@ function closeArmoryModal(): void {
 tabArmoryGear.addEventListener('click', () => setArmoryTab('gear'));
 tabArmoryWorkshop.addEventListener('click', () => setArmoryTab('workshop'));
 tabArmoryCodex.addEventListener('click', () => setArmoryTab('codex'));
-const TRACK_CYCLE: readonly (WeaponId | null)[] = [null, 'pistol', 'shotgun', 'railgun'];
-btnTrackWeapon.addEventListener('click', () => {
-  sound.unlock();
-  const cur = session.getVault().trackedWeaponId;
-  const next = TRACK_CYCLE[(TRACK_CYCLE.indexOf(cur) + 1) % TRACK_CYCLE.length] ?? null;
-  session.dispatch({ type: 'set_tracked_weapon', weaponId: next });
-  sound.play('upgrade_pick', performance.now(), 0.75, 1.18, 40, 0);
-  renderArmoryModal();
-  renderLobby();
-});
 
 btnEquipBest.addEventListener('click', () => {
   sound.unlock();
   const res = session.dispatch({ type: 'equip_best' });
   if (res.ok) {
+    armoryPreviewWeaponId = null;
     sound.play('upgrade_pick', performance.now(), 0.9, 1.15, 40, 0);
+    resetToCampScene();
     renderArmoryModal();
     renderLobby();
-    resetToCampScene();
     renderer.triggerShowcaseSwap(world, 0x3df5b0);
   }
 });
@@ -1919,9 +2046,31 @@ btnWeaponCycle.addEventListener('pointerdown', (e) => {
   updateHud();
 });
 
+function renderModalSynergies(container: HTMLElement, synergies: readonly SynergyId[]): void {
+  container.classList.toggle('hidden', synergies.length === 0);
+  if (synergies.length === 0) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML = synergies
+    .map((synId) => {
+      const def = SYNERGY_DEFS[synId];
+      return `
+        <span class="modal-synergy-chip" title="${def.desc}">
+          <span class="syn-chip-ico">${STUDIO_ICONS.synergy[synId]}</span>
+          <span>超武·${def.name}</span>
+        </span>
+      `;
+    })
+    .join('');
+}
+
 function setPaused(next: boolean): void {
   if (!started || runSettled) return;
   paused = next;
+  if (paused) {
+    renderModalSynergies(pauseSynergiesEl, world.player.activeSynergies);
+  }
   pauseModal.classList.toggle('hidden', !paused);
   btnPause.classList.toggle('active', paused);
 }
@@ -1954,17 +2103,17 @@ function clearTransientHudDom(): void {
   lastWeaponKey = '__dirty__';
 }
 
-function ensureCurrentRaidSettled(): number {
-  if (!started) return 0;
+function ensureCurrentRaidSettled(): CommitSettlementOutcome | null {
+  if (!started) return null;
   if (world.phase !== 'defeat' && world.phase !== 'extracted' && world.phase !== 'victory') {
-    return 0;
+    return null;
   }
   const res = session.dispatch({
     type: 'commit_raid_settlement',
     runId: world.runId,
     settlement: world.getRaidSettlement(),
   });
-  return res.settlementOutcome?.codexBonusStardust ?? 0;
+  return res.settlementOutcome ?? null;
 }
 
 function returnToBaseLobby(): void {
@@ -2495,9 +2644,31 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
         sound.play('pistol_overcharge', nowMs, 0.85, 0.78, 42, panOf(ev.x));
       } else if (ev.weapon === 'railgun') {
         sound.play('pistol_overcharge', nowMs, 0.85, 1.32, 42, panOf(ev.x));
+      } else if (ev.weapon === 'chakram') {
+        sound.play('sword_slash', nowMs, 0.78, 1.34, 42, panOf(ev.x));
+      } else if (ev.weapon === 'mortar') {
+        sound.play('heavy_blast', nowMs, 0.88, 0.84, 48, panOf(ev.x));
+      } else if (ev.weapon === 'tether') {
+        sound.play('lightning_zap', nowMs, 0.72, 1.22, 42, panOf(ev.x));
       } else {
         sound.playShot(nowMs, ev.overcharge, panOf(ev.x));
       }
+    } else if (ev.type === 'synergy_awakened') {
+      audioBackend.playStudioFanfare(0.84);
+      const synDef = SYNERGY_DEFS[ev.synergyId];
+      spawnFloatingText(
+        ev.x ?? world.player.x,
+        2.15,
+        ev.z ?? world.player.z,
+        `★ 合体超武 · ${synDef.name}!`,
+        'parry',
+      );
+    } else if (ev.type === 'chakram_slapshot') {
+      sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
+      spawnFloatingText(ev.x, 1.65, ev.z, '满月拍击!', 'parry');
+    } else if (ev.type === 'tether_snapped') {
+      sound.play('lightning_zap', nowMs, 0.88, 0.92, 45, panOf(ev.x));
+      spawnFloatingText(ev.x, 1.65, ev.z, '切线超载!', 'crit');
     } else if (ev.type === 'dash_start') {
       sound.play('dash_whoosh', nowMs, 0.72, 1.0, 50, 0);
     } else if (ev.type === 'slash') {
@@ -2670,6 +2841,7 @@ function openSummaryModal(extracted: boolean): void {
   if (runSettled) return;
   runSettled = true;
   lastCodexBonus = 0;
+  let tutorialBonusItems: GearItem[] = [];
   cancelActiveInlineAd();
   raidBagOpen = false;
   raidAppraisalOpen = false;
@@ -2686,8 +2858,20 @@ function openSummaryModal(extracted: boolean): void {
     vm.emergencyReviveAvailable &&
     session.canOfferRewardedAd('emergency_revive', world.runId, 'defeat_revive');
   if (!canEmergencyRevive) {
-    lastCodexBonus = ensureCurrentRaidSettled();
+    const settleOut = ensureCurrentRaidSettled();
+    lastCodexBonus = settleOut?.codexBonusStardust ?? 0;
+    tutorialBonusItems = settleOut?.tutorialBonusItems ?? [];
     renderLobby();
+  }
+
+  renderModalSynergies(summarySynergiesEl, vm.activeSynergies);
+
+  if (tutorialBonusItems.length > 0) {
+    summaryTutorialBonusEl.classList.remove('hidden');
+    summaryTutorialBonusEl.innerHTML = `✦ 首撤嘉奖：额外获赠 <b>${tutorialBonusItems.length} 把「精良·星火双铳」</b>！已集齐 3 把同款绿武，点下方「回仓库整备 → 三合一」立合成首把稀有蓝武！`;
+  } else {
+    summaryTutorialBonusEl.classList.add('hidden');
+    summaryTutorialBonusEl.innerHTML = '';
   }
 
   const chInfo = getChapterInfo(vm.chapter);
@@ -2718,17 +2902,20 @@ function openSummaryModal(extracted: boolean): void {
         ? '阵亡保底 35%'
         : '未击敌无星尘';
   }
-  sumKeptVal.textContent = `✦${s.keptValue}`;
+  const bonusVal = tutorialBonusItems.reduce((acc, it) => acc + it.value, 0);
+  sumKeptVal.textContent = `✦${s.keptValue + bonusVal}`;
   sumParry.textContent = String(vm.kills);
 
+  const allShownKept = [...s.keptItems, ...tutorialBonusItems];
+  const bonusUidSet = new Set(tutorialBonusItems.map((it) => it.uid));
   settleKeptTitle.textContent = extracted ? '全部战利品永久入库' : '保险箱已保全 (不丢失)';
-  settleKeptCount.textContent = `${s.keptItems.length} 件`;
+  settleKeptCount.textContent = `${allShownKept.length} 件`;
   settleKeptList.innerHTML =
-    s.keptItems.length > 0
-      ? s.keptItems
+    allShownKept.length > 0
+      ? allShownKept
           .map(
             (it) =>
-              `<span class="settle-item-chip rarity-${it.rarity}"><span class="gear-ico">${getGearIcon(it)}</span>${it.name}</span>`,
+              `<span class="settle-item-chip rarity-${it.rarity}"><span class="gear-ico">${getGearIcon(it)}</span>${bonusUidSet.has(it.uid) ? `首撤·${it.name}` : it.name}</span>`,
           )
           .join('')
       : `<span class="empty-slot-hint" style="padding:4px">${s.keptStardust > 0 ? '本局未拾取装备，星尘已入账' : '本局暂无战利品，请先清敌开金箱'}</span>`;
@@ -2768,8 +2955,9 @@ function syncUpgradeModal(vm: HudViewModel): void {
     return;
   }
   upgradeModal.classList.remove('hidden');
-  upgradeModalHead.innerHTML =
-    vm.stageIndex === 1
+  upgradeModalHead.innerHTML = vm.midStageAltar
+    ? '<span>✦</span>中段星坛 · 赐福择一迎战第 2 波敌潮<span>✦</span>'
+    : vm.stageIndex === 1
       ? '<span>✦</span>星穹赐福 · 前哨已清场，石桥已解封<span>✦</span>'
       : vm.stageIndex >= 4
         ? '<span>✦</span>星穹赐福 · 首领伏诛，双门已开启<span>✦</span>'
@@ -2779,29 +2967,48 @@ function syncUpgradeModal(vm: HudViewModel): void {
     vm.rerollsRemaining <= 0 &&
     session.canOfferRewardedAd('reroll_upgrade', world.runId, altarTargetId);
   const key =
-    `${vm.rerollsRemaining}|${canAdReroll ? 1 : 0}|${vm.hp}|` +
-    vm.upgradeChoices.map((c) => `${c.def.id}:${c.nextLevel}:${c.isNewWeapon ? 1 : 0}`).join(',');
+    `${vm.rerollsRemaining}|${canAdReroll ? 1 : 0}|${vm.hp}|${vm.midStageAltar ? 1 : 0}|` +
+    vm.upgradeChoices
+      .map(
+        (c) =>
+          `${c.def.id}:${c.nextLevel}:${c.isNewWeapon ? 1 : 0}:${c.completesSynergy ?? ''}:${c.recipeBadgeLabel ?? ''}:${c.recipeHint ?? ''}`,
+      )
+      .join(',');
   if (key === lastRenderedUpgradeKey) return;
   lastRenderedUpgradeKey = key;
 
   upgradeCardsEl.innerHTML = '';
   vm.upgradeChoices.forEach((choice, idx) => {
     const isWeapon = Boolean(choice.def.weaponId);
+    const synId = choice.completesSynergy;
+    const synDef = synId ? SYNERGY_DEFS[synId] : null;
+    const recSynId = choice.recipeSynergyId;
     const card = document.createElement('button');
     card.type = 'button';
-    card.className = `up-card ${choice.def.accent}${isWeapon ? ' weapon-card' : ''}`;
-    const badgeTag = choice.isNewWeapon
-      ? `<span class="up-syn-tag">新枪</span>`
-      : choice.isSynergy
-        ? `<span class="up-syn-tag">共鸣</span>`
-        : '';
+    card.className = `up-card ${choice.def.accent}${isWeapon ? ' weapon-card' : ''}${synDef ? ' completes-synergy' : ''}`;
+    const badgeTag = synDef
+      ? `<span class="up-syn-tag super">合体超武达成</span>`
+      : choice.recipeBadgeLabel
+        ? `<span class="up-syn-tag">${choice.recipeBadgeLabel}</span>`
+        : choice.isNewWeapon
+          ? `<span class="up-syn-tag">新枪</span>`
+          : isWeapon && choice.isSynergy
+            ? `<span class="up-syn-tag">主手超频</span>`
+            : '';
     const lvlText = isWeapon ? `T${choice.nextLevel}` : `Lv.${choice.nextLevel}`;
+    const synPreviewHtml =
+      synId && synDef
+        ? `<div class="up-super-callout"><span class="up-super-ico">${STUDIO_ICONS.synergy[synId]}</span><span>觉醒「${synDef.name}」</span></div>`
+        : recSynId && choice.recipeHint
+          ? `<div class="up-super-callout recipe-hint"><span class="up-super-ico">${STUDIO_ICONS.synergy[recSynId]}</span><span>${choice.recipeHint}</span></div>`
+          : '';
     card.innerHTML = `
       <div class="up-ribbon"><span>${choice.def.archetypeLabel}</span>${badgeTag}</div>
-      <div class="up-pedestal"><span class="up-ico">${UPGRADE_ICON[choice.def.id]}</span></div>
+      <div class="up-pedestal"><span class="up-ico">${synId ? STUDIO_ICONS.synergy[synId] : UPGRADE_ICON[choice.def.id]}</span></div>
       <div class="up-body">
         <span class="up-name">${choice.def.name}</span>
         <span class="up-spec">${choice.desc}</span>
+        ${synPreviewHtml}
       </div>
       <span class="up-lvl">${lvlText}</span>
     `;
@@ -3054,15 +3261,24 @@ function updateHud(): void {
     ftueBanner.classList.add('hidden');
   }
 
-  const ownedKey = vm.ownedUpgrades.map((o) => `${o.def.id}:${o.level}`).join(',');
+  const ownedKey =
+    `${vm.activeSynergies.join('+')}|` +
+    vm.ownedUpgrades.map((o) => `${o.def.id}:${o.level}`).join(',');
   if (ownedKey !== lastOwnedUpgradeKey) {
     lastOwnedUpgradeKey = ownedKey;
-    ownedIconsEl.innerHTML = vm.ownedUpgrades
+    const synHtml = vm.activeSynergies
+      .map((synId) => {
+        const def = SYNERGY_DEFS[synId];
+        return `<span class="owned-ico-badge synergy" title="超武·${def.name}：${def.desc}">${STUDIO_ICONS.synergy[synId]}<sup>★</sup></span>`;
+      })
+      .join('');
+    const upHtml = vm.ownedUpgrades
       .map(
         (o) =>
           `<span class="owned-ico-badge ${o.def.accent}" title="${o.def.name}">${UPGRADE_ICON[o.def.id]}${o.level > 1 ? `<sup>${o.level}</sup>` : ''}</span>`,
       )
       .join('');
+    ownedIconsEl.innerHTML = synHtml + upHtml;
   }
 
   syncUpgradeModal(vm);

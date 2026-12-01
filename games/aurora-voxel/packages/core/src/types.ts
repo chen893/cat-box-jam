@@ -1,4 +1,17 @@
-export type WeaponId = 'pistol' | 'shotgun' | 'railgun';
+export type WeaponId = 'pistol' | 'shotgun' | 'railgun' | 'chakram' | 'mortar' | 'tether';
+export const WEAPON_IDS: readonly WeaponId[] = [
+  'pistol',
+  'shotgun',
+  'railgun',
+  'chakram',
+  'mortar',
+  'tether',
+];
+export type SynergyId =
+  | 'syn_cliff_plow'
+  | 'syn_kiln_nova'
+  | 'syn_astral_spear'
+  | 'syn_prism_fan';
 export type DifficultyId = 'standard' | 'hardcore' | 'abyss';
 export type ChapterId = 1 | 2 | 3 | 4 | 5;
 export type BossId =
@@ -255,6 +268,41 @@ export interface BlackHoleEntity {
   maxLife: number;
 }
 
+export interface TetherLink {
+  id: number;
+  anchorKind: 'enemy' | 'prop';
+  anchorId: number;
+  anchorX: number;
+  anchorZ: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  shockDamage: number;
+}
+
+export interface RailArcZone {
+  id: number;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  damage: number;
+}
+
+export interface GlazePoolZone {
+  id: number;
+  x: number;
+  z: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  tickTimer: number;
+  tickDamage: number;
+}
+
 export type IslandTheme = 'outpost' | 'kiln_bombs' | 'cliff_gauntlet' | 'boss_sanctum';
 export type IslandShape = 'octagon' | 'twin_fortress' | 'ring' | 'citadel';
 export type IslandNodeId = '1' | '2W' | '2T' | '3W' | '3M' | '3T' | '4B' | 'SV_L' | 'SV_R';
@@ -354,7 +402,19 @@ export type UpgradeId =
   | 'wall_quake'
   | 'weapon_pistol'
   | 'weapon_shotgun'
-  | 'weapon_railgun';
+  | 'weapon_railgun'
+  | 'weapon_chakram'
+  | 'weapon_mortar'
+  | 'weapon_tether';
+
+export interface SynergyDef {
+  id: SynergyId;
+  name: string;
+  recipe: [UpgradeId, UpgradeId];
+  recipeLabel: string;
+  desc: string;
+  accent: 'jade' | 'gold' | 'crimson' | 'violet';
+}
 
 export interface UpgradeDef {
   id: UpgradeId;
@@ -375,6 +435,10 @@ export interface UpgradeChoiceView {
   desc: string;
   isSynergy?: boolean;
   isNewWeapon?: boolean;
+  completesSynergy?: SynergyId;
+  recipeSynergyId?: SynergyId;
+  recipeBadgeLabel?: string;
+  recipeHint?: string;
 }
 
 export interface OwnedUpgradeView {
@@ -469,6 +533,7 @@ export interface PlayerState {
   walkCycle: number;
   upgrades: UpgradeId[];
   upgradeLevels: Partial<Record<UpgradeId, number>>;
+  activeSynergies: SynergyId[];
 }
 
 export type PickupKind = 'heal' | 'stardust' | 'chest' | 'loot';
@@ -556,6 +621,11 @@ export interface EnemyState {
   bossMaxMirrorLocks?: number;
   /** Boss 5 (Celestial Kiln Lord): tilted balance beam timer exposing low furnace core */
   bossBeamTiltedTimer?: number;
+  /** Pistol Epic mark: +25% damage taken & -35% move speed (detonated by Pistol Legendary slash) */
+  sparkMarkTimer?: number;
+  /** Shotgun Epic bowling-ram timer: collides with enemies behind it along knockback vector */
+  ramTimer?: number;
+  ramHitIds?: number[];
   hitFlash: number;
   hitDirX: number;
   hitDirZ: number;
@@ -575,6 +645,10 @@ export type ProjectileKind =
   | 'player_spark'
   | 'player_overcharge'
   | 'player_rail'
+  | 'player_chakram'
+  | 'player_mortar'
+  | 'player_tether'
+  | 'player_astral_spear'
   | 'player_missile'
   | 'enemy_orb'
   | 'enemy_parryable'
@@ -607,6 +681,21 @@ export interface ProjectileState {
   isEnemyMortar?: boolean;
   targetX?: number;
   targetZ?: number;
+  /** Chakram outbound/return/slapshot state */
+  chakramReturning?: boolean;
+  chakramSlapshot?: boolean;
+  chakramOutTime?: number;
+  chakramCurveSign?: number;
+  hitEnemyIds?: number[];
+  /** Mortar & cluster blast state */
+  isClusterMini?: boolean;
+  blastRadius?: number;
+  /** Permanent weapon trait tracking */
+  appliesSparkMark?: boolean;
+  shotgunVolleyId?: number;
+  spawnOriginX?: number;
+  spawnOriginZ?: number;
+  railLegendaryBounced?: boolean;
 }
 
 export type RunPhase = 'combat' | 'choosing_upgrade' | 'bridge_open' | 'extracted' | 'victory' | 'defeat';
@@ -701,8 +790,11 @@ export type SimEvent =
   | { type: 'revive_triggered'; x: number; z: number }
   | { type: 'upgrade_picked'; upgradeId: UpgradeId | 'shrine_heal'; level: number }
   | { type: 'upgrade_rerolled' }
+  | { type: 'synergy_awakened'; synergyId: SynergyId; x?: number; z?: number }
   | { type: 'weapon_switched'; weapon: WeaponId }
   | { type: 'weapon_evolved'; weapon: WeaponId; tier: 1 | 2 | 3; isUnlock: boolean }
+  | { type: 'chakram_slapshot'; x: number; z: number; dirX: number; dirZ: number }
+  | { type: 'tether_snapped'; x: number; z: number; count: number }
   | { type: 'loot_dropped'; item: GearItem; x: number; z: number }
   | { type: 'loot_collected'; item: GearItem; inSafeBox: boolean; bouncedFromSafe?: GearItem; x: number; z: number }
   | { type: 'portal_activated'; stageIndex: number; x: number; z: number; hasDescentPortal?: boolean }
@@ -791,6 +883,8 @@ export interface HudViewModel {
   bossStaggerHits: number;
   upgradeChoices: UpgradeChoiceView[];
   ownedUpgrades: OwnedUpgradeView[];
+  activeSynergies: SynergyId[];
+  midStageAltar: boolean;
   bannerText: string;
   /** Extraction & Raid Bag HUD View */
   safeBoxSlots: number;

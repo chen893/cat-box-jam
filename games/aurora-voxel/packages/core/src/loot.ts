@@ -1,15 +1,16 @@
 import type { SeededRng } from './prng.ts';
-import type {
-  ChapterId,
-  CoreRelicKind,
-  DifficultyId,
-  GearItem,
-  LootRarity,
-  PlayerLoadout,
-  RouteBiasKind,
-  ValuableKind,
-  VaultState,
-  WeaponId,
+import {
+  WEAPON_IDS,
+  type ChapterId,
+  type CoreRelicKind,
+  type DifficultyId,
+  type GearItem,
+  type LootRarity,
+  type PlayerLoadout,
+  type RouteBiasKind,
+  type ValuableKind,
+  type VaultState,
+  type WeaponId,
 } from './types.ts';
 
 export const RARITY_ORDER: readonly LootRarity[] = [
@@ -120,10 +121,18 @@ export const DIFFICULTY_INFO: Record<DifficultyId, DifficultyInfo> = {
   },
 };
 
-export const WEAPON_GEAR_META: Record<
-  WeaponId,
-  { name: string; baseValue: number; statHint: string; rangeLabel: string; rateLabel: string; roleDesc: string }
-> = {
+export interface WeaponGearMeta {
+  name: string;
+  baseValue: number;
+  statHint: string;
+  rangeLabel: string;
+  rateLabel: string;
+  roleDesc: string;
+  epicTrait: string;
+  legendaryTrait: string;
+}
+
+export const WEAPON_GEAR_META: Record<WeaponId, WeaponGearMeta> = {
   pistol: {
     name: '星火双铳',
     baseValue: 36,
@@ -131,6 +140,8 @@ export const WEAPON_GEAR_META: Record<
     rangeLabel: '中距 14m',
     rateLabel: '极快 · 移速+8%',
     roleDesc: '每4发强化穿透弹，走射拉扯灵活',
+    epicTrait: '每第4发强化弹挂3.5s星火印记（易伤+25% · 减速35%）',
+    legendaryTrait: '冲斩穿过星火印记目标引爆3.4m定向破崖爆冲',
   },
   shotgun: {
     name: '裂穹散弹',
@@ -139,6 +150,8 @@ export const WEAPON_GEAR_META: Record<
     rangeLabel: '近距 10m',
     rateLabel: '中速 · 强击退',
     roleDesc: '5~7发扇形重轰，专克近身群敌踹崖',
+    epicTrait: '单轮命中≥3发弹片将敌人震成重锤保龄撞翻后排',
+    legendaryTrait: '碎障或近距命中≥4发弹片追加6.5m宽幅破崖气浪',
   },
   railgun: {
     name: '棱镜磁轨',
@@ -147,6 +160,38 @@ export const WEAPON_GEAR_META: Record<
     rangeLabel: '远距 18.5m',
     rateLabel: '狙击 · 4连穿透',
     roleDesc: '直线贯通多敌，清桥面与阵型利器',
+    epicTrait: '激光贯穿陶罐与矮墙阻挡，并自动引爆沿途火盆',
+    legendaryTrait: '命中折镜或石柱触发1.35×折线反射并留2.2s电弧带',
+  },
+  chakram: {
+    name: '回月轮刃',
+    baseValue: 46,
+    statHint: '折返旋刃',
+    rangeLabel: '中距 11.5m',
+    rateLabel: '双程穿透 · 接刃减CD',
+    roleDesc: '去程切割后追踪实时走位弧线回旋，接刃缩减冷却',
+    epicTrait: '回程轮刃张开3.2m旋风引力场，聚拢沿途敌群',
+    legendaryTrait: '对3.6m内回程轮刃挥冲斩触发「满月拍击」1.8×暴射',
+  },
+  mortar: {
+    name: '封釉迫击炮',
+    baseValue: 50,
+    statHint: '跨障重轰',
+    rangeLabel: '跨障 14.5m',
+    rateLabel: '高抛曲射 · 破崖爆破',
+    roleDesc: '高抛越过矮墙石柱精准轰炸，强外推震崖并点爆火盆',
+    epicTrait: '主弹落点留2.5s减速40%熔釉火池并点燃3.6m内火盆',
+    legendaryTrait: '主弹爆裂呈120°分裂3枚次级破崖跳弹连环轰炸',
+  },
+  tether: {
+    name: '牵星索炮',
+    baseValue: 48,
+    statHint: '锚定电索',
+    rangeLabel: '中远 14m',
+    rateLabel: '持续电脉 · 走位拖拽',
+    roleDesc: '磁能星锚锁定首敌或石柱，脉冲电击并随走位横向拽崖',
+    epicTrait: '双锚点≤10m拉出高压电弧绊网，麻痹减速穿行敌军',
+    legendaryTrait: '持索挥出冲斩触发「切线超载」断索电爆狂甩出岛',
   },
 };
 
@@ -367,9 +412,9 @@ export interface RollLootOptions {
 }
 
 function pickWeightedWeapon(rng: SeededRng, tracked: WeaponId | null, strongTrack = false): WeaponId {
-  const weapons: WeaponId[] = ['pistol', 'shotgun', 'railgun'];
+  const weapons = WEAPON_IDS;
   if (tracked && weapons.indexOf(tracked) >= 0) {
-    const trackedWeight = strongTrack ? 4.4 : 3.2;
+    const trackedWeight = strongTrack ? 7.2 : 4.8;
     let totalW = 0;
     const weights: number[] = [];
     for (let i = 0; i < weapons.length; i++) {

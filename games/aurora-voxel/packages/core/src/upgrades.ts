@@ -1,7 +1,7 @@
-import type { UpgradeDef, UpgradeId } from './types.ts';
+import type { SynergyDef, SynergyId, UpgradeDef, UpgradeId } from './types.ts';
 
 /**
- * 9 Combat Build Upgrades + 3 Progressive Weapon Unlock/Evolution Armory Cards!
+ * 9 Combat Build Upgrades + 6 Progressive Weapon Unlock/Evolution Armory Cards!
  */
 export const UPGRADE_CATALOG: readonly UpgradeDef[] = [
   // === Progressive In-Run Weapon Overclock Evolutions (T1 -> T2 -> T3) ===
@@ -39,6 +39,42 @@ export const UPGRADE_CATALOG: readonly UpgradeDef[] = [
     descLv2: 'T2 超频：命中必触发连锁电弧',
     descLv3: 'T3 觉醒：末端微型坍缩爆破',
     weaponId: 'railgun',
+    accent: 'violet',
+  },
+  {
+    id: 'weapon_chakram',
+    archetype: 'weapon',
+    archetypeLabel: '局内超频',
+    name: '回月轮刃',
+    tag: '轮刃超频',
+    descLv1: '解锁局内试用：双程折返旋刃',
+    descLv2: 'T2 超频：巨型月轮 + 远距切割',
+    descLv3: 'T3 觉醒：双轮交错弧线齐发',
+    weaponId: 'chakram',
+    accent: 'jade',
+  },
+  {
+    id: 'weapon_mortar',
+    archetype: 'weapon',
+    archetypeLabel: '局内超频',
+    name: '封釉迫击炮',
+    tag: '迫击超频',
+    descLv1: '解锁局内试用：高抛跨障重炮',
+    descLv2: 'T2 超频：广域爆破 + 极速弹道',
+    descLv3: 'T3 觉醒：双联副炮协同齐轰',
+    weaponId: 'mortar',
+    accent: 'crimson',
+  },
+  {
+    id: 'weapon_tether',
+    archetype: 'weapon',
+    archetypeLabel: '局内超频',
+    name: '牵星索炮',
+    tag: '星索超频',
+    descLv1: '解锁局内试用：锚定电击拖拽索',
+    descLv2: 'T2 超频：3索并发 + 强力拖拽',
+    descLv3: 'T3 觉醒：双叉星锚 + 广域电脉',
+    weaponId: 'tether',
     accent: 'violet',
   },
 
@@ -138,6 +174,52 @@ export const UPGRADE_CATALOG: readonly UpgradeDef[] = [
     accent: 'gold',
   },
 ];
+
+export const SYNERGY_IDS: readonly SynergyId[] = [
+  'syn_cliff_plow',
+  'syn_kiln_nova',
+  'syn_astral_spear',
+  'syn_prism_fan',
+];
+
+export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
+  syn_cliff_plow: {
+    id: 'syn_cliff_plow',
+    name: '断崖星犁',
+    recipe: ['gale_slash', 'wall_quake'],
+    recipeLabel: '飓风斩波 Lv.2 + 碎壁震荡 Lv.2',
+    desc: '破城剑气范围×1.45，斩中石柱/矮墙/崖边掀起横向十字震波与落雷群晕',
+    accent: 'gold',
+  },
+  syn_kiln_nova: {
+    id: 'syn_kiln_nova',
+    name: '坍缩引窑星',
+    recipe: ['black_hole_grenade', 'explosive_chain'],
+    recipeLabel: '奇点黑洞 Lv.2 + 爆裂连锁 Lv.2',
+    desc: '黑洞坍缩引爆6.2m超新星，对聚拢敌群触发连锁爆破并点燃8.5m内火盆',
+    accent: 'crimson',
+  },
+  syn_astral_spear: {
+    id: 'syn_astral_spear',
+    name: '万象还星矛',
+    recipe: ['parry_nova', 'homing_missiles'],
+    recipeLabel: '星暴反制 Lv.2 + 追星飞弹 Lv.2',
+    desc: '弹反黄球齐射3道高穿刺贯穿星矛串击群敌，并瞬间回满100%护盾',
+    accent: 'jade',
+  },
+  syn_prism_fan: {
+    id: 'syn_prism_fan',
+    name: '天罗折扇阵',
+    recipe: ['multishot', 'ricochet_prism'],
+    recipeLabel: '散射星火 Lv.2 + 棱镜弹射 Lv.2',
+    desc: '散射或弹射命中多目标时，在受击敌群间编织交叉折射激光切网',
+    accent: 'violet',
+  },
+};
+
+export function getSynergyDef(id: SynergyId): SynergyDef {
+  return SYNERGY_DEFS[id];
+}
 
 export function getUpgradeDef(id: UpgradeId): UpgradeDef {
   return UPGRADE_CATALOG.find((u) => u.id === id) ?? UPGRADE_CATALOG[0]!;

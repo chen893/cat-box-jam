@@ -1,4 +1,11 @@
-import type { CoreRelicKind, GearItem, UpgradeId, ValuableKind, WeaponId } from '@aurora-voxel/core';
+import type {
+  CoreRelicKind,
+  GearItem,
+  SynergyId,
+  UpgradeId,
+  ValuableKind,
+  WeaponId,
+} from '@aurora-voxel/core';
 import type { WorkshopIconKey } from '@aurora-voxel/session';
 
 /**
@@ -8,7 +15,7 @@ const s = (body: string, cls = 'ico'): string =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" aria-hidden="true">${body}</svg>`;
 
 export const ICONS = {
-  // === 3 Sculpted Solid Weapon Silhouettes ===
+  // === 6 Sculpted Solid Weapon Silhouettes ===
   pistol: s(
     `<path d="M3 7.5C3 6.7 3.7 6 4.5 6H19.5C20.3 6 21 6.7 21 7.5V10.5C21 11.3 20.3 12 19.5 12H13.5L12.4 13.5H10.2L9.2 18.8C9 19.5 8.4 20 7.7 20H5.4C4.5 20 3.9 19.2 4.1 18.3L5.6 12H4.5C3.7 12 3 11.3 3 10.5V7.5Z" fill="currentColor"/><rect x="6" y="7.8" width="9" height="1.8" rx="0.9" fill="#0b1020" opacity="0.45"/><circle cx="18.2" cy="9" r="1.1" fill="#0b1020" opacity="0.55"/>`,
   ),
@@ -17,6 +24,15 @@ export const ICONS = {
   ),
   railgun: s(
     `<path d="M2 10.2C2 9.5 2.5 9 3.2 9H9.5L11.5 7H20.5L22.5 9.5H13.5V11H22.5L20.5 13.5H11.5L9.5 15H7.2L6.2 18.6C6 19.3 5.4 19.8 4.7 19.8H3.2C2.4 19.8 1.9 19.1 2.1 18.3L3.3 14H3.2C2.5 14 2 13.5 2 12.8V10.2Z" fill="currentColor"/><rect x="12" y="10.2" width="8.5" height="1.8" rx="0.9" fill="#0b1020" opacity="0.48"/><polygon points="21,11.1 24,10 24,12.2" fill="currentColor"/>`,
+  ),
+  chakram: s(
+    `<path d="M12 2.5A9.5 9.5 0 1 0 21.5 12A7.2 7.2 0 1 1 12 4.8V2.5Z" fill="currentColor"/><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>`,
+  ),
+  mortar: s(
+    `<path d="M4.5 17.5L9.2 7.2L16.8 10.8L12.1 20.5H4.5V17.5Z" fill="currentColor"/><rect x="3" y="19" width="14" height="2.4" rx="1.2" fill="currentColor"/><circle cx="17.8" cy="6.2" r="2.6" fill="currentColor"/>`,
+  ),
+  tether: s(
+    `<polygon points="21.5,3.5 13.5,5.2 15.6,7.3 9.2,13.7 7.4,11.9 3,19.8 10.9,15.4 9.1,13.6 15.5,7.2 17.6,9.3" fill="currentColor"/><circle cx="6.2" cy="17.8" r="2.2" fill="currentColor"/>`,
   ),
 
   // === Bold Solid Combat Action Icons ===
@@ -182,7 +198,16 @@ export const STUDIO_ICONS = {
     pistol: gearImg('./icons/wpn_pistol.png'),
     shotgun: gearImg('./icons/wpn_shotgun.png'),
     railgun: gearImg('./icons/wpn_railgun.png'),
+    chakram: gearImg('./icons/wpn_chakram.png'),
+    mortar: gearImg('./icons/wpn_mortar.png'),
+    tether: gearImg('./icons/wpn_tether.png'),
   } as Record<WeaponId, string>,
+  synergy: {
+    syn_cliff_plow: gearImg('./icons/syn_cliff_plow.png'),
+    syn_kiln_nova: gearImg('./icons/syn_kiln_nova.png'),
+    syn_astral_spear: gearImg('./icons/syn_astral_spear.png'),
+    syn_prism_fan: gearImg('./icons/syn_prism_fan.png'),
+  } as Record<SynergyId, string>,
   core: {
     aegis: gearImg('./icons/core_aegis.png'),
     thruster: gearImg('./icons/core_thruster.png'),
@@ -221,18 +246,27 @@ export const WEAPON_ICON: Record<WeaponId, string> = {
   pistol: ICONS.pistol,
   shotgun: ICONS.shotgun,
   railgun: ICONS.railgun,
+  chakram: ICONS.chakram,
+  mortar: ICONS.mortar,
+  tether: ICONS.tether,
 };
 
 export const WEAPON_SHORT_NAME: Record<WeaponId, string> = {
-  pistol: '手枪',
+  pistol: '双铳',
   shotgun: '散弹',
   railgun: '磁轨',
+  chakram: '轮刃',
+  mortar: '迫击',
+  tether: '牵索',
 };
 
 export const UPGRADE_ICON: Record<UpgradeId, string> = {
   weapon_pistol: STUDIO_ICONS.weapon.pistol,
   weapon_shotgun: STUDIO_ICONS.weapon.shotgun,
   weapon_railgun: STUDIO_ICONS.weapon.railgun,
+  weapon_chakram: STUDIO_ICONS.weapon.chakram,
+  weapon_mortar: STUDIO_ICONS.weapon.mortar,
+  weapon_tether: STUDIO_ICONS.weapon.tether,
   multishot: gearImg('./icons/skill_multishot.png'),
   ricochet_prism: gearImg('./icons/skill_ricochet_prism.png'),
   homing_missiles: gearImg('./icons/skill_homing_missiles.png'),

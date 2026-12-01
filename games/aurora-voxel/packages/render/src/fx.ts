@@ -816,26 +816,10 @@ export class FxSystem {
     this.spawnShockRing(x2, y2 * 0.25, z2, colorHex, 1.4, 0.16);
   }
 
-  /** Sync pooled swirling 3D black hole vortexes */
-  syncBlackHoles(blackHoles: readonly BlackHoleEntity[], time: number): void {
+  /** Black hole vortexes are now rendered directly inside AuroraRenderer's orbProjInst + groundRingInst (0 extra Draw Calls!) */
+  syncBlackHoles(_blackHoles: readonly BlackHoleEntity[], _time: number): void {
     for (let i = 0; i < this.blackHolePool.length; i++) {
-      const vis = this.blackHolePool[i]!;
-      const bh = blackHoles[i];
-      if (!bh) {
-        vis.group.visible = false;
-        continue;
-      }
-      vis.group.visible = true;
-      vis.group.position.set(bh.x, 0, bh.z);
-      const lifeRatio = Math.min(1, bh.life / Math.max(0.01, bh.maxLife));
-      const pulse = 1 + Math.sin(time * 24) * 0.08;
-      const outerScale = bh.radius * (0.94 - lifeRatio * 0.18) * pulse;
-      vis.ringOuter.scale.set(outerScale, 1, outerScale);
-      vis.ringOuter.rotation.y = time * 4.5;
-      const innerScale = bh.radius * 0.55 * (1 - lifeRatio * 0.35);
-      vis.ringInner.scale.set(innerScale, 1, innerScale);
-      vis.ringInner.rotation.y = -time * 7.5;
-      vis.core.scale.setScalar(0.85 + lifeRatio * 0.65);
+      this.blackHolePool[i]!.group.visible = false;
     }
   }
 

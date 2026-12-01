@@ -53,8 +53,9 @@ export {
   type LoadoutPreviewStats,
   type RarityMeta,
   type RollLootOptions,
+  type WeaponGearMeta,
 } from './loot.ts';
-export { getUpgradeDef, UPGRADE_CATALOG } from './upgrades.ts';
+export { getSynergyDef, getUpgradeDef, SYNERGY_DEFS, SYNERGY_IDS, UPGRADE_CATALOG } from './upgrades.ts';
 export {
   ABYSS_DESCENT_DURATION,
   AuroraWorld,
@@ -68,6 +69,7 @@ export {
   SIDE_VAULT_CHEST_DURATION,
   SIDE_VAULT_SEAL_DURATION,
 } from './world.ts';
+export { WEAPON_IDS } from './types.ts';
 export type {
   ArchipelagoMap,
   AutoTargetInfo,
@@ -93,6 +95,7 @@ export type {
   GearItem,
   GlazeFuseLink,
   GlazeFusePulse,
+  GlazePoolZone,
   HudLockpickStatus,
   HudRouteCallout,
   HudVaultSealStatus,
@@ -116,10 +119,14 @@ export type {
   PropEntity,
   PropKind,
   RaidSettlement,
+  RailArcZone,
   RouteBiasKind,
   RunPhase,
   SideVaultState,
   SimEvent,
+  SynergyDef,
+  SynergyId,
+  TetherLink,
   UpgradeArchetype,
   UpgradeChoiceView,
   UpgradeDef,

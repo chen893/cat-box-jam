@@ -170,6 +170,7 @@
         <i class="corner-orn bl"></i><i class="corner-orn br"></i>
         <div class="modal-head"><span>✦</span>战术暂停<span>✦</span></div>
         <p class="bag-tip" style="margin:6px 0 10px;">已冻结战局（快捷键 P 继续）。随时可继续战斗或放弃普通背包撤回营地。</p>
+        <div id="pause-synergies" class="modal-synergy-row hidden"></div>
         <div class="controls-cheat-sheet">
           <span><b>移动</b>：左屏拖动 / WASD</span>
           <span><b>射击</b>：按住或拖拽右下键 / 鼠标左键</span>
@@ -278,6 +279,8 @@
           </div>
         </div>
 
+        <div id="summary-synergies" class="modal-synergy-row hidden"></div>
+        <div id="summary-tutorial-bonus" class="tutorial-merge-callout hidden"></div>
         <p id="revive-note" class="revive-note hidden"></p>
         <div id="summary-ad-slot" class="ad-inline-slot hidden"></div>
 
@@ -322,10 +325,12 @@
         </div>
 
         <div class="turntable-footer">
+          <div id="armory-wpn-preview-bar" class="wpn-preview-bar" role="tablist" aria-label="六大军械3D枪模预览"></div>
           <div id="armory-hero-callout" class="hero-weapon-callout">
             <strong id="armory-active-wpn-name">星火双铳</strong>
             <span id="armory-active-wpn-spec">精良 · 连射高机动 · 战力 124</span>
             <small id="armory-active-wpn-stats" class="wpn-detail-stats">中距 14m · 极快 · 移速+8%</small>
+            <div id="armory-wpn-traits" class="wpn-rarity-traits"></div>
           </div>
           <div class="drag-360-hint">↔ 拖动旋转预览角色装备</div>
         </div>
@@ -355,18 +360,18 @@
         <!-- Next Milestone Goal Strip -->
         <div id="armory-next-goal" class="next-goal-strip"></div>
 
-        <!-- Tab 1: Equipped 3D Loadout + Live Combat Stat Strip + Deduplicated Inventory + 3-to-1 Forge -->
+        <!-- Tab 1: Equipped 3D Loadout + Targeted Weapon Tracker + Deduplicated Inventory + 3-to-1 Forge -->
         <div id="armory-pane-gear" class="armory-pane">
           <div class="armory-sub-head">
             <span>出征配装（点副手换主）</span>
             <div class="armory-head-actions">
               <span id="armory-combat-stats" class="combat-stat-strip">气血 124 · 盾 14 · 伤 ×1.00</span>
-              <button id="btn-track-weapon" class="mini-upgrade-btn" type="button">追踪:无</button>
               <button id="btn-equip-best" class="mini-upgrade-btn" type="button">一键最强</button>
             </div>
           </div>
           <div id="armory-equipped-slots" class="equipped-slots"></div>
-          <div class="armory-sub-head" style="margin-top:5px;">
+          <div id="armory-tracker-strip" class="tracker-strip" aria-label="定向追踪武器"></div>
+          <div class="armory-sub-head" style="margin-top:4px;">
             <span>仓库库存（3件同款同品质→三合一升阶）</span>
           </div>
           <div id="armory-vault-grid" class="vault-grid"></div>

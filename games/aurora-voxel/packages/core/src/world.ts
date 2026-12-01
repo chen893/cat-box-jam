@@ -15,50 +15,54 @@ import {
   rollLootItem,
 } from './loot.ts';
 import { SeededRng } from './prng.ts';
-import type {
-  ArchipelagoMap,
-  AutoTargetInfo,
-  BlackHoleEntity,
-  BossId,
-  BossTelegraphKind,
-  BridgeSpan,
-  ChapterId,
-  ChestVariant,
-  CraterMark,
-  DifficultyId,
-  EnemyKind,
-  EnemyState,
-  GearItem,
-  GlazeFusePulse,
-  HudLockpickStatus,
-  HudRouteCallout,
-  HudVaultSealStatus,
-  HudViewModel,
-  InputState,
-  IslandZone,
-  LootRarity,
-  MetaBonus,
-  MirrorPanelSpec,
-  OwnedUpgradeView,
-  PickupEntity,
-  PickupKind,
-  PlayerLoadout,
-  PlayerState,
-  ProjectileState,
-  PropEntity,
-  RaidSettlement,
-  RouteBiasKind,
-  RunPhase,
-  SimEvent,
-  UpgradeArchetype,
-  UpgradeChoiceView,
-  UpgradeId,
-  WeaponId,
-  WindLanePhase,
-  WindLaneSpec,
-  WindLaneState,
+import {
+  type ArchipelagoMap,
+  type AutoTargetInfo,
+  type BlackHoleEntity,
+  type BossId,
+  type BossTelegraphKind,
+  type BridgeSpan,
+  type ChapterId,
+  type ChestVariant,
+  type CraterMark,
+  type DifficultyId,
+  type EnemyKind,
+  type EnemyState,
+  type GearItem,
+  type GlazeFusePulse,
+  type GlazePoolZone,
+  type HudLockpickStatus,
+  type HudRouteCallout,
+  type HudVaultSealStatus,
+  type HudViewModel,
+  type InputState,
+  type IslandZone,
+  type LootRarity,
+  type MetaBonus,
+  type MirrorPanelSpec,
+  type OwnedUpgradeView,
+  type PickupEntity,
+  type PickupKind,
+  type PlayerLoadout,
+  type PlayerState,
+  type ProjectileState,
+  type PropEntity,
+  type RaidSettlement,
+  type RailArcZone,
+  type RouteBiasKind,
+  type RunPhase,
+  type SimEvent,
+  type SynergyId,
+  type TetherLink,
+  type UpgradeArchetype,
+  type UpgradeChoiceView,
+  type UpgradeId,
+  type WeaponId,
+  type WindLanePhase,
+  type WindLaneSpec,
+  type WindLaneState,
 } from './types.ts';
-import { getUpgradeDef, UPGRADE_CATALOG } from './upgrades.ts';
+import { getSynergyDef, getUpgradeDef, SYNERGY_DEFS, SYNERGY_IDS, UPGRADE_CATALOG } from './upgrades.ts';
 
 const TOTAL_STAGES = 4;
 export const HOLDOUT_EXTRACTION_DURATION = 12.0;
@@ -90,6 +94,9 @@ export class AuroraWorld {
   readonly projectiles: ProjectileState[] = [];
   readonly craters: CraterMark[] = [];
   readonly blackHoles: BlackHoleEntity[] = [];
+  readonly tetherLinks: TetherLink[] = [];
+  readonly railArcZones: RailArcZone[] = [];
+  readonly glazePools: GlazePoolZone[] = [];
   readonly pickups: PickupEntity[] = [];
   readonly glazePulses: GlazeFusePulse[] = [];
   readonly player: PlayerState;
@@ -110,6 +117,8 @@ export class AuroraWorld {
   upgradeOfferSeq = 0;
   doubleChestAppraisalUsed = false;
   private pendingChestUpgrade = false;
+  private pendingMidStageWave = false;
+  private midWaveChestSpawned = false;
 
   simTime = 0;
   hitstopTimer = 0;
@@ -126,7 +135,7 @@ export class AuroraWorld {
   private rng: SeededRng;
   private nextEntityId = 1000;
   private dropSeq = 0;
-  private trackedWeaponId: WeaponId | null = null;
+  readonly trackedWeaponId: WeaponId | null = null;
   private pendingEvents: SimEvent[] = [];
   private maxCraters = 24;
   private lightningArcsThisStep = 0;
@@ -145,6 +154,12 @@ export class AuroraWorld {
   private tacticalBuffer = 0;
   private slashHitEnemies = new Set<number>();
   private slashHitProps = new Set<number>();
+  private cliffPlowTriggeredThisSlash = false;
+  private shotgunVolleyHits = new Map<number, Map<number, number>>();
+  private shotgunVolleyShockwaves = new Set<number>();
+  private tripwireTickTimer = 0;
+  private prismFanRecentHits: Array<{ enemyId: number; x: number; z: number; time: number }> = [];
+  private prismFanPairCooldowns = new Map<string, number>();
   private bridgeAmbushTriggered = new Set<number>();
   private pulseScorchedEnemies = new Map<number, Set<number>>();
   private windWarnedCycles = new Map<number, number>();
@@ -184,13 +199,30 @@ export class AuroraWorld {
   private createInitialPlayer(meta: MetaBonus, fallbackWeapon: WeaponId, loadout?: PlayerLoadout): PlayerState {
     const primaryWeapon: WeaponId = loadout?.primary.weaponId ?? fallbackWeapon;
     const unlockedWeapons: WeaponId[] = [primaryWeapon];
-    const weaponOverclockTiers: Record<WeaponId, 1 | 2 | 3> = { pistol: 1, shotgun: 1, railgun: 1 };
+    const weaponOverclockTiers: Record<WeaponId, 1 | 2 | 3> = {
+      pistol: 1,
+      shotgun: 1,
+      railgun: 1,
+      chakram: 1,
+      mortar: 1,
+      tether: 1,
+    };
     const weaponPermanentRarities: Record<WeaponId, LootRarity> = {
       pistol: 'common',
       shotgun: 'common',
       railgun: 'common',
+      chakram: 'common',
+      mortar: 'common',
+      tether: 'common',
     };
-    const weaponPowerMults: Record<WeaponId, number> = { pistol: 1, shotgun: 1, railgun: 1 };
+    const weaponPowerMults: Record<WeaponId, number> = {
+      pistol: 1,
+      shotgun: 1,
+      railgun: 1,
+      chakram: 1,
+      mortar: 1,
+      tether: 1,
+    };
 
     if (loadout) {
       const pm = RARITY_META[loadout.primary.rarity];
@@ -292,7 +324,46 @@ export class AuroraWorld {
       walkCycle: 0,
       upgrades: [],
       upgradeLevels: {},
+      activeSynergies: [],
     };
+  }
+
+  /**
+   * Permanent Weapon Rarity Trait Gate:
+   * Strictly checks `weaponPermanentRarities[weapon]` from Camp Vault loadout.
+   * Temporary in-run `weaponOverclockTiers` NEVER unlocks Epic (Purple) or Legendary (Gold) traits!
+   */
+  hasPermanentWeaponTrait(weapon: WeaponId, minRarity: 'epic' | 'legendary'): boolean {
+    const rarity = this.player.weaponPermanentRarities[weapon];
+    if (minRarity === 'legendary') return rarity === 'legendary';
+    return rarity === 'epic' || rarity === 'legendary';
+  }
+
+  hasSynergy(id: SynergyId): boolean {
+    return this.player.activeSynergies.indexOf(id) >= 0;
+  }
+
+  /** Auto-awaken any Dual-Lv.2 Synergy Super-Weapon whose recipe halves have both reached Lv.2! */
+  syncSynergies(): SynergyId[] {
+    const newlyAwakened: SynergyId[] = [];
+    for (let i = 0; i < SYNERGY_IDS.length; i++) {
+      const synId = SYNERGY_IDS[i]!;
+      if (this.player.activeSynergies.indexOf(synId) >= 0) continue;
+      const def = SYNERGY_DEFS[synId];
+      if (this.getUpgradeLevel(def.recipe[0]) >= 2 && this.getUpgradeLevel(def.recipe[1]) >= 2) {
+        this.player.activeSynergies.push(synId);
+        newlyAwakened.push(synId);
+        this.bannerText = `★ 合体超武觉醒 · ${def.name}！`;
+        this.bannerTimer = 3.6;
+        this.pendingEvents.push({
+          type: 'synergy_awakened',
+          synergyId: synId,
+          x: this.player.x,
+          z: this.player.z,
+        });
+      }
+    }
+    return newlyAwakened;
   }
 
   setWeapon(weapon: WeaponId): void {
@@ -486,18 +557,27 @@ export class AuroraWorld {
     return false;
   }
 
+  /** Alias for `pickUpgrade` */
+  chooseUpgrade(index: number): boolean {
+    return this.pickUpgrade(index);
+  }
+
   /** Pick 1 of 3 combat upgrades, OR pass -1 to choose Shrine Heal (+38 HP instead of an upgrade!) */
   pickUpgrade(index: number): boolean {
     if (this.phase !== 'choosing_upgrade') return false;
 
     const fromChest = this.pendingChestUpgrade;
+    const fromMidStage = this.pendingMidStageWave;
     this.pendingChestUpgrade = false;
+    this.pendingMidStageWave = false;
 
     if (index === -1) {
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + 38);
       this.upgradeChoices = [];
       if (fromChest) {
         this.phase = 'combat';
+      } else if (fromMidStage) {
+        this.resumeMidStageWave2();
       } else {
         this.unlockNextBridge();
       }
@@ -543,18 +623,42 @@ export class AuroraWorld {
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + 15);
     }
 
+    const awakened = this.syncSynergies();
+
     this.upgradeChoices = [];
     if (fromChest) {
       this.phase = 'combat';
-      this.bannerText = choice.def.weaponId
-        ? `${choice.def.name} T${appliedLevel}`
-        : `${choice.def.name} Lv.${appliedLevel}`;
-      this.bannerTimer = 2.0;
+      if (awakened.length === 0) {
+        this.bannerText = choice.def.weaponId
+          ? `${choice.def.name} T${appliedLevel}`
+          : `${choice.def.name} Lv.${appliedLevel}`;
+        this.bannerTimer = 2.0;
+      }
+    } else if (fromMidStage) {
+      this.resumeMidStageWave2(awakened.length > 0);
     } else {
+      const savedBanner = awakened.length > 0 ? this.bannerText : '';
       this.unlockNextBridge();
+      if (savedBanner) {
+        const synDef = getSynergyDef(awakened[0]!);
+        this.bannerText = `★ 合体超武「${synDef.name}」达成 · ${this.bannerText}`;
+      }
     }
     this.pendingEvents.push({ type: 'upgrade_picked', upgradeId: id, level: appliedLevel });
     return true;
+  }
+
+  private resumeMidStageWave2(preserveSynergyBanner = false): void {
+    const zone = this.getMainActiveZone();
+    this.phase = 'combat';
+    this.waveDelayTimer = 0;
+    this.midWaveChestSpawned = false;
+    this.waveInStage = Math.min(this.totalWavesInStage, this.waveInStage + 1);
+    this.spawnZoneWave(zone, this.waveInStage);
+    if (!preserveSynergyBanner) {
+      this.bannerText = `${zone.title} · 中段赐福已铸 · 第 ${this.waveInStage} 波敌潮来袭！`;
+      this.bannerTimer = 2.6;
+    }
   }
 
   private unlockNextBridge(): void {
@@ -947,11 +1051,20 @@ export class AuroraWorld {
     this.projectiles.length = 0;
     this.craters.length = 0;
     this.blackHoles.length = 0;
+    this.tetherLinks.length = 0;
+    this.railArcZones.length = 0;
+    this.glazePools.length = 0;
     this.pickups.length = 0;
     this.glazePulses.length = 0;
     this.pulseScorchedEnemies.clear();
     this.windWarnedCycles.clear();
+    this.shotgunVolleyHits.clear();
+    this.shotgunVolleyShockwaves.clear();
+    this.prismFanRecentHits.length = 0;
+    this.prismFanPairCooldowns.clear();
     this.pendingChestUpgrade = false;
+    this.pendingMidStageWave = false;
+    this.midWaveChestSpawned = false;
     this.bridgeAmbushTriggered.clear();
     this.activeLockpickChestId = null;
     this.chestInterruptCooldown = 0;
@@ -997,6 +1110,8 @@ export class AuroraWorld {
     this.totalWavesInStage = zone.stageIndex === TOTAL_STAGES ? 1 : 2;
     this.phase = 'combat';
     this.waveDelayTimer = 0;
+    this.pendingMidStageWave = false;
+    this.midWaveChestSpawned = false;
     this.extractionTimer = 0;
     this.extractingPortalStage = 0;
     this.extractingPortalZoneId = -1;
@@ -1266,6 +1381,8 @@ export class AuroraWorld {
       bossStaggerHits,
       upgradeChoices: this.upgradeChoices,
       ownedUpgrades,
+      activeSynergies: [...this.player.activeSynergies],
+      midStageAltar: this.pendingMidStageWave,
       bannerText: this.bannerTimer > 0 ? this.bannerText : '',
       safeBoxSlots: this.player.safeBoxSlots,
       backpackMaxSlots: this.player.backpackMaxSlots,
@@ -1343,11 +1460,13 @@ export class AuroraWorld {
     this.instantDashBuffer = Math.max(0, this.instantDashBuffer - safeDt);
     this.tacticalBuffer = Math.max(0, this.tacticalBuffer - safeDt);
 
+    this.syncSynergies();
     this.updateSideVaultSeals(safeDt);
     this.updateChapterHazards(safeDt);
     this.updatePlayer(safeDt, input);
     this.updateActiveSlashSweep();
     this.updateBlackHoles(safeDt);
+    this.updateWeaponZonesAndTethers(safeDt);
     this.updateProjectiles(safeDt);
     this.updateEnemies(safeDt);
     this.updatePickups(safeDt);
@@ -2073,6 +2192,12 @@ export class AuroraWorld {
       );
       const knock = tier >= 2 ? 20.5 : 17.0;
       const procCoeff = 0.25;
+      const volleyId = this.nextEntityId++;
+      if (this.shotgunVolleyHits.size > 24) {
+        this.shotgunVolleyHits.clear();
+        this.shotgunVolleyShockwaves.clear();
+      }
+      this.shotgunVolleyHits.set(volleyId, new Map<number, number>());
       for (let i = 0; i < count; i++) {
         const frac = count > 1 ? i / (count - 1) - 0.5 : 0;
         const a = baseAngle + frac * spreadSpan + this.rng.range(-0.022, 0.022);
@@ -2098,6 +2223,9 @@ export class AuroraWorld {
           procCoeff,
           lastHitId: -1,
           mirrorBouncesLeft: ricochetBounces > 0 ? 1 : 0,
+          shotgunVolleyId: volleyId,
+          spawnOriginX: p.x,
+          spawnOriginZ: p.z,
         });
       }
       if (tier >= 3) {
@@ -2120,6 +2248,7 @@ export class AuroraWorld {
       const rays = multiLvl >= 2 ? [-0.14, 0, 0.14] : multiLvl === 1 ? [-0.08, 0.08] : [0];
       const baseDmg = tier >= 3 ? 62 : tier === 2 ? 54 : 46;
       const dmg = Math.round(baseDmg * (multiLvl >= 2 ? 0.6 : multiLvl === 1 ? 0.74 : 1.0) * gearDmgMult);
+      const railEpic = this.hasPermanentWeaponTrait('railgun', 'epic');
       for (let i = 0; i < rays.length; i++) {
         const a = baseAngle + rays[i]!;
         const dirX = Math.cos(a);
@@ -2148,6 +2277,10 @@ export class AuroraWorld {
           mirrorBouncesLeft: 2,
         });
         const mirrorHit = this.traceMirrorRayHit(sx, sz, dirX, dirZ, 18.5);
+        const segLen = mirrorHit ? mirrorHit.dist : this.traceBeamLength(sx, sz, dirX, dirZ, 18.5);
+        if (railEpic) {
+          this.igniteBraziersAndPierceLowPropsOnRay(sx, sz, dirX, dirZ, segLen, dmg);
+        }
         if (mirrorHit) {
           this.pendingEvents.push({
             type: 'rail_beam',
@@ -2159,9 +2292,8 @@ export class AuroraWorld {
             z2: mirrorHit.hz,
           });
         } else {
-          const beamLen = this.traceBeamLength(sx, sz, dirX, dirZ, 18.5);
-          const ex = sx + dirX * beamLen;
-          const ez = sz + dirZ * beamLen;
+          const ex = sx + dirX * segLen;
+          const ez = sz + dirZ * segLen;
           this.pendingEvents.push({
             type: 'rail_beam',
             x1: sx,
@@ -2186,9 +2318,180 @@ export class AuroraWorld {
         overcharge: true,
         weapon: 'railgun',
       });
+    } else if (p.weapon === 'chakram') {
+      p.fireCooldown = (tier >= 2 ? 0.38 : 0.42) * odMult;
+      const baseDmg = tier >= 3 ? 25 : tier === 2 ? 30 : 24;
+      const dmgScale = multiLvl >= 2 ? 0.62 : multiLvl === 1 ? 0.76 : 1.0;
+      const dmg = Math.max(8, Math.round(baseDmg * dmgScale * gearDmgMult));
+      const bladeRadius = tier >= 3 ? 0.7 : tier === 2 ? 0.66 : 0.52;
+      const outTime = tier >= 2 ? 0.47 : 0.44;
+      const angles =
+        multiLvl >= 2
+          ? [-0.28, -0.14, 0, 0.14, 0.28]
+          : multiLvl === 1
+            ? tier >= 3
+              ? [-0.24, -0.08, 0.08, 0.24]
+              : [-0.16, 0, 0.16]
+            : tier >= 3
+              ? [-0.16, 0.16]
+              : [0];
+      for (let i = 0; i < angles.length; i++) {
+        const a = baseAngle + angles[i]!;
+        const dirX = Math.cos(a);
+        const dirZ = Math.sin(a);
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          kind: 'player_chakram',
+          x: p.x + dirX * 0.82,
+          y: 0.85,
+          z: p.z + dirZ * 0.82,
+          vx: dirX * 26,
+          vy: 0,
+          vz: dirZ * 26,
+          radius: bladeRadius,
+          damage: dmg,
+          knockback: tier >= 2 ? 13.5 : 11.5,
+          life: 0,
+          maxLife: 2.5,
+          alive: true,
+          bouncesLeft: ricochetBounces,
+          piercesLeft: 99,
+          procCoeff: 0.7,
+          lastHitId: -1,
+          chakramReturning: false,
+          chakramSlapshot: false,
+          chakramOutTime: outTime,
+          chakramCurveSign: i % 2 === 0 ? 1 : -1,
+          hitEnemyIds: [],
+        });
+      }
+      this.pendingEvents.push({
+        type: 'shot',
+        x: p.x + p.aimX * 0.82,
+        y: 0.85,
+        z: p.z + p.aimZ * 0.82,
+        dirX: p.aimX,
+        dirZ: p.aimZ,
+        overcharge: tier >= 2,
+        weapon: 'chakram',
+      });
+    } else if (p.weapon === 'mortar') {
+      p.fireCooldown = (tier >= 2 ? 0.66 : 0.74) * odMult;
+      const targetPt = this.resolveMortarTargetPoint(baseAngle);
+      const flightTime = tier >= 2 ? 0.54 : 0.62;
+      const blastRadius = tier >= 2 ? 3.6 : 3.1;
+      const baseDmg = tier >= 3 ? 64 : tier === 2 ? 58 : 52;
+      const dmg = Math.max(
+        16,
+        Math.round(baseDmg * (multiLvl >= 2 ? 0.62 : multiLvl === 1 ? 0.76 : 1.0) * gearDmgMult),
+      );
+      const sx = p.x + p.aimX * 0.76;
+      const sz = p.z + p.aimZ * 0.76;
+      this.launchPlayerMortarShell(sx, sz, targetPt.x, targetPt.z, flightTime, dmg, blastRadius, 25.0, false);
+
+      if (tier >= 3) {
+        const perpX = -p.aimZ;
+        const perpZ = p.aimX;
+        const side = p.shotCounter % 2 === 0 ? 1 : -1;
+        const bPos = this.clampToWalkableGround(
+          targetPt.x + perpX * side * 1.65 + p.aimX * 0.9,
+          targetPt.z + perpZ * side * 1.65 + p.aimZ * 0.9,
+          0.45,
+        );
+        this.launchPlayerMortarShell(
+          sx,
+          sz,
+          bPos.x,
+          bPos.z,
+          flightTime + 0.07,
+          Math.max(12, Math.round(dmg * 0.58)),
+          blastRadius * 0.84,
+          20.0,
+          true,
+        );
+      }
+      if (multiLvl > 0) {
+        const extraOffsets = multiLvl >= 2 ? [-2.2, 2.2] : [-1.8];
+        const perpX = -p.aimZ;
+        const perpZ = p.aimX;
+        for (let k = 0; k < extraOffsets.length; k++) {
+          const mPos = this.clampToWalkableGround(
+            targetPt.x + perpX * extraOffsets[k]!,
+            targetPt.z + perpZ * extraOffsets[k]!,
+            0.45,
+          );
+          this.launchPlayerMortarShell(
+            sx,
+            sz,
+            mPos.x,
+            mPos.z,
+            flightTime + 0.05,
+            dmg,
+            blastRadius * 0.88,
+            21.0,
+            true,
+          );
+        }
+      }
+      this.pendingEvents.push({
+        type: 'shot',
+        x: sx,
+        y: 0.95,
+        z: sz,
+        dirX: p.aimX,
+        dirZ: p.aimZ,
+        overcharge: true,
+        weapon: 'mortar',
+      });
+    } else if (p.weapon === 'tether') {
+      p.fireCooldown = (tier >= 2 ? 0.42 : 0.48) * odMult;
+      const baseDmg = tier >= 3 ? 28 : tier === 2 ? 22 : 18;
+      const dmg = Math.max(8, Math.round(baseDmg * (multiLvl >= 2 ? 0.68 : multiLvl === 1 ? 0.82 : 1.0) * gearDmgMult));
+      const angles =
+        multiLvl >= 2
+          ? [-0.2, 0, 0.2]
+          : multiLvl === 1 || tier >= 3
+            ? [-0.12, 0.12]
+            : [0];
+      for (let i = 0; i < angles.length; i++) {
+        const a = baseAngle + angles[i]!;
+        const dirX = Math.cos(a);
+        const dirZ = Math.sin(a);
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          kind: 'player_tether',
+          x: p.x + dirX * 0.82,
+          y: 0.84,
+          z: p.z + dirZ * 0.82,
+          vx: dirX * 42,
+          vy: 0,
+          vz: dirZ * 42,
+          radius: 0.34,
+          damage: dmg,
+          knockback: 6.5,
+          life: 0,
+          maxLife: 0.34,
+          alive: true,
+          bouncesLeft: ricochetBounces,
+          piercesLeft: 0,
+          procCoeff: 0.8,
+          lastHitId: -1,
+        });
+      }
+      this.pendingEvents.push({
+        type: 'shot',
+        x: p.x + p.aimX * 0.82,
+        y: 0.84,
+        z: p.z + p.aimZ * 0.82,
+        dirX: p.aimX,
+        dirZ: p.aimZ,
+        overcharge: tier >= 2,
+        weapon: 'tether',
+      });
     } else {
       p.fireCooldown = (tier >= 2 ? 0.14 : 0.148) * odMult;
       const overcharge = p.shotCounter % 4 === 0;
+      const appliesSparkMark = overcharge && this.hasPermanentWeaponTrait('pistol', 'epic');
       const pellets =
         multiLvl >= 2
           ? [-0.28, -0.14, 0, 0.14, 0.28]
@@ -2228,6 +2531,7 @@ export class AuroraWorld {
             procCoeff,
             lastHitId: -1,
             mirrorBouncesLeft: overcharge || ricochetBounces > 0 ? 1 : 0,
+            appliesSparkMark,
           });
         }
       }
@@ -2251,6 +2555,119 @@ export class AuroraWorld {
       const every = missileLvl >= 2 ? 2 : 3;
       if (p.shotCounter % every === 0) {
         this.spawnHomingMissiles(missileLvl >= 2 ? 3 : 2);
+      }
+    }
+  }
+
+  private resolveMortarTargetPoint(aimAngle: number): { x: number; z: number } {
+    const p = this.player;
+    const ax = Math.cos(aimAngle);
+    const az = Math.sin(aimAngle);
+    let bestDist = 8.8;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+      const dx = e.x - p.x;
+      const dz = e.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 2.5 || d > 15.8) continue;
+      const dot = (dx / d) * ax + (dz / d) * az;
+      if (dot >= 0.72) {
+        const score = (1 - dot) * 8 + Math.abs(d - 8.5) * 0.25;
+        if (score < bestScore) {
+          bestScore = score;
+          bestDist = d;
+        }
+      }
+    }
+
+    for (let i = 0; i < this.props.length; i++) {
+      const pr = this.props[i]!;
+      if (!pr.alive || (pr.kind !== 'brazier' && pr.kind !== 'vault_seal')) continue;
+      const dx = pr.x - p.x;
+      const dz = pr.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (d < 3.0 || d > 15.5) continue;
+      const dot = (dx / d) * ax + (dz / d) * az;
+      if (dot >= 0.78) {
+        const score = (1 - dot) * 7 + Math.abs(d - 8.5) * 0.2;
+        if (score < bestScore) {
+          bestScore = score;
+          bestDist = d;
+        }
+      }
+    }
+
+    const clampedDist = Math.max(4.5, Math.min(14.5, bestDist));
+    const rawX = p.x + ax * clampedDist;
+    const rawZ = p.z + az * clampedDist;
+    return this.clampToWalkableGround(rawX, rawZ, 0.45);
+  }
+
+  private launchPlayerMortarShell(
+    sx: number,
+    sz: number,
+    tx: number,
+    tz: number,
+    flightTime: number,
+    damage: number,
+    blastRadius: number,
+    knockback: number,
+    isClusterMini: boolean,
+  ): void {
+    const startY = isClusterMini ? 0.55 : 1.08;
+    const gravity = 38.0;
+    const vx = (tx - sx) / flightTime;
+    const vz = (tz - sz) / flightTime;
+    const vy = (0.2 - startY + 0.5 * gravity * flightTime * flightTime) / flightTime;
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      kind: 'player_mortar',
+      x: sx,
+      y: startY,
+      z: sz,
+      vx,
+      vy,
+      vz,
+      radius: isClusterMini ? 0.26 : 0.38,
+      damage,
+      knockback,
+      life: 0,
+      maxLife: flightTime + 0.04,
+      alive: true,
+      bouncesLeft: 0,
+      piercesLeft: 0,
+      procCoeff: isClusterMini ? 0.4 : 1.0,
+      lastHitId: -1,
+      targetX: tx,
+      targetZ: tz,
+      blastRadius,
+      isClusterMini,
+    });
+  }
+
+  private igniteBraziersAndPierceLowPropsOnRay(
+    sx: number,
+    sz: number,
+    dirX: number,
+    dirZ: number,
+    maxLen: number,
+    damage: number,
+  ): void {
+    for (let i = 0; i < this.props.length; i++) {
+      const prop = this.props[i]!;
+      if (!prop.alive) continue;
+      if (prop.kind !== 'brazier' && prop.kind !== 'jar' && prop.kind !== 'parapet') continue;
+      const toX = prop.x - sx;
+      const toZ = prop.z - sz;
+      const proj = toX * dirX + toZ * dirZ;
+      if (proj < -0.2 || proj > maxLen + 0.4) continue;
+      const perpSq = toX * toX + toZ * toZ - proj * proj;
+      const hitR = prop.radius + 0.52;
+      if (perpSq <= hitR * hitR) {
+        this.damageProp(prop, prop.kind === 'brazier' ? 999 : damage * 1.9, dirX, dirZ, 1.65);
       }
     }
   }
@@ -2330,9 +2747,20 @@ export class AuroraWorld {
     }
   }
 
+  /** Trigger a directional dash-slash directly (used by input handler & weapon/synergy counterplays) */
+  performSlash(dirX?: number, dirZ?: number): boolean {
+    const p = this.player;
+    const rawX = dirX !== undefined ? dirX : p.aimX;
+    const rawZ = dirZ !== undefined ? dirZ : p.aimZ;
+    const len = Math.hypot(rawX, rawZ) || 1;
+    this.startDashSlash(rawX / len, rawZ / len);
+    return true;
+  }
+
   private startDashSlash(dirX: number, dirZ: number): void {
     const p = this.player;
     const galeLvl = this.getUpgradeLevel('gale_slash');
+    const hasCliffPlow = this.hasSynergy('syn_cliff_plow');
 
     p.dashCharges = Math.max(0, p.dashCharges - 1);
     if (p.dashCooldown <= 0) {
@@ -2347,15 +2775,17 @@ export class AuroraWorld {
     p.dashTimer = 0.14;
     p.invulnTimer = 0.17;
     p.parryWindowTimer = 0.19;
-    p.slashAnimTimer = galeLvl > 0 ? 0.24 : 0.2;
+    p.slashAnimTimer = galeLvl > 0 || hasCliffPlow ? 0.26 : 0.2;
     p.slashDuration = 0.09;
     p.slashActiveTimer = p.slashDuration;
-    p.slashHeavy = galeLvl > 0;
-    p.slashRange = 3.45 * (galeLvl >= 2 ? 1.6 : galeLvl === 1 ? 1.38 : 1.0);
+    p.slashHeavy = galeLvl > 0 || hasCliffPlow;
+    const plowMult = hasCliffPlow ? 1.45 : 1.0;
+    p.slashRange = 3.45 * (galeLvl >= 2 ? 1.6 : galeLvl === 1 ? 1.38 : 1.0) * plowMult;
     p.slashAngle = Math.atan2(dirZ, dirX);
 
     this.slashHitEnemies.clear();
     this.slashHitProps.clear();
+    this.cliffPlowTriggeredThisSlash = false;
 
     const dashSpeed = 22.0;
     p.vx = dirX * dashSpeed;
@@ -2371,19 +2801,188 @@ export class AuroraWorld {
       range: p.slashRange,
     });
 
+    // Chakram Legendary: Full-Moon Slapshot rebound when slashing a returning chakram within 3.6m!
+    this.tryReboundReturningChakrams(dirX, dirZ);
+
+    // Tether Legendary: Tangent Overload snap when slashing while any TetherLink is active!
+    if (this.hasPermanentWeaponTrait('tether', 'legendary') && this.tetherLinks.length > 0) {
+      this.snapActiveTethersOverload(dirX, dirZ);
+    }
+
     this.checkParryWindow();
+  }
+
+  private tryReboundReturningChakrams(dirX: number, dirZ: number): void {
+    if (!this.hasPermanentWeaponTrait('chakram', 'legendary')) return;
+    const p = this.player;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const proj = this.projectiles[i]!;
+      if (!proj.alive || proj.kind !== 'player_chakram' || !proj.chakramReturning || proj.chakramSlapshot) {
+        continue;
+      }
+      const d = Math.hypot(proj.x - p.x, proj.z - p.z);
+      if (d <= 3.6) {
+        const curSpd = Math.max(26, Math.hypot(proj.vx, proj.vz));
+        const slapSpd = curSpd * 1.8;
+        proj.chakramReturning = false;
+        proj.chakramSlapshot = true;
+        proj.vx = dirX * slapSpd;
+        proj.vz = dirZ * slapSpd;
+        proj.damage = Math.max(12, Math.round(proj.damage * 1.75));
+        proj.radius = Math.max(0.88, proj.radius * 1.38);
+        proj.knockback = Math.max(28, proj.knockback * 2.1);
+        proj.life = 0;
+        proj.maxLife = 0.72;
+        proj.hitEnemyIds = [];
+        proj.lastHitId = -1;
+        this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+        this.pendingEvents.push({
+          type: 'chakram_slapshot',
+          x: proj.x,
+          z: proj.z,
+          dirX,
+          dirZ,
+        });
+      }
+    }
+  }
+
+  private snapActiveTethersOverload(slashDirX: number, slashDirZ: number): void {
+    const p = this.player;
+    const count = this.tetherLinks.length;
+    if (count === 0) return;
+    const burstDmg = Math.max(28, Math.round(54 * p.damageMult * p.weaponPowerMults.tether));
+
+    for (let i = 0; i < this.tetherLinks.length; i++) {
+      const link = this.tetherLinks[i]!;
+      let ax = link.anchorX;
+      let az = link.anchorZ;
+      if (link.anchorKind === 'enemy') {
+        const ae = this.enemies.find((e) => e.alive && !e.falling && e.id === link.anchorId);
+        if (ae) {
+          ax = ae.x;
+          az = ae.z;
+        }
+      } else {
+        const ap = this.props.find((pr) => pr.alive && pr.id === link.anchorId);
+        if (ap) {
+          ax = ap.x;
+          az = ap.z;
+        }
+      }
+
+      const { nx, nz } = getArchipelagoInwardNormal(this.map, ax, az, this.unlockedStage);
+      const outX = -nx;
+      const outZ = -nz;
+      // Tangent / nearest-cliff hurl direction
+      let hurlX = outX * 0.68 + slashDirX * 0.55;
+      let hurlZ = outZ * 0.68 + slashDirZ * 0.55;
+      const hLen = Math.hypot(hurlX, hurlZ) || 1;
+      hurlX /= hLen;
+      hurlZ /= hLen;
+
+      this.pendingEvents.push({
+        type: 'lightning_arc',
+        x1: p.x,
+        y1: 0.9,
+        z1: p.z,
+        x2: ax,
+        y2: 0.9,
+        z2: az,
+      });
+      this.pendingEvents.push({ type: 'tether_snapped', x: ax, z: az, count });
+      this.pendingEvents.push({ type: 'grenade_explode', x: ax, z: az, radius: 3.4 });
+
+      for (let j = 0; j < this.enemies.length; j++) {
+        const e = this.enemies[j]!;
+        if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+        const d = Math.hypot(e.x - ax, e.z - az);
+        const isDirectAnchor = link.anchorKind === 'enemy' && e.id === link.anchorId;
+        if (isDirectAnchor || d <= 3.8 + e.radius) {
+          const kb = isDirectAnchor ? 35.0 : 28.0;
+          this.hitEnemy(e, burstDmg, hurlX, hurlZ, kb, true, true);
+        }
+      }
+    }
+
+    this.tetherLinks.length = 0;
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+  }
+
+  private triggerCliffPlowShock(cx: number, cz: number, slashDirX: number, slashDirZ: number): void {
+    this.cliffPlowTriggeredThisSlash = true;
+    const latX = -slashDirZ;
+    const latZ = slashDirX;
+    const halfSpan = 5.4;
+    const dmg = Math.max(32, Math.round(52 * this.player.damageMult));
+
+    this.pendingEvents.push({
+      type: 'rail_beam',
+      x1: cx - latX * halfSpan,
+      y1: 0.65,
+      z1: cz - latZ * halfSpan,
+      x2: cx + latX * halfSpan,
+      y2: 0.65,
+      z2: cz + latZ * halfSpan,
+      colorHex: 0x62f5ff,
+    });
+    this.pendingEvents.push({
+      type: 'lightning_arc',
+      x1: cx,
+      y1: 4.8,
+      z1: cz,
+      x2: cx,
+      y2: 0.35,
+      z2: cz,
+    });
+    this.pendingEvents.push({ type: 'grenade_explode', x: cx, z: cz, radius: 4.6 });
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+      const toX = e.x - cx;
+      const toZ = e.z - cz;
+      const radialDist = Math.hypot(toX, toZ);
+      const alongLat = Math.abs(toX * latX + toZ * latZ);
+      const acrossLat = Math.abs(toX * slashDirX + toZ * slashDirZ);
+      if (radialDist <= 4.8 + e.radius || (alongLat <= halfSpan + e.radius && acrossLat <= 1.85 + e.radius)) {
+        const { nx, nz } = getArchipelagoInwardNormal(this.map, e.x, e.z, this.unlockedStage);
+        const pushX = radialDist > 0.1 ? (toX / radialDist) * 0.55 - nx * 0.45 : -nx;
+        const pushZ = radialDist > 0.1 ? (toZ / radialDist) * 0.55 - nz * 0.45 : -nz;
+        const pLen = Math.hypot(pushX, pushZ) || 1;
+        this.hitEnemy(e, dmg, pushX / pLen, pushZ / pLen, 23.0, true, true);
+        if (e.alive) {
+          e.stunTimer = Math.max(e.stunTimer, 1.1);
+        }
+        this.pendingEvents.push({
+          type: 'lightning_arc',
+          x1: cx,
+          y1: 2.2,
+          z1: cz,
+          x2: e.x,
+          y2: e.y + 0.9,
+          z2: e.z,
+        });
+      }
+    }
   }
 
   private updateActiveSlashSweep(): void {
     const p = this.player;
     if (p.slashActiveTimer <= 0) return;
 
+    const slashDirX = Math.cos(p.slashAngle);
+    const slashDirZ = Math.sin(p.slashAngle);
+    this.tryReboundReturningChakrams(slashDirX, slashDirZ);
+
     const progress = 1 - p.slashActiveTimer / Math.max(0.001, p.slashDuration);
     const galeLvl = this.getUpgradeLevel('gale_slash');
+    const hasCliffPlow = this.hasSynergy('syn_cliff_plow');
     const halfArc = ((galeLvl >= 2 ? 88 : galeLvl === 1 ? 80 : 74) * Math.PI) / 180;
     const sweepFront = -halfArc + progress * (halfArc * 2.15);
     const range = p.slashRange;
     const knockMult = galeLvl >= 2 ? 1.95 : galeLvl === 1 ? 1.6 : 1.0;
+    const pistolLegendary = this.hasPermanentWeaponTrait('pistol', 'legendary');
 
     let landedHit = false;
 
@@ -2397,10 +2996,23 @@ export class AuroraWorld {
       const relAngle = wrapAngle(Math.atan2(dz, dx) - p.slashAngle);
       if (dist < 1.35 || (relAngle >= -halfArc - 0.15 && relAngle <= sweepFront)) {
         this.slashHitProps.add(prop.id);
-        const nx = dist > 0.01 ? dx / dist : Math.cos(p.slashAngle);
-        const nz = dist > 0.01 ? dz / dist : Math.sin(p.slashAngle);
-        this.damageProp(prop, galeLvl > 0 ? 72 : 44, nx, nz, 1.35);
+        const nx = dist > 0.01 ? dx / dist : slashDirX;
+        const nz = dist > 0.01 ? dz / dist : slashDirZ;
+        this.damageProp(prop, galeLvl > 0 || hasCliffPlow ? 78 : 44, nx, nz, 1.35);
+        if (hasCliffPlow && !this.cliffPlowTriggeredThisSlash && (prop.kind === 'pillar' || prop.kind === 'parapet')) {
+          this.triggerCliffPlowShock(prop.x, prop.z, slashDirX, slashDirZ);
+        }
         if (!prop.alive) landedHit = true;
+      }
+    }
+
+    if (hasCliffPlow && !this.cliffPlowTriggeredThisSlash) {
+      const tipX = p.x + slashDirX * (range * 0.88);
+      const tipZ = p.z + slashDirZ * (range * 0.88);
+      if (getArchipelagoSDF(this.map, tipX, tipZ, this.unlockedStage) < 0.75) {
+        const clamped = this.clampToWalkableGround(tipX, tipZ, 0.25);
+        this.triggerCliffPlowShock(clamped.x, clamped.z, slashDirX, slashDirZ);
+        landedHit = true;
       }
     }
 
@@ -2414,14 +3026,31 @@ export class AuroraWorld {
       const relAngle = wrapAngle(Math.atan2(dz, dx) - p.slashAngle);
       if (dist < 1.45 || (relAngle >= -halfArc - 0.18 && relAngle <= sweepFront)) {
         this.slashHitEnemies.add(e.id);
-        const nx = dist > 0.01 ? dx / dist : Math.cos(p.slashAngle);
-        const nz = dist > 0.01 ? dz / dist : Math.sin(p.slashAngle);
-        const dmg = galeLvl >= 2 ? 42 : galeLvl === 1 ? 36 : 30;
+        const hadSparkMark = (e.sparkMarkTimer ?? 0) > 0;
+        const nx = dist > 0.01 ? dx / dist : slashDirX;
+        const nz = dist > 0.01 ? dz / dist : slashDirZ;
+        const dmg = hasCliffPlow ? 52 : galeLvl >= 2 ? 42 : galeLvl === 1 ? 36 : 30;
         const bomberBoost = e.kind === 'bomber' ? 1.45 : 1.0;
         const knock = 23.0 * knockMult * bomberBoost;
-        this.hitEnemy(e, dmg, nx, nz, knock, true, galeLvl > 0);
+        this.hitEnemy(e, dmg, nx, nz, knock, true, galeLvl > 0 || hasCliffPlow);
         if (this.hasUpgrade('chain_lightning')) {
           this.triggerChainLightning(e, this.getUpgradeLevel('chain_lightning') >= 2 ? 18 : 13, 1.0);
+        }
+
+        // Pistol Legendary: Dash-slashing through a spark-marked enemy detonates a 3.4m directional cliff-kick blast!
+        if (pistolLegendary && hadSparkMark) {
+          e.sparkMarkTimer = 0;
+          const bx = e.x;
+          const bz = e.z;
+          const burstDmg = Math.max(26, Math.round(48 * p.damageMult * p.weaponPowerMults.pistol));
+          this.pendingEvents.push({ type: 'grenade_explode', x: bx, z: bz, radius: 3.4 });
+          for (let k = 0; k < this.enemies.length; k++) {
+            const other = this.enemies[k]!;
+            if (!other.alive || other.falling || other.spawnTimer > 0) continue;
+            if (Math.hypot(other.x - bx, other.z - bz) <= 3.4 + other.radius) {
+              this.hitEnemy(other, burstDmg, slashDirX, slashDirZ, 30.0, true, true);
+            }
+          }
         }
         landedHit = true;
       }
@@ -2579,7 +3208,11 @@ export class AuroraWorld {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.068);
 
       const novaLvl = this.getUpgradeLevel('parry_nova');
-      if (novaLvl > 0) {
+      if (this.hasSynergy('syn_astral_spear')) {
+        p.shield = p.maxShield;
+        p.tacticalCooldown = 0;
+        this.spawnAstralSpears(refX, refZ);
+      } else if (novaLvl > 0) {
         p.shield = p.maxShield;
         if (novaLvl >= 2) p.tacticalCooldown = 0;
         this.spawnHomingMissiles(novaLvl >= 2 ? 8 : 5);
@@ -2594,6 +3227,52 @@ export class AuroraWorld {
         z: proj.z,
         dirX: refX,
         dirZ: refZ,
+      });
+    }
+  }
+
+  private spawnAstralSpears(refX: number, refZ: number): void {
+    const p = this.player;
+    const baseA = Math.atan2(refZ, refX);
+    const offsets = [-0.14, 0, 0.14];
+    const dmg = Math.max(48, Math.round(92 * p.damageMult));
+    for (let i = 0; i < offsets.length; i++) {
+      const a = baseA + offsets[i]!;
+      const dx = Math.cos(a);
+      const dz = Math.sin(a);
+      const sx = p.x + dx * 0.9;
+      const sz = p.z + dz * 0.9;
+      this.projectiles.push({
+        id: this.nextEntityId++,
+        kind: 'player_astral_spear',
+        x: sx,
+        y: 0.92,
+        z: sz,
+        vx: dx * 68,
+        vy: 0,
+        vz: dz * 68,
+        radius: 0.56,
+        damage: dmg,
+        knockback: 11,
+        life: 0,
+        maxLife: 0.45,
+        alive: true,
+        bouncesLeft: 0,
+        piercesLeft: 12,
+        procCoeff: 1.0,
+        lastHitId: -1,
+        mirrorBouncesLeft: 1,
+        hitEnemyIds: [],
+      });
+      this.pendingEvents.push({
+        type: 'rail_beam',
+        x1: sx,
+        y1: 0.92,
+        z1: sz,
+        x2: sx + dx * 18.0,
+        y2: 0.92,
+        z2: sz + dz * 18.0,
+        colorHex: 0xffe066,
       });
     }
   }
@@ -2777,19 +3456,277 @@ export class AuroraWorld {
         const { nx, nz } = getArchipelagoInwardNormal(this.map, bh.x, bh.z, this.unlockedStage);
         const outX = -nx;
         const outZ = -nz;
-        const collapseDmg = bhLvl >= 2 ? 64 : 42;
-        const collapseKnock = bhLvl >= 2 ? 34 : 27;
+        const hasKilnNova = this.hasSynergy('syn_kiln_nova');
+        const collapseDmg = hasKilnNova ? 88 : bhLvl >= 2 ? 64 : 42;
+        const collapseKnock = hasKilnNova ? 36 : bhLvl >= 2 ? 34 : 27;
+        const pulledSpots: Array<{ x: number; z: number }> = [];
 
         for (let j = 0; j < this.enemies.length; j++) {
           const e = this.enemies[j]!;
           if (!e.alive || e.falling) continue;
           const dist = Math.hypot(e.x - bh.x, e.z - bh.z);
-          if (dist < bh.radius * 0.92) {
+          if (dist < (hasKilnNova ? 6.2 : bh.radius * 0.92)) {
+            if (hasKilnNova && pulledSpots.length < 6) {
+              pulledSpots.push({ x: e.x, z: e.z });
+            }
             this.hitEnemy(e, collapseDmg, outX, outZ, collapseKnock, true, true);
           }
         }
-        this.detonateShockwave(bh.x, bh.z, bhLvl >= 2 ? 5.2 : 4.2, 24, 16);
+        this.detonateShockwave(bh.x, bh.z, hasKilnNova ? 6.2 : bhLvl >= 2 ? 5.2 : 4.2, hasKilnNova ? 56 : 24, hasKilnNova ? 28 : 16);
+
+        if (hasKilnNova) {
+          for (let s = 0; s < pulledSpots.length; s++) {
+            const sp = pulledSpots[s]!;
+            this.detonateShockwave(sp.x, sp.z, 3.6, 36, 22);
+          }
+          for (let pIdx = 0; pIdx < this.props.length; pIdx++) {
+            const prop = this.props[pIdx]!;
+            if (!prop.alive || prop.kind !== 'brazier') continue;
+            const pd = Math.hypot(prop.x - bh.x, prop.z - bh.z);
+            if (pd <= 8.5 + prop.radius) {
+              const inv = pd > 0.01 ? 1 / pd : 1;
+              this.damageProp(prop, 999, (prop.x - bh.x) * inv, (prop.z - bh.z) * inv, 2.0);
+            }
+          }
+        }
         this.blackHoles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateWeaponZonesAndTethers(dt: number): void {
+    const p = this.player;
+    const tTier = p.weaponOverclockTiers.tether;
+    const pullStrength = tTier >= 3 ? 28 : tTier === 2 ? 23 : 18.5;
+
+    // 1. Update active magnetic TetherLinks (3.2s duration, 0.45s shock pulse + anchor/tangential pull)
+    const propAnchors: Array<{ x: number; z: number }> = [];
+    for (let i = 0; i < this.tetherLinks.length; i++) {
+      const link = this.tetherLinks[i]!;
+      if (link.anchorKind === 'prop') {
+        const ap = this.props.find((pr) => pr.alive && pr.id === link.anchorId);
+        if (ap) propAnchors.push({ x: ap.x, z: ap.z });
+      }
+    }
+
+    for (let i = this.tetherLinks.length - 1; i >= 0; i--) {
+      const link = this.tetherLinks[i]!;
+      link.life += dt;
+      if (link.life >= link.maxLife) {
+        this.tetherLinks.splice(i, 1);
+        continue;
+      }
+
+      let anchorEnemy: EnemyState | null = null;
+      if (link.anchorKind === 'enemy') {
+        anchorEnemy = this.enemies.find((e) => e.alive && !e.falling && e.id === link.anchorId) ?? null;
+        if (!anchorEnemy) {
+          this.tetherLinks.splice(i, 1);
+          continue;
+        }
+        link.anchorX = anchorEnemy.x;
+        link.anchorZ = anchorEnemy.z;
+      } else {
+        const ap = this.props.find((pr) => pr.alive && pr.id === link.anchorId);
+        if (!ap) {
+          this.tetherLinks.splice(i, 1);
+          continue;
+        }
+        link.anchorX = ap.x;
+        link.anchorZ = ap.z;
+      }
+
+      if (link.anchorKind === 'prop') {
+        // Pull nearby enemies toward the anchored pillar / brazier / vault_seal!
+        for (let j = 0; j < this.enemies.length; j++) {
+          const e = this.enemies[j]!;
+          if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+          const dx = link.anchorX - e.x;
+          const dz = link.anchorZ - e.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.35 && d <= 7.2) {
+            const f = pullStrength * (e.kind === 'boss' ? 0.2 : 1.0) * (1 - d / 8.5);
+            e.vx += (dx / d) * f * dt;
+            e.vz += (dz / d) * f * dt;
+          }
+        }
+      } else if (anchorEnemy) {
+        const mass = anchorEnemy.kind === 'boss' ? 0.16 : anchorEnemy.isElite ? 0.72 : 1.0;
+        const pSpd = Math.hypot(p.vx, p.vz);
+        if (pSpd > 0.35) {
+          anchorEnemy.vx += p.vx * 1.18 * mass * dt * 6.5;
+          anchorEnemy.vz += p.vz * 1.18 * mass * dt * 6.5;
+        }
+        const toPx = p.x - anchorEnemy.x;
+        const toPz = p.z - anchorEnemy.z;
+        const distP = Math.hypot(toPx, toPz) || 1;
+        if (distP > 9.5) {
+          anchorEnemy.vx += (toPx / distP) * pullStrength * mass * dt;
+          anchorEnemy.vz += (toPz / distP) * pullStrength * mass * dt;
+        }
+        // Lateral cliff-swing assist + pull toward any co-active prop anchor!
+        if (propAnchors.length > 0) {
+          const pa = propAnchors[0]!;
+          const pdx = pa.x - anchorEnemy.x;
+          const pdz = pa.z - anchorEnemy.z;
+          const pd = Math.hypot(pdx, pdz) || 1;
+          if (pd > 0.4 && pd < 11.5) {
+            anchorEnemy.vx += (pdx / pd) * pullStrength * 0.95 * mass * dt;
+            anchorEnemy.vz += (pdz / pd) * pullStrength * 0.95 * mass * dt;
+          }
+        } else {
+          const { nx, nz } = getArchipelagoInwardNormal(this.map, anchorEnemy.x, anchorEnemy.z, this.unlockedStage);
+          anchorEnemy.vx += -nx * pullStrength * 0.38 * mass * dt;
+          anchorEnemy.vz += -nz * pullStrength * 0.38 * mass * dt;
+        }
+      }
+
+      link.tickTimer -= dt;
+      if (link.tickTimer <= 0) {
+        link.tickTimer += 0.45;
+        this.pendingEvents.push({
+          type: 'lightning_arc',
+          x1: p.x,
+          y1: 0.88,
+          z1: p.z,
+          x2: link.anchorX,
+          y2: 0.88,
+          z2: link.anchorZ,
+        });
+        for (let j = 0; j < this.enemies.length; j++) {
+          const e = this.enemies[j]!;
+          if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+          const isAnchor = link.anchorKind === 'enemy' && e.id === link.anchorId;
+          const d = Math.hypot(e.x - link.anchorX, e.z - link.anchorZ);
+          if (isAnchor || d <= (link.anchorKind === 'prop' ? 3.2 : 2.3) + e.radius) {
+            const { nx, nz } = getArchipelagoInwardNormal(this.map, e.x, e.z, this.unlockedStage);
+            this.hitEnemy(e, link.shockDamage, -nx, -nz, 3.8, false, isAnchor);
+          }
+        }
+      }
+    }
+
+    // 2. Tether Epic: Dual-anchor electrified tripwire arc within 10m!
+    if (this.hasPermanentWeaponTrait('tether', 'epic') && this.tetherLinks.length >= 2) {
+      this.tripwireTickTimer -= dt;
+      const doShock = this.tripwireTickTimer <= 0;
+      if (doShock) {
+        this.tripwireTickTimer = 0.35;
+      }
+      const tripwireDmg = Math.max(10, Math.round(18 * p.damageMult * p.weaponPowerMults.tether));
+
+      for (let a = 0; a < this.tetherLinks.length; a++) {
+        for (let b = a + 1; b < this.tetherLinks.length; b++) {
+          const la = this.tetherLinks[a]!;
+          const lb = this.tetherLinks[b]!;
+          const segDx = lb.anchorX - la.anchorX;
+          const segDz = lb.anchorZ - la.anchorZ;
+          const segLen = Math.hypot(segDx, segDz);
+          if (segLen < 0.25 || segLen > 10.0) continue;
+          if (doShock) {
+            this.pendingEvents.push({
+              type: 'lightning_arc',
+              x1: la.anchorX,
+              y1: 0.78,
+              z1: la.anchorZ,
+              x2: lb.anchorX,
+              y2: 0.78,
+              z2: lb.anchorZ,
+            });
+          }
+          const lenSq = segLen * segLen;
+          for (let j = 0; j < this.enemies.length; j++) {
+            const e = this.enemies[j]!;
+            if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+            const t = Math.max(0, Math.min(1, ((e.x - la.anchorX) * segDx + (e.z - la.anchorZ) * segDz) / lenSq));
+            const cx = la.anchorX + segDx * t;
+            const cz = la.anchorZ + segDz * t;
+            const dist = Math.hypot(e.x - cx, e.z - cz);
+            if (dist <= 0.9 + e.radius) {
+              e.vx *= Math.pow(0.14, dt);
+              e.vz *= Math.pow(0.14, dt);
+              if (e.kind !== 'boss') {
+                e.microStunTimer = Math.max(e.microStunTimer, 0.24);
+              }
+              if (doShock) {
+                const { nx, nz } = getArchipelagoInwardNormal(this.map, e.x, e.z, this.unlockedStage);
+                this.hitEnemy(e, tripwireDmg, -nx, -nz, 4.2, false, true);
+              }
+            }
+          }
+        }
+      }
+    } else {
+      this.tripwireTickTimer = 0;
+    }
+
+    // 3. Railgun Legendary: 2.2s Electrified RailArcZone ground segments
+    for (let i = this.railArcZones.length - 1; i >= 0; i--) {
+      const rz = this.railArcZones[i]!;
+      rz.life += dt;
+      if (rz.life >= rz.maxLife) {
+        this.railArcZones.splice(i, 1);
+        continue;
+      }
+      rz.tickTimer -= dt;
+      if (rz.tickTimer <= 0) {
+        rz.tickTimer += 0.35;
+        const sdx = rz.x2 - rz.x1;
+        const sdz = rz.z2 - rz.z1;
+        const lenSq = sdx * sdx + sdz * sdz;
+        if (lenSq > 0.01) {
+          for (let j = 0; j < this.enemies.length; j++) {
+            const e = this.enemies[j]!;
+            if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+            const t = Math.max(0, Math.min(1, ((e.x - rz.x1) * sdx + (e.z - rz.z1) * sdz) / lenSq));
+            const px = rz.x1 + sdx * t;
+            const pz = rz.z1 + sdz * t;
+            if (Math.hypot(e.x - px, e.z - pz) <= 0.95 + e.radius) {
+              if (e.kind !== 'boss') e.microStunTimer = Math.max(e.microStunTimer, 0.18);
+              this.hitEnemy(e, rz.damage, 0, 1, 3.0, false, true);
+              this.pendingEvents.push({
+                type: 'lightning_arc',
+                x1: px,
+                y1: 0.25,
+                z1: pz,
+                x2: e.x,
+                y2: e.y + 0.85,
+                z2: e.z,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Mortar Epic: 2.5s GlazePoolZone (40% slow in enemy movement, 0.4s burn ticks, ignites braziers <= 3.6m)
+    for (let i = this.glazePools.length - 1; i >= 0; i--) {
+      const gp = this.glazePools[i]!;
+      gp.life += dt;
+      if (gp.life >= gp.maxLife) {
+        this.glazePools.splice(i, 1);
+        continue;
+      }
+      for (let pIdx = 0; pIdx < this.props.length; pIdx++) {
+        const prop = this.props[pIdx]!;
+        if (!prop.alive || prop.kind !== 'brazier') continue;
+        const pd = Math.hypot(prop.x - gp.x, prop.z - gp.z);
+        if (pd <= 3.6 + prop.radius) {
+          const inv = pd > 0.01 ? 1 / pd : 1;
+          this.damageProp(prop, 999, (prop.x - gp.x) * inv, (prop.z - gp.z) * inv, 1.6);
+        }
+      }
+      gp.tickTimer -= dt;
+      if (gp.tickTimer <= 0) {
+        gp.tickTimer += 0.4;
+        for (let j = 0; j < this.enemies.length; j++) {
+          const e = this.enemies[j]!;
+          if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+          if (Math.hypot(e.x - gp.x, e.z - gp.z) <= gp.radius + e.radius) {
+            const { nx, nz } = getArchipelagoInwardNormal(this.map, e.x, e.z, this.unlockedStage);
+            this.hitEnemy(e, gp.tickDamage, -nx, -nz, 2.2, false, false);
+          }
+        }
       }
     }
   }
@@ -3086,12 +4023,12 @@ export class AuroraWorld {
   ): void {
     if (!e.alive || e.falling) return;
 
-    let vulnMult = 1.0;
-    let weakCrit = false;
+    let vulnMult = (e.sparkMarkTimer ?? 0) > 0 ? 1.25 : 1.0;
+    let weakCrit = (e.sparkMarkTimer ?? 0) > 0;
     if (e.kind === 'boss') {
       const bm = this.computeBossDamageMult(e, dirX, dirZ, heavy);
-      vulnMult = bm.mult;
-      weakCrit = bm.weakspotCrit;
+      vulnMult *= bm.mult;
+      weakCrit = weakCrit || bm.weakspotCrit;
     }
     const finalDmg = Math.max(1, Math.round(damage * vulnMult));
     e.hp -= finalDmg;
@@ -3282,9 +4219,11 @@ export class AuroraWorld {
       const dotN = ux * mp.normalX + uz * mp.normalZ;
       let refX = ux - 2 * dotN * mp.normalX;
       let refZ = uz - 2 * dotN * mp.normalZ;
+      const isLegendaryRail =
+        proj.kind === 'player_rail' && this.hasPermanentWeaponTrait('railgun', 'legendary');
 
-      // Smart Refracted Aim Assist toward Boss (especially Mirror Crane locks) or enemies behind cover!
-      let bestCos = 0.72;
+      // Smart Refracted Aim Assist toward Boss (especially Mirror Crane locks) or enemies in reflection hemisphere!
+      let bestCos = isLegendaryRail ? 0.05 : 0.72;
       for (let j = 0; j < this.enemies.length; j++) {
         const e = this.enemies[j]!;
         if (!e.alive || e.falling || e.spawnTimer > 0) continue;
@@ -3308,10 +4247,18 @@ export class AuroraWorld {
       proj.vx = refX * spd;
       proj.vz = refZ * spd;
       proj.life = 0;
-      proj.damage = Math.round(proj.damage * 1.28);
+      proj.damage = Math.round(proj.damage * (isLegendaryRail ? 1.35 : 1.28));
       proj.lastMirrorId = mp.id;
       proj.mirrorBoosted = true;
-      proj.mirrorBouncesLeft = Math.max(0, (proj.mirrorBouncesLeft ?? 1) - 1);
+      proj.mirrorBouncesLeft = isLegendaryRail ? 0 : Math.max(0, (proj.mirrorBouncesLeft ?? 1) - 1);
+
+      const ricLen = this.traceBeamLength(mp.x, mp.z, refX, refZ, 15.0);
+      if (proj.kind === 'player_rail' && this.hasPermanentWeaponTrait('railgun', 'epic')) {
+        this.igniteBraziersAndPierceLowPropsOnRay(mp.x, mp.z, refX, refZ, ricLen, proj.damage);
+      }
+      if (isLegendaryRail) {
+        this.spawnRailArcZone(mp.x, mp.z, mp.x + refX * ricLen, mp.z + refZ * ricLen, proj.damage);
+      }
 
       this.pendingEvents.push({
         type: 'mirror_reflected',
@@ -3325,9 +4272,9 @@ export class AuroraWorld {
         x1: mp.x,
         y1: 0.9,
         z1: mp.z,
-        x2: mp.x + refX * 15.0,
+        x2: mp.x + refX * ricLen,
         y2: 0.9,
-        z2: mp.z + refZ * 15.0,
+        z2: mp.z + refZ * ricLen,
         colorHex: 0xc278ff,
       });
       return true;
@@ -3335,8 +4282,193 @@ export class AuroraWorld {
     return false;
   }
 
+  private spawnRailArcZone(x1: number, z1: number, x2: number, z2: number, railDamage: number): void {
+    this.railArcZones.push({
+      id: this.nextEntityId++,
+      x1,
+      z1,
+      x2,
+      z2,
+      life: 0,
+      maxLife: 2.2,
+      tickTimer: 0.15,
+      damage: Math.max(10, Math.round(railDamage * 0.34)),
+    });
+    if (this.railArcZones.length > 8) {
+      this.railArcZones.shift();
+    }
+  }
+
+  private createTetherLink(
+    anchorKind: 'enemy' | 'prop',
+    anchorId: number,
+    ax: number,
+    az: number,
+  ): void {
+    const p = this.player;
+    const tTier = p.weaponOverclockTiers.tether;
+    const maxLinks = tTier >= 2 ? 3 : 2;
+    const shockDamage = Math.max(
+      8,
+      Math.round((tTier >= 3 ? 22 : tTier === 2 ? 17 : 13) * p.damageMult * p.weaponPowerMults.tether),
+    );
+
+    const existing = this.tetherLinks.find(
+      (lk) => lk.anchorKind === anchorKind && lk.anchorId === anchorId,
+    );
+    if (existing) {
+      existing.life = 0;
+      existing.anchorX = ax;
+      existing.anchorZ = az;
+      existing.shockDamage = shockDamage;
+      return;
+    }
+    while (this.tetherLinks.length >= maxLinks) {
+      this.tetherLinks.shift();
+    }
+    this.tetherLinks.push({
+      id: this.nextEntityId++,
+      anchorKind,
+      anchorId,
+      anchorX: ax,
+      anchorZ: az,
+      life: 0,
+      maxLife: 3.2,
+      tickTimer: 0.45,
+      shockDamage,
+    });
+  }
+
+  private triggerShotgunCliffBreakerWave(
+    volleyId: number,
+    originX: number,
+    originZ: number,
+    dirX: number,
+    dirZ: number,
+  ): void {
+    if (this.shotgunVolleyShockwaves.has(volleyId)) return;
+    this.shotgunVolleyShockwaves.add(volleyId);
+    if (this.shotgunVolleyShockwaves.size > 16) {
+      const first = this.shotgunVolleyShockwaves.values().next().value;
+      if (first !== undefined) this.shotgunVolleyShockwaves.delete(first);
+    }
+
+    const p = this.player;
+    const waveRange = 6.5;
+    const waveDmg = Math.max(22, Math.round(42 * p.damageMult * p.weaponPowerMults.shotgun));
+    this.pendingEvents.push({
+      type: 'grenade_explode',
+      x: originX + dirX * 2.6,
+      z: originZ + dirZ * 2.6,
+      radius: 4.2,
+    });
+
+    for (let i = 0; i < this.props.length; i++) {
+      const pr = this.props[i]!;
+      if (!pr.alive || pr.kind === 'pillar' || pr.kind === 'vault_seal') continue;
+      const dx = pr.x - originX;
+      const dz = pr.z - originZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.05 && dist <= waveRange + pr.radius) {
+        const dot = (dx / dist) * dirX + (dz / dist) * dirZ;
+        if (dot >= 0.25) {
+          this.damageProp(pr, pr.kind === 'brazier' ? 999 : waveDmg * 1.8, dirX, dirZ, 1.8);
+        }
+      }
+    }
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+      const dx = e.x - originX;
+      const dz = e.z - originZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= waveRange + e.radius) {
+        const dot = dist > 0.1 ? (dx / dist) * dirX + (dz / dist) * dirZ : 1;
+        if (dist < 1.6 || dot >= 0.22) {
+          this.hitEnemy(e, waveDmg, dirX, dirZ, 28.0, true, true);
+        }
+      }
+    }
+  }
+
+  private registerPrismFanHit(hitEnemy: EnemyState): void {
+    if (!this.hasSynergy('syn_prism_fan')) return;
+
+    // Prune stale hits (> 0.28s)
+    for (let i = this.prismFanRecentHits.length - 1; i >= 0; i--) {
+      if (this.simTime - this.prismFanRecentHits[i]!.time > 0.28) {
+        this.prismFanRecentHits.splice(i, 1);
+      }
+    }
+
+    const sliceDmg = Math.max(12, Math.round(22 * this.player.damageMult));
+    let wovenLinks = 0;
+
+    for (let i = 0; i < this.prismFanRecentHits.length && wovenLinks < 3; i++) {
+      const prev = this.prismFanRecentHits[i]!;
+      if (prev.enemyId === hitEnemy.id) continue;
+      const a = Math.min(prev.enemyId, hitEnemy.id);
+      const b = Math.max(prev.enemyId, hitEnemy.id);
+      const pairKey = `${a}_${b}`;
+      const cdUntil = this.prismFanPairCooldowns.get(pairKey) ?? 0;
+      if (cdUntil > this.simTime) continue;
+
+      const sdx = hitEnemy.x - prev.x;
+      const sdz = hitEnemy.z - prev.z;
+      const segLen = Math.hypot(sdx, sdz);
+      if (segLen < 0.25 || segLen > 16.5) continue;
+
+      this.prismFanPairCooldowns.set(pairKey, this.simTime + 0.26);
+      wovenLinks++;
+
+      this.pendingEvents.push({
+        type: 'rail_beam',
+        x1: prev.x,
+        y1: 0.88,
+        z1: prev.z,
+        x2: hitEnemy.x,
+        y2: 0.88,
+        z2: hitEnemy.z,
+        colorHex: 0x7efbff,
+      });
+
+      const lenSq = segLen * segLen;
+      const ux = sdx / segLen;
+      const uz = sdz / segLen;
+      for (let j = 0; j < this.enemies.length; j++) {
+        const cand = this.enemies[j]!;
+        if (!cand.alive || cand.falling || cand.spawnTimer > 0) continue;
+        const t = Math.max(0, Math.min(1, ((cand.x - prev.x) * sdx + (cand.z - prev.z) * sdz) / lenSq));
+        const px = prev.x + sdx * t;
+        const pz = prev.z + sdz * t;
+        if (Math.hypot(cand.x - px, cand.z - pz) <= 0.85 + cand.radius) {
+          this.hitEnemy(cand, sliceDmg, ux, uz, 6.0, false, true);
+        }
+      }
+    }
+
+    const existing = this.prismFanRecentHits.find((entry) => entry.enemyId === hitEnemy.id);
+    if (existing) {
+      existing.x = hitEnemy.x;
+      existing.z = hitEnemy.z;
+      existing.time = this.simTime;
+    } else {
+      this.prismFanRecentHits.push({
+        enemyId: hitEnemy.id,
+        x: hitEnemy.x,
+        z: hitEnemy.z,
+        time: this.simTime,
+      });
+    }
+  }
+
   private updateProjectiles(dt: number): void {
     const p = this.player;
+    const railEpic = this.hasPermanentWeaponTrait('railgun', 'epic');
+    const railLegendary = this.hasPermanentWeaponTrait('railgun', 'legendary');
+    const shotgunEpic = this.hasPermanentWeaponTrait('shotgun', 'epic');
+    const shotgunLegendary = this.hasPermanentWeaponTrait('shotgun', 'legendary');
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const proj = this.projectiles[i]!;
@@ -3377,6 +4509,126 @@ export class AuroraWorld {
         continue;
       }
 
+      // High-parabola siege shell (player_mortar & Legendary cluster mini-shells): flies cleanly over props!
+      if (proj.kind === 'player_mortar') {
+        proj.vy -= 38.0 * dt;
+        proj.x += proj.vx * dt;
+        proj.y += proj.vy * dt;
+        proj.z += proj.vz * dt;
+        if (proj.y <= 0.22 || proj.life >= proj.maxLife) {
+          proj.alive = false;
+          const bRadius = proj.blastRadius ?? 3.1;
+          this.detonateShockwave(proj.x, proj.z, bRadius, proj.damage, proj.knockback, false);
+
+          // Explicitly ignite any brazier inside blast radius
+          for (let k = 0; k < this.props.length; k++) {
+            const prop = this.props[k]!;
+            if (!prop.alive || prop.kind !== 'brazier') continue;
+            const pd = Math.hypot(prop.x - proj.x, prop.z - proj.z);
+            if (pd <= bRadius + prop.radius) {
+              const inv = pd > 0.01 ? 1 / pd : 1;
+              this.damageProp(prop, 999, (prop.x - proj.x) * inv, (prop.z - proj.z) * inv, 1.8);
+            }
+          }
+
+          if (!proj.isClusterMini) {
+            // Mortar Epic: Spawn 2.5s GlazePoolZone (40% slow + 0.4s burn ticks + 3.6m brazier ignition)
+            if (this.hasPermanentWeaponTrait('mortar', 'epic')) {
+              this.glazePools.push({
+                id: this.nextEntityId++,
+                x: proj.x,
+                z: proj.z,
+                radius: 3.0,
+                life: 0,
+                maxLife: 2.5,
+                tickTimer: 0.4,
+                tickDamage: Math.max(8, Math.round(proj.damage * 0.28)),
+              });
+              if (this.glazePools.length > 8) this.glazePools.shift();
+              for (let k = 0; k < this.props.length; k++) {
+                const prop = this.props[k]!;
+                if (!prop.alive || prop.kind !== 'brazier') continue;
+                const pd = Math.hypot(prop.x - proj.x, prop.z - proj.z);
+                if (pd <= 3.6 + prop.radius) {
+                  const inv = pd > 0.01 ? 1 / pd : 1;
+                  this.damageProp(prop, 999, (prop.x - proj.x) * inv, (prop.z - proj.z) * inv, 1.8);
+                }
+              }
+            }
+
+            // Mortar Legendary: Split into 3 secondary cluster mini-shells (120° spread, ~2.8m hop)
+            if (this.hasPermanentWeaponTrait('mortar', 'legendary')) {
+              const baseA = Math.atan2(proj.vz, proj.vx);
+              for (let c = 0; c < 3; c++) {
+                const ca = baseA + (c * Math.PI * 2) / 3;
+                const hopDist = 2.8;
+                const rawCx = proj.x + Math.cos(ca) * hopDist;
+                const rawCz = proj.z + Math.sin(ca) * hopDist;
+                const cTarget = this.clampToWalkableGround(rawCx, rawCz, 0.25);
+                this.launchPlayerMortarShell(
+                  proj.x,
+                  proj.z,
+                  cTarget.x,
+                  cTarget.z,
+                  0.38,
+                  Math.max(14, Math.round(proj.damage * 0.52)),
+                  2.35,
+                  21.0,
+                  true,
+                );
+              }
+            }
+          }
+        }
+        continue;
+      }
+
+      // Moon Chakram (player_chakram): outbound pierce (~11.5m) -> live homing return curve + catch CD refund!
+      if (proj.kind === 'player_chakram') {
+        const outLimit = proj.chakramOutTime ?? 0.44;
+        if (!proj.chakramReturning && !proj.chakramSlapshot && proj.life >= outLimit) {
+          proj.chakramReturning = true;
+          proj.hitEnemyIds = [];
+          proj.lastHitId = -1;
+        }
+        if (proj.chakramReturning) {
+          const toPx = p.x - proj.x;
+          const toPz = p.z - proj.z;
+          const distP = Math.hypot(toPx, toPz) || 0.001;
+          if (distP <= 1.08 && proj.life >= outLimit + 0.05) {
+            proj.alive = false;
+            p.fireCooldown = Math.max(0, p.fireCooldown - 0.12);
+            continue;
+          }
+          const nx = toPx / distP;
+          const nz = toPz / distP;
+          const perpSign = proj.chakramCurveSign ?? 1;
+          const arcFactor = Math.min(0.32, distP * 0.028);
+          const steerX = nx + -nz * perpSign * arcFactor;
+          const steerZ = nz + nx * perpSign * arcFactor;
+          const sLen = Math.hypot(steerX, steerZ) || 1;
+          const retSpeed = 29.0;
+          proj.vx += ((steerX / sLen) * retSpeed - proj.vx) * Math.min(1, dt * 14.0);
+          proj.vz += ((steerZ / sLen) * retSpeed - proj.vz) * Math.min(1, dt * 14.0);
+
+          // Chakram Epic: Returning chakrams generate a 3.2m vortex field pulling regular enemies inward!
+          if (this.hasPermanentWeaponTrait('chakram', 'epic')) {
+            for (let j = 0; j < this.enemies.length; j++) {
+              const e = this.enemies[j]!;
+              if (!e.alive || e.falling || e.spawnTimer > 0 || e.kind === 'boss') continue;
+              const vdx = proj.x - e.x;
+              const vdz = proj.z - e.z;
+              const vd = Math.hypot(vdx, vdz);
+              if (vd > 0.25 && vd <= 3.2) {
+                const pull = (1 - vd / 3.2) * 54.0;
+                e.vx += (vdx / vd) * pull * dt;
+                e.vz += (vdz / vd) * pull * dt;
+              }
+            }
+          }
+        }
+      }
+
       if (proj.kind === 'player_missile') {
         let best: EnemyState | null = null;
         let bestDist = 28;
@@ -3407,7 +4659,11 @@ export class AuroraWorld {
       }
 
       // Chapter 4 Mirror Panel collision & specular bank-shot reflection!
-      if (proj.kind !== 'player_missile' && this.tryReflectProjectileOffMirrorPanels(proj, prevX, prevZ)) {
+      if (
+        proj.kind !== 'player_missile' &&
+        proj.kind !== 'player_chakram' &&
+        this.tryReflectProjectileOffMirrorPanels(proj, prevX, prevZ)
+      ) {
         if (!proj.alive) continue;
       }
 
@@ -3424,6 +4680,68 @@ export class AuroraWorld {
           const dz = proj.z - prop.z;
           const r = proj.radius + prop.radius;
           if (dx * dx + dz * dz <= r * r) {
+            // Tether harpoon anchors cleanly onto stone pillar / brazier / vault_seal!
+            if (
+              proj.kind === 'player_tether' &&
+              (prop.kind === 'pillar' || prop.kind === 'brazier' || prop.kind === 'vault_seal')
+            ) {
+              const tapDmg =
+                prop.kind === 'brazier' ? Math.max(0, Math.min(6, prop.hp - 4)) : proj.damage * 0.8;
+              if (tapDmg > 0) {
+                this.damageProp(prop, tapDmg, dirX, dirZ, 0.7);
+              }
+              if (prop.alive) {
+                this.createTetherLink('prop', prop.id, prop.x, prop.z);
+              }
+              proj.alive = false;
+              hitProp = true;
+              break;
+            }
+
+            // Chakram slices through jars/parapets/braziers; hitting a pillar flips outbound -> returning!
+            if (proj.kind === 'player_chakram') {
+              if (prop.kind === 'pillar') {
+                if (!proj.chakramReturning && !proj.chakramSlapshot) {
+                  proj.chakramReturning = true;
+                  proj.hitEnemyIds = [];
+                  proj.lastHitId = -1;
+                } else if (proj.chakramSlapshot) {
+                  const pDist = Math.hypot(dx, dz) || 1;
+                  const pnx = dx / pDist;
+                  const pnz = dz / pDist;
+                  const dotP = dirX * pnx + dirZ * pnz;
+                  proj.vx = (dirX - 2 * dotP * pnx) * speed;
+                  proj.vz = (dirZ - 2 * dotP * pnz) * speed;
+                }
+              } else {
+                this.damageProp(prop, proj.damage * 1.15, dirX, dirZ, 1.0);
+              }
+              continue;
+            }
+
+            // Astral Spear pierces low obstacles cleanly
+            if (proj.kind === 'player_astral_spear' && prop.kind !== 'pillar') {
+              this.damageProp(prop, proj.damage * 1.8, dirX, dirZ, 1.5);
+              continue;
+            }
+
+            // Railgun Epic: Beam pierces through low obstacles (jar, parapet) AND auto-ignites braziers!
+            if (
+              proj.kind === 'player_rail' &&
+              railEpic &&
+              (prop.kind === 'jar' || prop.kind === 'parapet' || prop.kind === 'brazier')
+            ) {
+              this.damageProp(
+                prop,
+                prop.kind === 'brazier' ? 999 : proj.damage * 2.0,
+                dirX,
+                dirZ,
+                1.6,
+              );
+              continue;
+            }
+
+            const wasPropAlive = prop.alive;
             const siegeMult =
               proj.kind === 'reflected_siege'
                 ? 3.5
@@ -3437,10 +4755,87 @@ export class AuroraWorld {
               dirZ,
               proj.kind === 'reflected_siege' ? 1.8 : 0.9,
             );
+
+            // Shotgun Legendary: Shattering jar / parapet / brazier unleashes a 6.5m forward cliff-breaker shockwave!
+            if (
+              shotgunLegendary &&
+              proj.shotgunVolleyId !== undefined &&
+              wasPropAlive &&
+              !prop.alive &&
+              (prop.kind === 'jar' || prop.kind === 'parapet' || prop.kind === 'brazier')
+            ) {
+              this.triggerShotgunCliffBreakerWave(proj.shotgunVolleyId, prop.x, prop.z, dirX, dirZ);
+            }
+
             if (proj.kind === 'player_overcharge' && this.hasUpgrade('explosive_chain')) {
               const expLvl = this.getUpgradeLevel('explosive_chain');
               this.detonateShockwave(proj.x, proj.z, expLvl >= 2 ? 3.8 : 3.0, 22, 16);
             }
+
+            // Railgun Legendary: Hitting a stone pillar triggers 1 high-damage 1.35x ricochet beam + 2.2s RailArcZone!
+            if (
+              proj.kind === 'player_rail' &&
+              railLegendary &&
+              prop.kind === 'pillar' &&
+              (proj.mirrorBouncesLeft ?? 0) > 0 &&
+              prop.id !== proj.lastMirrorId
+            ) {
+              const pDist = Math.hypot(dx, dz) || 1;
+              let pnx = dx / pDist;
+              let pnz = dz / pDist;
+              if (dirX * pnx + dirZ * pnz > 0) {
+                pnx = -pnx;
+                pnz = -pnz;
+              }
+              const dotP = dirX * pnx + dirZ * pnz;
+              let refX = dirX - 2 * dotP * pnx;
+              let refZ = dirZ - 2 * dotP * pnz;
+              let bestCos = 0.0;
+              for (let m = 0; m < this.enemies.length; m++) {
+                const cand = this.enemies[m]!;
+                if (!cand.alive || cand.falling || cand.spawnTimer > 0) continue;
+                const ex = cand.x - prop.x;
+                const ez = cand.z - prop.z;
+                const ed = Math.hypot(ex, ez) || 1;
+                if (ed > 22) continue;
+                const cnx = ex / ed;
+                const cnz = ez / ed;
+                const cos = cnx * refX + cnz * refZ + (cand.kind === 'boss' ? 0.12 : 0);
+                if (cos > bestCos) {
+                  bestCos = cos;
+                  refX = cnx;
+                  refZ = cnz;
+                }
+              }
+              proj.x = prop.x + refX * (prop.radius + proj.radius + 0.18);
+              proj.z = prop.z + refZ * (prop.radius + proj.radius + 0.18);
+              proj.vx = refX * speed;
+              proj.vz = refZ * speed;
+              proj.life = 0;
+              proj.damage = Math.round(proj.damage * 1.35);
+              proj.lastMirrorId = prop.id;
+              proj.mirrorBoosted = true;
+              proj.mirrorBouncesLeft = 0;
+
+              const ricLen = this.traceBeamLength(proj.x, proj.z, refX, refZ, 15.0);
+              if (railEpic) {
+                this.igniteBraziersAndPierceLowPropsOnRay(proj.x, proj.z, refX, refZ, ricLen, proj.damage);
+              }
+              this.spawnRailArcZone(proj.x, proj.z, proj.x + refX * ricLen, proj.z + refZ * ricLen, proj.damage);
+              this.pendingEvents.push({
+                type: 'rail_beam',
+                x1: proj.x,
+                y1: 0.86,
+                z1: proj.z,
+                x2: proj.x + refX * ricLen,
+                y2: 0.86,
+                z2: proj.z + refZ * ricLen,
+                colorHex: 0xc278ff,
+              });
+              hitProp = true;
+              break;
+            }
+
             if (
               (proj.kind === 'player_spark' || proj.kind === 'player_overcharge' || proj.kind === 'player_rail') &&
               prop.kind === 'pillar' &&
@@ -3464,6 +4859,9 @@ export class AuroraWorld {
         proj.kind === 'player_spark' ||
         proj.kind === 'player_overcharge' ||
         proj.kind === 'player_rail' ||
+        proj.kind === 'player_chakram' ||
+        proj.kind === 'player_tether' ||
+        proj.kind === 'player_astral_spear' ||
         proj.kind === 'player_missile' ||
         proj.kind === 'reflected_siege';
 
@@ -3471,12 +4869,17 @@ export class AuroraWorld {
         for (let j = 0; j < this.enemies.length; j++) {
           const e = this.enemies[j]!;
           if (!e.alive || e.falling || e.spawnTimer > 0 || e.id === proj.lastHitId) continue;
+          if (proj.hitEnemyIds && proj.hitEnemyIds.indexOf(e.id) >= 0) continue;
+
           const dx = proj.x - e.x;
           const dz = proj.z - e.z;
           const r = proj.radius + e.radius;
           if (dx * dx + dz * dz <= r * r) {
-            const isSiege = proj.kind === 'reflected_siege';
-            const isOver = proj.kind === 'player_overcharge' || proj.kind === 'player_rail';
+            const isSiege = proj.kind === 'reflected_siege' || proj.kind === 'player_astral_spear';
+            const isOver =
+              proj.kind === 'player_overcharge' ||
+              proj.kind === 'player_rail' ||
+              Boolean(proj.chakramSlapshot);
 
             if (e.kind === 'boss' && (isSiege || proj.mirrorBoosted)) {
               this.applyBossSiegeCounter(e, isSiege, Boolean(proj.mirrorBoosted));
@@ -3488,9 +4891,46 @@ export class AuroraWorld {
               dirX,
               dirZ,
               proj.knockback,
-              isSiege || proj.kind === 'player_rail',
+              isSiege || proj.kind === 'player_rail' || Boolean(proj.chakramSlapshot),
               isSiege || isOver || Boolean(proj.mirrorBoosted),
             );
+
+            // Pistol Epic: Every 4th overcharge shot applies 3.5s sparkMarkTimer (+25% dmg taken & -35% move speed)!
+            if (proj.appliesSparkMark && e.alive) {
+              e.sparkMarkTimer = 3.5;
+            }
+
+            // Shotgun Epic & Legendary pellet counter
+            if (proj.shotgunVolleyId !== undefined) {
+              const vMap = this.shotgunVolleyHits.get(proj.shotgunVolleyId);
+              if (vMap) {
+                const countOnEnemy = (vMap.get(e.id) ?? 0) + 1;
+                vMap.set(e.id, countOnEnemy);
+                // Shotgun Epic: >= 3 pellets on an enemy turns it into a heavy bowling ram!
+                if (shotgunEpic && countOnEnemy === 3 && e.alive && e.kind !== 'boss') {
+                  e.ramTimer = 0.45;
+                  e.ramHitIds = [];
+                  e.vx += dirX * 14.5;
+                  e.vz += dirZ * 14.5;
+                }
+                // Shotgun Legendary: Close-range (<= 5.2m) >= 4-pellet hit unleashes 6.5m forward cliff-breaker shockwave!
+                if (shotgunLegendary && countOnEnemy >= 4) {
+                  const ox = proj.spawnOriginX ?? p.x;
+                  const oz = proj.spawnOriginZ ?? p.z;
+                  if (Math.hypot(e.x - ox, e.z - oz) <= 5.2 + e.radius) {
+                    this.triggerShotgunCliffBreakerWave(proj.shotgunVolleyId, ox, oz, dirX, dirZ);
+                  }
+                }
+              }
+            }
+
+            // Tether: Anchors onto hit enemy creating an active TetherLink!
+            if (proj.kind === 'player_tether' && e.alive && !e.falling) {
+              this.createTetherLink('enemy', e.id, e.x, e.z);
+            }
+
+            // Synergy: syn_prism_fan weaves intersecting refracted prism laser beams between multi-struck targets!
+            this.registerPrismFanHit(e);
 
             const isEvolvedRail = proj.kind === 'player_rail' && this.player.weaponOverclockTiers.railgun >= 2;
             if ((this.hasUpgrade('chain_lightning') && proj.kind !== 'player_missile') || isEvolvedRail) {
@@ -3509,8 +4949,24 @@ export class AuroraWorld {
                 this.detonateShockwave(proj.x, proj.z, expLvl >= 2 ? 4.0 : 3.2, 24, 17);
               }
             }
-            if (isSiege) {
+            if (proj.kind === 'reflected_siege') {
               this.detonateShockwave(proj.x, proj.z, 3.6, 32, 22);
+            }
+
+            if (proj.kind === 'player_chakram') {
+              if (!proj.hitEnemyIds) proj.hitEnemyIds = [];
+              proj.hitEnemyIds.push(e.id);
+              continue;
+            }
+            if (proj.kind === 'player_astral_spear') {
+              if (!proj.hitEnemyIds) proj.hitEnemyIds = [];
+              proj.hitEnemyIds.push(e.id);
+              if (proj.piercesLeft > 0) {
+                proj.piercesLeft--;
+                continue;
+              }
+              proj.alive = false;
+              break;
             }
 
             if (proj.piercesLeft > 0) {
@@ -3934,6 +5390,12 @@ export class AuroraWorld {
       const prevStun = e.stunTimer;
       e.stunTimer = Math.max(0, e.stunTimer - dt);
       e.microStunTimer = Math.max(0, e.microStunTimer - dt);
+      if (e.sparkMarkTimer !== undefined && e.sparkMarkTimer > 0) {
+        e.sparkMarkTimer = Math.max(0, e.sparkMarkTimer - dt);
+      }
+      if (e.ramTimer !== undefined && e.ramTimer > 0) {
+        e.ramTimer = Math.max(0, e.ramTimer - dt);
+      }
       if (e.bossBeamTiltedTimer !== undefined && e.bossBeamTiltedTimer > 0) {
         e.bossBeamTiltedTimer = Math.max(0, e.bossBeamTiltedTimer - dt);
       }
@@ -4061,14 +5523,15 @@ export class AuroraWorld {
         e.z = mpRes.z;
       }
 
-      if (speed > 9.0) {
+      const isBowlingRam = (e.ramTimer ?? 0) > 0;
+      if (speed > 9.0 || (isBowlingRam && speed > 3.5)) {
         for (let j = 0; j < this.enemies.length; j++) {
           if (i === j) continue;
           const other = this.enemies[j]!;
           if (!other.alive || other.falling || other.kind === 'boss') continue;
           const dx = other.x - e.x;
           const dz = other.z - e.z;
-          const minD = e.radius + other.radius;
+          const minD = e.radius + other.radius + (isBowlingRam ? 0.25 : 0);
           if (dx * dx + dz * dz < minD * minD) {
             if (e.kind === 'bomber' && e.stunTimer > 0) {
               e.alive = false;
@@ -4080,13 +5543,28 @@ export class AuroraWorld {
             const d = Math.hypot(dx, dz) || 0.01;
             const nx = dx / d;
             const nz = dz / d;
-            other.vx += nx * speed * 0.92;
-            other.vz += nz * speed * 0.92;
-            other.vy = Math.max(other.vy, 4.8);
-            other.stunTimer = Math.max(other.stunTimer, 0.42);
-            other.hitFlash = 0.12;
-            e.vx *= 0.55;
-            e.vz *= 0.55;
+            if (isBowlingRam) {
+              if (!e.ramHitIds) e.ramHitIds = [];
+              if (e.ramHitIds.indexOf(other.id) < 0) {
+                e.ramHitIds.push(other.id);
+                const rSpd = Math.max(0.01, speed);
+                const rDirX = e.vx / rSpd;
+                const rDirZ = e.vz / rSpd;
+                const ramDmg = Math.max(
+                  16,
+                  Math.round(30 * this.player.damageMult * this.player.weaponPowerMults.shotgun),
+                );
+                this.hitEnemy(other, ramDmg, rDirX, rDirZ, 22.0, true, true);
+              }
+            } else {
+              other.vx += nx * speed * 0.92;
+              other.vz += nz * speed * 0.92;
+              other.vy = Math.max(other.vy, 4.8);
+              other.stunTimer = Math.max(other.stunTimer, 0.42);
+              other.hitFlash = 0.12;
+            }
+            e.vx *= 0.65;
+            e.vz *= 0.65;
           }
         }
       }
@@ -4177,6 +5655,21 @@ export class AuroraWorld {
     }
   }
 
+  private getEnemyMoveSpeedMult(e: EnemyState): number {
+    let mult = 1.0;
+    if ((e.sparkMarkTimer ?? 0) > 0) {
+      mult *= 0.65;
+    }
+    for (let i = 0; i < this.glazePools.length; i++) {
+      const gp = this.glazePools[i]!;
+      if (Math.hypot(e.x - gp.x, e.z - gp.z) <= gp.radius + e.radius) {
+        mult *= 0.6;
+        break;
+      }
+    }
+    return mult;
+  }
+
   private applyCliffAvoidance(e: EnemyState, steerX: number, steerZ: number): { x: number; z: number } {
     const sdf = getArchipelagoSDF(this.map, e.x, e.z, this.unlockedStage);
     if (sdf < 1.9) {
@@ -4230,7 +5723,7 @@ export class AuroraWorld {
     e.facingZ = dirPz;
     const avoid = this.applyCliffAvoidance(e, dirPx, dirPz);
     const sLen = Math.hypot(avoid.x, avoid.z) || 1;
-    const desiredSpeed = 5.0;
+    const desiredSpeed = 5.0 * this.getEnemyMoveSpeedMult(e);
     const blend = Math.min(1, (e.microStunTimer > 0 ? 1.5 : 6.0) * dt);
     e.vx += ((avoid.x / sLen) * desiredSpeed - e.vx) * blend;
     e.vz += ((avoid.z / sLen) * desiredSpeed - e.vz) * blend;
@@ -4266,7 +5759,7 @@ export class AuroraWorld {
 
     const avoid = this.applyCliffAvoidance(e, dirPx, dirPz);
     const sLen = Math.hypot(avoid.x, avoid.z) || 1;
-    const desiredSpeed = 5.6;
+    const desiredSpeed = 5.6 * this.getEnemyMoveSpeedMult(e);
     const blend = Math.min(1, 6.2 * dt);
     e.vx += ((avoid.x / sLen) * desiredSpeed - e.vx) * blend;
     e.vz += ((avoid.z / sLen) * desiredSpeed - e.vz) * blend;
@@ -4348,8 +5841,9 @@ export class AuroraWorld {
     }
     const avoid = this.applyCliffAvoidance(e, sx, sz);
     const len = Math.hypot(avoid.x, avoid.z) || 1;
-    e.vx += ((avoid.x / len) * 3.1 - e.vx) * Math.min(1, 5 * dt);
-    e.vz += ((avoid.z / len) * 3.1 - e.vz) * Math.min(1, 5 * dt);
+    const sniperSpd = 3.1 * this.getEnemyMoveSpeedMult(e);
+    e.vx += ((avoid.x / len) * sniperSpd - e.vx) * Math.min(1, 5 * dt);
+    e.vz += ((avoid.z / len) * sniperSpd - e.vz) * Math.min(1, 5 * dt);
 
     if (e.attackCooldown <= 0 && distP < 24 && !this.isLineBlockedByPillar(e.x, e.z, this.player.x, this.player.z)) {
       e.telegraphDuration = 1.05;
@@ -4372,7 +5866,7 @@ export class AuroraWorld {
     const dm = this.diffMult();
     e.facingX = dirPx;
     e.facingZ = dirPz;
-    const desiredSpeed = e.kind === 'sentinel' ? 2.9 : 3.4;
+    const desiredSpeed = (e.kind === 'sentinel' ? 2.9 : 3.4) * this.getEnemyMoveSpeedMult(e);
     const idealRange = e.kind === 'sentinel' ? 8.2 : 7.0;
     let steerX = 0;
     let steerZ = 0;
@@ -4876,20 +6370,29 @@ export class AuroraWorld {
     const zone = this.getMainActiveZone();
     this.waveDelayTimer += dt;
     if (this.waveInStage < this.totalWavesInStage) {
-      if (this.waveDelayTimer === dt) {
-        this.bannerText = '增援来袭';
-        this.bannerTimer = 1.4;
-        if (zone.stageIndex === 2 || zone.stageIndex === 3) {
+      if (zone.stageIndex === 2 || zone.stageIndex === 3) {
+        if (!this.midWaveChestSpawned) {
+          this.midWaveChestSpawned = true;
           const chestPos = this.findSafeSpawnInZone(zone, 3.0);
           this.spawnZoneChest(zone, chestPos.x, chestPos.z);
-          this.bannerText = '星穹秘匣降临 · 驻留1.2s撬锁!';
+          this.bannerText = '中段星坛显现 · 赐福择一迎战下波!';
           this.bannerTimer = 2.0;
         }
-      }
-      if (this.waveDelayTimer >= 1.5) {
-        this.waveDelayTimer = 0;
-        this.waveInStage++;
-        this.spawnZoneWave(zone, this.waveInStage);
+        if (this.waveDelayTimer >= 0.65) {
+          this.waveDelayTimer = 0;
+          this.pendingMidStageWave = true;
+          this.offerUpgrades();
+        }
+      } else {
+        if (this.waveDelayTimer === dt) {
+          this.bannerText = '增援来袭';
+          this.bannerTimer = 1.4;
+        }
+        if (this.waveDelayTimer >= 1.5) {
+          this.waveDelayTimer = 0;
+          this.waveInStage++;
+          this.spawnZoneWave(zone, this.waveInStage);
+        }
       }
     } else {
       zone.cleared = true;
@@ -4939,15 +6442,80 @@ export class AuroraWorld {
 
   private offerUpgrades(): void {
     this.upgradeOfferSeq += 1;
-    this.upgradeChoices = this.rollThreeUpgrades(new Set());
+    this.upgradeChoices = this.rollUpgradeChoices(new Set());
     this.phase = 'choosing_upgrade';
     this.projectiles.length = 0;
   }
 
   private rollThreeUpgrades(excludeIds: Set<UpgradeId>): UpgradeChoiceView[] {
+    return this.rollUpgradeChoices(excludeIds);
+  }
+
+  private evaluateCandidateSynergy(
+    id: UpgradeId,
+    nextLevel: 1 | 2,
+  ): {
+    isRecipeBoosted: boolean;
+    completesSynergy?: SynergyId;
+    recipeSynergyId?: SynergyId;
+    recipeBadgeLabel?: string;
+    recipeHint?: string;
+  } {
+    let isRecipeBoosted = false;
+    let completesSynergy: SynergyId | undefined;
+    let recipeSynergyId: SynergyId | undefined;
+    let recipeBadgeLabel: string | undefined;
+    let recipeHint: string | undefined;
+    for (let i = 0; i < SYNERGY_IDS.length; i++) {
+      const synId = SYNERGY_IDS[i]!;
+      if (this.player.activeSynergies.indexOf(synId) >= 0) continue;
+      const def = SYNERGY_DEFS[synId];
+      if (def.recipe[0] !== id && def.recipe[1] !== id) continue;
+      const partnerId = def.recipe[0] === id ? def.recipe[1] : def.recipe[0];
+      const partnerDef = getUpgradeDef(partnerId);
+      const ownLvl = this.getUpgradeLevel(id);
+      const partnerLvl = this.getUpgradeLevel(partnerId);
+      recipeSynergyId = synId;
+      if (ownLvl >= 1 || partnerLvl >= 1) {
+        isRecipeBoosted = true;
+      }
+      if (nextLevel >= 2 && partnerLvl >= 2) {
+        completesSynergy = synId;
+        recipeBadgeLabel = '合体超武达成';
+        recipeHint = `觉醒「${def.name}」`;
+      } else if (partnerLvl >= 1 || ownLvl >= 1) {
+        const afterSum = nextLevel + partnerLvl;
+        recipeBadgeLabel = `超武配对 ${afterSum}/4`;
+        recipeHint =
+          partnerLvl >= 2
+            ? `再升1阶觉醒「${def.name}」`
+            : partnerLvl === 1
+              ? `配${partnerDef.name}(Lv.1)→${def.name}`
+              : `缺${partnerDef.name}Lv.2→${def.name}`;
+      } else {
+        recipeHint = `配方：+${partnerDef.name}Lv.2→${def.name}`;
+      }
+      break;
+    }
+    return { isRecipeBoosted, completesSynergy, recipeSynergyId, recipeBadgeLabel, recipeHint };
+  }
+
+  /** Roll 3 upgrade choices with 3.5x Super-Weapon recipe pair-weighting and completion badge metadata */
+  rollUpgradeChoices(excludeIds: Set<UpgradeId> = new Set()): UpgradeChoiceView[] {
     const ownedArchetypes = new Set<UpgradeArchetype>();
     for (let i = 0; i < this.player.upgrades.length; i++) {
       ownedArchetypes.add(getUpgradeDef(this.player.upgrades[i]!).archetype);
+    }
+
+    let hasActiveRecipeInProgress = false;
+    for (let i = 0; i < SYNERGY_IDS.length; i++) {
+      const synId = SYNERGY_IDS[i]!;
+      if (this.player.activeSynergies.indexOf(synId) >= 0) continue;
+      const def = SYNERGY_DEFS[synId];
+      if (this.getUpgradeLevel(def.recipe[0]) >= 1 || this.getUpgradeLevel(def.recipe[1]) >= 1) {
+        hasActiveRecipeInProgress = true;
+        break;
+      }
     }
 
     const picked: UpgradeChoiceView[] = [];
@@ -4959,7 +6527,11 @@ export class AuroraWorld {
       return this.player.weaponOverclockTiers[def.weaponId] < 3;
     });
 
-    if (weaponCandidates.length > 0) {
+    const offerWeaponSlot =
+      weaponCandidates.length > 0 &&
+      (this.upgradeOfferSeq <= 1 || !hasActiveRecipeInProgress || this.rng.next() < 0.42);
+
+    if (offerWeaponSlot) {
       const weights = weaponCandidates.map((def) => {
         const wId = def.weaponId!;
         const unlocked = this.player.unlockedWeapons.includes(wId);
@@ -4995,8 +6567,9 @@ export class AuroraWorld {
     const buildCandidates = UPGRADE_CATALOG.filter(
       (def) => !def.weaponId && this.getUpgradeLevel(def.id) < 2 && !excludeIds.has(def.id) && !pickedIds.has(def.id),
     );
+    const neededBuildCount = 3 - picked.length;
     const pool =
-      buildCandidates.length >= 2
+      buildCandidates.length >= neededBuildCount
         ? buildCandidates
         : UPGRADE_CATALOG.filter((def) => !def.weaponId && this.getUpgradeLevel(def.id) < 2 && !pickedIds.has(def.id));
 
@@ -5006,7 +6579,12 @@ export class AuroraWorld {
       const weights: number[] = [];
       for (let i = 0; i < remaining.length; i++) {
         const def = remaining[i]!;
-        const w = ownedArchetypes.has(def.archetype) ? 2.2 : 1.0;
+        const nextLevel = (this.getUpgradeLevel(def.id) + 1) as 1 | 2;
+        const synEval = this.evaluateCandidateSynergy(def.id, nextLevel);
+        const archetypeW = ownedArchetypes.has(def.archetype) ? 1.8 : 1.0;
+        const w = synEval.isRecipeBoosted
+          ? Math.max(archetypeW, 1.8) * 3.5
+          : archetypeW;
         weights.push(w);
         totalWeight += w;
       }
@@ -5021,11 +6599,16 @@ export class AuroraWorld {
       }
       const def = remaining.splice(chosenIdx, 1)[0]!;
       const nextLevel = (this.getUpgradeLevel(def.id) + 1) as 1 | 2;
+      const synEval = this.evaluateCandidateSynergy(def.id, nextLevel);
       picked.push({
         def,
         nextLevel,
         desc: nextLevel === 2 ? def.descLv2 : def.descLv1,
-        isSynergy: ownedArchetypes.has(def.archetype),
+        isSynergy: Boolean(synEval.completesSynergy || synEval.isRecipeBoosted),
+        completesSynergy: synEval.completesSynergy,
+        recipeSynergyId: synEval.recipeSynergyId,
+        recipeBadgeLabel: synEval.recipeBadgeLabel,
+        recipeHint: synEval.recipeHint,
       });
     }
     return picked;

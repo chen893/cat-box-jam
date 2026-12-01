@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  WEAPON_IDS,
+  countMergeableGroups,
   makeValuableGear,
   makeWeaponGear,
   type InputState,
   type RaidSettlement,
+  type WeaponId,
 } from '@aurora-voxel/core';
 import {
   AuroraSession,
@@ -431,5 +434,122 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     const secondChestAttempt = await session.requestRewardedAd('double_chest_appraisal', `chest_${c2.id}`);
     expect(secondChestAttempt.granted).toBe(false);
     expect(secondChestAttempt.reason).toBe('already_consumed');
+  });
+
+  it('supports trackedWeaponId across all 6 WEAPON_IDS (+ null clear) with persistence and rejects invalid weapon IDs', () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new AuroraSession({ storage });
+
+    expect(WEAPON_IDS).toEqual(['pistol', 'shotgun', 'railgun', 'chakram', 'mortar', 'tether']);
+    expect(session.getVault().trackedWeaponId).toBeNull();
+
+    for (const weaponId of WEAPON_IDS) {
+      const res = session.dispatch({ type: 'set_tracked_weapon', weaponId });
+      expect(res.ok).toBe(true);
+      expect(session.getVault().trackedWeaponId).toBe(weaponId);
+
+      // Reload from storage to confirm persistence across all 6 weapons
+      const reloaded = new AuroraSession({ storage });
+      expect(reloaded.getVault().trackedWeaponId).toBe(weaponId);
+
+      // Raid world also inherits trackedWeaponId
+      const raid = session.dispatch({ type: 'start_raid', seedOffset: 300 }).raidOutcome!;
+      expect(raid.world.trackedWeaponId).toBe(weaponId);
+    }
+
+    // Clear tracking
+    const clearRes = session.dispatch({ type: 'set_tracked_weapon', weaponId: null });
+    expect(clearRes.ok).toBe(true);
+    expect(session.getVault().trackedWeaponId).toBeNull();
+
+    // Reject unknown weapon IDs cleanly
+    const badRes = session.dispatch({
+      type: 'set_tracked_weapon',
+      weaponId: 'bfg_9000' as unknown as WeaponId,
+    });
+    expect(badRes.ok).toBe(false);
+    expect(session.getVault().trackedWeaponId).toBeNull();
+  });
+
+  it('grants 2 bonus uncommon pistols on very first extraction for immediate 3-to-1 Rare Blue merge (and never on defeat or 2nd extraction)', () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new AuroraSession({ storage });
+
+    // Starter vault begins with 1 equipped uncommon pistol
+    const initialUncommonPistols = session
+      .getVault()
+      .items.filter((i) => i.category === 'weapon' && i.weaponId === 'pistol' && i.rarity === 'uncommon');
+    expect(initialUncommonPistols.length).toBe(1);
+    expect(session.getVault().extractions).toBe(0);
+
+    // 1. Defeat when extractions === 0 does NOT grant tutorial bonus items
+    const raid1 = session.dispatch({ type: 'start_raid', seedOffset: 1 }).raidOutcome!;
+    const defeatSettlement: RaidSettlement = {
+      extracted: false,
+      keptItems: [],
+      lostItems: [],
+      keptStardust: 15,
+      extractionBonusStardust: 0,
+      keptValue: 0,
+      lostValue: 0,
+    };
+    const defeatRes = session.dispatch({
+      type: 'commit_raid_settlement',
+      runId: raid1.runId,
+      settlement: defeatSettlement,
+    });
+    expect(defeatRes.ok).toBe(true);
+    expect(defeatRes.settlementOutcome!.tutorialBonusItems.length).toBe(0);
+    expect(session.getVault().extractions).toBe(0);
+
+    // 2. Very first successful extraction grants 2 bonus uncommon pistols -> 1 + 2 = 3 ready for merge!
+    const raid2 = session.dispatch({ type: 'start_raid', seedOffset: 2 }).raidOutcome!;
+    const firstExtractSettlement: RaidSettlement = {
+      extracted: true,
+      keptItems: [],
+      lostItems: [],
+      keptStardust: 120,
+      extractionBonusStardust: 35,
+      keptValue: 0,
+      lostValue: 0,
+    };
+    const firstRes = session.dispatch({
+      type: 'commit_raid_settlement',
+      runId: raid2.runId,
+      settlement: firstExtractSettlement,
+    });
+    expect(firstRes.ok).toBe(true);
+    expect(firstRes.settlementOutcome!.tutorialBonusItems.length).toBe(2);
+    expect(
+      firstRes.settlementOutcome!.tutorialBonusItems.every(
+        (i) => i.category === 'weapon' && i.weaponId === 'pistol' && i.rarity === 'uncommon',
+      ),
+    ).toBe(true);
+    expect(session.getVault().extractions).toBe(1);
+
+    const readyPistols = session
+      .getVault()
+      .items.filter((i) => i.category === 'weapon' && i.weaponId === 'pistol' && i.rarity === 'uncommon');
+    expect(readyPistols.length).toBe(3);
+    expect(countMergeableGroups(session.getVault())).toBe(1);
+
+    // Execute the immediate 3-to-1 merge into a Rare Blue pistol!
+    const mergeRes = session.dispatch({ type: 'merge_all' });
+    expect(mergeRes.ok).toBe(true);
+    expect(mergeRes.mergeOutcome!.mergedCount).toBe(1);
+    expect(mergeRes.mergeOutcome!.topCreated?.rarity).toBe('rare');
+    expect(mergeRes.mergeOutcome!.topCreated?.weaponId).toBe('pistol');
+    expect(session.getVault().equippedPrimaryUid).toBe(mergeRes.mergeOutcome!.topCreated?.uid);
+
+    // 3. Second extraction does NOT repeat the one-time tutorial merge bonus
+    const raid3 = session.dispatch({ type: 'start_raid', seedOffset: 3 }).raidOutcome!;
+    const secondRes = session.dispatch({
+      type: 'commit_raid_settlement',
+      runId: raid3.runId,
+      settlement: firstExtractSettlement,
+    });
+    expect(secondRes.ok).toBe(true);
+    expect(secondRes.settlementOutcome!.tutorialBonusItems.length).toBe(0);
+    expect(session.getVault().extractions).toBe(2);
   });
 });
