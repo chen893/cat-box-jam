@@ -29,7 +29,52 @@ export type ChapterHazardKind =
 export type LootRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 export type GearCategory = 'weapon' | 'core' | 'valuable';
 export type CoreRelicKind = 'aegis' | 'thruster' | 'prism';
-export type ValuableKind = 'shard' | 'astrolabe' | 'kiln_heart' | 'celestial_seal';
+export type ValuableSourceKind = 'side_vault' | 'boss' | 'depth';
+export type ValuableKind =
+  | 'shard'
+  | 'bronze_mask'
+  | 'astrolabe'
+  | 'glaze_gourd'
+  | 'toad_censer'
+  | 'kiln_heart'
+  | 'wind_chime'
+  | 'manta_sail'
+  | 'storm_compass'
+  | 'mirror_lotus'
+  | 'crane_plume'
+  | 'moon_mirror'
+  | 'balance_weight'
+  | 'sundial_crown'
+  | 'celestial_seal';
+
+export const VALUABLE_IDS: readonly ValuableKind[] = [
+  'shard',
+  'bronze_mask',
+  'astrolabe',
+  'glaze_gourd',
+  'toad_censer',
+  'kiln_heart',
+  'wind_chime',
+  'manta_sail',
+  'storm_compass',
+  'mirror_lotus',
+  'crane_plume',
+  'moon_mirror',
+  'balance_weight',
+  'sundial_crown',
+  'celestial_seal',
+];
+
+export interface BountyStats {
+  totalKills: number;
+  totalAbyssKills: number;
+  totalParries: number;
+  sideVaultsOpened: number;
+  mergesCompleted: number;
+  synergiesAwakened: number;
+  depth2Extractions: number;
+  hardcoreExtractions: number;
+}
 
 export interface ChapterInfo {
   id: ChapterId;
@@ -80,6 +125,8 @@ export interface VaultState {
   extractions: number;
   totalLootValue: number;
   discoveredValuables: ValuableKind[];
+  bountyStep: number;
+  bountyStats: BountyStats;
 }
 
 export interface PlayerLoadout {
@@ -100,6 +147,13 @@ export interface RaidSettlement {
   keptValue: number;
   lostValue: number;
   clearedChapter?: ChapterId | null;
+  kills?: number;
+  abyssKills?: number;
+  parries?: number;
+  sideVaultOpened?: boolean;
+  synergiesAwakened?: number;
+  maxDepthTier?: number;
+  difficulty?: DifficultyId;
 }
 
 export interface ExtractionPortalSpec {

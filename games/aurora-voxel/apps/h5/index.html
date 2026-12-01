@@ -317,62 +317,69 @@
       <!-- Left Interactive 360deg 3D Hero Drag Turntable Zone -->
       <div id="armory-turntable-zone" class="armory-turntable-zone">
         <div class="armory-stage-top">
-          <button id="btn-close-armory" class="back-pill-btn" type="button">← 返回营地</button>
-          <div class="stat-pill power">
-            <span>战力</span><strong id="armory-power-val">309</strong>
+          <button id="btn-close-armory" class="back-pill-btn" type="button">← 营地</button>
+          <div class="kiln-status-strip">
+            <div class="stat-pill power">
+              <span>战力</span><strong id="armory-power-val">309</strong>
+            </div>
+            <span class="kiln-status-sep" aria-hidden="true"></span>
+            <span class="wallet-pill"><span id="armory-ico-dust"></span><b id="armory-bank-val">120</b></span>
           </div>
-          <span class="wallet-pill"><span id="armory-ico-dust"></span><b id="armory-bank-val">120</b></span>
         </div>
 
         <div class="turntable-footer">
-          <div id="armory-wpn-preview-bar" class="wpn-preview-bar" role="tablist" aria-label="六大军械3D枪模预览"></div>
           <div id="armory-hero-callout" class="hero-weapon-callout">
-            <strong id="armory-active-wpn-name">星火双铳</strong>
-            <span id="armory-active-wpn-spec">精良 · 连射高机动 · 战力 124</span>
-            <small id="armory-active-wpn-stats" class="wpn-detail-stats">中距 14m · 极快 · 移速+8%</small>
-            <div id="armory-wpn-traits" class="wpn-rarity-traits"></div>
+            <div class="hero-wpn-head">
+              <strong id="armory-active-wpn-name">星火双铳</strong>
+              <span id="armory-active-wpn-spec">精良 · 战力 124</span>
+              <span class="turntable-rotate-cue" aria-hidden="true">↔</span>
+              <button id="btn-toggle-wpn-traits" class="wpn-traits-toggle" type="button" aria-expanded="false">紫/金特技 ▾</button>
+            </div>
+            <div id="armory-wpn-detail" class="hero-wpn-detail hidden">
+              <small id="armory-active-wpn-stats" class="wpn-detail-stats">中距 14m · 极快 · 移速+8%</small>
+              <div id="armory-wpn-traits" class="wpn-rarity-traits"></div>
+            </div>
           </div>
-          <div class="drag-360-hint">↔ 拖动旋转预览角色装备</div>
+          <div id="armory-wpn-preview-bar" class="wpn-preview-bar" role="tablist" aria-label="六大军械3D枪模预览"></div>
         </div>
       </div>
 
-      <!-- Right Sleek Translucent Forged-Brass Inspector Drawer -->
-      <div class="armory-drawer ornate-frame">
-        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
-        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
-
+      <!-- Right Solid Warm-Kiln Inspector Drawer -->
+      <div class="armory-drawer">
         <div class="armory-tab-bar">
-          <button id="tab-armory-gear" class="armory-tab active" type="button">
-            <span id="ico-armory-crest" class="inline-ico"></span>军械库
-          </button>
-          <button id="tab-armory-workshop" class="armory-tab" type="button">
-            <span id="ico-tab-workshop" class="inline-ico"></span>工坊与保险箱
-          </button>
-          <button id="tab-armory-codex" class="armory-tab" type="button">
-            <span id="ico-tab-codex" class="inline-ico"></span>藏品图鉴
-          </button>
+          <div class="armory-seg-track">
+            <button id="tab-armory-gear" class="armory-tab active" type="button">
+              <span id="ico-armory-crest" class="inline-ico"></span>军械库
+            </button>
+            <button id="tab-armory-workshop" class="armory-tab" type="button">
+              <span id="ico-tab-workshop" class="inline-ico"></span>工坊
+            </button>
+            <button id="tab-armory-codex" class="armory-tab" type="button">
+              <span id="ico-tab-codex" class="inline-ico"></span>图鉴
+            </button>
+          </div>
           <span id="armory-vault-count" class="muted-cnt">3 件</span>
         </div>
 
         <!-- Inline Storage Protection Alert (only shown on read-only lock or write quota failure) -->
         <div id="armory-storage-alert" class="storage-inline-alert hidden"></div>
 
-        <!-- Next Milestone Goal Strip -->
+        <!-- Subtle Next Milestone Caption -->
         <div id="armory-next-goal" class="next-goal-strip"></div>
 
         <!-- Tab 1: Equipped 3D Loadout + Targeted Weapon Tracker + Deduplicated Inventory + 3-to-1 Forge -->
         <div id="armory-pane-gear" class="armory-pane">
           <div class="armory-sub-head">
-            <span>出征配装（点副手换主）</span>
+            <span>出征配装</span>
             <div class="armory-head-actions">
-              <span id="armory-combat-stats" class="combat-stat-strip">气血 124 · 盾 14 · 伤 ×1.00</span>
+              <span id="armory-combat-stats" class="combat-stat-strip">血 124 · 盾 14 · 伤 ×1.00</span>
               <button id="btn-equip-best" class="mini-upgrade-btn" type="button">一键最强</button>
             </div>
           </div>
           <div id="armory-equipped-slots" class="equipped-slots"></div>
           <div id="armory-tracker-strip" class="tracker-strip" aria-label="定向追踪武器"></div>
-          <div class="armory-sub-head" style="margin-top:4px;">
-            <span>仓库库存（3件同款同品质→三合一升阶）</span>
+          <div class="armory-sub-head armory-vault-head">
+            <span>仓库库存</span>
           </div>
           <div id="armory-vault-grid" class="vault-grid"></div>
           <div class="armory-action-bar">
@@ -388,8 +395,8 @@
             <div class="safebox-up-left">
               <span id="ico-armory-safebox" class="safebox-up-ico"></span>
               <div>
-                <strong id="safebox-title">星穹随身保险箱 · 当前 1/3 格</strong>
-                <small>阵亡时 100% 自动锁保最高价值战利品</small>
+                <strong id="safebox-title">保险箱 1/3 格</strong>
+                <small>阵亡自动锁保最高价战利品</small>
               </div>
             </div>
             <button id="btn-armory-safebox-up" class="pill-btn jade" type="button">扩容+1格 (✦380)</button>
@@ -400,14 +407,14 @@
         <!-- Tab 3: Antique Collection Codex (Permanent Mid-Term Chase!) -->
         <div id="armory-pane-codex" class="armory-pane hidden">
           <div class="armory-sub-head">
-            <span>古董藏品陈列柜（首次带回任意古董自动解锁图鉴并获星尘赏金）</span>
-            <strong id="codex-progress" class="power-badge">0/4</strong>
+            <span>藏品陈列柜</span>
+            <strong id="codex-progress" class="power-badge">0/15</strong>
           </div>
           <div id="armory-codex-grid" class="codex-grid"></div>
         </div>
 
         <div class="armory-drawer-foot">
-          <button id="btn-deploy-from-armory" class="cta-btn armory-deploy-cta" type="button">背装出征</button>
+          <button id="btn-deploy-from-armory" class="cta-btn armory-deploy-cta" type="button">背装出征 →</button>
         </div>
       </div>
     </div>
@@ -419,13 +426,14 @@
           <div class="brand-crest" id="brand-crest"></div>
           <div>
             <h1 class="brand-title">星穹浮窑</h1>
-            <span class="lobby-subtitle">3D 浮岛搜打撤 · 永久装备库</span>
+            <span class="lobby-subtitle hidden">3D 浮岛搜打撤 · 永久装备库</span>
           </div>
         </div>
-        <div class="lobby-top-stats">
+        <div class="lobby-top-stats kiln-status-strip">
           <div class="stat-pill power">
             <span>战力</span><strong id="lobby-power-val">309</strong>
           </div>
+          <span class="kiln-status-sep" aria-hidden="true"></span>
           <button id="btn-lobby-dust" class="dust-chip clickable" type="button" aria-label="打开仓库">
             <span id="title-ico-dust" class="inline-ico gold"></span>
             <span id="title-stardust-bank">120</span>
@@ -434,28 +442,33 @@
       </div>
 
       <div id="lobby-storage-alert" class="storage-inline-alert lobby-alert hidden"></div>
+      <div id="lobby-bounty-toast" class="lobby-bounty-toast hidden"></div>
 
       <div class="lobby-bottom-bar">
-        <!-- Left: Clickable Equipped Loadout Strip + Safe Box Indicator -->
+        <!-- Left: Clickable Equipped Loadout Square Tiles + Compact Safe Box Indicator -->
         <div class="lobby-loadout-dock">
           <div id="lobby-loadout-slots" class="lobby-slot-row"></div>
           <div class="lobby-safe-tag">
             <span id="ico-lobby-safe" class="inline-ico emerald"></span>
-            <span id="lobby-safe-text">星穹保险箱 1格 · 阵亡保底头号大货</span>
+            <span id="lobby-safe-text">保险箱 1/3</span>
           </div>
         </div>
 
-        <!-- Right: 5-Chapter Star-Realm Picker + Chapter Info Strip + Armory Button + Primary Deploy CTA -->
+        <!-- Right: Unified Solid Deploy Command Card -->
         <div class="lobby-deploy-dock">
           <div id="lobby-chapter-row" class="pick-row compact-diff chapter-picker" role="tablist" aria-label="五大星域章节"></div>
-          <div id="lobby-diff-detail" class="lobby-diff-detail">推荐战力 260+ · 收益 1.0× · 首领「赤铜守窑像」</div>
+          <div id="lobby-diff-detail" class="lobby-diff-detail">战力 260+ · 1.0× · 赤铜守窑像</div>
+          <div id="lobby-bounty-bar" class="lobby-bounty-bar" aria-live="polite">
+            <span id="lobby-bounty-text" class="bounty-bar-text">悬赏 1/20 · 完成1次撤离 (0/1) · ✦90</span>
+            <button id="btn-claim-bounty" class="bounty-claim-btn hidden" type="button">领取</button>
+          </div>
           <div class="title-cta-row">
             <button id="btn-open-armory" class="armory-entry-btn" type="button">
               <span id="ico-btn-armory" class="inline-ico gold"></span>
               <span>仓库整备</span>
               <em id="armory-red-dot" class="red-dot hidden"></em>
             </button>
-            <button id="btn-start" class="cta-btn hero-cta" type="button">背装出征</button>
+            <button id="btn-start" class="cta-btn hero-cta" type="button">背装出征 →</button>
           </div>
         </div>
       </div>

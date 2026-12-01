@@ -21,14 +21,17 @@ export {
 } from './archipelago.ts';
 export {
   allocateVaultItemUid,
+  CHAPTER_SIGNATURE_WEAPON,
   computeLoadoutPreviewStats,
   CORE_RELIC_META,
   countMergeableGroups,
+  createEmptyBountyStats,
   createStarterVault,
   describeCoreStats,
   DIFFICULTY_INFO,
   equipBestInVault,
   formatRaidDropUid,
+  getChapterValuableKind,
   getLoadoutPowerScore,
   getMergeKey,
   getNextRarity,
@@ -42,6 +45,7 @@ export {
   rebalanceSafeBox,
   recordDiscoveredValuables,
   resolvePlayerLoadout,
+  resolveValuableEmbryoRarity,
   rollLootItem,
   rollLootRarity,
   SAFEBOX_UPGRADE_COSTS,
@@ -53,8 +57,20 @@ export {
   type LoadoutPreviewStats,
   type RarityMeta,
   type RollLootOptions,
+  type ValuableMeta,
   type WeaponGearMeta,
 } from './loot.ts';
+export {
+  BOUNTY_CHAIN,
+  claimCurrentBountyInVault,
+  describeBountyGearReward,
+  evaluateBountyStatus,
+  TOTAL_BOUNTY_STEPS,
+  type BountyRewardGearSpec,
+  type BountyStatusView,
+  type BountyStepDef,
+  type ClaimBountyOutcome,
+} from './bounties.ts';
 export { getSynergyDef, getUpgradeDef, SYNERGY_DEFS, SYNERGY_IDS, UPGRADE_CATALOG } from './upgrades.ts';
 export {
   ABYSS_DESCENT_DURATION,
@@ -69,7 +85,7 @@ export {
   SIDE_VAULT_CHEST_DURATION,
   SIDE_VAULT_SEAL_DURATION,
 } from './world.ts';
-export { WEAPON_IDS } from './types.ts';
+export { VALUABLE_IDS, WEAPON_IDS } from './types.ts';
 export type {
   ArchipelagoMap,
   AutoTargetInfo,
@@ -78,6 +94,7 @@ export type {
   BonsaiSpot,
   BossId,
   BossTelegraphKind,
+  BountyStats,
   BrazierLightSpot,
   BridgeRouteKind,
   BridgeSpan,
@@ -132,6 +149,7 @@ export type {
   UpgradeDef,
   UpgradeId,
   ValuableKind,
+  ValuableSourceKind,
   VaultState,
   WeaponId,
   WindLanePhase,

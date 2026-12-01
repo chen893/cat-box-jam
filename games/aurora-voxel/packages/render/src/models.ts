@@ -13,7 +13,7 @@ import {
   type MeshLambertMaterial,
   type Texture,
 } from 'three';
-import type { BossId, EnemyKind, PickupKind, PropKind, WeaponId } from '@aurora-voxel/core';
+import type { BossId, EnemyKind, PickupKind, PropKind, ValuableKind, WeaponId } from '@aurora-voxel/core';
 import { createStylizedVoxelMaterial, VoxelGridBuilder } from './voxel-baker.ts';
 
 /** Cached true-voxel geometries baked once via VoxelGridBuilder (zero runtime GC!) */
@@ -28,6 +28,8 @@ export interface BakedModelLibrary {
   bossBodies: Record<BossId, BufferGeometry>;
   bossSubParts: Record<BossId, BufferGeometry>;
   props: Record<PropKind, BufferGeometry>;
+  antiquePedestal: BufferGeometry;
+  antiqueTrophies: Record<ValuableKind, BufferGeometry>;
 }
 
 let cachedLibrary: BakedModelLibrary | null = null;
@@ -83,6 +85,8 @@ export function getBakedModelLibrary(): BakedModelLibrary {
       brazier: bakeExplosiveBrazier(),
       vault_seal: bakeVaultSealMonolith(),
     },
+    antiquePedestal: bakeAntiquePedestal(),
+    antiqueTrophies: bakeAntiqueTrophyGeometries(),
   };
   return cachedLibrary;
 }
@@ -786,6 +790,295 @@ function bakeVaultSealMonolith(): BufferGeometry {
   b.box(4, 18, 4, 7, 19, 7, 0xe8b8ff, 0.95);
   b.box(5, 20, 5, 6, 21, 6, 0xfff4b8, 1.0);
   return b.bake(0.106);
+}
+
+/**
+ * Camp Star-Reliquary Pedestal Plinth (`bakeAntiquePedestal`) —
+ * Carved travertine & forged-bronze exhibition plinth with star-socket crown (15 instances = 1 Draw Call in Camp!)
+ */
+export function bakeAntiquePedestal(): BufferGeometry {
+  const b = new VoxelGridBuilder(11, 13, 11);
+  // Stepped dark-slate & warm travertine foundation
+  b.box(0, 0, 0, 10, 1, 10, 0x2c3650);
+  b.box(1, 2, 1, 9, 2, 9, 0xd8d0c0);
+  b.box(2, 3, 2, 8, 3, 8, 0xc98836); // Lower forged-bronze collar
+  // Fluted travertine pillar shaft
+  b.box(2, 4, 3, 8, 9, 7, 0xe6dfd0);
+  b.box(3, 4, 2, 7, 9, 8, 0xe6dfd0);
+  b.box(4, 5, 2, 6, 8, 8, 0xf2ece0); // Front/back vertical relief panel
+  // Upper gilded exhibition table & glowing star-socket inlay
+  b.box(2, 10, 2, 8, 10, 8, 0xd99238);
+  b.box(1, 11, 1, 9, 11, 9, 0xebe4d4);
+  b.box(2, 12, 2, 8, 12, 8, 0x242e45);
+  b.box(4, 12, 4, 6, 12, 6, 0x4df0e6, 0.72);
+  b.set(5, 12, 5, 0xffe066, 0.92);
+  return b.bake(0.088);
+}
+
+/**
+ * 15 Distinct Miniature 3D Micro-Voxel Antique Sculptures (`bakeAntiqueTrophyGeometries`) —
+ * Merged dynamically into 1 single Camp Trophy Mesh (`campTrophyMesh`) when unlocked!
+ */
+export function bakeAntiqueTrophyGeometries(): Record<ValuableKind, BufferGeometry> {
+  // 1. Ch1 Vault: shard (曜石窑片 — jagged obsidian slab with glowing cyan star-glaze vein)
+  const shard = new VoxelGridBuilder(9, 12, 9);
+  shard.box(3, 0, 3, 5, 1, 5, 0xc98836);
+  shard.box(2, 2, 3, 6, 8, 5, 0x1e263b);
+  shard.box(3, 4, 4, 7, 10, 5, 0x27324d);
+  shard.box(4, 9, 4, 6, 11, 4, 0x1e263b);
+  shard.box(3, 3, 5, 4, 8, 5, 0x4df0e6, 0.96);
+  shard.box(4, 6, 5, 5, 10, 5, 0xbffffa, 1.0);
+
+  // 2. Ch1 Boss: bronze_mask (赤铜守窑面 — horned verdigris-copper guardian mask with golden eyes)
+  const bronzeMask = new VoxelGridBuilder(11, 12, 9);
+  bronzeMask.box(4, 0, 3, 6, 1, 5, 0x263047);
+  bronzeMask.box(2, 2, 3, 8, 9, 5, 0xc97e32);
+  bronzeMask.box(3, 3, 5, 7, 8, 6, 0x2d7a6e);
+  bronzeMask.box(0, 7, 3, 2, 11, 4, 0xf5c676); // Left horn
+  bronzeMask.box(8, 7, 3, 10, 11, 4, 0xf5c676); // Right horn
+  bronzeMask.box(3, 6, 6, 4, 7, 6, 0xffe066, 1.0); // Left eye
+  bronzeMask.box(6, 6, 6, 7, 7, 6, 0xffe066, 1.0); // Right eye
+  bronzeMask.box(4, 3, 6, 6, 4, 6, 0xff7b36, 0.9); // Furnace mouth
+
+  // 3. Ch1 Depth: astrolabe (青瓷星盘 — celadon & gold armillary ring with levitating star core)
+  const astrolabe = new VoxelGridBuilder(11, 12, 11);
+  astrolabe.box(4, 0, 4, 6, 2, 6, 0xd99238);
+  astrolabe.box(2, 3, 5, 8, 10, 5, 0x6cd4c2);
+  astrolabe.box(3, 4, 5, 7, 9, 5, 0x0f1628); // Hollow celadon ring
+  astrolabe.clear(4, 5, 5);
+  astrolabe.clear(5, 5, 5);
+  astrolabe.clear(6, 5, 5);
+  astrolabe.clear(4, 7, 5);
+  astrolabe.clear(6, 7, 5);
+  astrolabe.box(2, 6, 3, 8, 6, 7, 0xf5c676); // Equatorial gold band
+  astrolabe.box(4, 6, 4, 6, 7, 6, 0x8efaff, 1.0); // Star axis core
+
+  // 4. Ch2 Vault: glaze_gourd (流釉双耳瓶 — turquoise & molten-amber double-gourd amphora)
+  const glazeGourd = new VoxelGridBuilder(11, 13, 11);
+  glazeGourd.cylinderY(5, 5, 3.0, 0, 5, 0x267a74);
+  glazeGourd.cylinderY(5, 5, 2.2, 6, 9, 0x359c94);
+  glazeGourd.box(4, 10, 4, 6, 12, 6, 0xf5c676);
+  glazeGourd.box(1, 5, 5, 2, 9, 5, 0xd98a36); // Left ear handle
+  glazeGourd.box(8, 5, 5, 9, 9, 5, 0xd98a36); // Right ear handle
+  glazeGourd.box(4, 4, 7, 6, 8, 7, 0xff9838, 0.92); // Flowing molten glaze
+
+  // 5. Ch2 Boss: toad_censer (金蟾吞火炉 — three-legged golden toad burner with magma maw)
+  const toadCenser = new VoxelGridBuilder(11, 11, 11);
+  toadCenser.box(2, 0, 6, 3, 2, 8, 0xc98232);
+  toadCenser.box(7, 0, 6, 8, 2, 8, 0xc98232);
+  toadCenser.box(4, 0, 2, 6, 2, 4, 0xc98232);
+  toadCenser.ellipsoid(5, 5, 5, 3.8, 3.0, 3.8, 0xe6a83e);
+  toadCenser.box(3, 7, 6, 4, 8, 7, 0xffe885, 1.0);
+  toadCenser.box(6, 7, 6, 7, 8, 7, 0xffe885, 1.0);
+  toadCenser.box(3, 4, 8, 7, 6, 9, 0xff5a24, 0.98);
+  toadCenser.box(4, 8, 4, 6, 10, 6, 0xffae38, 0.88);
+
+  // 6. Ch2 Depth: kiln_heart (极光窑心 — blazing crimson-aurora crystal heart in bronze claws)
+  const kilnHeart = new VoxelGridBuilder(11, 13, 11);
+  kilnHeart.box(3, 0, 3, 7, 1, 7, 0x2a2136);
+  kilnHeart.box(2, 1, 5, 3, 5, 5, 0xd98a36);
+  kilnHeart.box(7, 1, 5, 8, 5, 5, 0xd98a36);
+  kilnHeart.ellipsoid(5, 6.5, 5, 2.9, 3.8, 2.9, 0xff4769, 0.94);
+  kilnHeart.box(4, 5, 4, 6, 9, 6, 0xfff099, 1.0);
+  kilnHeart.box(5, 10, 5, 5, 12, 5, 0x64fff6, 1.0);
+
+  // 7. Ch3 Vault: wind_chime (裂风青铜铃 — verdigris bronze ritual wind-bell with jade tassel)
+  const windChime = new VoxelGridBuilder(11, 13, 11);
+  windChime.box(4, 10, 4, 6, 12, 6, 0xf5c676);
+  windChime.cylinderY(5, 5, 2.6, 6, 9, 0x2e8578);
+  windChime.cylinderY(5, 5, 3.4, 3, 5, 0x389c8c);
+  windChime.cylinderY(5, 5, 3.5, 3, 3, 0xe6a844);
+  windChime.box(4, 0, 4, 6, 3, 6, 0x4df7e2, 0.98);
+
+  // 8. Ch3 Boss: manta_sail (星鳐琥珀翼 — swept golden-amber manta wing fin on white-jade plinth)
+  const mantaSail = new VoxelGridBuilder(12, 13, 9);
+  mantaSail.box(3, 0, 3, 7, 1, 5, 0xe4f2ef);
+  for (let s = 0; s < 8; s++) {
+    mantaSail.box(2 + s, 2 + s, 4, 5 + Math.floor(s * 0.4), 4 + s, 5, s > 4 ? 0xffe484 : 0xf59e2d, 0.86);
+  }
+  mantaSail.box(2, 2, 3, 4, 9, 4, 0x4df7e2, 0.92);
+
+  // 9. Ch3 Depth: storm_compass (定风司南盘 — square bronze earth-plate with glowing emerald ladle)
+  const stormCompass = new VoxelGridBuilder(11, 10, 11);
+  stormCompass.box(1, 0, 1, 9, 2, 9, 0x26324a);
+  stormCompass.box(1, 2, 1, 9, 2, 9, 0xd99638);
+  stormCompass.cylinderY(5, 5, 3.0, 2, 3, 0x182236);
+  stormCompass.ellipsoid(5, 4.5, 4.5, 2.0, 1.5, 2.0, 0x3df5b0, 0.95);
+  stormCompass.box(4, 5, 6, 6, 7, 9, 0xb8fff0, 1.0); // South-pointing ladle handle
+
+  // 10. Ch4 Vault: mirror_lotus (折镜琉璃莲 — violet & cyan crystal lotus blossom)
+  const mirrorLotus = new VoxelGridBuilder(11, 11, 11);
+  mirrorLotus.box(3, 0, 3, 7, 1, 7, 0xd99b38);
+  mirrorLotus.box(1, 2, 4, 9, 5, 6, 0xa864ff, 0.86);
+  mirrorLotus.box(4, 2, 1, 6, 5, 9, 0xa864ff, 0.86);
+  mirrorLotus.box(2, 3, 2, 8, 7, 8, 0x7ceeff, 0.9);
+  mirrorLotus.box(4, 5, 4, 6, 9, 6, 0xfff6c4, 1.0);
+
+  // 11. Ch4 Boss: crane_plume (圣鹤白玉翎 — tall white-jade & gold crane crest feather)
+  const cranePlume = new VoxelGridBuilder(9, 14, 9);
+  cranePlume.box(3, 0, 3, 5, 1, 5, 0xd99b38);
+  cranePlume.box(4, 2, 4, 5, 12, 4, 0xf5c65c);
+  cranePlume.box(2, 4, 4, 4, 11, 5, 0xf0f4ff, 0.35);
+  cranePlume.box(3, 9, 4, 6, 13, 5, 0xe2e8ff, 0.45);
+  cranePlume.box(4, 8, 5, 5, 10, 5, 0xc985ff, 0.98);
+
+  // 12. Ch4 Depth: moon_mirror (潮汐揽月鉴 — octagonal silver-bronze lunar mirror on carved stand)
+  const moonMirror = new VoxelGridBuilder(11, 13, 9);
+  moonMirror.box(2, 0, 3, 8, 2, 5, 0x352c54);
+  moonMirror.box(2, 2, 4, 8, 3, 4, 0xd99b38);
+  moonMirror.box(1, 3, 4, 9, 11, 4, 0xc98a36);
+  moonMirror.box(2, 4, 4, 8, 10, 5, 0x92efff, 0.92);
+  moonMirror.box(3, 5, 5, 6, 9, 5, 0xffffff, 1.0);
+
+  // 13. Ch5 Vault: balance_weight (天衡星轨砣 — octagonal obsidian-gold scale weight with ring shackle)
+  const balanceWeight = new VoxelGridBuilder(11, 13, 11);
+  balanceWeight.cylinderY(5, 5, 3.6, 0, 2, 0xf5c24c);
+  balanceWeight.cylinderY(5, 5, 3.2, 2, 7, 0x221a38);
+  balanceWeight.cylinderY(5, 5, 2.4, 7, 8, 0xf5c24c);
+  balanceWeight.box(3, 9, 5, 7, 12, 5, 0xffe066, 0.85);
+  balanceWeight.clear(4, 10, 5);
+  balanceWeight.clear(5, 10, 5);
+  balanceWeight.clear(6, 10, 5);
+  balanceWeight.box(4, 4, 8, 6, 6, 8, 0xffe885, 0.98);
+
+  // 14. Ch5 Boss: sundial_crown (神枢浑天冠 — five-spired imperial golden sundial crown)
+  const sundialCrown = new VoxelGridBuilder(13, 12, 11);
+  sundialCrown.box(2, 0, 2, 10, 3, 8, 0xe6a838);
+  sundialCrown.box(2, 3, 2, 10, 4, 8, 0xf5ca5c);
+  for (const sx of [2, 4, 6, 8, 10]) {
+    const h = sx === 6 ? 11 : sx === 4 || sx === 8 ? 9 : 7;
+    sundialCrown.box(sx, 4, 5, sx, h, 6, sx === 6 ? 0xfff29c : 0xf5be42, sx === 6 ? 1.0 : 0.45);
+  }
+  sundialCrown.box(5, 2, 8, 7, 5, 9, 0xff6838, 0.98);
+
+  // 15. Ch5 Depth: celestial_seal (传世天穹玺 — imperial white-jade & gold dragon seal)
+  const celestialSeal = new VoxelGridBuilder(11, 12, 11);
+  celestialSeal.box(1, 0, 1, 9, 1, 9, 0x4df0e6, 0.95); // Glowing star-jade stamp base
+  celestialSeal.box(1, 2, 1, 9, 6, 9, 0xf4efe4);
+  celestialSeal.box(1, 2, 1, 9, 2, 9, 0xf5c65c);
+  celestialSeal.box(3, 6, 4, 7, 10, 6, 0xf5be42);
+  celestialSeal.clear(4, 7, 4);
+  celestialSeal.clear(5, 7, 4);
+  celestialSeal.clear(6, 7, 4);
+  celestialSeal.clear(4, 7, 5);
+  celestialSeal.clear(5, 7, 5);
+  celestialSeal.clear(6, 7, 5);
+  celestialSeal.clear(4, 7, 6);
+  celestialSeal.clear(5, 7, 6);
+  celestialSeal.clear(6, 7, 6);
+  celestialSeal.box(4, 10, 4, 6, 11, 6, 0xfff29c, 1.0);
+
+  const s = 0.064;
+  return {
+    shard: shard.bake(s),
+    bronze_mask: bronzeMask.bake(s),
+    astrolabe: astrolabe.bake(s),
+    glaze_gourd: glazeGourd.bake(s),
+    toad_censer: toadCenser.bake(s),
+    kiln_heart: kilnHeart.bake(s),
+    wind_chime: windChime.bake(s),
+    manta_sail: mantaSail.bake(s),
+    storm_compass: stormCompass.bake(s),
+    mirror_lotus: mirrorLotus.bake(s),
+    crane_plume: cranePlume.bake(s),
+    moon_mirror: moonMirror.bake(s),
+    balance_weight: balanceWeight.bake(s),
+    sundial_crown: sundialCrown.bake(s),
+    celestial_seal: celestialSeal.bake(s),
+  };
+}
+
+export interface PlacedVoxelSlice {
+  geo: BufferGeometry;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  scale?: number;
+}
+
+/**
+ * Merges multiple baked voxel geometries into a single static/semi-static BufferGeometry
+ * preserving `position`, `normal`, `color`, `uv`, `aAo`, and `aEmissive` attributes (1 Draw Call!).
+ */
+export function mergePlacedVoxelGeometries(slices: readonly PlacedVoxelSlice[]): BufferGeometry {
+  let totalVerts = 0;
+  let totalIndices = 0;
+  for (let i = 0; i < slices.length; i++) {
+    const g = slices[i]!.geo;
+    totalVerts += g.getAttribute('position').count;
+    totalIndices += g.getIndex()!.count;
+  }
+
+  const posOut = new Float32Array(totalVerts * 3);
+  const normOut = new Float32Array(totalVerts * 3);
+  const colOut = new Float32Array(totalVerts * 3);
+  const uvOut = new Float32Array(totalVerts * 2);
+  const aoOut = new Float32Array(totalVerts);
+  const emOut = new Float32Array(totalVerts);
+  const idxOut = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
+
+  let vOffset = 0;
+  let iOffset = 0;
+  for (let i = 0; i < slices.length; i++) {
+    const sl = slices[i]!;
+    const g = sl.geo;
+    const posAttr = g.getAttribute('position') as BufferAttribute;
+    const normAttr = g.getAttribute('normal') as BufferAttribute;
+    const colAttr = g.getAttribute('color') as BufferAttribute;
+    const uvAttr = g.getAttribute('uv') as BufferAttribute;
+    const aoAttr = g.getAttribute('aAo') as BufferAttribute;
+    const emAttr = g.getAttribute('aEmissive') as BufferAttribute;
+    const idxAttr = g.getIndex()!;
+
+    const vCount = posAttr.count;
+    const sc = sl.scale ?? 1.0;
+    const cosY = Math.cos(sl.rotY);
+    const sinY = Math.sin(sl.rotY);
+
+    const pArr = posAttr.array as Float32Array;
+    const nArr = normAttr.array as Float32Array;
+    for (let v = 0; v < vCount; v++) {
+      const i3 = v * 3;
+      const o3 = (vOffset + v) * 3;
+      const lx = pArr[i3]! * sc;
+      const ly = pArr[i3 + 1]! * sc;
+      const lz = pArr[i3 + 2]! * sc;
+      posOut[o3] = lx * cosY + lz * sinY + sl.x;
+      posOut[o3 + 1] = ly + sl.y;
+      posOut[o3 + 2] = -lx * sinY + lz * cosY + sl.z;
+
+      const nx = nArr[i3]!;
+      const ny = nArr[i3 + 1]!;
+      const nz = nArr[i3 + 2]!;
+      normOut[o3] = nx * cosY + nz * sinY;
+      normOut[o3 + 1] = ny;
+      normOut[o3 + 2] = -nx * sinY + nz * cosY;
+    }
+
+    colOut.set(colAttr.array as Float32Array, vOffset * 3);
+    uvOut.set(uvAttr.array as Float32Array, vOffset * 2);
+    aoOut.set(aoAttr.array as Float32Array, vOffset);
+    emOut.set(emAttr.array as Float32Array, vOffset);
+
+    const iArr = idxAttr.array;
+    for (let k = 0; k < idxAttr.count; k++) {
+      idxOut[iOffset + k] = iArr[k]! + vOffset;
+    }
+
+    vOffset += vCount;
+    iOffset += idxAttr.count;
+  }
+
+  const merged = new BufferGeometry();
+  merged.setAttribute('position', new BufferAttribute(posOut, 3));
+  merged.setAttribute('normal', new BufferAttribute(normOut, 3));
+  merged.setAttribute('color', new BufferAttribute(colOut, 3));
+  merged.setAttribute('uv', new BufferAttribute(uvOut, 2));
+  merged.setAttribute('aAo', new BufferAttribute(aoOut, 1));
+  merged.setAttribute('aEmissive', new BufferAttribute(emOut, 1));
+  merged.setIndex(new BufferAttribute(idxOut, 1));
+  return merged;
 }
 
 export interface PlayerVisual {

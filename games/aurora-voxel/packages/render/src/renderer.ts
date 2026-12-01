@@ -2,6 +2,7 @@ import {
   ACESFilmicToneMapping,
   AdditiveBlending,
   BoxGeometry,
+  BufferGeometry,
   CircleGeometry,
   Color,
   CylinderGeometry,
@@ -29,6 +30,8 @@ import {
   CHEST_LOCKPICK_DURATION,
   HOLDOUT_EXTRACTION_DURATION,
   RARITY_META,
+  VALUABLE_IDS,
+  VALUABLE_META,
   WEAPON_IDS,
   type AuroraWorld,
   type AutoTargetInfo,
@@ -37,12 +40,15 @@ import {
   type PickupKind,
   type PropKind,
   type SimEvent,
+  type ValuableKind,
 } from '@aurora-voxel/core';
 import { createArchipelagoScene, type ArchipelagoScene } from './archipelago-mesh.ts';
 import { FxSystem } from './fx.ts';
 import {
   createPlayerVisual,
   getBakedModelLibrary,
+  mergePlacedVoxelGeometries,
+  type PlacedVoxelSlice,
   type PlayerVisual,
 } from './models.ts';
 import { createContactShadowTexture, createSkyBackdrop, createSoftGlowTexture, type SkyBackdrop } from './sky.ts';
@@ -114,6 +120,48 @@ const REGULAR_ENEMY_KINDS: readonly Exclude<EnemyKind, 'boss'>[] = [
 const PROP_KINDS: readonly PropKind[] = ['jar', 'pillar', 'parapet', 'brazier', 'vault_seal'];
 const PICKUP_KINDS: readonly PickupKind[] = ['stardust', 'heal', 'chest', 'loot'];
 
+interface CampPedestalSpot {
+  kind: ValuableKind;
+  x: number;
+  z: number;
+  rotY: number;
+}
+
+function buildCampPedestalSpots(): readonly CampPedestalSpot[] {
+  const spots: CampPedestalSpot[] = [];
+  // Front Crescent (7 pedestals: Ch1..Ch2 + Ch3 Vault) on dry central-east courtyard
+  for (let i = 0; i < 7; i++) {
+    const deg = -52 + i * 16;
+    const rad = (deg * Math.PI) / 180;
+    const x = -0.6 + Math.sin(rad) * 5.4;
+    const z = 3.2 - Math.cos(rad) * 5.4;
+    const kind = VALUABLE_IDS[i]!;
+    spots.push({
+      kind,
+      x,
+      z,
+      rotY: Math.atan2(1.2 - x, 6.2 - z),
+    });
+  }
+  // Back Grand Crescent (8 pedestals: Ch3 Boss/Depth + Ch4..Ch5) on dry north plaza
+  for (let j = 0; j < 8; j++) {
+    const deg = -56 + j * 14;
+    const rad = (deg * Math.PI) / 180;
+    const x = -1.2 + Math.sin(rad) * 8.4;
+    const z = 1.2 - Math.cos(rad) * 8.4;
+    const kind = VALUABLE_IDS[7 + j]!;
+    spots.push({
+      kind,
+      x,
+      z,
+      rotY: Math.atan2(1.2 - x, 6.2 - z),
+    });
+  }
+  return spots;
+}
+
+const CAMP_PEDESTAL_SPOTS: readonly CampPedestalSpot[] = buildCampPedestalSpots();
+
 export class AuroraRenderer {
   private readonly host: RenderHost;
   private readonly renderer: WebGLRenderer;
@@ -180,6 +228,11 @@ export class AuroraRenderer {
   private readonly camDesiredOffset = new Vector3(0, 14.5, 18.4);
   private readonly armoryTurntable: Group;
   private readonly armoryTurntableRing: Mesh;
+  private readonly campPedestalInst: InstancedMesh;
+  private readonly campTrophyMesh: Mesh;
+  private campTrophyGeo: BufferGeometry | null = null;
+  private discoveredSignature = '__uninitialized__';
+  private readonly unlockedValuableSet = new Set<ValuableKind>();
   private armoryYaw = 0.88;
   private baseFov = 29.0;
   private trauma = 0;
@@ -510,7 +563,89 @@ export class AuroraRenderer {
     this.armoryTurntable.visible = false;
     this.scene.add(this.armoryTurntable);
 
+    // 7. Batched 15-Pedestal Star-Reliquary Gallery + 1 Merged Trophy Mesh (Camp ONLY -> 0 DC in Combat!)
+    this.campPedestalInst = new InstancedMesh(
+      lib.antiquePedestal,
+      sharedVoxelMat,
+      CAMP_PEDESTAL_SPOTS.length,
+    );
+    this.campPedestalInst.frustumCulled = false;
+    this.campPedestalInst.count = CAMP_PEDESTAL_SPOTS.length;
+    this.campPedestalInst.visible = false;
+    this.scene.add(this.campPedestalInst);
+
+    this.campTrophyMesh = new Mesh(new BufferGeometry(), sharedVoxelMat);
+    this.campTrophyMesh.frustumCulled = false;
+    this.campTrophyMesh.visible = false;
+    this.scene.add(this.campTrophyMesh);
+    this.setDiscoveredValuables([]);
+
     this.syncPropWobbleMap(world);
+  }
+
+  /**
+   * Updates the 15 Camp Display Pedestals & rebuilds the single merged 3D Trophy sculpture mesh
+   * ONLY when the unlocked `discoveredValuables` signature changes (disposing old geometry cleanly).
+   */
+  setDiscoveredValuables(kinds: readonly ValuableKind[]): void {
+    const validSorted: ValuableKind[] = [];
+    for (let i = 0; i < kinds.length; i++) {
+      const k = kinds[i]!;
+      if (VALUABLE_IDS.indexOf(k) >= 0 && validSorted.indexOf(k) < 0) {
+        validSorted.push(k);
+      }
+    }
+    validSorted.sort();
+    const sig = validSorted.join(',');
+    if (sig === this.discoveredSignature) {
+      return;
+    }
+    this.discoveredSignature = sig;
+    this.unlockedValuableSet.clear();
+    for (let i = 0; i < validSorted.length; i++) {
+      this.unlockedValuableSet.add(validSorted[i]!);
+    }
+
+    const lib = getBakedModelLibrary();
+    const trophySlices: PlacedVoxelSlice[] = [];
+    for (let i = 0; i < CAMP_PEDESTAL_SPOTS.length; i++) {
+      const spot = CAMP_PEDESTAL_SPOTS[i]!;
+      const unlocked = this.unlockedValuableSet.has(spot.kind);
+      this.dummy.position.set(spot.x, 0, spot.z);
+      this.dummy.rotation.set(0, spot.rotY, 0);
+      this.dummy.scale.setScalar(unlocked ? 1.04 : 0.96);
+      this.dummy.updateMatrix();
+      this.campPedestalInst.setMatrixAt(i, this.dummy.matrix);
+      if (unlocked) {
+        this.tmpCol.setRGB(1.06, 1.01, 0.92);
+        trophySlices.push({
+          geo: lib.antiqueTrophies[spot.kind],
+          x: spot.x,
+          y: 1.16,
+          z: spot.z,
+          rotY: spot.rotY,
+          scale: 1.16,
+        });
+      } else {
+        this.tmpCol.setRGB(0.42, 0.48, 0.6);
+      }
+      this.campPedestalInst.setColorAt(i, this.tmpCol);
+    }
+    this.campPedestalInst.instanceMatrix.needsUpdate = true;
+    if (this.campPedestalInst.instanceColor) {
+      this.campPedestalInst.instanceColor.needsUpdate = true;
+    }
+
+    const prevGeo = this.campTrophyMesh.geometry;
+    if (trophySlices.length > 0) {
+      const nextGeo = mergePlacedVoxelGeometries(trophySlices);
+      this.campTrophyGeo = nextGeo;
+      this.campTrophyMesh.geometry = nextGeo;
+    } else {
+      this.campTrophyGeo = null;
+      this.campTrophyMesh.geometry = new BufferGeometry();
+    }
+    prevGeo.dispose();
   }
 
   /** Rebuild archipelago cleanly on run restart or Depth Tier +1 descent (never recreates WebGLRenderer!) */
@@ -925,10 +1060,15 @@ export class AuroraRenderer {
       : Math.abs(Math.sin(p.walkCycle)) * 0.11;
 
     this.armoryTurntable.visible = isTitlePreview;
+    this.campPedestalInst.visible = isTitlePreview;
+    this.campTrophyMesh.visible = isTitlePreview && this.campTrophyGeo !== null;
     this.playerVisual.shadow.visible = false;
     if (isTitlePreview) {
       this.armoryTurntable.position.set(p.x, 0, p.z);
       this.armoryTurntableRing.rotation.y = t * (isArmoryShowcase ? 0.9 : 0.45);
+      if (this.campTrophyGeo !== null) {
+        this.campTrophyMesh.position.y = Math.sin(t * 2.2) * 0.045;
+      }
     }
     this.playerVisual.aimRing.visible = !isTitlePreview;
 
@@ -1096,6 +1236,35 @@ export class AuroraRenderer {
       groundRingCount++;
     }
 
+    if (isTitlePreview) {
+      for (let i = 0; i < CAMP_PEDESTAL_SPOTS.length; i++) {
+        const spot = CAMP_PEDESTAL_SPOTS[i]!;
+        if (groundShadowCount < 480) {
+          this.dummy.position.set(spot.x, 0.022, spot.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.set(0.88, 1, 0.88);
+          this.dummy.updateMatrix();
+          this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
+        }
+        if (this.unlockedValuableSet.has(spot.kind) && groundRingCount < MAX_GROUND_RINGS) {
+          const vm = VALUABLE_META[spot.kind];
+          const ringHex =
+            vm.sourceKind === 'depth'
+              ? 0xffd866
+              : vm.sourceKind === 'boss'
+                ? 0xd896ff
+                : 0x4df0e6;
+          this.dummy.position.set(spot.x, 0.055, spot.z);
+          this.dummy.rotation.set(0, t * 1.4 + i * 0.5, 0);
+          this.dummy.scale.setScalar(0.68 + Math.sin(t * 3.5 + i) * 0.035);
+          this.dummy.updateMatrix();
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(ringHex));
+          groundRingCount++;
+        }
+      }
+    }
+
     // 2. Batched Props (2D inFrustumXZ-culled around active island so off-branch islands cost zero render work!)
     const propCounts: Record<PropKind, number> = {
       jar: 0,
@@ -1111,6 +1280,17 @@ export class AuroraRenderer {
       const prop = world.props[i]!;
       if (!prop.alive) continue;
       if (!inFrustumXZ(prop.x, prop.z)) continue;
+      if (isTitlePreview) {
+        let overlapsPedestal = false;
+        for (let ps = 0; ps < CAMP_PEDESTAL_SPOTS.length; ps++) {
+          const spot = CAMP_PEDESTAL_SPOTS[ps]!;
+          if (Math.hypot(prop.x - spot.x, prop.z - spot.z) < 1.65) {
+            overlapsPedestal = true;
+            break;
+          }
+        }
+        if (overlapsPedestal) continue;
+      }
       const kind = prop.kind;
       const idx = propCounts[kind];
       if (idx >= MAX_PROPS_PER_KIND) continue;
@@ -2173,6 +2353,9 @@ export class AuroraRenderer {
     this.lootBeamInst.geometry.dispose();
     (this.lootBeamInst.material as MeshBasicMaterial).dispose();
     this.lootBeamInst.dispose();
+    this.campPedestalInst.dispose();
+    this.campTrophyMesh.geometry.dispose();
+    this.campTrophyGeo = null;
     this.bossHaloOuter.geometry.dispose();
     this.bossHaloOuterMat.dispose();
     this.bossHaloInner.geometry.dispose();

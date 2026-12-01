@@ -2,13 +2,16 @@ import {
   allocateVaultItemUid,
   AuroraWorld,
   CHAPTER_IDS,
+  claimCurrentBountyInVault,
   clampChapterId,
   computeLoadoutPreviewStats,
   CORE_RELIC_META,
   countMergeableGroups,
+  createEmptyBountyStats,
   createStarterVault,
   DIFFICULTY_INFO,
   equipBestInVault,
+  evaluateBountyStatus,
   getChapterInfo,
   getLoadoutPowerScore,
   makeWeaponGear,
@@ -17,16 +20,21 @@ import {
   RARITY_ORDER,
   recordDiscoveredValuables,
   resolvePlayerLoadout,
-  rollLootItem,
+  resolveValuableEmbryoRarity,
   SAFEBOX_UPGRADE_COSTS,
   SeededRng,
   sellAllValuablesInVault,
   sortVaultItems,
+  TOTAL_BOUNTY_STEPS,
+  VALUABLE_IDS,
   VALUABLE_META,
   WEAPON_GEAR_META,
   WEAPON_IDS,
+  type BountyStats,
+  type BountyStatusView,
   type ChapterId,
   type ChapterInfo,
+  type ClaimBountyOutcome,
   type CoreRelicKind,
   type DifficultyId,
   type DifficultyInfo,
@@ -38,6 +46,7 @@ import {
   type PlayerLoadout,
   type RaidSettlement,
   type ValuableKind,
+  type ValuableSourceKind,
   type VaultState,
   type WeaponId,
 } from '@aurora-voxel/core';
@@ -60,7 +69,7 @@ import {
 const VALID_CATEGORIES: readonly GearCategory[] = ['weapon', 'core', 'valuable'];
 const VALID_WEAPONS: readonly WeaponId[] = WEAPON_IDS;
 const VALID_CORES: readonly CoreRelicKind[] = ['aegis', 'thruster', 'prism'];
-const VALID_VALUABLES: readonly ValuableKind[] = ['shard', 'astrolabe', 'kiln_heart', 'celestial_seal'];
+const VALID_VALUABLES: readonly ValuableKind[] = VALUABLE_IDS;
 const MAX_STORED_AD_KEYS = 96;
 const MAX_STORED_COMMITTED_RUNS = 256;
 
@@ -79,6 +88,10 @@ export interface WorkshopItemView {
 export interface CodexItemView {
   kind: ValuableKind;
   name: string;
+  chapter: ChapterId;
+  sourceKind: ValuableSourceKind;
+  sourceHint: string;
+  embryoRarityLabel: string;
   rarity: LootRarity;
   unlocked: boolean;
   baseDisplayValue: number;
@@ -137,6 +150,8 @@ export interface CampViewModel {
   codexItems: readonly CodexItemView[];
   codexUnlockedCount: number;
   codexTotalCount: number;
+  discoveredValuables: readonly ValuableKind[];
+  bounty: BountyStatusView;
   nextMilestoneText: string;
   runs: number;
   extractions: number;
@@ -157,6 +172,7 @@ export type SessionCommand =
   | { type: 'merge_all' }
   | { type: 'sell_all_valuables' }
   | { type: 'buy_supply_crate' }
+  | { type: 'claim_bounty' }
   | { type: 'start_raid'; seedOffset?: number }
   | { type: 'commit_raid_settlement'; runId: number; settlement: RaidSettlement }
   | { type: 'unlock_next_chapter'; clearedChapter: number };
@@ -190,6 +206,7 @@ export interface CommitSettlementOutcome {
   duplicate: boolean;
   codexBonusStardust: number;
   newlyDiscovered: ValuableKind[];
+  forgeEmbryos: GearItem[];
   tutorialBonusItems: GearItem[];
 }
 
@@ -199,6 +216,7 @@ export interface SessionCommandResult {
   mergeOutcome?: MergeAllOutcome;
   sellOutcome?: SellValuablesOutcome;
   crateOutcome?: SupplyCrateOutcome;
+  bountyOutcome?: ClaimBountyOutcome;
   raidOutcome?: StartRaidOutcome;
   settlementOutcome?: CommitSettlementOutcome;
 }
@@ -272,6 +290,17 @@ export function cloneVaultState(v: VaultState): VaultState {
     extractions: v.extractions,
     totalLootValue: v.totalLootValue,
     discoveredValuables: [...v.discoveredValuables],
+    bountyStep: v.bountyStep ?? 0,
+    bountyStats: {
+      totalKills: v.bountyStats?.totalKills ?? 0,
+      totalAbyssKills: v.bountyStats?.totalAbyssKills ?? 0,
+      totalParries: v.bountyStats?.totalParries ?? 0,
+      sideVaultsOpened: v.bountyStats?.sideVaultsOpened ?? 0,
+      mergesCompleted: v.bountyStats?.mergesCompleted ?? 0,
+      synergiesAwakened: v.bountyStats?.synergiesAwakened ?? 0,
+      depth2Extractions: v.bountyStats?.depth2Extractions ?? 0,
+      hardcoreExtractions: v.bountyStats?.hardcoreExtractions ?? 0,
+    },
   };
 }
 
@@ -441,6 +470,42 @@ export function parseStrictVaultV2(rawJson: string): VaultState {
     }
   }
 
+  let bountyStep = 0;
+  if (obj.bountyStep !== undefined) {
+    if (!isFiniteNonNegInt(obj.bountyStep) || obj.bountyStep > TOTAL_BOUNTY_STEPS) {
+      throw new Error('Invalid bountyStep');
+    }
+    bountyStep = obj.bountyStep;
+  }
+
+  const bountyStats: BountyStats = createEmptyBountyStats();
+  if (obj.bountyStats !== undefined) {
+    if (!obj.bountyStats || typeof obj.bountyStats !== 'object' || Array.isArray(obj.bountyStats)) {
+      throw new Error('Invalid bountyStats');
+    }
+    const rawBs = obj.bountyStats as Record<string, unknown>;
+    const statKeys: Array<keyof BountyStats> = [
+      'totalKills',
+      'totalAbyssKills',
+      'totalParries',
+      'sideVaultsOpened',
+      'mergesCompleted',
+      'synergiesAwakened',
+      'depth2Extractions',
+      'hardcoreExtractions',
+    ];
+    for (let k = 0; k < statKeys.length; k++) {
+      const key = statKeys[k]!;
+      const val = rawBs[key];
+      if (val !== undefined) {
+        if (!isFiniteNonNegInt(val)) {
+          throw new Error(`Invalid bountyStats.${key}`);
+        }
+        bountyStats[key] = val;
+      }
+    }
+  }
+
   const vault: VaultState = {
     version: 2,
     nextItemSeq: obj.nextItemSeq,
@@ -462,6 +527,8 @@ export function parseStrictVaultV2(rawJson: string): VaultState {
     extractions: isFiniteNonNegInt(obj.extractions) ? obj.extractions : 0,
     totalLootValue: isFiniteNonNegInt(obj.totalLootValue) ? obj.totalLootValue : 0,
     discoveredValuables,
+    bountyStep,
+    bountyStats,
   };
   sortVaultItems(vault);
   return vault;
@@ -777,28 +844,36 @@ export class AuroraSession {
           0;
         const rng = new SeededRng(rngSeed);
 
-        let rolled = rollLootItem(rng, 2, 'crate', 'hardcore', {
-          uid: crateUid,
-          trackedWeaponId: this.vault.trackedWeaponId,
-        });
-        for (let tries = 0; tries < 8 && rolled.category === 'valuable'; tries++) {
-          rolled = rollLootItem(rng, 2, 'crate', 'hardcore', {
-            uid: crateUid,
-            trackedWeaponId: this.vault.trackedWeaponId,
-          });
-        }
-        if (rolled.category === 'valuable') {
-          const fallbackWpn: WeaponId = this.vault.trackedWeaponId ?? 'pistol';
-          const rMeta = RARITY_META.uncommon;
-          const wMeta = WEAPON_GEAR_META[fallbackWpn];
+        const crateRoll = rng.next();
+        const salvageRarity: LootRarity =
+          crateRoll > 0.985 ? 'rare' : crateRoll > 0.85 ? 'uncommon' : 'common';
+        const cores: readonly CoreRelicKind[] = ['aegis', 'thruster', 'prism'];
+        let rolled: GearItem;
+        if (rng.next() < 0.58) {
+          const wpn = VALID_WEAPONS[Math.floor(rng.next() * VALID_WEAPONS.length) % VALID_WEAPONS.length]!;
+          const rMeta = RARITY_META[salvageRarity];
+          const wMeta = WEAPON_GEAR_META[wpn];
           rolled = {
             uid: crateUid,
             category: 'weapon',
-            weaponId: fallbackWpn,
-            rarity: 'uncommon',
+            weaponId: wpn,
+            rarity: salvageRarity,
             name: wMeta.name,
             value: Math.round(wMeta.baseValue * rMeta.valueMult),
             power: Math.round(100 * rMeta.powerMult),
+          };
+        } else {
+          const core = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
+          const rMeta = RARITY_META[salvageRarity];
+          const cMeta = CORE_RELIC_META[core];
+          rolled = {
+            uid: crateUid,
+            category: 'core',
+            coreKind: core,
+            rarity: salvageRarity,
+            name: cMeta.name,
+            value: Math.round(cMeta.baseValue * rMeta.valueMult),
+            power: Math.round(85 * rMeta.powerMult),
           };
         }
 
@@ -859,6 +934,25 @@ export class AuroraSession {
         };
       }
 
+      case 'claim_bounty': {
+        const claimed = claimCurrentBountyInVault(this.vault);
+        if (!claimed) {
+          return { ok: false, persisted: false };
+        }
+        const persisted = this.persist();
+        return {
+          ok: true,
+          persisted,
+          bountyOutcome: {
+            claimedStepNumber: claimed.claimedStepNumber,
+            title: claimed.title,
+            stardustEarned: claimed.stardustEarned,
+            grantedItem: claimed.grantedItem ? cloneGearItem(claimed.grantedItem) : null,
+            nextBounty: claimed.nextBounty,
+          },
+        };
+      }
+
       case 'unlock_next_chapter': {
         const ch = Math.max(1, Math.min(MAX_CHAPTER_COUNT, Math.floor(command.clearedChapter)));
         let changed = false;
@@ -889,6 +983,7 @@ export class AuroraSession {
         duplicate: false,
         codexBonusStardust: 0,
         newlyDiscovered: [],
+        forgeEmbryos: [],
         tutorialBonusItems: [],
       };
     }
@@ -898,6 +993,7 @@ export class AuroraSession {
         duplicate: true,
         codexBonusStardust: 0,
         newlyDiscovered: [],
+        forgeEmbryos: [],
         tutorialBonusItems: [],
       };
     }
@@ -914,6 +1010,29 @@ export class AuroraSession {
       this.vault.extractions += 1;
     }
     this.vault.totalLootValue += Math.max(0, Math.round(settlement.keptValue));
+
+    if (!this.vault.bountyStats) {
+      this.vault.bountyStats = createEmptyBountyStats();
+    }
+    this.vault.bountyStats.totalKills += Math.max(0, Math.floor(settlement.kills ?? 0));
+    this.vault.bountyStats.totalAbyssKills += Math.max(0, Math.floor(settlement.abyssKills ?? 0));
+    this.vault.bountyStats.totalParries += Math.max(0, Math.floor(settlement.parries ?? 0));
+    if (settlement.sideVaultOpened) {
+      this.vault.bountyStats.sideVaultsOpened += 1;
+    }
+    this.vault.bountyStats.synergiesAwakened += Math.max(
+      0,
+      Math.floor(settlement.synergiesAwakened ?? 0),
+    );
+    if (settlement.extracted && (settlement.maxDepthTier ?? 1) >= 2) {
+      this.vault.bountyStats.depth2Extractions += 1;
+    }
+    if (
+      settlement.extracted &&
+      (settlement.difficulty === 'hardcore' || settlement.difficulty === 'abyss')
+    ) {
+      this.vault.bountyStats.hardcoreExtractions += 1;
+    }
 
     if (
       typeof settlement.clearedChapter === 'number' &&
@@ -959,6 +1078,7 @@ export class AuroraSession {
       duplicate: false,
       codexBonusStardust: codexRes.bonusStardust,
       newlyDiscovered: codexRes.newlyDiscovered,
+      forgeEmbryos: codexRes.forgeEmbryos.map(cloneGearItem),
       tutorialBonusItems,
     };
   }
@@ -1211,9 +1331,14 @@ export class AuroraSession {
       const vm = VALUABLE_META[vk];
       const unlocked = discovered.has(vk);
       const baseDisplayValue = Math.round(vm.baseValue * RARITY_META[vm.minRarity].valueMult);
+      const embryoRarity = resolveValuableEmbryoRarity(vm.sourceKind);
       return {
         kind: vk,
         name: vm.name,
+        chapter: vm.chapter,
+        sourceKind: vm.sourceKind,
+        sourceHint: vm.sourceHint,
+        embryoRarityLabel: RARITY_META[embryoRarity].shortLabel,
         rarity: vm.minRarity,
         unlocked,
         baseDisplayValue,
@@ -1230,6 +1355,7 @@ export class AuroraSession {
         },
       };
     });
+    const bounty = evaluateBountyStatus(this.vault);
 
     let storageWarningText: string | null = null;
     if (this.readOnlyProtected) {
@@ -1271,6 +1397,8 @@ export class AuroraSession {
       codexItems,
       codexUnlockedCount: discovered.size,
       codexTotalCount: CODEX_ORDER.length,
+      discoveredValuables: [...this.vault.discoveredValuables],
+      bounty,
       nextMilestoneText: this.computeNextMilestoneText(loadout, powerScore, mergeableGroups),
       runs: this.vault.runs,
       extractions: this.vault.extractions,

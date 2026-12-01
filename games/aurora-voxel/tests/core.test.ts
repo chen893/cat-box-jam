@@ -3,14 +3,17 @@ import {
   ABYSS_DESCENT_DURATION,
   AuroraWorld,
   BOSS_EXTRACT_DURATION,
+  BOUNTY_CHAIN,
   BRIDGE_COMMIT_FRACTION,
   CHAPTER_IDS,
   CHAPTER_INFO,
+  CHAPTER_SIGNATURE_WEAPON,
   CHEST_LOCKPICK_DURATION,
   countMergeableGroups,
   createStarterVault,
   equipBestInVault,
   getArchipelagoSDF,
+  getChapterValuableKind,
   getZoneAt,
   getZoneIndexAt,
   HOLDOUT_EXTRACTION_DURATION,
@@ -28,6 +31,8 @@ import {
   SIDE_VAULT_SEAL_DURATION,
   SYNERGY_DEFS,
   SYNERGY_IDS,
+  VALUABLE_IDS,
+  VALUABLE_META,
   WEAPON_GEAR_META,
   WEAPON_IDS,
   type ChapterId,
@@ -561,10 +566,14 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     const prevDust = vault.stardustBank;
     const codexRes = recordDiscoveredValuables(vault, [seal]);
     expect(codexRes.newlyDiscovered).toEqual(['celestial_seal']);
-    expect(codexRes.bonusStardust).toBe(200);
-    expect(vault.stardustBank).toBe(prevDust + 200);
-    // Second time grants 0 duplicate bonus
-    expect(recordDiscoveredValuables(vault, [seal]).bonusStardust).toBe(0);
+    expect(codexRes.bonusStardust).toBe(160);
+    expect(codexRes.forgeEmbryos.length).toBe(1);
+    expect(codexRes.forgeEmbryos[0]?.rarity).toBe('epic');
+    expect(vault.stardustBank).toBe(prevDust + 160);
+    // Second time grants 0 duplicate bonus and 0 duplicate embryos
+    const secondCodexRes = recordDiscoveredValuables(vault, [seal]);
+    expect(secondCodexRes.bonusStardust).toBe(0);
+    expect(secondCodexRes.forgeEmbryos.length).toBe(0);
 
     // Difficulty reward multipliers genuinely scale extraction bonus stardust!
     const wStd = new AuroraWorld(42, { dashLevel: 0, reviveLevel: 0, hpLevel: 0 }, 'standard');
@@ -2076,6 +2085,101 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     const fanEvents = wFan.consumeEvents();
     expect(fanEvents.some((ev) => ev.type === 'rail_beam' && ev.colorHex === 0x7efbff)).toBe(true);
     expect(midWebTarget.hp).toBeLessThan(400); // Sliced by the woven prism laser beam between leftHit & rightHit!
+  });
+
+  it('binds all 15 antiques to Chapters 1..5 & challenge tiers (side_vault/boss/depth) and mints first-discovery Forge Embryos', () => {
+    expect(VALUABLE_IDS.length).toBe(15);
+    expect(BOUNTY_CHAIN.length).toBe(20);
+
+    for (const ch of CHAPTER_IDS) {
+      const sv = getChapterValuableKind(ch, 'side_vault');
+      const boss = getChapterValuableKind(ch, 'boss');
+      const depth = getChapterValuableKind(ch, 'depth');
+      expect(sv).not.toBe(boss);
+      expect(boss).not.toBe(depth);
+      expect(VALUABLE_META[sv].chapter).toBe(ch);
+      expect(VALUABLE_META[sv].sourceKind).toBe('side_vault');
+      expect(VALUABLE_META[sv].minRarity).toBe('rare');
+      expect(VALUABLE_META[sv].firstBonus).toBe(40);
+
+      expect(VALUABLE_META[boss].chapter).toBe(ch);
+      expect(VALUABLE_META[boss].sourceKind).toBe('boss');
+      expect(VALUABLE_META[boss].minRarity).toBe('epic');
+      expect(VALUABLE_META[boss].firstBonus).toBe(80);
+
+      expect(VALUABLE_META[depth].chapter).toBe(ch);
+      expect(VALUABLE_META[depth].sourceKind).toBe('depth');
+      expect(VALUABLE_META[depth].minRarity).toBe('epic');
+      expect(VALUABLE_META[depth].firstBonus).toBe(160);
+
+      const rng = new SeededRng(9000 + ch * 137);
+      let sawSv = false;
+      let sawBoss = false;
+      let sawDepth = false;
+      for (let i = 0; i < 120; i++) {
+        const dropSv = rollLootItem(rng, 2, 'crate', 'standard', {
+          uid: `sv_${ch}_${i}`,
+          chapter: ch,
+          depthTier: 1,
+          routeBias: 'side_vault',
+        });
+        expect(dropSv.rarity).not.toBe('legendary');
+        if (dropSv.category === 'valuable') {
+          expect(dropSv.valuableKind).toBe(sv);
+          expect(['rare', 'epic']).toContain(dropSv.rarity);
+          sawSv = true;
+        }
+
+        const dropBoss = rollLootItem(rng, 4, 'boss', 'standard', {
+          uid: `bs_${ch}_${i}`,
+          chapter: ch,
+          depthTier: 1,
+        });
+        expect(dropBoss.rarity).not.toBe('legendary');
+        if (dropBoss.category === 'valuable') {
+          expect(dropBoss.valuableKind).toBe(boss);
+          expect(dropBoss.rarity).toBe('epic');
+          sawBoss = true;
+        }
+
+        const dropDepth = rollLootItem(rng, 4, 'boss', 'hardcore', {
+          uid: `dp_${ch}_${i}`,
+          chapter: ch,
+          depthTier: 2,
+          isElite: true,
+        });
+        expect(dropDepth.rarity).not.toBe('legendary');
+        if (dropDepth.category === 'valuable') {
+          expect(dropDepth.valuableKind).toBe(depth);
+          expect(dropDepth.rarity).toBe('epic');
+          sawDepth = true;
+        }
+      }
+      expect(sawSv).toBe(true);
+      expect(sawBoss).toBe(true);
+      expect(sawDepth).toBe(true);
+    }
+
+    // Verify first-discovery Stardust (40 + 80 + 160 = 280) + Chapter Forge Embryo rarities & trackedWeaponId override!
+    const vault = createStarterVault();
+    vault.trackedWeaponId = 'chakram';
+    const ch2Items = [
+      makeValuableGear('glaze_gourd', 'rare', 'test_v1'),
+      makeValuableGear('toad_censer', 'epic', 'test_v2'),
+      makeValuableGear('kiln_heart', 'epic', 'test_v3'),
+    ];
+    const resTracked = recordDiscoveredValuables(vault, ch2Items);
+    expect(resTracked.newlyDiscovered).toEqual(['glaze_gourd', 'toad_censer', 'kiln_heart']);
+    expect(resTracked.bonusStardust).toBe(40 + 80 + 160);
+    expect(resTracked.forgeEmbryos.map((e) => e.rarity)).toEqual(['uncommon', 'rare', 'epic']);
+    expect(resTracked.forgeEmbryos.every((e) => e.weaponId === 'chakram')).toBe(true);
+
+    // Without trackedWeaponId, falls back to CHAPTER_SIGNATURE_WEAPON[chapter]
+    vault.trackedWeaponId = null;
+    const resSig = recordDiscoveredValuables(vault, [makeValuableGear('crane_plume', 'epic', 'test_v4')]);
+    expect(resSig.bonusStardust).toBe(80);
+    expect(resSig.forgeEmbryos[0]?.weaponId).toBe(CHAPTER_SIGNATURE_WEAPON[4]);
+    expect(resSig.forgeEmbryos[0]?.rarity).toBe('rare');
   });
 });
 

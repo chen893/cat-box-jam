@@ -1,6 +1,8 @@
 import type { SeededRng } from './prng.ts';
 import {
+  VALUABLE_IDS,
   WEAPON_IDS,
+  type BountyStats,
   type ChapterId,
   type CoreRelicKind,
   type DifficultyId,
@@ -9,6 +11,7 @@ import {
   type PlayerLoadout,
   type RouteBiasKind,
   type ValuableKind,
+  type ValuableSourceKind,
   type VaultState,
   type WeaponId,
 } from './types.ts';
@@ -236,15 +239,216 @@ export function computeLoadoutPreviewStats(vault: VaultState): LoadoutPreviewSta
   return { maxHp, startShield, damageMult, moveSpeedMult, dashCharges };
 }
 
-export const VALUABLE_META: Record<
-  ValuableKind,
-  { name: string; minRarity: LootRarity; baseValue: number; firstBonus: number; lore: string }
-> = {
-  shard: { name: '曜石窑片', minRarity: 'uncommon', baseValue: 26, firstBonus: 35, lore: '浮窑崩落时残留的星釉碎片' },
-  astrolabe: { name: '青瓷星盘', minRarity: 'rare', baseValue: 34, firstBonus: 60, lore: '刻有航道星轨的古青瓷浑天盘' },
-  kiln_heart: { name: '极光窑心', minRarity: 'epic', baseValue: 42, firstBonus: 110, lore: '封存极光炉火的史诗结晶核心' },
-  celestial_seal: { name: '传世天穹玺', minRarity: 'legendary', baseValue: 50, firstBonus: 200, lore: '星穹古国传世玉玺，撤离最高悬赏' },
+export interface ValuableMeta {
+  name: string;
+  chapter: ChapterId;
+  sourceKind: ValuableSourceKind;
+  minRarity: LootRarity;
+  baseValue: number;
+  firstBonus: number;
+  sourceHint: string;
+  lore: string;
+}
+
+export const CHAPTER_SIGNATURE_WEAPON: Record<ChapterId, WeaponId> = {
+  1: 'shotgun',
+  2: 'mortar',
+  3: 'chakram',
+  4: 'railgun',
+  5: 'tether',
 };
+
+export const VALUABLE_META: Record<ValuableKind, ValuableMeta> = {
+  // Chapter 1 (① 赤铜前哨)
+  shard: {
+    name: '曜石窑片',
+    chapter: 1,
+    sourceKind: 'side_vault',
+    minRarity: 'rare',
+    baseValue: 28,
+    firstBonus: 40,
+    sourceHint: '第①章·侧翼秘宝台/秘窖箱',
+    lore: '赤铜前哨崩落时残留的星釉碎片',
+  },
+  bronze_mask: {
+    name: '赤铜守窑面',
+    chapter: 1,
+    sourceKind: 'boss',
+    minRarity: 'epic',
+    baseValue: 40,
+    firstBonus: 80,
+    sourceHint: '第①章·首领赤铜守窑像',
+    lore: '守窑巨像面甲剥落的赤铜威严假面',
+  },
+  astrolabe: {
+    name: '青瓷星盘',
+    chapter: 1,
+    sourceKind: 'depth',
+    minRarity: 'epic',
+    baseValue: 54,
+    firstBonus: 160,
+    sourceHint: '第①章·红门深潜层 D2+',
+    lore: '刻有航道星轨的古青瓷浑天盘',
+  },
+
+  // Chapter 2 (② 熔釉双炉)
+  glaze_gourd: {
+    name: '流釉双耳瓶',
+    chapter: 2,
+    sourceKind: 'side_vault',
+    minRarity: 'rare',
+    baseValue: 30,
+    firstBonus: 40,
+    sourceHint: '第②章·侧翼秘宝台/秘窖箱',
+    lore: '双炉窑火自然流淌凝结的翠金双耳瓶',
+  },
+  toad_censer: {
+    name: '金蟾吞火炉',
+    chapter: 2,
+    sourceKind: 'boss',
+    minRarity: 'epic',
+    baseValue: 42,
+    firstBonus: 80,
+    sourceHint: '第②章·首领双腹陶蟾',
+    lore: '双腹陶蟾腹中炼化的三足吞火金炉',
+  },
+  kiln_heart: {
+    name: '极光窑心',
+    chapter: 2,
+    sourceKind: 'depth',
+    minRarity: 'epic',
+    baseValue: 56,
+    firstBonus: 160,
+    sourceHint: '第②章·红门深潜层 D2+',
+    lore: '封存极光地火的史诗结晶炉心',
+  },
+
+  // Chapter 3 (③ 裂风星环)
+  wind_chime: {
+    name: '裂风青铜铃',
+    chapter: 3,
+    sourceKind: 'side_vault',
+    minRarity: 'rare',
+    baseValue: 32,
+    firstBonus: 40,
+    sourceHint: '第③章·侧翼秘宝台/秘窖箱',
+    lore: '悬于星环风口示警的古绿锈青铜风铎',
+  },
+  manta_sail: {
+    name: '星鳐琥珀翼',
+    chapter: 3,
+    sourceKind: 'boss',
+    minRarity: 'epic',
+    baseValue: 44,
+    firstBonus: 80,
+    sourceHint: '第③章·首领悬帆星鳐',
+    lore: '悬帆星鳐背鳍凝结的流光琥珀风翼',
+  },
+  storm_compass: {
+    name: '定风司南盘',
+    chapter: 3,
+    sourceKind: 'depth',
+    minRarity: 'epic',
+    baseValue: 58,
+    firstBonus: 160,
+    sourceHint: '第③章·红门深潜层 D2+',
+    lore: '在狂暴星环气流中恒指归航的翡翠司南',
+  },
+
+  // Chapter 4 (④ 镜潮窑海)
+  mirror_lotus: {
+    name: '折镜琉璃莲',
+    chapter: 4,
+    sourceKind: 'side_vault',
+    minRarity: 'rare',
+    baseValue: 34,
+    firstBonus: 40,
+    sourceHint: '第④章·侧翼秘宝台/秘窖箱',
+    lore: '折射千重星辉的八瓣幻紫琉璃宝莲',
+  },
+  crane_plume: {
+    name: '圣鹤白玉翎',
+    chapter: 4,
+    sourceKind: 'boss',
+    minRarity: 'epic',
+    baseValue: 46,
+    firstBonus: 80,
+    sourceHint: '第④章·首领折镜圣鹤',
+    lore: '折镜圣鹤冠顶不染尘埃的温润白玉翎羽',
+  },
+  moon_mirror: {
+    name: '潮汐揽月鉴',
+    chapter: 4,
+    sourceKind: 'depth',
+    minRarity: 'epic',
+    baseValue: 60,
+    firstBonus: 160,
+    sourceHint: '第④章·红门深潜层 D2+',
+    lore: '映照镜潮深渊月相的八角银铜古鉴',
+  },
+
+  // Chapter 5 (⑤ 天衡神枢)
+  balance_weight: {
+    name: '天衡星轨砣',
+    chapter: 5,
+    sourceKind: 'side_vault',
+    minRarity: 'rare',
+    baseValue: 36,
+    firstBonus: 40,
+    sourceHint: '第⑤章·侧翼秘宝台/秘窖箱',
+    lore: '校准神枢星轨倾角的黑曜鎏金秤砣',
+  },
+  sundial_crown: {
+    name: '神枢浑天冠',
+    chapter: 5,
+    sourceKind: 'boss',
+    minRarity: 'epic',
+    baseValue: 48,
+    firstBonus: 80,
+    sourceHint: '第⑤章·首领天衡窑主',
+    lore: '天衡窑主统御浮窑万火的五峰日晷金冠',
+  },
+  celestial_seal: {
+    name: '传世天穹玺',
+    chapter: 5,
+    sourceKind: 'depth',
+    minRarity: 'epic',
+    baseValue: 64,
+    firstBonus: 160,
+    sourceHint: '第⑤章·红门深潜层 D2+',
+    lore: '星穹古国镇窑传世玉玺，藏品最高荣耀',
+  },
+};
+
+const CHAPTER_VALUABLE_TABLE: Record<ChapterId, Record<ValuableSourceKind, ValuableKind>> = {
+  1: { side_vault: 'shard', boss: 'bronze_mask', depth: 'astrolabe' },
+  2: { side_vault: 'glaze_gourd', boss: 'toad_censer', depth: 'kiln_heart' },
+  3: { side_vault: 'wind_chime', boss: 'manta_sail', depth: 'storm_compass' },
+  4: { side_vault: 'mirror_lotus', boss: 'crane_plume', depth: 'moon_mirror' },
+  5: { side_vault: 'balance_weight', boss: 'sundial_crown', depth: 'celestial_seal' },
+};
+
+export function getChapterValuableKind(
+  chapter: ChapterId,
+  sourceKind: ValuableSourceKind,
+): ValuableKind {
+  const ch: ChapterId =
+    chapter === 2 ? 2 : chapter === 3 ? 3 : chapter === 4 ? 4 : chapter === 5 ? 5 : 1;
+  return CHAPTER_VALUABLE_TABLE[ch][sourceKind];
+}
+
+export function createEmptyBountyStats(): BountyStats {
+  return {
+    totalKills: 0,
+    totalAbyssKills: 0,
+    totalParries: 0,
+    sideVaultsOpened: 0,
+    mergesCompleted: 0,
+    synergiesAwakened: 0,
+    depth2Extractions: 0,
+    hardcoreExtractions: 0,
+  };
+}
 
 export function allocateVaultItemUid(vault: VaultState, prefix = 'v'): string {
   const seq = Math.max(1, Math.floor(vault.nextItemSeq || 1));
@@ -347,58 +551,63 @@ export function rollLootRarity(
   chapter: ChapterId = 1,
   depthTier = 1,
 ): LootRarity {
-  const diffBoost = difficulty === 'abyss' ? 0.16 : difficulty === 'hardcore' ? 0.08 : 0;
-  const chapterBoost = Math.max(0, chapter - 1) * 0.045;
-  const depthBoost = Math.max(0, depthTier - 1) * 0.09;
+  const diffBoost = difficulty === 'abyss' ? 0.04 : difficulty === 'hardcore' ? 0.02 : 0;
+  const chapterBoost = Math.max(0, chapter - 1) * 0.012;
+  const depthBoost = Math.max(0, depthTier - 1) * 0.032;
   const r = Math.min(0.9999, rng.next() + diffBoost + chapterBoost + depthBoost);
 
   if (source === 'boss') {
-    if (r > 0.36) return 'epic';
-    return 'rare';
+    if (r > 0.9) return 'epic';
+    if (r > 0.35) return 'rare';
+    return 'uncommon';
   }
 
   if (source === 'crate') {
     if (stageIndex >= 4) {
-      if (r > 0.42) return 'epic';
-      return 'rare';
-    }
-    if (stageIndex === 3) {
-      if (r > 0.6) return 'epic';
-      if (r > 0.16) return 'rare';
+      if (r > 0.93) return 'epic';
+      if (r > 0.42) return 'rare';
       return 'uncommon';
     }
+    if (stageIndex === 3) {
+      if (r > 0.97) return 'epic';
+      if (r > 0.62) return 'rare';
+      if (r > 0.16) return 'uncommon';
+      return 'common';
+    }
     if (stageIndex === 2) {
-      if (r > 0.86) return 'epic';
-      if (r > 0.44) return 'rare';
-      if (r > 0.1) return 'uncommon';
+      if (r > 0.99) return 'epic';
+      if (r > 0.82) return 'rare';
+      if (r > 0.34) return 'uncommon';
       return 'common';
     }
     // Island 1 crate: clean Common/Uncommon starter loot with Rare/Epic upside in higher chapters/depths
-    if (r > 0.96) return 'epic';
-    if (r > 0.86) return 'rare';
-    if (r > 0.32) return 'uncommon';
+    if (r > 0.996) return 'epic';
+    if (r > 0.95) return 'rare';
+    if (r > 0.62) return 'uncommon';
     return 'common';
   }
 
   // Regular / Elite enemy drops
   if (stageIndex >= 4) {
-    if (r > 0.62) return 'epic';
-    if (r > 0.24) return 'rare';
-    return 'uncommon';
-  }
-  if (stageIndex === 3) {
-    if (r > 0.74) return 'epic';
-    if (r > 0.34) return 'rare';
-    return 'uncommon';
-  }
-  if (stageIndex === 2) {
-    if (r > 0.9) return 'epic';
-    if (r > 0.56) return 'rare';
-    if (r > 0.2) return 'uncommon';
+    if (r > 0.96) return 'epic';
+    if (r > 0.68) return 'rare';
+    if (r > 0.22) return 'uncommon';
     return 'common';
   }
-  if (r > 0.9) return 'rare';
-  if (r > 0.48) return 'uncommon';
+  if (stageIndex === 3) {
+    if (r > 0.98) return 'epic';
+    if (r > 0.78) return 'rare';
+    if (r > 0.34) return 'uncommon';
+    return 'common';
+  }
+  if (stageIndex === 2) {
+    if (r > 0.992) return 'epic';
+    if (r > 0.86) return 'rare';
+    if (r > 0.44) return 'uncommon';
+    return 'common';
+  }
+  if (r > 0.96) return 'rare';
+  if (r > 0.66) return 'uncommon';
   return 'common';
 }
 
@@ -414,7 +623,7 @@ export interface RollLootOptions {
 function pickWeightedWeapon(rng: SeededRng, tracked: WeaponId | null, strongTrack = false): WeaponId {
   const weapons = WEAPON_IDS;
   if (tracked && weapons.indexOf(tracked) >= 0) {
-    const trackedWeight = strongTrack ? 7.2 : 4.8;
+    const trackedWeight = strongTrack ? 7.2 : 4.2;
     let totalW = 0;
     const weights: number[] = [];
     for (let i = 0; i < weapons.length; i++) {
@@ -432,11 +641,37 @@ function pickWeightedWeapon(rng: SeededRng, tracked: WeaponId | null, strongTrac
   return weapons[Math.floor(rng.next() * weapons.length) % weapons.length]!;
 }
 
-function resolveValuableKindForRarity(rng: SeededRng, rarity: LootRarity, depthTier: number): ValuableKind {
-  if (rarity === 'epic') {
-    return depthTier >= 2 && rng.next() < 0.35 ? 'celestial_seal' : 'kiln_heart';
+function resolveChapterValuableDrop(
+  chapter: ChapterId,
+  depthTier: number,
+  source: 'enemy' | 'crate' | 'boss',
+  stageIndex: number,
+  routeBias: RouteBiasKind | null,
+  isElite: boolean,
+  rolledRarity: LootRarity,
+): { kind: ValuableKind; rarity: LootRarity } {
+  if (
+    depthTier >= 2 &&
+    (source === 'boss' ||
+      routeBias === 'side_vault' ||
+      isElite ||
+      (source === 'crate' && stageIndex >= 3))
+  ) {
+    return {
+      kind: getChapterValuableKind(chapter, 'depth'),
+      rarity: 'epic',
+    };
   }
-  return rarity === 'rare' ? 'astrolabe' : 'shard';
+  if (source === 'boss') {
+    return {
+      kind: getChapterValuableKind(chapter, 'boss'),
+      rarity: 'epic',
+    };
+  }
+  return {
+    kind: getChapterValuableKind(chapter, 'side_vault'),
+    rarity: rolledRarity === 'epic' ? 'epic' : 'rare',
+  };
 }
 
 export function rollLootItem(
@@ -449,7 +684,8 @@ export function rollLootItem(
   const chapter = options.chapter ?? 1;
   const depthTier = options.depthTier ?? 1;
   const routeBias = options.routeBias ?? null;
-  const eliteDepthOffset = (options.isElite && depthTier >= 2 ? 1 : 0) + (routeBias === 'side_vault' ? 1 : 0);
+  const isElite = Boolean(options.isElite);
+  const eliteDepthOffset = (isElite && depthTier >= 2 ? 1 : 0) + (routeBias === 'side_vault' ? 1 : 0);
   const effectiveStage = routeBias === 'side_vault' ? Math.max(3, stageIndex + 1) : stageIndex;
   let rarity = rollLootRarity(rng, effectiveStage, source, difficulty, chapter, depthTier + eliteDepthOffset);
   if (routeBias === 'side_vault' && (rarity === 'common' || rarity === 'uncommon')) {
@@ -475,21 +711,24 @@ export function rollLootItem(
       const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
       return makeCoreGear(c, rarity, options.uid);
     }
-    return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+    const vDrop = resolveChapterValuableDrop(chapter, depthTier, source, stageIndex, routeBias, isElite, rarity);
+    return makeValuableGear(vDrop.kind, vDrop.rarity, options.uid);
   }
 
   // Right Treasure Kiln Route: Crate is 100% Antique or Core Relic; Enemy strongly favors Antiques & Cores
   if (routeBias === 'treasure') {
     if (source === 'crate') {
       if (rng.next() < 0.64) {
-        return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+        const vDrop = resolveChapterValuableDrop(chapter, depthTier, source, stageIndex, routeBias, isElite, rarity);
+        return makeValuableGear(vDrop.kind, vDrop.rarity, options.uid);
       }
       const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
       return makeCoreGear(c, rarity, options.uid);
     }
     const rT = rng.next();
     if (rT < 0.58) {
-      return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+      const vDrop = resolveChapterValuableDrop(chapter, depthTier, source, stageIndex, routeBias, isElite, rarity);
+      return makeValuableGear(vDrop.kind, vDrop.rarity, options.uid);
     }
     if (rT < 0.86) {
       const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
@@ -501,10 +740,11 @@ export function rollLootItem(
   // Side Vault Grand Reliquary Chest: high-value Antique (50%), Weapon (32%), or Core Relic (18%), Rare/Epic (0% Legendary)
   if (routeBias === 'side_vault') {
     const rS = rng.next();
-    if (rS < 0.5) {
-      return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+    if (rS < 0.54) {
+      const vDrop = resolveChapterValuableDrop(chapter, depthTier, source, stageIndex, routeBias, isElite, rarity);
+      return makeValuableGear(vDrop.kind, vDrop.rarity, options.uid);
     }
-    if (rS < 0.82) {
+    if (rS < 0.84) {
       return makeWeaponGear(pickWeightedWeapon(rng, tracked, true), rarity, options.uid);
     }
     const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
@@ -512,13 +752,14 @@ export function rollLootItem(
   }
 
   const rollType = rng.next();
-  const valuableThreshold = depthTier >= 2 && (source === 'boss' || options.isElite) ? 0.44 : 0.36;
+  const valuableThreshold = depthTier >= 2 && (source === 'boss' || isElite) ? 0.32 : 0.2;
 
-  // Balanced default pool: Extraction valuables (~36-44%), weapons (~42%), core relics (~22%)
+  // Balanced default pool: Extraction valuables (~20-32%), weapons (~52%), core relics (~28%)
   if (rollType < valuableThreshold) {
-    return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+    const vDrop = resolveChapterValuableDrop(chapter, depthTier, source, stageIndex, routeBias, isElite, rarity);
+    return makeValuableGear(vDrop.kind, vDrop.rarity, options.uid);
   }
-  if (rollType < Math.min(0.84, valuableThreshold + 0.42)) {
+  if (rollType < Math.min(0.84, valuableThreshold + 0.52)) {
     return makeWeaponGear(pickWeightedWeapon(rng, tracked, false), rarity, options.uid);
   }
   const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
@@ -551,6 +792,8 @@ export function createStarterVault(): VaultState {
     extractions: 0,
     totalLootValue: 0,
     discoveredValuables: [],
+    bountyStep: 0,
+    bountyStats: createEmptyBountyStats(),
   };
 }
 
@@ -623,24 +866,44 @@ export function equipBestInVault(vault: VaultState): boolean {
   return vault.equippedPrimaryUid !== prevP || vault.equippedSecondaryUid !== prevS || vault.equippedCoreUid !== prevC;
 }
 
-/** Record newly extracted/collected antiques in the permanent Antique Codex & grant first-discovery bonus! */
+export function resolveValuableEmbryoRarity(sourceKind: ValuableSourceKind): LootRarity {
+  if (sourceKind === 'depth') return 'epic';
+  if (sourceKind === 'boss') return 'rare';
+  return 'uncommon';
+}
+
+/**
+ * Record newly extracted/collected antiques in the permanent Antique Codex,
+ * granting first-discovery Stardust (`40 / 80 / 160`) + 1 Chapter Forge Embryo weapon!
+ */
 export function recordDiscoveredValuables(
   vault: VaultState,
   items: readonly GearItem[],
-): { newlyDiscovered: ValuableKind[]; bonusStardust: number } {
+): { newlyDiscovered: ValuableKind[]; bonusStardust: number; forgeEmbryos: GearItem[] } {
   if (!Array.isArray(vault.discoveredValuables)) vault.discoveredValuables = [];
   const newlyDiscovered: ValuableKind[] = [];
+  const forgeEmbryos: GearItem[] = [];
   let bonusStardust = 0;
-  for (const it of items) {
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]!;
     if (it.category !== 'valuable' || !it.valuableKind) continue;
-    if (!vault.discoveredValuables.includes(it.valuableKind)) {
+    if (VALUABLE_IDS.indexOf(it.valuableKind) < 0) continue;
+    if (vault.discoveredValuables.indexOf(it.valuableKind) < 0) {
+      const meta = VALUABLE_META[it.valuableKind];
       vault.discoveredValuables.push(it.valuableKind);
       newlyDiscovered.push(it.valuableKind);
-      bonusStardust += VALUABLE_META[it.valuableKind].firstBonus;
+      bonusStardust += meta.firstBonus;
+
+      const embryoWeaponId: WeaponId =
+        vault.trackedWeaponId ?? CHAPTER_SIGNATURE_WEAPON[meta.chapter];
+      const embryoRarity = resolveValuableEmbryoRarity(meta.sourceKind);
+      const embryo = makeWeaponGear(embryoWeaponId, embryoRarity, vault);
+      vault.items.push(embryo);
+      forgeEmbryos.push({ ...embryo });
     }
   }
   vault.stardustBank += bonusStardust;
-  return { newlyDiscovered, bonusStardust };
+  return { newlyDiscovered, bonusStardust, forgeEmbryos };
 }
 
 /** Count how many 3-to-1 merges are currently available in the vault */
@@ -710,6 +973,13 @@ export function mergeAllInVault(vault: VaultState): {
       }
     }
     if (!didMergeThisPass) break;
+  }
+
+  if (mergedCount > 0) {
+    if (!vault.bountyStats) {
+      vault.bountyStats = createEmptyBountyStats();
+    }
+    vault.bountyStats.mergesCompleted += mergedCount;
   }
 
   // Sort vault cleanly: equipped first, then rarity desc, then category

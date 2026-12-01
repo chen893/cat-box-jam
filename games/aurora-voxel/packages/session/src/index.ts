@@ -18,6 +18,7 @@ export {
   type WorkshopMetaDef,
 } from './meta.ts';
 
+export type { BountyStatusView, ClaimBountyOutcome } from '@aurora-voxel/core';
 export {
   AuroraSession,
   cloneVaultState,

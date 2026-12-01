@@ -1,16 +1,11 @@
-import { SAFEBOX_UPGRADE_COSTS, type MetaBonus, type ValuableKind } from '@aurora-voxel/core';
+import { SAFEBOX_UPGRADE_COSTS, VALUABLE_IDS, type MetaBonus, type ValuableKind } from '@aurora-voxel/core';
 
 export { SAFEBOX_UPGRADE_COSTS };
 
 export const SUPPLY_CRATE_COST = 120;
 export const MAX_CHAPTER_COUNT = 5;
 
-export const CODEX_ORDER: readonly ValuableKind[] = [
-  'shard',
-  'astrolabe',
-  'kiln_heart',
-  'celestial_seal',
-];
+export const CODEX_ORDER: readonly ValuableKind[] = VALUABLE_IDS;
 
 export type WorkshopIconKey = 'vital' | 'aim' | 'dash' | 'shield' | 'stardust';
 

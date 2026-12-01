@@ -170,8 +170,19 @@ export const CORE_ICON: Record<CoreRelicKind, string> = {
 
 export const VALUABLE_ICON: Record<ValuableKind, string> = {
   shard: ICONS.valShard,
+  bronze_mask: ICONS.crown,
   astrolabe: ICONS.valAstrolabe,
+  glaze_gourd: ICONS.valKilnHeart,
+  toad_censer: ICONS.valKilnHeart,
   kiln_heart: ICONS.valKilnHeart,
+  wind_chime: ICONS.valAstrolabe,
+  manta_sail: ICONS.valShard,
+  storm_compass: ICONS.valAstrolabe,
+  mirror_lotus: ICONS.valShard,
+  crane_plume: ICONS.crown,
+  moon_mirror: ICONS.valAstrolabe,
+  balance_weight: ICONS.valSeal,
+  sundial_crown: ICONS.crown,
   celestial_seal: ICONS.valSeal,
 };
 
@@ -215,8 +226,19 @@ export const STUDIO_ICONS = {
   } as Record<CoreRelicKind, string>,
   valuable: {
     shard: gearImg('./icons/val_shard.png'),
+    bronze_mask: gearImg('./icons/val_bronze_mask.png'),
     astrolabe: gearImg('./icons/val_astrolabe.png'),
+    glaze_gourd: gearImg('./icons/val_glaze_gourd.png'),
+    toad_censer: gearImg('./icons/val_toad_censer.png'),
     kiln_heart: gearImg('./icons/val_kiln_heart.png'),
+    wind_chime: gearImg('./icons/val_wind_chime.png'),
+    manta_sail: gearImg('./icons/val_manta_sail.png'),
+    storm_compass: gearImg('./icons/val_storm_compass.png'),
+    mirror_lotus: gearImg('./icons/val_mirror_lotus.png'),
+    crane_plume: gearImg('./icons/val_crane_plume.png'),
+    moon_mirror: gearImg('./icons/val_moon_mirror.png'),
+    balance_weight: gearImg('./icons/val_balance_weight.png'),
+    sundial_crown: gearImg('./icons/val_sundial_crown.png'),
     celestial_seal: gearImg('./icons/val_seal.png'),
   } as Record<ValuableKind, string>,
 } as const;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BOUNTY_CHAIN,
+  VALUABLE_IDS,
   WEAPON_IDS,
   countMergeableGroups,
   makeValuableGear,
@@ -184,7 +186,9 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     const first = session.commitRaidSettlement(runId, settlement);
     expect(first.committed).toBe(true);
     expect(first.duplicate).toBe(false);
-    expect(first.codexBonusStardust).toBe(200);
+    expect(first.codexBonusStardust).toBe(160);
+    expect(first.forgeEmbryos.length).toBe(1);
+    expect(first.forgeEmbryos[0]?.rarity).toBe('epic');
 
     const dustAfterFirst = session.getVault().stardustBank;
     const runsAfterFirst = session.getVault().runs;
@@ -551,5 +555,116 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     expect(secondRes.ok).toBe(true);
     expect(secondRes.settlementOutcome!.tutorialBonusItems.length).toBe(0);
     expect(session.getVault().extractions).toBe(2);
+  });
+
+  it('progresses cleanly through all 20 BOUNTY_CHAIN steps with pre-achieved milestone auto-unlock, 15/15 Codex retention, and strict bounty save validation', () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new AuroraSession({ storage });
+
+    expect(BOUNTY_CHAIN.length).toBe(20);
+    expect(session.getCampViewModel().codexTotalCount).toBe(15);
+    expect(session.getCampViewModel().bounty.stepNumber).toBe(1);
+    expect(session.getCampViewModel().bounty.canClaim).toBe(false);
+    expect(session.dispatch({ type: 'claim_bounty' }).ok).toBe(false);
+
+    // Pre-achieve every milestone across the 20-step chain BEFORE claiming Step 1 (zero soft-lock test!)
+    session.dispatch({ type: 'set_tracked_weapon', weaponId: 'mortar' });
+    const all15Relics = VALUABLE_IDS.map((vk, idx) =>
+      makeValuableGear(vk, idx % 3 === 0 ? 'rare' : 'epic', `r1_val_${idx}`),
+    );
+    // Add 3x3 = 9 epic weapons across 3 distinct weapons so merge_all creates 3 Legendary weapons!
+    const epicTrioItems = [
+      makeWeaponGear('pistol', 'epic', 'r1_ep_1'),
+      makeWeaponGear('pistol', 'epic', 'r1_ep_2'),
+      makeWeaponGear('pistol', 'epic', 'r1_ep_3'),
+      makeWeaponGear('railgun', 'epic', 'r1_er_1'),
+      makeWeaponGear('railgun', 'epic', 'r1_er_2'),
+      makeWeaponGear('railgun', 'epic', 'r1_er_3'),
+      makeWeaponGear('chakram', 'epic', 'r1_ec_1'),
+      makeWeaponGear('chakram', 'epic', 'r1_ec_2'),
+      makeWeaponGear('chakram', 'epic', 'r1_ec_3'),
+    ];
+
+    for (let ch = 1; ch <= 5; ch++) {
+      const { runId } = session.dispatch({ type: 'start_raid', seedOffset: ch }).raidOutcome!;
+      session.commitRaidSettlement(runId, {
+        extracted: true,
+        keptItems: ch === 1 ? [...all15Relics, ...epicTrioItems] : [],
+        lostItems: [],
+        keptStardust: 2400,
+        extractionBonusStardust: 120,
+        keptValue: 900,
+        lostValue: 0,
+        clearedChapter: ch as 1 | 2 | 3 | 4 | 5,
+        kills: 18,
+        abyssKills: 4,
+        parries: 3,
+        sideVaultOpened: true,
+        synergiesAwakened: 1,
+        maxDepthTier: 2,
+        difficulty: 'hardcore',
+      });
+    }
+
+    // Merge 3 Legendary weapons, sell all 15 antiques, max SafeBox (3/3) and Workshop (>=14 levels)
+    expect(session.dispatch({ type: 'merge_all' }).ok).toBe(true);
+    const sellRes = session.dispatch({ type: 'sell_all_valuables' });
+    expect(sellRes.ok).toBe(true);
+    expect(sellRes.sellOutcome!.soldCount).toBe(15);
+
+    // Selling all 15 antiques MUST preserve 15/15 Codex & Camp 3D Pedestals!
+    expect(session.getCampViewModel().codexUnlockedCount).toBe(15);
+    expect(session.getCampViewModel().discoveredValuables.length).toBe(15);
+
+    while (session.getCampViewModel().canUpgradeSafeBox) {
+      expect(session.dispatch({ type: 'upgrade_safebox' }).ok).toBe(true);
+    }
+    for (const key of ['hpLevel', 'attackLevel', 'dashLevel', 'reviveLevel', 'fortuneLevel'] as const) {
+      while (session.dispatch({ type: 'upgrade_workshop', key }).ok) {
+        // upgrade until maxed
+      }
+    }
+
+    // Claim all 20 bounties sequentially without a single soft-lock!
+    let totalClaimedStardust = 0;
+    let grantedGearCount = 0;
+    for (let step = 1; step <= 20; step++) {
+      const bView = session.getCampViewModel().bounty;
+      expect(bView.stepNumber).toBe(step);
+      expect(bView.canClaim).toBe(true);
+      expect(bView.allCompleted).toBe(false);
+
+      const claimRes = session.dispatch({ type: 'claim_bounty' });
+      expect(claimRes.ok).toBe(true);
+      expect(claimRes.bountyOutcome!.claimedStepNumber).toBe(step);
+      totalClaimedStardust += claimRes.bountyOutcome!.stardustEarned;
+      if (claimRes.bountyOutcome!.grantedItem) {
+        grantedGearCount += 1;
+        if (claimRes.bountyOutcome!.grantedItem.category === 'weapon') {
+          expect(claimRes.bountyOutcome!.grantedItem.weaponId).toBe('mortar');
+        }
+      }
+    }
+    expect(totalClaimedStardust).toBeGreaterThan(2500);
+    expect(grantedGearCount).toBeGreaterThanOrEqual(12);
+
+    const finalBounty = session.getCampViewModel().bounty;
+    expect(finalBounty.allCompleted).toBe(true);
+    expect(finalBounty.canClaim).toBe(false);
+    expect(session.dispatch({ type: 'claim_bounty' }).ok).toBe(false);
+
+    // Reload from storage and verify 20/20 bounty completion & 15/15 codex persist
+    const reloaded = new AuroraSession({ storage });
+    expect(reloaded.getCampViewModel().bounty.allCompleted).toBe(true);
+    expect(reloaded.getCampViewModel().codexUnlockedCount).toBe(15);
+
+    // Corrupt bountyStep (> 20) triggers strict readOnlyProtected lock
+    const badBountyJson = JSON.parse(storage.peekRaw(VAULT_STORAGE_KEY)!) as Record<string, unknown>;
+    badBountyJson.bountyStep = 99;
+    const badStorage = new MemoryStorageAdapter({
+      [VAULT_STORAGE_KEY]: JSON.stringify(badBountyJson),
+    });
+    const protectedSession = new AuroraSession({ storage: badStorage });
+    expect(protectedSession.readOnlyProtected).toBe(true);
   });
 });

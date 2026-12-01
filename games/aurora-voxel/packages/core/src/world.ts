@@ -10,6 +10,8 @@ import { clampChapterId, getChapterInfo } from './chapters.ts';
 import {
   DIFFICULTY_INFO,
   formatRaidDropUid,
+  getChapterValuableKind,
+  makeValuableGear,
   RARITY_META,
   rebalanceSafeBox,
   rollLootItem,
@@ -104,6 +106,7 @@ export class AuroraWorld {
   readonly runId: number;
   readonly chapter: ChapterId;
   chapterClearedThisRun = false;
+  sideVaultOpenedThisRun = false;
   depthTier = 1;
   difficulty: DifficultyId;
   stageIndex = 1;
@@ -968,6 +971,13 @@ export class AuroraWorld {
       keptValue,
       lostValue,
       clearedChapter: this.chapterClearedThisRun ? this.chapter : null,
+      kills: this.player.kills,
+      abyssKills: this.player.abyssKills,
+      parries: this.player.parries,
+      sideVaultOpened: this.sideVaultOpenedThisRun,
+      synergiesAwakened: this.player.activeSynergies.length,
+      maxDepthTier: this.depthTier,
+      difficulty: this.difficulty,
     };
   }
 
@@ -4117,14 +4127,27 @@ export class AuroraWorld {
         }
 
         const dropCount = this.depthTier >= 2 ? 4 : 3;
+        let droppedSignatureRelic = false;
         for (let b = 0; b < dropCount; b++) {
-          const loot = rollLootItem(this.rng, 4, 'boss', this.difficulty, {
-            uid: this.nextDropUid(),
-            trackedWeaponId: this.trackedWeaponId,
-            chapter: this.chapter,
-            depthTier: this.depthTier,
-            isElite: true,
-          });
+          let loot: GearItem;
+          if (b === dropCount - 1 && !droppedSignatureRelic && this.rng.next() < 0.42) {
+            const sigKind = getChapterValuableKind(
+              this.chapter,
+              this.depthTier >= 2 ? 'depth' : 'boss',
+            );
+            loot = makeValuableGear(sigKind, 'epic', this.nextDropUid());
+          } else {
+            loot = rollLootItem(this.rng, 4, 'boss', this.difficulty, {
+              uid: this.nextDropUid(),
+              trackedWeaponId: this.trackedWeaponId,
+              chapter: this.chapter,
+              depthTier: this.depthTier,
+              isElite: true,
+            });
+          }
+          if (loot.category === 'valuable') {
+            droppedSignatureRelic = true;
+          }
           this.spawnLootPickup(loot, e.x, e.z);
           this.spawnPickup('stardust', e.x, e.z, Math.round(22 * rewardMult));
         }
@@ -5320,6 +5343,9 @@ export class AuroraWorld {
                 ? 'side_vault'
                 : this.resolveZoneRouteBias(this.getActiveZone());
 
+          if (variant === 'side_vault') {
+            this.sideVaultOpenedThisRun = true;
+          }
           const appraisedItems: GearItem[] = [];
           for (let d = 0; d < dropCount; d++) {
             const gear = rollLootItem(this.rng, crateStage, 'crate', this.difficulty, {
@@ -6488,7 +6514,7 @@ export class AuroraWorld {
         recipeBadgeLabel = `超武配对 ${afterSum}/4`;
         recipeHint =
           partnerLvl >= 2
-            ? `再升1阶觉醒「${def.name}」`
+            ? `配${partnerDef.name}(Lv.2)→再升1阶觉醒「${def.name}」`
             : partnerLvl === 1
               ? `配${partnerDef.name}(Lv.1)→${def.name}`
               : `缺${partnerDef.name}Lv.2→${def.name}`;

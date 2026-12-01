@@ -10,6 +10,16 @@
   --emerald: #3df5b0;
   --ivory: #f6f2e8;
   --muted: #b5bfd4;
+  --kiln-surface: #1b1d24;
+  --kiln-surface-elev: #262933;
+  --kiln-surface-soft: #14161c;
+  --kiln-border: #3d414e;
+  --kiln-border-strong: #111318;
+  --kiln-bevel: 0 3px 0 #101217;
+  --kiln-ink: #f5f1e6;
+  --kiln-ink-sub: #a8abb8;
+  --kiln-accent: #f6c445;
+  --kiln-radius: 8px;
 }
 
 * {
@@ -1401,93 +1411,67 @@ body {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
-  padding: max(18px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+  padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: linear-gradient(
     180deg,
-    rgba(10, 15, 30, 0.62) 0%,
-    rgba(10, 15, 30, 0) 28%,
-    rgba(10, 15, 30, 0) 66%,
-    rgba(10, 15, 30, 0.78) 100%
+    rgba(12, 14, 20, 0.42) 0%,
+    rgba(12, 14, 20, 0) 20%,
+    rgba(12, 14, 20, 0) 74%,
+    rgba(12, 14, 20, 0.56) 100%
   );
   pointer-events: none;
 }
 
-.title-top-brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 18px;
-  border-radius: 999px;
-  background: rgba(11, 16, 30, 0.56);
-  border: 1.5px solid rgba(245, 198, 118, 0.42);
-  backdrop-filter: blur(4px);
-}
 .brand-crest {
-  width: 24px;
-  height: 24px;
-  color: var(--jade);
+  width: 28px;
+  height: 28px;
+  color: var(--kiln-accent);
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.7));
 }
 .brand-title {
-  font-size: 28px;
+  font-size: 22px;
   font-weight: 900;
-  letter-spacing: 5px;
-  background: linear-gradient(180deg, #fffdf7 0%, #f5c676 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.75));
-}
-
-.title-bottom-dock {
-  pointer-events: auto;
-  width: min(340px, 92vw);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  letter-spacing: 3px;
+  color: var(--kiln-ink);
+  text-shadow: 0 2px 0 #101217, 0 4px 12px rgba(0, 0, 0, 0.75);
 }
 
 .pick-row.compact-diff {
   display: flex;
-  gap: 6px;
-  width: 230px;
+  gap: 3px;
+  width: 100%;
   padding: 3px;
-  border-radius: 14px;
-  background: rgba(11, 16, 30, 0.8);
-  border: 1px solid rgba(245, 198, 118, 0.35);
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-soft);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .seg-btn {
   flex: 1;
-  padding: 6px 8px;
-  border-radius: 10px;
+  padding: 5px 7px;
+  border-radius: 6px;
   background: transparent;
-  border: none;
-  color: var(--muted);
-  font-size: 12px;
+  border: 1px solid transparent;
+  color: var(--kiln-ink-sub);
+  font-size: 11px;
   font-weight: 900;
   cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 .seg-btn.active {
-  background: linear-gradient(180deg, rgba(32, 74, 88, 0.96), rgba(18, 46, 58, 0.96));
-  color: var(--jade);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  background: var(--kiln-accent);
+  color: #14120d;
+  border-color: #ffe28a;
+  box-shadow: 0 2px 0 #9b6b12;
 }
 
 .title-cta-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-
-.title-meta-drawer {
+  gap: 8px;
   width: 100%;
-  padding: 10px;
-  border-radius: 14px;
-  background: var(--bg-strong);
-  border: 1.5px solid var(--gold-line);
 }
 
 .cta-btn {
@@ -1513,11 +1497,32 @@ body {
   box-shadow: 0 2px 0 #9e5d10;
 }
 
+.start-overlay .cta-btn.hero-cta,
+.armory-drawer .armory-deploy-cta {
+  padding: 9px 18px;
+  border-radius: var(--kiln-radius);
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #14120d;
+  background: var(--kiln-accent);
+  border: 1.5px solid var(--kiln-border-strong);
+  box-shadow: 0 3px 0 #9b6b12;
+  white-space: nowrap;
+}
+.start-overlay .cta-btn.hero-cta:active,
+.armory-drawer .armory-deploy-cta:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #9b6b12;
+}
+
 @media (max-height: 460px) {
-  .start-overlay { padding: 10px 16px; }
-  .brand-title { font-size: 22px; letter-spacing: 4px; }
-  .title-bottom-dock { gap: 7px; }
-  .cta-btn { padding: 9px 28px; font-size: 14px; }
+  .start-overlay {
+    padding: 8px max(14px, env(safe-area-inset-right)) 8px max(14px, env(safe-area-inset-left));
+  }
+  .brand-title { font-size: 20px; letter-spacing: 2.5px; }
+  .cta-btn { padding: 9px 24px; font-size: 13.5px; }
+  .start-overlay .cta-btn.hero-cta { padding: 8px 16px; font-size: 13.5px; }
 }
 
 /* Narrow Portrait Phone HUD Protection (390px iPhone — ZERO top-bar collision!) */
@@ -1681,68 +1686,87 @@ body {
 .loot-toast.rarity-epic { border-color: var(--r-epic); color: #efd6ff; box-shadow: 0 0 18px rgba(194, 120, 255, 0.45); }
 .loot-toast.rarity-legendary { border-color: var(--r-legendary); color: #fff0b8; box-shadow: 0 0 22px rgba(255, 216, 102, 0.6); }
 
-/* === Landscape Commercial Extraction Base Lobby === */
-.start-overlay {
-  align-items: stretch;
-  justify-content: space-between;
-  padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
-}
-
+/* === Landscape Commercial Extraction Base Lobby (Warm-Kiln Solid 3-Zone System) === */
 .lobby-top-bar {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   width: 100%;
   pointer-events: none;
 }
 .lobby-brand {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 7px 16px 7px 12px;
-  border-radius: 16px;
-  background: rgba(11, 16, 30, 0.68);
-  border: 1.5px solid rgba(245, 198, 118, 0.45);
-  backdrop-filter: blur(5px);
+  gap: 8px;
+  padding: 2px 0;
+  background: transparent;
+  border: none;
 }
 .lobby-subtitle {
-  display: block;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 1.6px;
-  color: var(--emerald);
-  margin-top: -2px;
+  display: none;
 }
 .lobby-top-stats {
   pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+  margin-right: var(--wx-capsule-right);
 }
-.stat-pill.power {
+.kiln-status-strip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: rgba(11, 16, 30, 0.78);
-  border: 1.5px solid rgba(77, 240, 230, 0.45);
+  gap: 0;
+  padding: 0 4px;
+  background: var(--kiln-surface);
+  border: 1.5px solid var(--kiln-border);
+  border-radius: var(--kiln-radius);
+  box-shadow: var(--kiln-bevel);
+}
+.kiln-status-sep {
+  width: 1px;
+  height: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+.kiln-status-strip .stat-pill.power {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
   font-size: 11px;
   font-weight: 800;
-  color: var(--muted);
+  color: var(--kiln-ink-sub);
 }
-.stat-pill.power strong {
-  color: #9ffffc;
-  font-size: 14px;
+.kiln-status-strip .stat-pill.power strong {
+  color: var(--kiln-ink);
+  font-size: 13.5px;
   font-weight: 900;
   font-variant-numeric: tabular-nums;
+}
+.kiln-status-strip .dust-chip,
+.kiln-status-strip .wallet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: var(--kiln-accent);
+  font-size: 13px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.kiln-status-strip .dust-chip:active {
+  transform: scale(0.96);
 }
 
 .lobby-bottom-bar {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 14px;
+  gap: 12px;
   width: 100%;
   pointer-events: none;
 }
@@ -1754,98 +1778,151 @@ body {
 }
 .lobby-slot-row {
   display: flex;
-  gap: 8px;
+  gap: 6px;
 }
 .lobby-slot {
-  width: 82px;
-  padding: 7px 6px 6px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(22, 30, 50, 0.9), rgba(11, 16, 30, 0.94));
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  color: var(--ivory);
+  position: relative;
+  width: 58px;
+  height: 58px;
+  padding: 5px 4px 4px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface);
+  border: 1.5px solid var(--kiln-border);
+  border-top: 3px solid var(--kiln-border);
+  color: var(--kiln-ink);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  justify-content: space-between;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--kiln-bevel);
+  transition: transform 0.1s ease;
 }
-.lobby-slot:active { transform: translateY(2px); }
+.lobby-slot:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #101217;
+}
 .gear-art-img {
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
   pointer-events: none;
 }
-.lobby-slot-tag { font-size: 9px; font-weight: 800; color: var(--muted); opacity: 0.85; }
-.lobby-slot-ico { width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; }
-.lobby-slot-name { font-size: 10px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 76px; }
+.lobby-slot-tag {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 8.5px;
+  font-weight: 900;
+  color: var(--kiln-ink-sub);
+  line-height: 1;
+}
+.lobby-slot-ico {
+  width: 30px;
+  height: 30px;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.lobby-slot-ico.empty-ico {
+  opacity: 0.28;
+}
+.lobby-slot-name {
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--kiln-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 50px;
+  line-height: 1.1;
+}
+.lobby-slot-name.empty-name {
+  color: var(--kiln-ink-sub);
+  opacity: 0.6;
+}
 .lobby-safe-tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(10, 26, 28, 0.82);
-  border: 1px solid rgba(61, 245, 176, 0.42);
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--kiln-surface);
+  border: 1.5px solid var(--kiln-border);
+  box-shadow: 0 2px 0 #101217;
   font-size: 11px;
   font-weight: 800;
-  color: #b2ffe2;
+  color: var(--kiln-ink);
   width: fit-content;
 }
 
+/* Unified Solid Deploy Command Card (Bottom-Right) */
 .lobby-deploy-dock {
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
+  align-items: stretch;
+  gap: 6px;
+  width: min(356px, 46vw);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(27, 29, 36, 0.96);
+  border: 1.5px solid var(--kiln-border);
+  box-shadow: 0 4px 0 #101217;
 }
 .lobby-deploy-dock .pick-row.compact-diff {
-  width: auto;
+  width: 100%;
   min-width: 0;
-  gap: 4px;
+  gap: 3px;
   padding: 3px;
 }
 .armory-entry-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 11px 16px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, rgba(32, 42, 68, 0.94), rgba(14, 20, 36, 0.96));
-  border: 1.5px solid rgba(245, 198, 118, 0.65);
-  color: #ffe8ad;
-  font-size: 14px;
+  justify-content: center;
+  gap: 5px;
+  padding: 9px 14px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-elev);
+  border: 1.5px solid var(--kiln-border);
+  color: var(--kiln-ink);
+  font-size: 13px;
   font-weight: 900;
   cursor: pointer;
-  box-shadow: 0 5px 0 rgba(7, 10, 20, 0.92);
+  white-space: nowrap;
+  box-shadow: var(--kiln-bevel);
 }
-.armory-entry-btn:active { transform: translateY(3px); box-shadow: 0 2px 0 rgba(7, 10, 20, 0.92); }
+.armory-entry-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #101217;
+}
+.lobby-deploy-dock .title-cta-row .hero-cta {
+  flex: 1;
+}
 .red-dot {
   position: absolute;
   top: -5px;
   right: -5px;
-  min-width: 18px;
-  height: 18px;
+  min-width: 17px;
+  height: 17px;
   padding: 0 4px;
   border-radius: 999px;
   background: #ff3e6c;
   color: #fff;
   font-style: normal;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 900;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1.5px solid #fff;
-  box-shadow: 0 2px 8px rgba(255, 62, 108, 0.65);
+  border: 1.5px solid #14161c;
 }
 
-/* Rarity Border / Tint Helpers */
+/* Rarity Border / Tint Helpers (Legacy Modals keep full border; Lobby & Armory use crisp 3px top bar!) */
 .rarity-common { border-color: rgba(207, 216, 232, 0.45) !important; }
 .rarity-common .gear-ico, .rarity-common .lobby-slot-ico { color: var(--r-common); }
 .rarity-uncommon { border-color: rgba(61, 245, 176, 0.72) !important; }
@@ -1856,6 +1933,37 @@ body {
 .rarity-epic .gear-ico, .rarity-epic .lobby-slot-ico { color: var(--r-epic); }
 .rarity-legendary { border-color: rgba(255, 216, 102, 0.95) !important; box-shadow: inset 0 0 16px rgba(255, 216, 102, 0.28), 0 0 12px rgba(255, 216, 102, 0.22); }
 .rarity-legendary .gear-ico, .rarity-legendary .lobby-slot-ico { color: var(--r-legendary); }
+
+.lobby-slot.rarity-common,
+.armory-drawer .gear-card.rarity-common {
+  border-color: var(--kiln-border) !important;
+  border-top: 3px solid var(--r-common) !important;
+  box-shadow: var(--kiln-bevel);
+}
+.lobby-slot.rarity-uncommon,
+.armory-drawer .gear-card.rarity-uncommon {
+  border-color: var(--kiln-border) !important;
+  border-top: 3px solid var(--r-uncommon) !important;
+  box-shadow: var(--kiln-bevel);
+}
+.lobby-slot.rarity-rare,
+.armory-drawer .gear-card.rarity-rare {
+  border-color: var(--kiln-border) !important;
+  border-top: 3px solid var(--r-rare) !important;
+  box-shadow: var(--kiln-bevel);
+}
+.lobby-slot.rarity-epic,
+.armory-drawer .gear-card.rarity-epic {
+  border-color: var(--kiln-border) !important;
+  border-top: 3px solid var(--r-epic) !important;
+  box-shadow: var(--kiln-bevel);
+}
+.lobby-slot.rarity-legendary,
+.armory-drawer .gear-card.rarity-legendary {
+  border-color: var(--kiln-border) !important;
+  border-top: 3px solid var(--r-legendary) !important;
+  box-shadow: var(--kiln-bevel);
+}
 
 /* === Armory / Vault 3-to-1 Forge Modal === */
 .armory-card {
@@ -2093,13 +2201,15 @@ body {
 
 /* Short Landscape Mobile (844x390) Zero-Overflow Tuning */
 @media (max-height: 460px) {
-  .lobby-slot { width: 78px; padding: 5px 4px; }
-  .lobby-slot-ico { width: 32px; height: 32px; }
-  .gear-ico { width: 34px; height: 34px; margin-top: 6px; }
+  .lobby-slot { width: 52px; height: 52px; padding: 4px 3px 3px; }
+  .lobby-slot-ico { width: 26px; height: 26px; margin-top: 3px; }
+  .lobby-slot-name { font-size: 8.5px; max-width: 44px; }
+  .lobby-deploy-dock { width: min(334px, 47vw); padding: 8px 10px; gap: 5px; }
+  .gear-ico { width: 32px; height: 32px; margin-top: 4px; }
   .armory-card { padding: 10px 14px; gap: 6px; }
   .armory-layout { grid-template-columns: 245px 1fr; gap: 10px; }
   .vault-grid { max-height: 158px; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); }
-  .armory-entry-btn { padding: 9px 14px; font-size: 13px; }
+  .armory-entry-btn { padding: 8px 12px; font-size: 12.5px; }
   .summary-card { width: min(600px, 94vw); }
   .settlement-loot-wrap { margin-top: 7px; }
   .settle-chip-list { max-height: 54px; }
@@ -2108,8 +2218,8 @@ body {
 
 /* Portrait Fallback for Lobby & Armory */
 @media (max-width: 640px) {
-  .lobby-bottom-bar { flex-direction: column; align-items: stretch; gap: 10px; }
-  .lobby-deploy-dock { align-items: stretch; }
+  .lobby-bottom-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+  .lobby-deploy-dock { width: 100%; align-items: stretch; }
   .lobby-deploy-dock .pick-row.compact-diff { width: 100%; min-width: 0; }
   .title-cta-row { justify-content: space-between; }
   .title-cta-row .cta-btn { flex: 1; }
@@ -2130,11 +2240,7 @@ body {
   right: calc(max(12px, env(safe-area-inset-right)) + var(--wx-capsule-right));
 }
 .lobby-top-stats {
-  padding-right: var(--wx-capsule-right);
-}
-
-.lobby-slot {
-  position: relative;
+  padding-right: 0;
 }
 
 .gear-trait {
@@ -2145,7 +2251,7 @@ body {
   white-space: nowrap;
 }
 
-/* Compact 5-Chapter Star-Realm Selector Pills (844x390 zero-overflow & hero-safe!) */
+/* Compact 5-Chapter Star-Realm Selector inside Unified Deploy Card */
 .lobby-deploy-dock .seg-btn {
   position: relative;
   display: flex;
@@ -2153,34 +2259,34 @@ body {
   align-items: center;
   justify-content: center;
   gap: 1px;
-  min-width: 58px;
-  padding: 4px 7px;
+  min-width: 0;
+  padding: 4px 5px;
   font-size: 11px;
   line-height: 1.14;
   white-space: nowrap;
   border: 1px solid transparent;
 }
 .lobby-deploy-dock .seg-btn small {
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 900;
-  color: var(--gold);
-  opacity: 0.92;
+  color: var(--kiln-ink-sub);
+}
+.lobby-deploy-dock .seg-btn.active small {
+  color: #2c2008;
 }
 .lobby-deploy-dock .seg-btn.highest-unlocked:not(.active) {
-  border-color: rgba(245, 198, 118, 0.52);
-  color: #fff0cb;
+  color: var(--kiln-ink);
 }
-.lobby-deploy-dock .seg-btn.cleared small {
+.lobby-deploy-dock .seg-btn.cleared:not(.active) small {
   color: var(--emerald);
 }
 .lobby-deploy-dock .seg-btn.locked {
-  opacity: 0.86;
-  color: #b8c7de;
-  background: rgba(14, 21, 38, 0.56);
+  opacity: 0.62;
+  color: var(--kiln-ink-sub);
+  background: transparent;
 }
 .lobby-deploy-dock .seg-btn.locked small {
-  color: #dbb777;
-  opacity: 0.92;
+  color: var(--kiln-ink-sub);
 }
 
 /* World-Space 3D-Projected Extraction & Abyss Descent Portal Callout Tags */
@@ -2231,20 +2337,19 @@ body {
 
 
 /* ==========================================================================
-   Seamless 3D Armory Showcase Stage + Sculpted Hand-Painted Combat Medallions
+   Seamless 3D Armory Showcase Stage (Unobstructed 3D Hero + Max-2-Layer Kiln Drawer)
    ========================================================================== */
 
-/* Full-Stage Transparent 3D Armory Overlay (ZERO dark modal wall blocking the 3D hero!) */
 .armory-stage {
   position: fixed;
   inset: 0;
   z-index: 26;
   display: grid;
-  grid-template-columns: 1fr min(430px, 53vw);
+  grid-template-columns: 1fr min(426px, 52vw);
   padding: max(10px, env(safe-area-inset-top)) calc(max(12px, env(safe-area-inset-right)) + var(--wx-capsule-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   gap: 12px;
   pointer-events: none;
-  background: linear-gradient(90deg, rgba(8, 12, 24, 0) 0%, rgba(8, 12, 24, 0.08) 42%, rgba(8, 12, 24, 0.68) 65%, rgba(8, 12, 24, 0.86) 100%);
+  background: linear-gradient(90deg, rgba(12, 14, 20, 0) 0%, rgba(12, 14, 20, 0) 46%, rgba(12, 14, 20, 0.42) 100%);
 }
 .armory-stage.hidden { display: none; }
 
@@ -2264,96 +2369,103 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .back-pill-btn {
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(24, 34, 56, 0.92), rgba(11, 16, 30, 0.94));
-  border: 1.5px solid rgba(245, 198, 118, 0.58);
-  color: #fff2d2;
+  padding: 6px 12px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface);
+  border: 1.5px solid var(--kiln-border);
+  color: var(--kiln-ink);
   font-size: 12px;
   font-weight: 900;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  box-shadow: var(--kiln-bevel);
 }
-.back-pill-btn:active { transform: translateY(2px); }
+.back-pill-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #101217;
+}
 
 .turntable-footer {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   pointer-events: none;
-  max-width: min(392px, 44vw);
-}
-.wpn-preview-bar {
-  pointer-events: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.wpn-prev-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgba(10, 16, 30, 0.84);
-  border: 1px solid rgba(245, 198, 118, 0.34);
-  color: #dce7f8;
-  font-size: 10px;
-  font-weight: 900;
-  cursor: pointer;
-}
-.wpn-prev-pill.unowned {
-  opacity: 0.78;
-}
-.wpn-prev-pill.active {
-  background: linear-gradient(180deg, rgba(42, 68, 86, 0.96), rgba(18, 34, 52, 0.98));
-  border-color: #ffe066;
-  color: #fff2be;
-  box-shadow: 0 0 10px rgba(255, 224, 102, 0.28);
-}
-.wpn-prev-ico {
-  width: 15px;
-  height: 15px;
-  display: inline-flex;
+  max-width: min(380px, 44vw);
 }
 .hero-weapon-callout {
+  pointer-events: auto;
   display: flex;
   flex-direction: column;
-  padding: 6px 12px;
-  border-radius: 12px;
-  background: rgba(10, 15, 28, 0.84);
-  border: 1.5px solid rgba(245, 198, 118, 0.46);
-  backdrop-filter: blur(5px);
+  padding: 6px 10px;
+  border-radius: var(--kiln-radius);
+  background: rgba(27, 29, 36, 0.94);
+  border: 1.5px solid var(--kiln-border);
+  box-shadow: var(--kiln-bevel);
 }
-.hero-weapon-callout strong {
-  font-size: 15px;
+.hero-wpn-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.hero-wpn-head strong {
+  font-size: 13px;
   font-weight: 900;
-  letter-spacing: 1px;
-  color: #fff4d6;
+  color: var(--kiln-ink);
+  white-space: nowrap;
 }
-.hero-weapon-callout > span {
-  font-size: 10px;
+.hero-wpn-head > span {
+  font-size: 10.5px;
   font-weight: 800;
-  color: var(--emerald);
+  color: var(--kiln-ink-sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.turntable-rotate-cue {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--kiln-ink-sub);
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+.wpn-traits-toggle {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--kiln-surface-elev);
+  border: 1px solid var(--kiln-border);
+  color: var(--kiln-accent);
+  font-size: 9.5px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wpn-traits-toggle:active {
+  transform: translateY(1px);
+}
+.hero-wpn-detail {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 .wpn-rarity-traits {
   margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid rgba(245, 198, 118, 0.2);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .wpn-trait-line {
   display: flex;
   align-items: baseline;
   gap: 5px;
   font-size: 9.5px;
-  line-height: 1.2;
-  color: #b7c6de;
+  line-height: 1.25;
+  color: var(--kiln-ink-sub);
 }
 .wpn-trait-line .trait-tier {
   flex-shrink: 0;
@@ -2363,119 +2475,168 @@ body {
   font-weight: 900;
 }
 .wpn-trait-line.epic .trait-tier {
-  background: rgba(194, 120, 255, 0.22);
-  border: 1px solid rgba(194, 120, 255, 0.65);
+  background: rgba(194, 120, 255, 0.18);
+  border: 1px solid rgba(194, 120, 255, 0.55);
   color: #e4bdff;
 }
 .wpn-trait-line.legendary .trait-tier {
-  background: rgba(255, 216, 102, 0.22);
-  border: 1px solid rgba(255, 216, 102, 0.72);
+  background: rgba(246, 196, 69, 0.18);
+  border: 1px solid rgba(246, 196, 69, 0.65);
   color: #ffe89e;
 }
 .wpn-trait-line.unlocked .trait-desc {
-  color: #f6f2e8;
+  color: var(--kiln-ink);
   font-weight: 800;
 }
+
+.wpn-preview-bar {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.wpn-prev-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: rgba(27, 29, 36, 0.94);
+  border: 1.5px solid var(--kiln-border);
+  color: var(--kiln-ink);
+  font-size: 10px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 2px 0 #101217;
+}
+.wpn-prev-pill.unowned {
+  opacity: 0.68;
+}
+.wpn-prev-pill.active {
+  background: var(--kiln-accent);
+  border-color: var(--kiln-border-strong);
+  color: #14120d;
+  box-shadow: 0 2px 0 #9b6b12;
+}
+.wpn-prev-ico {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+}
+
+/* Readable, Tappable Targeted Weapon Tracker Strip */
 .tracker-strip {
   display: flex;
   align-items: center;
-  gap: 3px;
-  margin-top: 5px;
-  padding: 3px 6px;
-  border-radius: 9px;
-  background: rgba(8, 14, 28, 0.78);
-  border: 1px solid rgba(245, 198, 118, 0.28);
+  gap: 4px;
+  margin-top: 6px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   overflow-x: auto;
 }
 .tracker-lbl {
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 900;
-  color: var(--gold);
+  color: var(--kiln-ink-sub);
   white-space: nowrap;
   margin-right: 2px;
 }
 .tracker-pill {
   flex: 1;
-  min-width: 0;
+  min-width: 44px;
+  min-height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 3px 4px;
-  border-radius: 7px;
-  background: rgba(20, 28, 48, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  color: #cad6eb;
-  font-size: 9.5px;
+  gap: 3px;
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: var(--kiln-surface-elev);
+  border: 1px solid var(--kiln-border);
+  color: var(--kiln-ink);
+  font-size: 10px;
   font-weight: 800;
   white-space: nowrap;
   cursor: pointer;
 }
 .tracker-pill.active {
-  background: linear-gradient(180deg, rgba(44, 72, 68, 0.96), rgba(16, 38, 42, 0.98));
-  border-color: var(--emerald);
-  color: #b8ffea;
-  box-shadow: 0 0 8px rgba(61, 245, 176, 0.25);
+  background: var(--kiln-accent);
+  border-color: var(--kiln-border-strong);
+  color: #14120d;
+  box-shadow: 0 2px 0 #9b6b12;
 }
 .tracker-pill.clear-opt {
   flex: 0 0 auto;
-  padding: 3px 6px;
+  min-width: 38px;
+  padding: 3px 7px;
 }
 .trk-ico {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   display: inline-flex;
   flex-shrink: 0;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9)) brightness(1.08);
-}
-.drag-360-hint {
-  font-size: 10px;
-  font-weight: 800;
-  color: rgba(215, 228, 248, 0.76);
-  padding-left: 4px;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
-/* Right Forged-Brass Armory Inspector Drawer */
+/* Right Solid Warm-Kiln Armory Inspector Drawer (Max 2 Container Layers, Zero Neon Glow) */
 .armory-drawer {
   pointer-events: auto;
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 11px 13px 10px;
-  border-radius: 18px;
-  background: linear-gradient(180deg, rgba(16, 23, 42, 0.90) 0%, rgba(9, 13, 25, 0.95) 100%);
-  border: 1.5px solid rgba(245, 198, 118, 0.56);
-  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 240, 200, 0.2);
-  backdrop-filter: blur(8px);
+  padding: 10px 12px 10px;
+  border-radius: 10px;
+  background: rgba(27, 29, 36, 0.96);
+  border: 1.5px solid var(--kiln-border);
+  box-shadow: 0 4px 0 #101217;
   overflow: hidden;
 }
 .armory-tab-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 8px;
+}
+.armory-seg-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-soft);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 .armory-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  border-radius: 10px;
-  background: rgba(8, 13, 25, 0.65);
-  border: 1px solid rgba(245, 198, 118, 0.25);
-  color: var(--muted);
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--kiln-ink-sub);
   font-size: 11.5px;
   font-weight: 900;
   cursor: pointer;
+  white-space: nowrap;
 }
 .armory-tab.active {
-  background: linear-gradient(180deg, rgba(44, 62, 86, 0.95), rgba(20, 32, 50, 0.96));
-  border-color: rgba(245, 198, 118, 0.78);
-  color: #ffe8ad;
+  background: var(--kiln-accent);
+  border-color: #ffe28a;
+  color: #14120d;
+  box-shadow: 0 2px 0 #9b6b12;
 }
-.armory-tab .inline-ico { width: 16px; height: 16px; }
-.armory-tab-bar .muted-cnt { margin-left: auto; font-size: 11px; font-weight: 900; color: var(--gold); }
+.armory-tab .inline-ico { width: 15px; height: 15px; }
+.armory-tab-bar .muted-cnt {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--kiln-ink-sub);
+  white-space: nowrap;
+}
 
 .armory-pane {
   flex: 1;
@@ -2485,30 +2646,186 @@ body {
 }
 .armory-pane.hidden { display: none; }
 
+.armory-drawer .armory-sub-head {
+  color: var(--kiln-ink-sub);
+  font-size: 11px;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+.armory-drawer .armory-vault-head {
+  margin-top: 6px;
+}
+.armory-drawer .mini-upgrade-btn {
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--kiln-border);
+  background: var(--kiln-surface-elev);
+  color: var(--kiln-ink);
+  font-size: 10px;
+  font-weight: 900;
+  box-shadow: 0 2px 0 #101217;
+}
+.armory-drawer .mini-upgrade-btn:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.armory-drawer .equipped-slots {
+  gap: 6px;
+}
 .armory-drawer .vault-grid {
   flex: 1;
   max-height: none;
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(78px, 1fr));
+  gap: 6px;
+  padding: 4px 2px 4px 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
 }
+.armory-drawer .gear-card {
+  padding: 6px 5px 5px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-elev);
+  border: 1.5px solid var(--kiln-border);
+  border-top: 3px solid var(--kiln-border);
+  color: var(--kiln-ink);
+  box-shadow: 0 2px 0 #101217;
+}
+.armory-drawer .gear-card.equipped-mark {
+  background: #2b2f3b;
+}
+.armory-drawer .gear-badge {
+  background: rgba(16, 18, 23, 0.85);
+  color: var(--kiln-ink-sub);
+}
+.armory-drawer .gear-eq-tag {
+  background: var(--kiln-surface-soft);
+  color: var(--kiln-accent);
+  border: 1px solid rgba(246, 196, 69, 0.45);
+}
+.armory-drawer .gear-name {
+  color: var(--kiln-ink);
+}
+.armory-drawer .gear-sub {
+  color: var(--kiln-ink-sub);
+}
+.armory-drawer .empty-slot-hint {
+  padding: 18px 8px;
+  color: var(--kiln-ink-sub);
+  opacity: 0.72;
+}
+
+.armory-drawer .armory-action-bar {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 6px;
+}
+.armory-drawer .armory-action-bar .pill-btn {
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-elev);
+  border: 1.5px solid var(--kiln-border);
+  color: var(--kiln-ink);
+  box-shadow: 0 2px 0 #101217;
+}
+.armory-drawer .armory-action-bar .pill-btn.has-action {
+  border-color: var(--kiln-accent);
+  color: var(--kiln-accent);
+}
+.armory-drawer .armory-action-bar .pill-btn:disabled {
+  opacity: 0.42;
+}
+
 .safebox-upgrade-card {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  margin-bottom: 10px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(16, 40, 44, 0.85), rgba(10, 22, 28, 0.92));
-  border: 1.5px solid rgba(61, 245, 176, 0.52);
+  margin-bottom: 8px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-elev);
+  border: 1.5px solid var(--kiln-border);
+  box-shadow: 0 2px 0 #101217;
 }
 .safebox-up-left {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.safebox-up-left strong { display: block; font-size: 12.5px; color: #c8ffea; }
-.safebox-up-left small { display: block; font-size: 10px; color: var(--muted); }
-.safebox-up-ico { width: 34px; height: 34px; flex-shrink: 0; }
+.safebox-up-left strong { display: block; font-size: 12px; color: var(--kiln-ink); }
+.safebox-up-left small { display: block; font-size: 10px; color: var(--kiln-ink-sub); }
+.safebox-up-ico { width: 32px; height: 32px; flex-shrink: 0; }
+.safebox-upgrade-card .pill-btn {
+  border-radius: 6px;
+  padding: 6px 10px;
+  background: var(--kiln-surface-soft);
+  border: 1.5px solid var(--kiln-border);
+  color: var(--kiln-accent);
+  box-shadow: 0 2px 0 #101217;
+  white-space: nowrap;
+}
+.safebox-upgrade-card .pill-btn:not(:disabled) {
+  border-color: var(--kiln-accent);
+}
+
+/* Bright, Interactive Workshop Cards inside Armory Drawer */
+.armory-drawer .meta-tile {
+  background: #232630;
+  border: 1.5px solid var(--kiln-border);
+  border-radius: var(--kiln-radius);
+  box-shadow: 0 2px 0 #101217;
+  color: var(--kiln-ink);
+}
+.armory-drawer .meta-tile.can-buy {
+  background: #282c38;
+  border-color: #555b6d;
+  box-shadow: 0 2px 0 #101217;
+}
+.armory-drawer .meta-tile.can-buy:active {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+.armory-drawer .meta-tile.is-max {
+  background: #212a2b;
+  border-color: rgba(61, 245, 176, 0.45);
+}
+.armory-drawer .meta-tile:disabled:not(.is-max) {
+  opacity: 0.52;
+}
+.armory-drawer .relic-socket {
+  background: var(--kiln-surface-soft);
+  border: 1.5px solid var(--kiln-border);
+  box-shadow: none;
+}
+.armory-drawer .meta-tile.can-buy .relic-socket {
+  border-color: rgba(246, 196, 69, 0.55);
+  box-shadow: none;
+}
+.armory-drawer .meta-tile-name {
+  color: var(--kiln-ink);
+}
+.armory-drawer .meta-tile-desc {
+  color: var(--kiln-ink-sub);
+}
+.armory-drawer .relic-cta {
+  background: var(--kiln-surface-soft);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--kiln-ink-sub);
+  border-radius: 6px;
+}
+.armory-drawer .meta-tile.can-buy .relic-cta {
+  background: var(--kiln-accent);
+  border-color: var(--kiln-border-strong);
+  color: #14120d;
+  box-shadow: none;
+}
+.armory-drawer .meta-tile.is-max .relic-cta {
+  background: rgba(61, 245, 176, 0.14);
+  color: var(--emerald);
+  border-color: rgba(61, 245, 176, 0.35);
+}
 
 .armory-drawer-foot {
   margin-top: 8px;
@@ -2516,10 +2833,16 @@ body {
 }
 .armory-deploy-cta {
   width: 100%;
-  padding: 9px 18px;
-  font-size: 14px;
 }
 .btn-mini-art {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.inline-ico {
   width: 16px;
   height: 16px;
   display: inline-flex;
@@ -2527,15 +2850,6 @@ body {
   justify-content: center;
   flex-shrink: 0;
 }
-.inline-ico {
-  width: 17px;
-  height: 17px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.brand-crest { width: 34px; height: 34px; }
 
 /* Upgrade Forged-Brass Hand-Painted Combat Action Medallions (ZERO flat monochrome vector buttons!) */
 .arc-primary.fire {
@@ -2590,21 +2904,21 @@ body {
 /* Short Landscape Mobile (844x390) Zero-Overflow Armory Showcase */
 @media (max-height: 460px) {
   .armory-stage {
-    grid-template-columns: 1fr min(420px, 54vw);
+    grid-template-columns: 1fr min(420px, 53vw);
     padding: 8px calc(10px + var(--wx-capsule-right)) 8px 12px;
   }
   .armory-drawer { padding: 8px 10px 8px; }
   .armory-tab-bar { margin-bottom: 5px; }
   .armory-drawer .gear-card { padding: 5px 4px 4px; gap: 2px; }
-  .armory-drawer .gear-ico { width: 32px; height: 32px; margin-top: 5px; }
+  .armory-drawer .gear-ico { width: 30px; height: 30px; margin-top: 4px; }
   .armory-drawer-foot { margin-top: 6px; }
   .armory-deploy-cta { padding: 7px 14px; font-size: 13px; }
-  .hero-weapon-callout { padding: 4px 10px; }
-  .hero-weapon-callout strong { font-size: 12.5px; }
-  .wpn-prev-pill { padding: 2px 6px; font-size: 9.5px; }
+  .hero-weapon-callout { padding: 5px 9px; }
+  .hero-wpn-head strong { font-size: 12px; }
+  .wpn-prev-pill { height: 26px; padding: 0 6px; font-size: 9.5px; }
   .wpn-trait-line { font-size: 8.8px; }
-  .tracker-strip { margin-top: 4px; padding: 2px 5px; }
-  .tracker-pill { padding: 2px 3px; font-size: 9px; }
+  .tracker-strip { margin-top: 4px; padding: 4px 0; }
+  .tracker-pill { min-height: 30px; padding: 2px 4px; font-size: 9.5px; }
 }
 
 /* Portrait Phone Stack for Seamless 3D Armory Stage */
@@ -2975,35 +3289,92 @@ body {
   text-align: center;
 }
 
-/* Lobby Difficulty Info Strip */
+/* Lobby Chapter Stat & Sleek Divider Bounty Row (Inside Unified Deploy Card) */
 .lobby-diff-detail {
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: rgba(10, 16, 30, 0.84);
-  border: 1px solid rgba(245, 198, 118, 0.35);
-  font-size: 10.5px;
+  padding: 2px 2px 0;
+  background: transparent;
+  border: none;
+  font-size: 11px;
   font-weight: 800;
-  color: #dbe6f6;
-  max-width: 440px;
-  text-align: right;
+  color: var(--kiln-ink-sub);
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .lobby-diff-detail.warn {
-  border-color: rgba(255, 156, 66, 0.72);
-  color: #ffd599;
+  color: #ffb86c;
 }
 
-/* Armory Enhancements: Next Goal Strip, Weapon Detail Specs, Non-Wrapping Action Bar & Custom Scrollbar */
-.next-goal-strip {
-  padding: 5px 10px;
-  margin-bottom: 6px;
-  border-radius: 9px;
-  background: linear-gradient(90deg, rgba(61, 245, 176, 0.14), rgba(245, 198, 118, 0.1));
-  border: 1px solid rgba(61, 245, 176, 0.36);
-  color: #c8ffea;
+.lobby-bounty-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 2px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  min-height: 24px;
+}
+.lobby-bounty-bar.can-claim .bounty-bar-text {
+  color: var(--kiln-accent);
+}
+.lobby-bounty-bar.all-done .bounty-bar-text {
+  color: var(--emerald);
+}
+.bounty-bar-text {
   font-size: 10.5px;
+  font-weight: 800;
+  color: var(--kiln-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.bounty-claim-btn {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--kiln-border-strong);
+  background: var(--kiln-accent);
+  color: #14120d;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.2;
+  cursor: pointer;
+  box-shadow: 0 2px 0 #9b6b12;
+}
+.bounty-claim-btn:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.lobby-bounty-toast {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  padding: 6px 14px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface);
+  border: 1.5px solid var(--kiln-accent);
+  color: var(--kiln-ink);
+  font-size: 11.5px;
+  font-weight: 900;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--kiln-bevel);
+}
+
+/* Armory Enhancements: Subtle Next Goal Caption, Weapon Detail Specs & 3-Col Codex Grid */
+.next-goal-strip {
+  padding: 0 2px 5px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: var(--kiln-ink-sub);
+  font-size: 10px;
   font-weight: 800;
   white-space: nowrap;
   overflow: hidden;
@@ -3011,10 +3382,10 @@ body {
 }
 .wpn-detail-stats {
   display: block;
-  margin-top: 2px;
+  margin-top: 0;
   font-size: 10px;
   font-weight: 700;
-  color: #b5cbe2;
+  color: var(--kiln-ink-sub);
 }
 .armory-action-bar {
   flex-wrap: nowrap;
@@ -3035,13 +3406,13 @@ body {
 .vault-grid::-webkit-scrollbar-track,
 .workshop-scroll::-webkit-scrollbar-track,
 .codex-grid::-webkit-scrollbar-track {
-  background: rgba(8, 12, 24, 0.55);
+  background: rgba(16, 18, 23, 0.55);
   border-radius: 999px;
 }
 .vault-grid::-webkit-scrollbar-thumb,
 .workshop-scroll::-webkit-scrollbar-thumb,
 .codex-grid::-webkit-scrollbar-thumb {
-  background: rgba(245, 198, 118, 0.55);
+  background: rgba(255, 255, 255, 0.22);
   border-radius: 999px;
 }
 
@@ -3057,17 +3428,17 @@ body {
 .meta-tile-desc {
   font-size: 9.5px;
   font-weight: 700;
-  color: #9ec8e6;
+  color: var(--kiln-ink-sub);
   line-height: 1.2;
   text-align: center;
   min-height: 22px;
 }
 
-/* Antique Codex Collection Grid */
+/* Antique Codex 3-Column Relic Showcase Grid */
 .codex-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
   overflow-y: auto;
   flex: 1;
   padding-right: 3px;
@@ -3075,45 +3446,75 @@ body {
 }
 .codex-card {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 7px;
-  padding: 7px 8px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(24, 32, 54, 0.92), rgba(12, 17, 30, 0.95));
-  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  text-align: center;
+  gap: 4px;
+  padding: 8px 6px 6px;
+  border-radius: var(--kiln-radius);
+  background: var(--kiln-surface-elev);
+  border: 1.5px solid var(--kiln-border);
+  border-top: 3px solid var(--kiln-border);
+  box-shadow: 0 2px 0 #101217;
+}
+.codex-card.rarity-common:not(.locked) {
+  border-top-color: var(--r-common);
+}
+.codex-card.rarity-uncommon:not(.locked) {
+  border-top-color: var(--r-uncommon);
+}
+.codex-card.rarity-rare:not(.locked) {
+  border-top-color: var(--r-rare);
+}
+.codex-card.rarity-epic:not(.locked) {
+  border-top-color: var(--r-epic);
+}
+.codex-card.rarity-legendary:not(.locked) {
+  border-top-color: var(--r-legendary);
 }
 .codex-card.locked {
-  opacity: 0.55;
-  filter: grayscale(0.8);
+  opacity: 0.58;
+  background: #20232c;
+}
+.codex-card.locked .codex-ico {
+  filter: grayscale(0.85) brightness(0.75);
+}
+.codex-card.locked .codex-badge {
+  color: var(--kiln-ink-sub);
 }
 .codex-ico {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .codex-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 1px;
   min-width: 0;
+  width: 100%;
 }
 .codex-info strong {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 900;
-  color: var(--ivory);
-}
-.codex-info small {
-  font-size: 8.8px;
-  color: var(--muted);
-  line-height: 1.25;
+  color: var(--kiln-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 100%;
 }
 .codex-badge {
   font-size: 9px;
-  font-weight: 900;
-  color: var(--emerald);
+  font-weight: 800;
+  color: var(--kiln-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 /* Reward Reveal & In-Raid Chest Appraisal Celebration Modal */
@@ -3202,7 +3603,7 @@ body {
     min-height: 18px;
   }
   .next-goal-strip {
-    padding: 3px 8px;
+    padding: 0 2px 3px;
     margin-bottom: 3px;
     font-size: 9.5px;
   }
@@ -3211,7 +3612,7 @@ body {
     padding-bottom: max(6px, env(safe-area-inset-bottom));
   }
   .armory-drawer {
-    padding: 8px 11px 7px;
+    padding: 8px 10px 7px;
   }
   .armory-tab-bar {
     margin-bottom: 4px;
@@ -3229,7 +3630,7 @@ body {
     font-size: 9.5px;
   }
   .armory-drawer .gear-card {
-    padding: 5px 4px 4px;
+    padding: 4px 4px 4px;
     gap: 2px;
   }
   .armory-drawer .gear-ico {
@@ -3250,6 +3651,10 @@ body {
   .armory-deploy-cta {
     padding: 7px 14px;
     font-size: 13px;
+  }
+  .codex-ico {
+    width: 36px;
+    height: 36px;
   }
   .bag-chip {
     padding: 4px 8px;
@@ -3336,7 +3741,7 @@ h1, h2, h3 {
   }
 }
 
-/* Live Loadout Combat Stat Strip in Armory (exposes HP / Shield / Damage trade-offs clearly!) */
+/* Live Loadout Combat Stat Strip in Armory (Warm-Kiln Inline Readout) */
 .armory-head-actions {
   display: inline-flex;
   align-items: center;
@@ -3345,12 +3750,12 @@ h1, h2, h3 {
 .combat-stat-strip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(8, 15, 28, 0.85);
-  border: 1px solid rgba(77, 240, 230, 0.36);
-  color: #d6f6ff;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--kiln-surface-soft);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--kiln-ink-sub);
   font-size: 9.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -3358,18 +3763,7 @@ h1, h2, h3 {
 }
 .combat-stat-strip em {
   font-style: normal;
-  color: #ffe08a;
-}
-
-/* Improved contrast on Armory 360 turntable hint over bright courtyard tiles */
-.drag-360-hint {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: rgba(8, 13, 25, 0.76);
-  border: 1px solid rgba(245, 198, 118, 0.3);
-  color: #e8f1ff;
+  color: var(--kiln-ink);
 }
 
 /* Zero-Clip 6-Column In-Raid Backpack & Separate Weapon Trial Pill */
