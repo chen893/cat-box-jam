@@ -1733,7 +1733,7 @@ function updatePortalWorldTag(): void {
   // 1. Priority #1: Active Chest 1.2s/1.4s Lockpick Channeling Tag
   if (vm.lockpickingChest) {
     const lc = vm.lockpickingChest;
-    chestLockTxt.textContent = `🔑 撬锁开启中 · ${lc.remainingSeconds.toFixed(1)}s`;
+    chestLockTxt.textContent = `开启宝箱 ${lc.remainingSeconds.toFixed(1)}s`;
     chestLockFill.style.width = `${Math.round(lc.progress * 100)}%`;
     placeWorldCallout(chestLockTag, lc.x, 1.48, lc.z, 76, 18, hasBoss);
   } else {
@@ -1746,15 +1746,15 @@ function updatePortalWorldTag(): void {
     const distToSeal = Math.hypot(world.player.x - vs.x, world.player.z - vs.z);
     if (vs.state === 'countdown') {
       vaultSealTag.className = 'vault-world-tag';
-      vaultSealTag.textContent = `🔓 击破秘宝锁柱升桥 · ${Math.ceil(vs.secondsLeft)}s`;
+      vaultSealTag.textContent = `击破锁柱 ${Math.ceil(vs.secondsLeft)}s`;
       placeWorldCallout(vaultSealTag, vs.x, 2.35, vs.z, 92, 13, hasBoss);
     } else if (vs.state === 'unlocked' && !vm.isOnSideVault && distToSeal < 26) {
       vaultSealTag.className = 'vault-world-tag unlocked';
-      vaultSealTag.textContent = '✨ 秘宝短桥已升起 · 登台开大金匣';
+      vaultSealTag.textContent = '秘宝桥已升起';
       placeWorldCallout(vaultSealTag, vs.x, 1.85, vs.z, 98, 13, hasBoss);
     } else if (vs.state === 'expired' && distToSeal < 11) {
       vaultSealTag.className = 'vault-world-tag expired';
-      vaultSealTag.textContent = '🔒 秘宝锁柱超时已封死';
+      vaultSealTag.textContent = '锁柱已封闭';
       placeWorldCallout(vaultSealTag, vs.x, 1.9, vs.z, 78, 13, hasBoss);
     } else {
       vaultSealTag.classList.add('hidden');
@@ -1776,10 +1776,10 @@ function updatePortalWorldTag(): void {
     portalWorldTag.classList.toggle('channeling', holdoutPaused);
     portalWorldTag.textContent =
       portal.stageIndex === 4
-        ? '🟢 归航绿门 · 100%安全归仓'
+        ? '安全归航'
         : holdoutPaused
-          ? `警报守点撤离 · 速回圈内 ${vm.extractionSecondsLeft.toFixed(1)}s`
-          : '绿光撤离信标 · 入圈坚守12秒';
+          ? `返回撤离点 ${vm.extractionSecondsLeft.toFixed(1)}s`
+          : '撤离点 12s';
     placeWorldCallout(portalWorldTag, portal.x, 1.05, portal.z, 96, 13, hasBoss);
   }
 
@@ -1788,7 +1788,7 @@ function updatePortalWorldTag(): void {
   if (!descentPortal || !descentPortal.enabled || !descentPortal.active || vm.descending) {
     descentWorldTag.classList.add('hidden');
   } else {
-    descentWorldTag.textContent = `🔴 深潜 D${vm.depthTier + 1} · 携技再战/高爆紫装`;
+    descentWorldTag.textContent = `深潜 D${vm.depthTier + 1} 高阶掉落`;
     placeWorldCallout(descentWorldTag, descentPortal.x, 1.05, descentPortal.z, 102, 13, hasBoss);
   }
 
@@ -1803,7 +1803,7 @@ function updatePortalWorldTag(): void {
     if (rc.sealedByChoice) {
       if (dist > 22) continue;
       el.className = 'route-world-tag sealed';
-      el.textContent = rc.routeKind === 'weapon' ? '🔒 军械桥已封闸' : '🔒 秘窖桥已封闸';
+      el.innerHTML = `<span class="rwt-name">${rc.routeKind === 'weapon' ? '军械桥' : '秘窖桥'}</span><span class="rwt-sub">已封锁</span>`;
       if (placeWorldCallout(el, rc.x, 2.25, rc.z, 68, 13, hasBoss)) {
         showedRouteCallout = true;
         if (rc.routeKind === 'weapon') wCalloutPlaced = true;
@@ -1811,7 +1811,10 @@ function updatePortalWorldTag(): void {
       }
     } else if (rc.unlocked) {
       el.className = `route-world-tag ${rc.routeKind}`;
-      el.textContent = rc.label;
+      el.innerHTML =
+        rc.routeKind === 'weapon'
+          ? '<span class="rwt-name">军械桥</span><span class="rwt-sub">武器箱</span>'
+          : '<span class="rwt-name">秘窖桥</span><span class="rwt-sub">古董圣物</span>';
       if (placeWorldCallout(el, rc.x, 2.35, rc.z, 108, 13, hasBoss)) {
         showedRouteCallout = true;
         if (rc.routeKind === 'weapon') wCalloutPlaced = true;
@@ -1819,10 +1822,8 @@ function updatePortalWorldTag(): void {
       }
     } else if (dist < 20) {
       el.className = `route-world-tag ${rc.routeKind} locked-preview`;
-      el.textContent =
-        rc.routeKind === 'weapon'
-          ? `⚔ 军械桥 · 清敌解封 (剩${vm.enemiesRemaining}敌)`
-          : `🏺 秘窖桥 · 清敌解封 (剩${vm.enemiesRemaining}敌)`;
+      const name = rc.routeKind === 'weapon' ? '军械桥' : '秘窖桥';
+      el.innerHTML = `<span class="rwt-name">${name}</span><span class="rwt-sub">剩 ${vm.enemiesRemaining} 敌</span>`;
       if (placeWorldCallout(el, rc.x, 2.35, rc.z, 98, 13, hasBoss)) {
         showedRouteCallout = true;
         if (rc.routeKind === 'weapon') wCalloutPlaced = true;
@@ -1835,7 +1836,7 @@ function updatePortalWorldTag(): void {
 
   // 6. Locked Single-Bridge Gate Tag (Stage 3 -> Boss Citadel, when dual route tags aren't already covering it)
   if (!showedRouteCallout && vm.lockedGateWorldPos) {
-    gateWorldTag.textContent = `清敌解封石桥 · 剩 ${vm.enemiesRemaining} 敌`;
+    gateWorldTag.innerHTML = `<span class="rwt-name">石桥</span><span class="rwt-sub">剩 ${vm.enemiesRemaining} 敌</span>`;
     placeWorldCallout(
       gateWorldTag,
       vm.lockedGateWorldPos.x,
@@ -3202,29 +3203,29 @@ function openSummaryModal(extracted: boolean): void {
   summaryCard.classList.toggle('victory-theme', extracted);
   summaryCard.classList.toggle('defeat-theme', !extracted);
   summaryEmblem.innerHTML = extracted ? STUDIO_ICONS.victoryCrest : STUDIO_ICONS.defeatCrest;
-  summarySub.textContent = `${vm.chapterName}${vm.depthTier > 1 ? ` · D${vm.depthTier}` : ''} · ${vm.stageTitle}（${chInfo.multLabel}）`;
+  summarySub.textContent = `${vm.chapterName}${vm.depthTier > 1 ? ` D${vm.depthTier}` : ''} ${chInfo.multLabel}`;
   summaryTitle.textContent = extracted
     ? s.keptItems.length >= 4
-      ? '满载撤离成功'
-      : '安全撤离成功'
+      ? '满载撤离'
+      : '撤离成功'
     : s.clearedChapter
-      ? '深潜受挫 · 章印与保险箱已保'
-      : '行动受挫 · 保底撤回';
-  btnPlayAgain.textContent = `再次出征 · ${chInfo.shortTab}`;
+      ? '深潜阵亡'
+      : '撤离失败';
+  btnPlayAgain.textContent = '再来一局';
 
   const totalDustShown = s.keptStardust + lastCodexBonus;
   sumDust.textContent = `+${totalDustShown}`;
   if (extracted) {
     sumDustSub.textContent =
       lastCodexBonus > 0
-        ? `撤离+${s.extractionBonusStardust} · 图鉴+${lastCodexBonus}`
-        : `含安全撤离奖 +${s.extractionBonusStardust}`;
+        ? `撤离 +${s.extractionBonusStardust}  图鉴 +${lastCodexBonus}`
+        : `含撤离奖励 +${s.extractionBonusStardust}`;
   } else {
     sumDustSub.textContent = s.clearedChapter
-      ? '新章印已永久保留 · 星尘保底35%'
+      ? '章印保留 35%保底'
       : s.keptStardust > 0
-        ? '阵亡保底 35%'
-        : '未击敌无星尘';
+        ? '保底保留 35%'
+        : '本局无星尘';
   }
   const bonusVal =
     tutorialBonusItems.reduce((acc, it) => acc + it.value, 0) +
@@ -3235,21 +3236,21 @@ function openSummaryModal(extracted: boolean): void {
   const allShownKept = [...s.keptItems, ...forgeEmbryos, ...tutorialBonusItems];
   const bonusUidSet = new Set(tutorialBonusItems.map((it) => it.uid));
   const embryoUidSet = new Set(forgeEmbryos.map((it) => it.uid));
-  settleKeptTitle.textContent = extracted ? '全部战利品永久入库' : '保险箱已保全 (不丢失)';
+  settleKeptTitle.textContent = extracted ? '已入库战利品' : '保险箱已保全';
   settleKeptCount.textContent = `${allShownKept.length} 件`;
   settleKeptList.innerHTML =
     allShownKept.length > 0
       ? allShownKept
           .map(
             (it) =>
-              `<span class="settle-item-chip rarity-${it.rarity}"><span class="gear-ico">${getGearIcon(it)}</span>${bonusUidSet.has(it.uid) ? `首撤·${it.name}` : embryoUidSet.has(it.uid) ? `锻胚·${it.name}` : it.name}</span>`,
+              `<span class="settle-item-chip rarity-${it.rarity}"><span class="gear-ico">${getGearIcon(it)}</span>${bonusUidSet.has(it.uid) ? `${it.name}` : embryoUidSet.has(it.uid) ? `${it.name}` : it.name}</span>`,
           )
           .join('')
-      : `<span class="empty-slot-hint" style="padding:4px">${s.keptStardust > 0 ? '本局未拾取装备，星尘已入账' : '本局暂无战利品，请先清敌开金箱'}</span>`;
+      : `<span class="empty-slot-hint" style="padding:4px">${s.keptStardust > 0 ? '无装备入库' : '暂无战利品'}</span>`;
 
   settleLostCol.classList.toggle('hidden', extracted || s.lostItems.length === 0);
   if (!extracted && s.lostItems.length > 0) {
-    settleLostCount.textContent = `${s.lostItems.length} 件 · ✦${s.lostValue}`;
+    settleLostCount.textContent = `${s.lostItems.length} 件  ✦${s.lostValue}`;
     settleLostList.innerHTML = s.lostItems
       .map(
         (it) =>
@@ -3258,19 +3259,15 @@ function openSummaryModal(extracted: boolean): void {
       .join('');
   }
 
-  // Honest, crystal-clear Emergency Airdrop Revive CTA + explanation note
   const showRescueBtn = canEmergencyRevive && (s.lostItems.length > 0 || vm.stageIndex >= 2 || vm.kills > 0);
   btnEmergencyRevive.classList.toggle('hidden', !showRescueBtn);
-  reviveNote.classList.toggle('hidden', !showRescueBtn);
+  reviveNote.classList.add('hidden');
   if (showRescueBtn) {
     const hasRiskLoot = s.lostItems.length > 0;
     btnEmergencyRevive.className = hasRiskLoot ? 'cta-btn emerald' : 'cta-btn subtle';
     btnEmergencyRevive.textContent = hasRiskLoot
-      ? `激励空投复活 · 续战保 ✦${s.lostValue}`
-      : '激励应急复活 · 满血续战';
-    reviveNote.textContent = hasRiskLoot
-      ? '说明：本局限 1 次激励空投原地满血+护盾复活，需继续抵达绿光撤离门方可带走背包内战利品。'
-      : '说明：本局限 1 次激励空投原地满血+护盾复活，立刻重返当前浮岛继续战斗。';
+      ? `原地复活 保✦${s.lostValue}`
+      : '原地复活';
   }
 
   summaryModal.classList.remove('hidden');
@@ -3282,13 +3279,11 @@ function syncUpgradeModal(vm: HudViewModel): void {
     return;
   }
   upgradeModal.classList.remove('hidden');
-  upgradeModalHead.innerHTML = vm.midStageAltar
-    ? '<span>✦</span>中段星坛 · 赐福择一迎战第 2 波敌潮<span>✦</span>'
-    : vm.stageIndex === 1
-      ? '<span>✦</span>星穹赐福 · 前哨已清场，石桥已解封<span>✦</span>'
-      : vm.stageIndex >= 4
-        ? '<span>✦</span>星穹赐福 · 首领伏诛，双门已开启<span>✦</span>'
-        : '<span>✦</span>星穹赐福 · 本岛清场，撤离信标与石桥开启<span>✦</span>';
+  upgradeModalHead.textContent = vm.midStageAltar
+    ? '选择中段赐福'
+    : vm.stageIndex >= 4
+      ? '首领赐福'
+      : '选择星穹赐福';
   const altarTargetId = `altar_${world.upgradeOfferSeq}`;
   const canAdReroll =
     vm.rerollsRemaining <= 0 &&
@@ -3363,10 +3358,11 @@ function updateHud(): void {
   if (world.player.shotCounter > 0) ftueHasFired = true;
   stickHint.classList.toggle('hidden', inputMode === 'kbm' || stickHintDismissed);
 
+  const chShort = getChapterInfo(vm.chapter).shortTab.replace(/^[①②③④⑤]/, '');
   hudStage.textContent =
     vm.depthTier > 1
-      ? `${vm.chapterName} · D${vm.depthTier} · ${vm.stageIndex}/${vm.totalStages}`
-      : `${vm.chapterName} · ${vm.stageIndex}/${vm.totalStages}`;
+      ? `${chShort} D${vm.depthTier} ${vm.stageIndex}/${vm.totalStages}`
+      : `${chShort} ${vm.stageIndex}/${vm.totalStages}`;
   hudStardust.textContent = String(vm.stardust);
   hudSafeCount.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}`;
   hudSafeVal.textContent = `✦${vm.safeBoxValue}`;
@@ -3398,35 +3394,33 @@ function updateHud(): void {
   const isCleared = !onBridge && (vm.bridgeOpen || curZone.cleared);
   hudObjective.classList.toggle('cleared', isCleared);
   if (vm.isOnSideVault) {
-    hudObjective.textContent =
+    hudObjective.innerHTML =
       vm.enemiesRemaining > 0
-        ? `星穹秘宝台 · 警惕追兵(${vm.enemiesRemaining}敌) · 开启大金匣`
-        : '星穹秘宝台 · 开启传世秘宝大金匣';
+        ? `<span class="obj-k">秘宝台</span><span class="obj-v">剩 ${vm.enemiesRemaining} 敌</span>`
+        : '<span class="obj-k">秘宝台</span><span class="obj-v">开启金匣</span>';
   } else if (onBridge) {
-    hudObjective.textContent =
+    hudObjective.innerHTML =
       activeBridge?.routeKind === 'side_vault'
-        ? '秘宝短桥 · 登台开启传世大金匣'
+        ? '<span class="obj-k">秘宝桥</span><span class="obj-v">前往秘宝台</span>'
         : vm.enemiesRemaining > 0
-          ? `石桥遭遇战 · 剩 ${vm.enemiesRemaining} 敌`
+          ? `<span class="obj-k">桥面伏兵</span><span class="obj-v">剩 ${vm.enemiesRemaining} 敌</span>`
           : activeBridge?.routeKind === 'weapon'
-            ? '⚔ 军械石桥 · 跨桥前往重垒'
+            ? '<span class="obj-k">军械桥</span><span class="obj-v">前往重垒</span>'
             : activeBridge?.routeKind === 'treasure'
-              ? '🏺 秘窖石桥 · 跨桥前往火庭'
-              : '跨桥推进 · 前往关底圣殿';
+              ? '<span class="obj-k">秘窖桥</span><span class="obj-v">前往火庭</span>'
+              : '<span class="obj-k">石桥</span><span class="obj-v">前往圣殿</span>';
   } else if (isCleared) {
-    hudObjective.textContent = committedOutBridge
-      ? `路线已锁定 · 沿已选${committedOutBridge.routeKind === 'weapon' ? '⚔军械桥' : committedOutBridge.routeKind === 'treasure' ? '🏺秘窖桥' : '圣桥'}推进`
+    hudObjective.innerHTML = committedOutBridge
+      ? `<span class="obj-k">已清场</span><span class="obj-v">沿${committedOutBridge.routeKind === 'weapon' ? '军械桥' : committedOutBridge.routeKind === 'treasure' ? '秘窖桥' : '石桥'}推进</span>`
       : vm.stageIndex === 1
-        ? '前哨清场 · 抉择左⚔军械桥 / 右🏺秘窖桥'
-        : vm.stageIndex === 2
-          ? '已清场 · 12s守撤 / 抉择⚔军械·🏺秘窖双桥'
-          : vm.stageIndex >= 4
-            ? `双门抉择 · 绿门归仓 / 红门D${vm.depthTier + 1}`
-            : '已清场 · 12s守撤 / 过桥决战首领';
+        ? '<span class="obj-k">已清场</span><span class="obj-v">选桥推进</span>'
+        : vm.stageIndex >= 4
+          ? `<span class="obj-k">首领已倒</span><span class="obj-v">归航或深潜 D${vm.depthTier + 1}</span>`
+          : '<span class="obj-k">已清场</span><span class="obj-v">撤离或推进</span>';
   } else if (vm.bossMaxHp > 0) {
-    hudObjective.textContent = `关底首领「${vm.bossName}」 · 剩 ${vm.enemiesRemaining} 敌`;
+    hudObjective.innerHTML = `<span class="obj-k">首领</span><span class="obj-v">${vm.bossName}</span>`;
   } else {
-    hudObjective.textContent = `${vm.stageTitle} · 波次 ${vm.waveInStage}/${vm.totalWavesInStage} · 剩 ${vm.enemiesRemaining} 敌`;
+    hudObjective.innerHTML = `<span class="obj-k">波次 ${vm.waveInStage}/${vm.totalWavesInStage}</span><span class="obj-v">剩 ${vm.enemiesRemaining} 敌</span>`;
   }
 
   const hpPct = (vm.hp / Math.max(1, vm.maxHp)) * 100;
@@ -3457,15 +3451,15 @@ function updateHud(): void {
     !vm.descending && vm.extracting && vm.extractionHoldoutMode && !vm.extractionInCircle,
   );
   if (vm.descending) {
-    extractTxt.textContent = `🔴 深潜 D${vm.depthTier + 1} 充能 · ${vm.descentSecondsLeft.toFixed(1)}s（离圈即停·亡丢包）`;
+    extractTxt.textContent = `深潜 D${vm.depthTier + 1} 充能 ${vm.descentSecondsLeft.toFixed(1)}s`;
     extractFill.style.width = `${Math.round(vm.descentProgress * 100)}%`;
   } else if (vm.extracting) {
     if (vm.extractionHoldoutMode) {
       extractTxt.textContent = vm.extractionInCircle
-        ? `警报守点撤离 · 坚守信标 ${vm.extractionSecondsLeft.toFixed(1)}s`
-        : `⚠ 偏离信标回退中 · 速回圈内 ${vm.extractionSecondsLeft.toFixed(1)}s`;
+        ? `撤离坚守 ${vm.extractionSecondsLeft.toFixed(1)}s`
+        : `返回撤离圈 ${vm.extractionSecondsLeft.toFixed(1)}s`;
     } else {
-      extractTxt.textContent = `🟢 安全归航充能 · ${vm.extractionSecondsLeft.toFixed(1)}s`;
+      extractTxt.textContent = `安全归航 ${vm.extractionSecondsLeft.toFixed(1)}s`;
     }
     extractFill.style.width = `${Math.round(vm.extractionProgress * 100)}%`;
   }
@@ -3474,7 +3468,10 @@ function updateHud(): void {
   if (weaponKey !== lastWeaponKey) {
     lastWeaponKey = weaponKey;
     fireWpnSvg.innerHTML = STUDIO_ICONS.weapon[vm.weapon];
-    fireTierBadge.textContent = `${WEAPON_SHORT_NAME[vm.weapon]}·T${vm.weaponOverclockTier}`;
+    fireTierBadge.textContent =
+      vm.weaponOverclockTier > 1
+        ? `${WEAPON_SHORT_NAME[vm.weapon]} +${vm.weaponOverclockTier - 1}`
+        : WEAPON_SHORT_NAME[vm.weapon];
     const hasSwap = vm.unlockedWeapons.length > 1;
     btnWeaponCycle.classList.toggle('hidden', !hasSwap);
     if (hasSwap) {
@@ -3516,36 +3513,29 @@ function updateHud(): void {
   const hasBoss = vm.bossMaxHp > 0 && (vm.phase === 'combat' || vm.phase === 'bridge_open');
   hudRoot.classList.toggle('has-boss', hasBoss);
 
-  const hasSiblingChoiceBridge =
-    activeBridge !== undefined &&
-    world.map.bridges.some(
-      (b) => b.fromZoneId === activeBridge.fromZoneId && b.id !== activeBridge.id && b.routeKind !== 'side_vault',
-    );
   const showToast =
     vm.extracting || vm.descending || hasBoss || portalTagNearTopCenter
       ? ''
       : vm.isOnSideVault
         ? vm.enemiesRemaining > 0
-          ? `已登临秘宝台！当心追兵(${vm.enemiesRemaining}敌)打断，卡位驻留1.4秒开匣`
-          : '已登临星穹秘宝台！靠近中央金匣驻留1.4秒开启传世秘宝'
+          ? `秘宝台追兵 ${vm.enemiesRemaining} 敌`
+          : '靠近金匣驻留开启'
         : onBridge
           ? vm.enemiesRemaining > 0
-            ? '桥面伏兵来袭！迎战或冲向对岸'
+            ? '桥面伏兵'
             : activeBridge?.routeKind === 'side_vault'
-              ? '沿秘宝短桥登台 · 开启中央传世大金匣'
-              : hasSiblingChoiceBridge && !activeBridge?.committed
-                ? '过承诺线将锁定未选支线 · 跨桥进入目标浮岛'
-                : '跨过石桥 · 前往前方目标圣域'
+              ? '前往秘宝台'
+              : ''
           : vm.bridgeOpen
             ? committedOutBridge
-              ? `路线已锁选 · 请沿已选${committedOutBridge.routeKind === 'weapon' ? '「⚔军械桥」' : '「🏺秘窖桥」'}推进`
+              ? `沿${committedOutBridge.routeKind === 'weapon' ? '军械桥' : committedOutBridge.routeKind === 'treasure' ? '秘窖桥' : '石桥'}推进`
               : vm.stageIndex === 1
-                ? '前哨已清场！抉择左「⚔军械桥」或右「🏺秘窖桥」（过桥锁选）'
+                ? '前哨清场  左军械桥 / 右秘窖桥'
                 : vm.stageIndex === 2
-                  ? '本岛已安全！入绿圈坚守12秒撤离，或择左⚔军械桥 / 右🏺秘窖桥'
+                  ? '本岛清场  可撤离或跨桥推进'
                   : vm.stageIndex >= 4
-                    ? `首领伏诛！左绿门100%安全归仓 · 右红门深潜 D${vm.depthTier + 1}`
-                    : '本岛已安全！入绿圈坚守12秒撤离，或跨桥迎战关底首领'
+                    ? `首领已倒  绿门归航 / 红门深潜 D${vm.depthTier + 1}`
+                    : '本岛清场  可撤离或挑战首领'
             : vm.bannerText
               ? vm.bannerText
               : '';
@@ -3555,7 +3545,7 @@ function updateHud(): void {
   if (hasBoss) {
     bossBarWrap.classList.remove('hidden');
     bossBarWrap.classList.toggle('stunned', vm.bossStunned);
-    bossNameEl.textContent = vm.bossPhase2 ? `${vm.bossName} · 狂暴` : vm.bossName;
+    bossNameEl.textContent = vm.bossPhase2 ? `${vm.bossName} 狂暴` : vm.bossName;
     bossStatusEl.textContent = vm.bossStatusText;
     bossHintEl.textContent = vm.bossHint;
     bossHpFill.style.width = `${(vm.bossHp / vm.bossMaxHp) * 100}%`;
@@ -3573,14 +3563,14 @@ function updateHud(): void {
   if (showFtue) {
     let tip = '';
     if (vm.phase === 'bridge_open') {
-      tip = '指引 3/3：前哨已清！搜刮宝箱后沿发光石桥前往第 2 岛（第2岛起开放撤离）';
+      tip = '搜刮宝箱后沿石桥前往第 2 岛';
     } else if (!ftueHasMoved || !ftueHasFired) {
       tip =
         inputMode === 'touch'
-          ? '指引 1/3：左屏拖动移动 · 按住右下键自动瞄射'
-          : '指引 1/3：WASD 移动 · 鼠标左键射击 · 空格冲斩弹反';
+          ? '左屏移动  按住右下键射击'
+          : 'WASD 移动  左键射击  空格冲斩';
     } else if (vm.phase === 'combat' && !ftueHasLooted) {
-      tip = '指引 2/3：靠近发光金箱自动搜宝 · 冲斩可反弹金色巨弹回盾';
+      tip = '靠近金箱自动拾取  冲斩可弹反金球';
     }
     ftueBanner.classList.toggle('hidden', !tip);
     if (tip) ftueBanner.textContent = tip;

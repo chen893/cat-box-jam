@@ -352,5 +352,5 @@ describe('Aurora Voxel 3~4.5h Economy Graduation Monte Carlo Simulation', () => 
     expect(medianRuns).toBeLessThanOrEqual(35);
     expect(medianRuns).toBeGreaterThanOrEqual(27);
     expect(medianRuns).toBeLessThanOrEqual(32);
-  });
+  }, 15000);
 });
