@@ -26,6 +26,7 @@ import {
 import {
   ABYSS_DESCENT_DURATION,
   BOSS_EXTRACT_DURATION,
+  CHEST_LOCKPICK_DURATION,
   HOLDOUT_EXTRACTION_DURATION,
   RARITY_META,
   type AuroraWorld,
@@ -107,7 +108,7 @@ const REGULAR_ENEMY_KINDS: readonly Exclude<EnemyKind, 'boss'>[] = [
   'sniper',
   'bomber',
 ];
-const PROP_KINDS: readonly PropKind[] = ['jar', 'pillar', 'parapet', 'brazier'];
+const PROP_KINDS: readonly PropKind[] = ['jar', 'pillar', 'parapet', 'brazier', 'vault_seal'];
 const PICKUP_KINDS: readonly PickupKind[] = ['stardust', 'heal', 'chest', 'loot'];
 const WEAPON_IDS: readonly WeaponId[] = ['pistol', 'shotgun', 'railgun'];
 
@@ -274,6 +275,7 @@ export class AuroraRenderer {
       pillar: makePropInst('pillar'),
       parapet: makePropInst('parapet'),
       brazier: makePropInst('brazier'),
+      vault_seal: makePropInst('vault_seal'),
     };
 
     const totalShadowSlots = 480;
@@ -641,8 +643,26 @@ export class AuroraRenderer {
         this.sky.setTheme(ev.theme, world.chapter);
       } else if (ev.type === 'bridge_unlocked') {
         this.fx.setUnlockedStage(world.unlockedStage);
-        this.fx.spawnParryStarburst(ev.x, 1.3, ev.z, 0x4df0e6);
+        const col = ev.routeKind === 'treasure' ? 0xffe066 : 0x4df0e6;
+        this.fx.spawnParryStarburst(ev.x, 1.3, ev.z, col);
         this.addTrauma(0.24, 0, 0);
+      } else if (ev.type === 'route_committed') {
+        for (let si = 0; si < ev.sealedBridgeIds.length; si++) {
+          const sb = world.map.bridges.find((b) => b.id === ev.sealedBridgeIds[si]);
+          if (sb) {
+            this.fx.spawnShockRing(sb.gateX, 0.22, sb.gateZ, 0xff4769, 3.8, 0.34);
+            this.fx.spawnDirectionalSparks(sb.gateX, 1.1, sb.gateZ, 0, 0, 0xf5b952, 12, 3.14);
+          }
+        }
+        this.addTrauma(0.22, 0, 0);
+      } else if (ev.type === 'side_vault_unlocked') {
+        this.fx.spawnParryStarburst(ev.x, 1.35, ev.z, 0xd896ff);
+        this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0xd896ff, 5.2, 0.4);
+        this.fx.spawnShockRing(ev.x, 0.28, ev.z, 0xffe066, 3.6, 0.3);
+        this.fx.spawnDirectionalSparks(ev.x, 0.85, ev.z, 0, 0, 0xffe066, 16, 3.14);
+        this.addTrauma(0.36, 0, 0.08);
+      } else if (ev.type === 'side_vault_expired') {
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0x6b728e, 2.8, 0.28);
       } else if (ev.type === 'weapon_evolved') {
         this.fx.spawnParryStarburst(world.player.x, 1.2, world.player.z, 0xffe066);
         this.fx.spawnShockRing(world.player.x, 0.18, world.player.z, 0x4df0e6, 3.8, 0.32);
@@ -677,10 +697,22 @@ export class AuroraRenderer {
         this.fx.spawnParryStarburst(ev.x, 1.0, ev.z, 0xffe066);
         this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0xffe066, 4.8, 0.34);
         this.addTrauma(0.28, 0, 0);
+      } else if (ev.type === 'chest_lockpick_interrupted') {
+        if (ev.reason === 'damaged') {
+          this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0xff3e6c, 2.1, 0.24);
+        }
       } else if (ev.type === 'chest_opened') {
-        this.fx.spawnParryStarburst(ev.x, 1.1, ev.z, 0xffe066);
-        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0x4df0e6, 3.6, 0.3);
-        this.addTrauma(0.22, 0, 0);
+        const isGrand = ev.chestVariant === 'side_vault';
+        this.fx.spawnParryStarburst(ev.x, 1.18, ev.z, 0xffe066);
+        this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0xffe066, isGrand ? 4.8 : 3.8, 0.34);
+        this.fx.spawnShockRing(ev.x, 0.26, ev.z, isGrand ? 0xd896ff : 0xffae34, isGrand ? 3.6 : 2.7, 0.26);
+        this.fx.spawnDirectionalSparks(ev.x, 0.82, ev.z, 0, 0, 0xffe066, isGrand ? 22 : 16, 3.14);
+        this.addTrauma(isGrand ? 0.3 : 0.22, 0, 0);
+      } else if (ev.type === 'chest_double_appraised') {
+        const col = RARITY_META[ev.item.rarity].colorInt;
+        this.fx.spawnParryStarburst(ev.x, 1.25, ev.z, 0xffe066);
+        this.fx.spawnShockRing(ev.x, 0.22, ev.z, col, 3.4, 0.3);
+        this.fx.spawnDirectionalSparks(ev.x, 0.85, ev.z, 0, 0, col, 14, 3.14);
       } else if (ev.type === 'prop_hit') {
         this.fx.spawnPropDebris(ev.x, ev.z, ev.kind, ev.dirX, ev.dirZ, 4, 0.78);
         this.fx.spawnDirectionalSparks(ev.x, 0.7, ev.z, -ev.dirX, -ev.dirZ, 0xf5c676, 4);
@@ -812,10 +844,12 @@ export class AuroraRenderer {
       world.map,
       world.extractingPortalStage,
       extProgress,
+      p.x,
       p.z,
       descProgress,
       world.glazePulses,
       windStates,
+      world.extractingPortalZoneId,
     );
     (this.scene.background as Color).lerp(this.tmpCol.setHex(this.sky.getFogColor()), 0.08);
     this.fx.setUnlockedStage(world.unlockedStage);
@@ -829,7 +863,7 @@ export class AuroraRenderer {
           const ws = windStates[wi]!;
           if (ws.phase === 'calm') continue;
           const sp = ws.spec;
-          if (Math.abs(sp.cz - p.z) > 36) continue;
+          if (Math.abs(sp.cx - p.x) > 38 || Math.abs(sp.cz - p.z) > 36) continue;
           const perpX = -sp.dirZ;
           const perpZ = sp.dirX;
           const count = ws.phase === 'active' ? 3 : 1;
@@ -945,18 +979,39 @@ export class AuroraRenderer {
     this.playerVisual.chargeOuter.visible = isDragSlash;
     this.playerVisual.chargeFill.visible = isDragSlash;
 
-    // 3D Foot Compass Pointer orbiting hero directly toward the Unlocked Bridge (or Island 4 Extraction Portal!)
-    if (world.phase === 'bridge_open') {
-      const bridge = world.map.bridges.find((b) => b.fromStage === world.stageIndex);
-      if (bridge) {
-        const bdx = bridge.x1 + (bridge.x2 - bridge.x1) * 0.35 - p.x;
-        const bdz = bridge.z1 + (bridge.z2 - bridge.z1) * 0.35 - p.z;
+    // 3D Foot Compass Pointer orbiting hero directly toward the nearest Unlocked Bridge or Extraction Portal!
+    const activeZone = world.getActiveZone();
+    if (activeZone.isSideVault && activeZone.sideBridgeId !== undefined) {
+      const sb = world.map.bridges.find((b) => b.id === activeZone.sideBridgeId);
+      if (sb) {
+        this.playerVisual.bridgeCompass.visible = true;
+        this.playerVisual.bridgeCompass.rotation.y = Math.atan2(sb.x1 - p.x, sb.z1 - p.z);
+        this.playerVisual.bridgeCompass.scale.setScalar(1.0 + Math.sin(t * 7.5) * 0.12);
+      } else {
+        this.playerVisual.bridgeCompass.visible = false;
+      }
+    } else if (world.phase === 'bridge_open') {
+      let bestBridge: (typeof world.map.bridges)[number] | null = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < world.map.bridges.length; i++) {
+        const b = world.map.bridges[i]!;
+        if (b.fromZoneId !== world.mainZoneId || b.routeKind === 'side_vault' || b.sealedByChoice) continue;
+        if (!b.unlocked && world.unlockedStage < b.toStage) continue;
+        const d = Math.hypot(p.x - b.gateX, p.z - b.gateZ);
+        if (d < bestDist) {
+          bestDist = d;
+          bestBridge = b;
+        }
+      }
+      if (bestBridge) {
+        const bdx = bestBridge.x1 + (bestBridge.x2 - bestBridge.x1) * 0.35 - p.x;
+        const bdz = bestBridge.z1 + (bestBridge.z2 - bestBridge.z1) * 0.35 - p.z;
         this.playerVisual.bridgeCompass.visible = true;
         this.playerVisual.bridgeCompass.rotation.y = Math.atan2(bdx, bdz);
         const pulse = 1.0 + Math.sin(t * 7.5) * 0.14;
         this.playerVisual.bridgeCompass.scale.setScalar(pulse);
       } else {
-        const portal = world.getActiveZone().portal;
+        const portal = world.getMainActiveZone().portal;
         if (portal.active) {
           this.playerVisual.bridgeCompass.visible = true;
           this.playerVisual.bridgeCompass.rotation.y = Math.atan2(portal.x - p.x, portal.z - p.z);
@@ -1016,14 +1071,21 @@ export class AuroraRenderer {
       groundRingCount++;
     }
 
-    // 2. Batched Props (frustum-windowed around active island + neighbor island so zero off-screen waste!)
-    const propCounts: Record<PropKind, number> = { jar: 0, pillar: 0, parapet: 0, brazier: 0 };
+    // 2. Batched Props (2D inFrustumXZ-culled around active island so off-branch islands cost zero render work!)
+    const propCounts: Record<PropKind, number> = {
+      jar: 0,
+      pillar: 0,
+      parapet: 0,
+      brazier: 0,
+      vault_seal: 0,
+    };
 
-    const inFrustumZ = (z: number): boolean => z >= p.z - 34 && z <= p.z + 20;
+    const inFrustumXZ = (x: number, z: number): boolean =>
+      Math.abs(x - p.x) <= 35 && z >= p.z - 34 && z <= p.z + 20;
     for (let i = 0; i < world.props.length; i++) {
       const prop = world.props[i]!;
       if (!prop.alive) continue;
-      if (!inFrustumZ(prop.z)) continue;
+      if (!inFrustumXZ(prop.x, prop.z)) continue;
       const kind = prop.kind;
       const idx = propCounts[kind];
       if (idx >= MAX_PROPS_PER_KIND) continue;
@@ -1049,21 +1111,39 @@ export class AuroraRenderer {
 
       const dmgSquash = prop.damageStage === 2 ? 0.92 : prop.damageStage === 1 ? 0.96 : 1.0;
       this.dummy.position.set(prop.x + jx, 0, prop.z + jz);
-      this.dummy.rotation.set(pw.baseTiltX + pw.wobbleAngleX, prop.rotationY, pw.baseTiltZ + pw.wobbleAngleZ);
+      this.dummy.rotation.set(
+        pw.baseTiltX + pw.wobbleAngleX,
+        kind === 'vault_seal' && !prop.sealExpired ? t * 0.55 : prop.rotationY,
+        pw.baseTiltZ + pw.wobbleAngleZ,
+      );
       this.dummy.scale.set(1 / Math.sqrt(dmgSquash), dmgSquash, 1 / Math.sqrt(dmgSquash));
       this.dummy.updateMatrix();
       this.propInst[kind].setMatrixAt(idx, this.dummy.matrix);
 
       const criticalPulse =
-        prop.damageStage === 2 && (kind === 'brazier' || kind === 'parapet') && Math.sin(t * 24) > 0;
+        prop.damageStage === 2 && (kind === 'brazier' || kind === 'parapet' || kind === 'vault_seal') && Math.sin(t * 24) > 0;
       if (prop.hitFlash > 0) this.tmpCol.setRGB(2.4, 2.35, 2.2);
-      else if (criticalPulse) this.tmpCol.setRGB(1.7, 1.18, 0.88);
+      else if (kind === 'vault_seal' && prop.sealExpired) this.tmpCol.setRGB(0.38, 0.36, 0.45);
+      else if (kind === 'vault_seal') {
+        const vp = 1.04 + Math.sin(t * 6.5) * 0.14;
+        this.tmpCol.setRGB(vp * 1.15, vp * 0.96, vp * 1.24);
+      } else if (criticalPulse) this.tmpCol.setRGB(1.7, 1.18, 0.88);
       else if (prop.damageStage === 2) this.tmpCol.setRGB(0.86, 0.82, 0.78);
       else this.tmpCol.setRGB(1, 1, 1);
       this.propInst[kind].setColorAt(idx, this.tmpCol);
 
+      if (kind === 'vault_seal' && !prop.sealExpired && groundRingCount < 192) {
+        this.dummy.position.set(prop.x, 0.07, prop.z);
+        this.dummy.rotation.set(0, t * 3.0, 0);
+        this.dummy.scale.setScalar(1.45 + Math.sin(t * 8.0) * 0.1);
+        this.dummy.updateMatrix();
+        this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+        this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0xd896ff));
+        groundRingCount++;
+      }
+
       if (groundShadowCount < 480) {
-        const shScale = kind === 'pillar' ? 1.24 : kind === 'parapet' ? 1.16 : 0.96;
+        const shScale = kind === 'pillar' || kind === 'vault_seal' ? 1.26 : kind === 'parapet' ? 1.16 : 0.96;
         this.dummy.position.set(prop.x, 0.02, prop.z);
         this.dummy.rotation.set(0, 0, 0);
         this.dummy.scale.set(shScale, 1, shScale);
@@ -1101,7 +1181,7 @@ export class AuroraRenderer {
       if (isTitlePreview) break; // Clean diorama title stage: never freeze purple spawn rings over props!
       const e = world.enemies[i]!;
       if (!e.alive) continue;
-      if (!inFrustumZ(e.z) && e.kind !== 'boss') continue;
+      if (!inFrustumXZ(e.x, e.z) && e.kind !== 'boss') continue;
 
       let jx = 0;
       let jz = 0;
@@ -1445,7 +1525,7 @@ export class AuroraRenderer {
       if (isTitlePreview) break;
       const proj = world.projectiles[i]!;
       if (!proj.alive) continue;
-      if (!inFrustumZ(proj.z)) continue;
+      if (!inFrustumXZ(proj.x, proj.z)) continue;
       const kind = proj.kind;
       if (kind === 'grenade' && proj.targetX !== undefined && proj.targetZ !== undefined) {
         hasActiveGrenade = true;
@@ -1571,7 +1651,7 @@ export class AuroraRenderer {
       if (isTitlePreview) break;
       const item = world.pickups[i]!;
       if (!item.alive) continue;
-      if (!inFrustumZ(item.z)) continue;
+      if (!inFrustumXZ(item.x, item.z)) continue;
       const k = item.kind;
       const limit = k === 'chest' ? 12 : 36;
       const idx = pickupCounts[k];
@@ -1579,14 +1659,18 @@ export class AuroraRenderer {
       pickupCounts[k]++;
 
       const isChest = k === 'chest';
+      const isGrandChest = isChest && item.chestVariant === 'side_vault';
+      const lockProg = isChest
+        ? Math.min(1, (item.lockpickProgress ?? 0) / Math.max(0.1, item.lockpickDuration ?? CHEST_LOCKPICK_DURATION))
+        : 0;
       const isHeal = k === 'heal';
       const isLoot = k === 'loot';
       const hover = isChest
-        ? Math.max(0.05, item.y - 0.35) + Math.sin(t * 3.5) * 0.08
+        ? Math.max(0.05, item.y - 0.35) + Math.sin(t * 3.5) * 0.08 + lockProg * 0.14
         : item.y + Math.sin(t * 5.2 + item.id) * 0.12;
       const rarityInt = item.rarity ? RARITY_META[item.rarity].colorInt : 0xffe066;
       const sc = isChest
-        ? 1.18
+        ? (isGrandChest ? 1.36 : 1.18) * (1 + lockProg * 0.09)
         : isLoot
           ? item.rarity === 'legendary'
             ? 1.38
@@ -1596,8 +1680,10 @@ export class AuroraRenderer {
           : isHeal
             ? 1.12
             : 1.05;
-      this.dummy.position.set(item.x, hover, item.z);
-      this.dummy.rotation.set(0, t * (isChest ? 1.1 : 3.2) + item.id, 0);
+      const chestShakeX = lockProg > 0 ? Math.sin(t * 42) * 0.045 * lockProg : 0;
+      const chestShakeZ = lockProg > 0 ? Math.cos(t * 38) * 0.045 * lockProg : 0;
+      this.dummy.position.set(item.x + chestShakeX, hover, item.z + chestShakeZ);
+      this.dummy.rotation.set(0, t * (isChest ? (lockProg > 0 ? 3.8 : 1.1) : 3.2) + item.id, 0);
       this.dummy.scale.setScalar(sc);
       this.dummy.updateMatrix();
       this.pickupInst[k].setMatrixAt(idx, this.dummy.matrix);
@@ -1608,10 +1694,15 @@ export class AuroraRenderer {
       if (isChest && lootBeamCount < 24) {
         this.dummy.position.set(item.x, 2.75, item.z);
         this.dummy.rotation.set(0, t * 1.4 + item.id, 0);
-        this.dummy.scale.set(1.38, 1.02, 1.38);
+        const beamW = isGrandChest ? 1.65 : 1.38;
+        this.dummy.scale.set(beamW, isGrandChest ? 1.22 : 1.02, beamW);
         this.dummy.updateMatrix();
         this.lootBeamInst.setMatrixAt(lootBeamCount, this.dummy.matrix);
-        this.lootBeamInst.setColorAt(lootBeamCount, this.tmpCol.setRGB(0.62, 0.52, 0.24));
+        if (isGrandChest) {
+          this.lootBeamInst.setColorAt(lootBeamCount, this.tmpCol.setRGB(0.84, 0.58, 0.96));
+        } else {
+          this.lootBeamInst.setColorAt(lootBeamCount, this.tmpCol.setRGB(0.62, 0.52, 0.24));
+        }
         lootBeamCount++;
       }
 
@@ -1628,7 +1719,7 @@ export class AuroraRenderer {
       }
 
       if ((isHeal || isChest || isLoot) && groundRingCount < 192) {
-        const rs = (isChest ? 1.52 : isLoot ? 1.0 : 0.76) + Math.sin(t * 7 + item.id) * 0.07;
+        const rs = (isChest ? (isGrandChest ? 2.15 : 1.95) : isLoot ? 1.0 : 0.76) + Math.sin(t * 7 + item.id) * 0.07;
         this.dummy.position.set(item.x, 0.06, item.z);
         this.dummy.rotation.set(0, t * 2.2, 0);
         this.dummy.scale.setScalar(rs);
@@ -1636,7 +1727,23 @@ export class AuroraRenderer {
         this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
         this.groundRingInst.setColorAt(
           groundRingCount,
-          this.tmpCol.setHex(isChest ? 0xffe066 : isLoot ? rarityInt : 0x3df5b0),
+          this.tmpCol.setHex(
+            isChest ? (isGrandChest ? 0xd896ff : 0xffe066) : isLoot ? rarityInt : 0x3df5b0,
+          ),
+        );
+        groundRingCount++;
+      }
+
+      if (isChest && lockProg > 0 && groundRingCount < 192) {
+        const chargeR = 0.42 + lockProg * (isGrandChest ? 1.72 : 1.52);
+        this.dummy.position.set(item.x, 0.095, item.z);
+        this.dummy.rotation.set(0, -t * 6.5, 0);
+        this.dummy.scale.setScalar(chargeR);
+        this.dummy.updateMatrix();
+        this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+        this.groundRingInst.setColorAt(
+          groundRingCount,
+          this.tmpCol.setHex(lockProg > 0.72 ? 0xffe066 : 0x64fff6),
         );
         groundRingCount++;
       }

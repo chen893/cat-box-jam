@@ -66,7 +66,11 @@ body {
   font-weight: 900;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  text-shadow: 0 2px 6px rgba(6, 10, 22, 0.95);
+  text-shadow:
+    0 1px 2px #040712,
+    -1px 0 2px #040712,
+    1px 0 2px #040712,
+    0 2px 8px rgba(4, 8, 18, 0.98);
   animation: floatPop 0.54s cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
 }
 .float-num.normal { font-size: 13px; color: #f6f2e8; }
@@ -125,6 +129,7 @@ body {
 }
 .edge-arrow svg { width: 22px; height: 22px; }
 .edge-arrow.bridge { color: #4df0e6; animation: edgePulse 0.9s infinite ease-in-out; }
+.edge-arrow.bridge-treasure { color: #ffc857; animation: edgePulse 0.9s infinite ease-in-out; }
 .edge-arrow.chest { color: #ffe066; animation: edgePulse 0.8s infinite ease-in-out; }
 .edge-arrow.sniper { color: #c79cff; }
 .edge-arrow.boss { color: #ffb946; }
@@ -2175,10 +2180,6 @@ body {
     padding: 4px;
     background: rgba(10, 16, 30, 0.64);
   }
-  .minimap-panel canvas {
-    width: 86px;
-    height: 100px;
-  }
 }
 
 
@@ -2508,6 +2509,12 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.loot-toast.chest-combat-banner {
+  border-color: rgba(255, 216, 102, 0.96) !important;
+  background: linear-gradient(180deg, rgba(44, 30, 12, 0.96), rgba(22, 14, 8, 0.98));
+  color: #fff3c4;
+  box-shadow: 0 6px 22px rgba(255, 196, 66, 0.42), inset 0 1px 0 rgba(255, 245, 205, 0.25);
+}
 .hud.has-boss .loot-toast {
   top: max(100px, calc(env(safe-area-inset-top) + 94px));
 }
@@ -2532,7 +2539,7 @@ body {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6), 0 0 14px rgba(77, 240, 230, 0.28);
 }
 
-/* World-Space Locked Bridge Gate Callout */
+/* World-Space Locked Bridge Gate, Dual-Bridge Route, Vault Seal & Chest Lockpick Callouts */
 .gate-world-tag {
   position: fixed;
   z-index: 14;
@@ -2547,6 +2554,102 @@ body {
   pointer-events: none;
   white-space: nowrap;
   box-shadow: 0 4px 14px rgba(255, 62, 108, 0.35);
+}
+.route-world-tag {
+  position: fixed;
+  z-index: 14;
+  transform: translate(-50%, -100%);
+  padding: 3.5px 9px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.3px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.route-world-tag.weapon {
+  background: rgba(9, 26, 38, 0.92);
+  border: 1.5px solid rgba(77, 240, 230, 0.88);
+  color: #cafffa;
+  box-shadow: 0 4px 14px rgba(77, 240, 230, 0.3);
+}
+.route-world-tag.treasure {
+  background: rgba(34, 22, 10, 0.93);
+  border: 1.5px solid rgba(255, 202, 92, 0.92);
+  color: #ffecad;
+  box-shadow: 0 4px 14px rgba(245, 182, 72, 0.35);
+}
+.route-world-tag.locked-preview {
+  opacity: 0.86;
+}
+.route-world-tag.sealed {
+  background: rgba(32, 14, 22, 0.92);
+  border: 1.5px solid rgba(224, 92, 116, 0.78);
+  color: #ebbec9;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.vault-world-tag {
+  position: fixed;
+  z-index: 14;
+  transform: translate(-50%, -100%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(30, 14, 46, 0.94);
+  border: 1.5px solid rgba(206, 142, 255, 0.92);
+  color: #f4deff;
+  font-size: 10.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(182, 110, 255, 0.42);
+}
+.vault-world-tag.unlocked {
+  background: rgba(12, 34, 34, 0.94);
+  border-color: rgba(61, 245, 176, 0.9);
+  color: #c2ffea;
+  box-shadow: 0 4px 16px rgba(61, 245, 176, 0.36);
+}
+.vault-world-tag.expired {
+  background: rgba(20, 24, 36, 0.88);
+  border-color: rgba(145, 160, 188, 0.55);
+  color: #b4c2dc;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+}
+.chest-lock-tag {
+  position: fixed;
+  z-index: 15;
+  transform: translate(-50%, -100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 136px;
+  padding: 4px 10px 5px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, rgba(38, 26, 10, 0.96), rgba(20, 14, 8, 0.98));
+  border: 1.5px solid rgba(255, 218, 106, 0.96);
+  color: #fff3be;
+  font-size: 10.5px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: 0 5px 18px rgba(255, 196, 66, 0.44);
+}
+.chest-lock-bar {
+  width: 100%;
+  height: 4.5px;
+  border-radius: 999px;
+  background: rgba(6, 10, 18, 0.88);
+  border: 1px solid rgba(255, 218, 106, 0.35);
+  overflow: hidden;
+}
+.chest-lock-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffae2b 0%, #fff4a8 100%);
 }
 
 /* Off-Screen Final Enemy Edge Arrow */
@@ -2795,11 +2898,11 @@ body {
   color: var(--emerald);
 }
 
-/* Reward Reveal Celebration Modal */
+/* Reward Reveal & In-Raid Chest Appraisal Celebration Modal */
 .reward-reveal-card {
-  width: min(440px, 90vw);
+  width: min(492px, 92vw);
   text-align: center;
-  padding: 16px 18px;
+  padding: 15px 17px;
 }
 .reveal-kicker {
   font-size: 11px;
@@ -3005,13 +3108,13 @@ h1, h2, h3 {
 }
 #minimap-canvas {
   display: block;
-  width: 106px;
-  height: 120px;
+  width: 108px;
+  height: 124px;
 }
 @media (max-height: 460px) {
   #minimap-canvas {
-    width: 92px;
-    height: 105px;
+    width: 94px;
+    height: 108px;
   }
 }
 
@@ -3094,6 +3197,11 @@ h1, h2, h3 {
   background: rgba(61, 245, 176, 0.24);
   color: #a6ffe0;
   border: 1px solid rgba(61, 245, 176, 0.65);
+}
+.gear-eq-tag.risk-pack {
+  background: rgba(245, 182, 72, 0.24);
+  color: #ffe29e;
+  border: 1px solid rgba(245, 182, 72, 0.68);
 }
 .trial-pill {
   margin-top: 1px;

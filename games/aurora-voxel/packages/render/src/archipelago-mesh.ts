@@ -43,16 +43,18 @@ export interface ArchipelagoScene {
     map: ArchipelagoMap,
     extractingStage: number,
     extractionProgress: number,
+    focusX?: number,
     focusZ?: number,
     descentProgress?: number,
     glazePulses?: readonly GlazeFusePulse[],
     windStates?: readonly WindLaneState[],
+    extractingZoneId?: number,
   ): void;
   dispose(): void;
 }
 
 interface BridgeBarrierVisual {
-  toStage: number;
+  bridgeIndex: number;
   barrierMesh: Mesh;
   barrierMat: ShaderMaterial;
   guideMesh: Mesh;
@@ -60,6 +62,7 @@ interface BridgeBarrierVisual {
 }
 
 interface ExtractionPortalVisual {
+  zoneIdx: number;
   stageIndex: number;
   kind: 'extract' | 'descent';
   outerRing: Mesh;
@@ -338,22 +341,29 @@ export function createArchipelagoScene(
   });
   disposables.push(magmaPitMat);
 
-  // Accumulate all cliff blocks, bonsais, lanterns, portal parts across ALL 4 islands + 3 bridges!
+  // Accumulate all cliff blocks, bonsais, lanterns, portal parts across ALL diamond islands + bridges!
   const cliffBlocks: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; c: number }> = [];
   const allCypress: Array<{ x: number; z: number; sc: number; ry: number }> = [];
   const allCrystals: Array<{ x: number; z: number; sc: number; ry: number }> = [];
   const allLanterns: Array<{ x: number; z: number; color: number }> = [];
-  const bridgePylons: Array<{ x: number; z: number; ry: number }> = [];
+  const bridgePylons: Array<{ zoneIdx: number; x: number; z: number; ry: number }> = [];
+  const routeSignposts: Array<{
+    zoneIdx: number;
+    routeKind: 'weapon' | 'treasure';
+    x: number;
+    z: number;
+    ry: number;
+  }> = [];
 
   const basaltUpper = [0x2c3650, 0x35415e, 0x3f4d6b];
   const basaltDeep = [0x1c2336, 0x222b42, 0x171d2e];
 
-  // === 1. Build ALL 4 Distinct Island Geometries ===
-  const zoneVisualGroups: Array<{ cz: number; grp: Group }> = [];
+  // === 1. Build ALL Diamond & Side-Vault Island Geometries ===
+  const zoneVisualGroups: Array<{ cx: number; cz: number; radius: number; grp: Group }> = [];
   for (const zone of map.zones) {
     const zGrp = new Group();
     group.add(zGrp);
-    zoneVisualGroups.push({ cz: zone.cz, grp: zGrp });
+    zoneVisualGroups.push({ cx: zone.cx, cz: zone.cz, radius: zone.radius, grp: zGrp });
     const pal = getThemePalette(zone.theme, map.chapter);
     const topMat = makeTerraceMaterial(zone);
 
@@ -446,32 +456,48 @@ export function createArchipelagoScene(
       disposables.push(g);
 
       const ringRimGeo = new RingGeometry(zone.holeRadius - 0.06, zone.holeRadius + 0.32, 56).rotateX(-Math.PI / 2);
-      const ringRimMat = new MeshBasicMaterial({
-        color: 0x4df0e6,
-        transparent: true,
-        opacity: 0.62,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      });
-      const ringRimMesh = new Mesh(ringRimGeo, ringRimMat);
-      ringRimMesh.position.set(zone.cx, 0.03, zone.cz);
-      zGrp.add(ringRimMesh);
-
-      // Sunken glowing star-rift astrolabe deep inside the central hole (y = -3.8m)
+      ringRimGeo.translate(zone.cx, 0.03, zone.cz);
       const sunkenGeo = new RingGeometry(zone.holeRadius * 0.48, zone.holeRadius * 0.56, 36).rotateX(-Math.PI / 2);
-      const sunkenMat = new MeshBasicMaterial({
-        color: 0x5be8ff,
+      sunkenGeo.translate(zone.cx, -3.6, zone.cz);
+      const rp1 = ringRimGeo.getAttribute('position') as BufferAttribute;
+      const rp2 = sunkenGeo.getAttribute('position') as BufferAttribute;
+      const ri1 = ringRimGeo.getIndex()!;
+      const ri2 = sunkenGeo.getIndex()!;
+      const rPos = new Float32Array((rp1.count + rp2.count) * 3);
+      const rCol = new Float32Array((rp1.count + rp2.count) * 3);
+      rPos.set(rp1.array as Float32Array, 0);
+      rPos.set(rp2.array as Float32Array, rp1.count * 3);
+      for (let vi = 0; vi < rp1.count; vi++) {
+        rCol[vi * 3] = 0.3 * 0.62;
+        rCol[vi * 3 + 1] = 0.94 * 0.62;
+        rCol[vi * 3 + 2] = 0.9 * 0.62;
+      }
+      for (let vi = 0; vi < rp2.count; vi++) {
+        const off = (rp1.count + vi) * 3;
+        rCol[off] = 0.36 * 0.34;
+        rCol[off + 1] = 0.91 * 0.34;
+        rCol[off + 2] = 1.0 * 0.34;
+      }
+      const rIdx = new Uint16Array(ri1.count + ri2.count);
+      rIdx.set(ri1.array as Uint16Array, 0);
+      for (let ki = 0; ki < ri2.count; ki++) rIdx[ri1.count + ki] = (ri2.array as Uint16Array)[ki]! + rp1.count;
+      ringRimGeo.dispose();
+      sunkenGeo.dispose();
+      const ringGlowGeo = new BufferGeometry();
+      ringGlowGeo.setAttribute('position', new BufferAttribute(rPos, 3));
+      ringGlowGeo.setAttribute('color', new BufferAttribute(rCol, 3));
+      ringGlowGeo.setIndex(new BufferAttribute(rIdx, 1));
+      const ringGlowMat = new MeshBasicMaterial({
+        vertexColors: true,
         transparent: true,
-        opacity: 0.34,
+        opacity: 1.0,
         side: DoubleSide,
         blending: AdditiveBlending,
         depthWrite: false,
       });
-      const sunkenMesh = new Mesh(sunkenGeo, sunkenMat);
-      sunkenMesh.position.set(zone.cx, -3.6, zone.cz);
-      zGrp.add(sunkenMesh);
-      disposables.push(ringRimGeo, ringRimMat, sunkenGeo, sunkenMat);
+      const ringGlowMesh = new Mesh(ringGlowGeo, ringGlowMat);
+      zGrp.add(ringGlowMesh);
+      disposables.push(ringGlowGeo, ringGlowMat);
 
       // Smooth overlapping cliff skirt blocks (no ugly piano-key gaps above y=0!)
       for (let i = 0; i < 44; i++) {
@@ -623,8 +649,16 @@ export function createArchipelagoScene(
   };
   disposables.push(bridgeMat);
 
-  const bridgeVisualGroups: Array<{ mz: number; grp: Group }> = [];
-  for (const bridge of map.bridges) {
+  const bridgeVisualGroups: Array<{
+    bridgeIndex: number;
+    mx: number;
+    mz: number;
+    isSideVault: boolean;
+    grp: Group;
+  }> = [];
+  for (let bi = 0; bi < map.bridges.length; bi++) {
+    const bridge = map.bridges[bi]!;
+    const isSideVault = bridge.routeKind === 'side_vault';
     const dx = bridge.x2 - bridge.x1;
     const dz = bridge.z2 - bridge.z1;
     const len = Math.hypot(dx, dz);
@@ -632,8 +666,12 @@ export function createArchipelagoScene(
     const mx = (bridge.x1 + bridge.x2) * 0.5;
     const mz = (bridge.z1 + bridge.z2) * 0.5;
     const bGrp = new Group();
+    if (isSideVault && !bridge.unlocked) {
+      bGrp.position.y = -6.2;
+      bGrp.visible = false;
+    }
     group.add(bGrp);
-    bridgeVisualGroups.push({ mz, grp: bGrp });
+    bridgeVisualGroups.push({ bridgeIndex: bi, mx, mz, isSideVault, grp: bGrp });
 
     // Main walkable causeway deck slab (flush at y=-0.015 beneath island flagstones)
     const deckGeo = new BoxGeometry(len + 2.4, 0.56, bridge.halfWidth * 2);
@@ -644,48 +682,65 @@ export function createArchipelagoScene(
     bGrp.add(deckMesh);
     disposables.push(deckGeo);
 
-    // Sculpted side balustrades & underside stone arch piers along the bridge span
+    // Sculpted side balustrades & underside stone arch piers along main bridge spans
     const segCount = Math.max(4, Math.round(len / 3.4));
     const ux = dx / len;
     const uz = dz / len;
     const px = -uz;
     const pz = ux;
-    for (let s = 1; s < segCount; s++) {
-      const t = s / segCount;
-      const bx = bridge.x1 + dx * t;
-      const bz = bridge.z1 + dz * t;
-      for (const side of [-1, 1]) {
-        cliffBlocks.push({
-          x: bx + px * side * (bridge.halfWidth - 0.18),
-          y: 0.12,
-          z: bz + pz * side * (bridge.halfWidth - 0.18),
-          sx: 1.55,
-          sy: 0.28,
-          sz: 0.28,
-          ry: -angle,
-          c: s % 2 === 0 ? 0xc98232 : 0x45526e,
-        });
-      }
-      if (s % 2 === 0) {
-        cliffBlocks.push({
-          x: bx,
-          y: -2.5,
-          z: bz,
-          sx: 1.8,
-          sy: 4.4,
-          sz: bridge.halfWidth * 1.55,
-          ry: -angle,
-          c: 0x252e45,
-        });
+    if (!isSideVault) {
+      for (let s = 1; s < segCount; s++) {
+        const t = s / segCount;
+        const bx = bridge.x1 + dx * t;
+        const bz = bridge.z1 + dz * t;
+        for (const side of [-1, 1]) {
+          cliffBlocks.push({
+            x: bx + px * side * (bridge.halfWidth - 0.18),
+            y: 0.12,
+            z: bz + pz * side * (bridge.halfWidth - 0.18),
+            sx: 1.55,
+            sy: 0.28,
+            sz: 0.28,
+            ry: -angle,
+            c: s % 2 === 0 ? 0xc98232 : 0x45526e,
+          });
+        }
+        if (s % 2 === 0) {
+          cliffBlocks.push({
+            x: bx,
+            y: -2.5,
+            z: bz,
+            sx: 1.8,
+            sy: 4.4,
+            sz: bridge.halfWidth * 1.55,
+            ry: -angle,
+            c: 0x252e45,
+          });
+        }
       }
     }
 
     // Sculpted Twin Forged-Copper Gate Pylons flanking the bridge entrance
+    const pylonX = isSideVault ? bridge.x1 : bridge.gateX;
+    const pylonZ = isSideVault ? bridge.z1 : bridge.gateZ;
     for (const side of [-1, 1]) {
       bridgePylons.push({
-        x: bridge.gateX + px * side * (bridge.halfWidth + 0.26),
-        z: bridge.gateZ + pz * side * (bridge.halfWidth + 0.26),
+        zoneIdx: bridge.fromZoneId,
+        x: pylonX + px * side * (bridge.halfWidth + 0.26),
+        z: pylonZ + pz * side * (bridge.halfWidth + 0.26),
         ry: -angle,
+      });
+    }
+
+    // Distinct 3D Bridgehead Route Signpost (Sword-Gun Armory vs Gilded Amphora Treasure, merged into fromZone -> 0 DC!)
+    if (bridge.routeKind === 'weapon' || bridge.routeKind === 'treasure') {
+      const signSide = bridge.routeKind === 'weapon' ? -1 : 1;
+      routeSignposts.push({
+        zoneIdx: bridge.fromZoneId,
+        routeKind: bridge.routeKind,
+        x: bridge.x1 - ux * 1.15 + px * signSide * (bridge.halfWidth + 1.25),
+        z: bridge.z1 - uz * 1.15 + pz * signSide * (bridge.halfWidth + 1.25),
+        ry: -angle + Math.PI * 0.5,
       });
     }
 
@@ -723,29 +778,42 @@ export function createArchipelagoScene(
     const barrierMesh = new Mesh(barrierGeo, barrierMat);
     barrierMesh.position.set(bridge.gateX, 1.16, bridge.gateZ);
     barrierMesh.rotation.y = -angle + Math.PI * 0.5;
+    barrierMesh.visible = !isSideVault && bridge.fromZoneId === 0;
     bGrp.add(barrierMesh);
     disposables.push(barrierGeo, barrierMat);
 
-    // Animated Chevron Starlight Conduit Strip (replaces harsh solid white rectangle when bridge unlocks!)
+    // Animated Chevron Starlight Conduit Strip (color-coded for Weapon vs Treasure vs Side-Vault!)
+    const guideColorHex =
+      bridge.routeKind === 'weapon'
+        ? 0x4df0e6
+        : bridge.routeKind === 'treasure'
+          ? 0xffc44d
+          : bridge.routeKind === 'side_vault'
+            ? 0xd896ff
+            : 0x3df5b0;
     const guideGeo = new PlaneGeometry(len * 0.86, 0.82).rotateX(-Math.PI / 2);
     const guideMat = new ShaderMaterial({
       transparent: true,
       depthWrite: false,
       side: DoubleSide,
       blending: AdditiveBlending,
-      uniforms: { uTime: timeUniform },
+      uniforms: {
+        uTime: timeUniform,
+        uTint: { value: new Color(guideColorHex) },
+      },
       vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `
         precision highp float;
         uniform float uTime;
+        uniform vec3 uTint;
         varying vec2 vUv;
         void main() {
           float endFade = smoothstep(0.0, 0.14, vUv.x) * smoothstep(1.0, 0.86, vUv.x);
           float crossY = abs(vUv.y - 0.5) * 2.0;
           float sideFade = pow(max(0.0, 1.0 - crossY), 1.8);
           float chevron = sin((vUv.x * 16.0 - crossY * 1.4 - uTime * 3.2) * 3.14159) * 0.5 + 0.5;
-          vec3 col = mix(vec3(0.28, 0.94, 0.88), vec3(1.0, 0.88, 0.46), pow(chevron, 2.0) * 0.55);
-          float alpha = endFade * sideFade * (0.18 + 0.46 * pow(chevron, 2.2));
+          vec3 col = mix(uTint, vec3(1.0, 0.94, 0.72), pow(chevron, 2.0) * 0.45);
+          float alpha = endFade * sideFade * (0.20 + 0.48 * pow(chevron, 2.2));
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -758,7 +826,7 @@ export function createArchipelagoScene(
     disposables.push(guideGeo, guideMat);
 
     bridgeBarriers.push({
-      toStage: bridge.toStage,
+      bridgeIndex: bi,
       barrierMesh,
       barrierMat,
       guideMesh,
@@ -900,6 +968,7 @@ export function createArchipelagoScene(
 
     disposables.push(outerMat, innerMat, progressMat, beamMat);
     portalVisuals.push({
+      zoneIdx: entry.zoneIdx,
       stageIndex: entry.stageIndex,
       kind: entry.kind,
       outerRing,
@@ -918,6 +987,15 @@ export function createArchipelagoScene(
   if (portalBaseInst.instanceColor) portalBaseInst.instanceColor.needsUpdate = true;
   group.add(portalBaseInst);
   disposables.push(portalBaseInst);
+
+  // Physical Forged-Bronze Rune Portcullis Gate for Sealed Unchosen Sibling Bridges (0 DC when count === 0!)
+  const sealedGateGeo = bakeBronzeSealPortcullisGeometry();
+  const sealedGateInst = new InstancedMesh(sealedGateGeo, voxelMat, Math.max(1, map.bridges.length));
+  sealedGateInst.frustumCulled = false;
+  sealedGateInst.count = 0;
+  sealedGateInst.visible = false;
+  group.add(sealedGateInst);
+  disposables.push(sealedGateGeo, sealedGateInst);
 
   // === 2c. Batched Chapter-Specific Arena Hazards (At most 1-2 InstancedMeshes for the active chapter!) ===
   // Ch 2: Glaze Fuse Channels + Live Traveling Fire Pulses
@@ -1117,11 +1195,12 @@ export function createArchipelagoScene(
     return merged;
   };
 
-  const nearestZoneIndex = (z: number): number => {
+  const nearestZoneIndex = (x: number, z: number): number => {
     let best = 0;
     let bestDist = Infinity;
     for (let zi = 0; zi < zoneVisualGroups.length; zi++) {
-      const d = Math.abs(zoneVisualGroups[zi]!.cz - z);
+      const zg = zoneVisualGroups[zi]!;
+      const d = Math.hypot(zg.cx - x, zg.cz - z);
       if (d < bestDist) {
         bestDist = d;
         best = zi;
@@ -1135,8 +1214,10 @@ export function createArchipelagoScene(
   const lanternGeo = bakeCopperLanternGeometry();
   const obeliskGeo = bakePortalObeliskGeometry();
   const pylonGeo = bakeBridgeGatePylonGeometry();
+  const weaponSignGeo = bakeWeaponSignpostGeometry();
+  const treasureSignGeo = bakeTreasureSignpostGeometry();
 
-  // Group static foliage (occVoxelMat) & static metalwork/obelisks/pylons/portalBases (voxelMat) per zone -> 2 Meshes/zone total!
+  // Group static foliage (occVoxelMat) & static metalwork/obelisks/pylons/signposts/portalBases (voxelMat) per zone -> 2 Meshes/zone total!
   const zoneOccBuckets: Array<Array<{ geo: BufferGeometry; x: number; y: number; z: number; ry: number; sc: number; tint?: number }>> =
     zoneVisualGroups.map(() => []);
   const zoneTrimBuckets: Array<Array<{ geo: BufferGeometry; x: number; y: number; z: number; ry: number; sc: number; tint?: number }>> =
@@ -1144,23 +1225,34 @@ export function createArchipelagoScene(
 
   for (let i = 0; i < allCypress.length; i++) {
     const b = allCypress[i]!;
-    zoneOccBuckets[nearestZoneIndex(b.z)]!.push({ geo: cypressGeo, x: b.x, y: 0, z: b.z, ry: b.ry, sc: b.sc });
+    zoneOccBuckets[nearestZoneIndex(b.x, b.z)]!.push({ geo: cypressGeo, x: b.x, y: 0, z: b.z, ry: b.ry, sc: b.sc });
   }
   for (let i = 0; i < allCrystals.length; i++) {
     const b = allCrystals[i]!;
-    zoneOccBuckets[nearestZoneIndex(b.z)]!.push({ geo: crystalGeo, x: b.x, y: 0, z: b.z, ry: b.ry, sc: b.sc });
+    zoneOccBuckets[nearestZoneIndex(b.x, b.z)]!.push({ geo: crystalGeo, x: b.x, y: 0, z: b.z, ry: b.ry, sc: b.sc });
   }
   for (let i = 0; i < allLanterns.length; i++) {
     const l = allLanterns[i]!;
-    zoneTrimBuckets[nearestZoneIndex(l.z)]!.push({ geo: lanternGeo, x: l.x, y: 0, z: l.z, ry: i * 0.78, sc: 1 });
+    zoneTrimBuckets[nearestZoneIndex(l.x, l.z)]!.push({ geo: lanternGeo, x: l.x, y: 0, z: l.z, ry: i * 0.78, sc: 1 });
   }
   for (let i = 0; i < portalObelisks.length; i++) {
     const ob = portalObelisks[i]!;
-    zoneTrimBuckets[nearestZoneIndex(ob.z)]!.push({ geo: obeliskGeo, x: ob.x, y: 0, z: ob.z, ry: ob.ry, sc: 1, tint: ob.c });
+    zoneTrimBuckets[nearestZoneIndex(ob.x, ob.z)]!.push({ geo: obeliskGeo, x: ob.x, y: 0, z: ob.z, ry: ob.ry, sc: 1, tint: ob.c });
   }
   for (let i = 0; i < bridgePylons.length; i++) {
     const py = bridgePylons[i]!;
-    zoneTrimBuckets[nearestZoneIndex(py.z)]!.push({ geo: pylonGeo, x: py.x, y: 0, z: py.z, ry: py.ry, sc: 1 });
+    zoneTrimBuckets[py.zoneIdx]!.push({ geo: pylonGeo, x: py.x, y: 0, z: py.z, ry: py.ry, sc: 1 });
+  }
+  for (let i = 0; i < routeSignposts.length; i++) {
+    const rs = routeSignposts[i]!;
+    zoneTrimBuckets[rs.zoneIdx]!.push({
+      geo: rs.routeKind === 'weapon' ? weaponSignGeo : treasureSignGeo,
+      x: rs.x,
+      y: 0,
+      z: rs.z,
+      ry: rs.ry,
+      sc: 1,
+    });
   }
   for (let pi = 0; pi < portalEntries.length; pi++) {
     const entry = portalEntries[pi]!;
@@ -1199,6 +1291,8 @@ export function createArchipelagoScene(
   lanternGeo.dispose();
   obeliskGeo.dispose();
   pylonGeo.dispose();
+  weaponSignGeo.dispose();
+  treasureSignGeo.dispose();
 
   const glowTex = createSoftGlowTexture();
   const lanternGlowGeo = new PlaneGeometry(2.1, 2.1);
@@ -1216,22 +1310,33 @@ export function createArchipelagoScene(
   group.add(lanternGlowInst);
   disposables.push(glowTex, lanternGlowGeo, lanternGlowMat, lanternGlowInst);
 
+  const inViewXZ = (focusX: number, focusZ: number, x: number, z: number, padX = 0, padZ = 0): boolean =>
+    Math.abs(x - focusX) <= 21 + padX && z >= focusZ - 26 - padZ && z <= focusZ + 15 + padZ;
+
+  let lastWindowX = 1e9;
   let lastWindowZ = 1e9;
-  const syncFocusWindow = (focusZ: number): void => {
-    if (Math.abs(focusZ - lastWindowZ) < 2.5) return;
+  const syncFocusWindow = (focusX: number, focusZ: number): void => {
+    if (Math.abs(focusX - lastWindowX) < 2.2 && Math.abs(focusZ - lastWindowZ) < 2.2) return;
+    lastWindowX = focusX;
     lastWindowZ = focusZ;
-    const inZ = (z: number, pad = 0): boolean => z >= focusZ - 26 - pad && z <= focusZ + 14 + pad;
+
     for (let i = 0; i < zoneVisualGroups.length; i++) {
-      zoneVisualGroups[i]!.grp.visible = inZ(zoneVisualGroups[i]!.cz, 13);
+      const zg = zoneVisualGroups[i]!;
+      const px = Math.max(12.5, zg.radius * 0.56);
+      const pz = Math.max(13, zg.radius * 0.54);
+      zg.grp.visible = inViewXZ(focusX, focusZ, zg.cx, zg.cz, px, pz);
     }
     for (let i = 0; i < bridgeVisualGroups.length; i++) {
-      bridgeVisualGroups[i]!.grp.visible = inZ(bridgeVisualGroups[i]!.mz, 9);
+      const bg = bridgeVisualGroups[i]!;
+      if (!bg.isSideVault) {
+        bg.grp.visible = inViewXZ(focusX, focusZ, bg.mx, bg.mz, 12, 11);
+      }
     }
 
     let cCnt = 0;
     for (let i = 0; i < cliffBlocks.length; i++) {
       const b = cliffBlocks[i]!;
-      if (!inZ(b.z, 4)) continue;
+      if (!inViewXZ(focusX, focusZ, b.x, b.z, 5, 5)) continue;
       dummy.position.set(b.x, b.y, b.z);
       dummy.rotation.set(0, b.ry, 0);
       dummy.scale.set(b.sx, b.sy, b.sz);
@@ -1248,7 +1353,7 @@ export function createArchipelagoScene(
     let lCnt = 0;
     for (let i = 0; i < allLanterns.length; i++) {
       const l = allLanterns[i]!;
-      if (!inZ(l.z, 4)) continue;
+      if (!inViewXZ(focusX, focusZ, l.x, l.z, 5, 5)) continue;
       dummy.position.set(l.x, 1.82, l.z);
       dummy.rotation.set(-0.68, 0, 0);
       dummy.scale.setScalar(1.0);
@@ -1268,7 +1373,7 @@ export function createArchipelagoScene(
       let fCnt = 0;
       for (let i = 0; i < fuseSegments.length; i++) {
         const fs = fuseSegments[i]!;
-        if (!inZ(fs.z, 6)) continue;
+        if (!inViewXZ(focusX, focusZ, fs.x, fs.z, 7, 7)) continue;
         dummy.position.set(fs.x, 0.01, fs.z);
         dummy.rotation.set(0, fs.ry, 0);
         dummy.scale.set(1.0, 1.0, fs.scZ);
@@ -1279,8 +1384,24 @@ export function createArchipelagoScene(
       fuseChannelInst.visible = fCnt > 0;
       if (fCnt > 0) fuseChannelInst.instanceMatrix.needsUpdate = true;
     }
+
+    if (mirrorPanelInst) {
+      let mCnt = 0;
+      for (let i = 0; i < map.mirrorPanels.length; i++) {
+        const mp = map.mirrorPanels[i]!;
+        if (!inViewXZ(focusX, focusZ, mp.x, mp.z, 8, 8)) continue;
+        dummy.position.set(mp.x, 0, mp.z);
+        dummy.rotation.set(0, Math.atan2(mp.normalX, mp.normalZ), 0);
+        dummy.scale.set(mp.halfWidth / 1.75, 1.0, 1.0);
+        dummy.updateMatrix();
+        mirrorPanelInst.setMatrixAt(mCnt++, dummy.matrix);
+      }
+      mirrorPanelInst.count = mCnt;
+      mirrorPanelInst.visible = mCnt > 0;
+      if (mCnt > 0) mirrorPanelInst.instanceMatrix.needsUpdate = true;
+    }
   };
-  syncFocusWindow(0);
+  syncFocusWindow(0, 0);
 
   return {
     group,
@@ -1291,12 +1412,14 @@ export function createArchipelagoScene(
       liveMap: ArchipelagoMap,
       extractingStage: number,
       extractionProgress: number,
+      focusX = 0,
       focusZ = 0,
       descentProgress = 0,
       glazePulses = [],
       windStates = [],
+      extractingZoneId = -1,
     ) {
-      syncFocusWindow(focusZ);
+      syncFocusWindow(focusX, focusZ);
       timeUniform.value = time;
       const start = Math.max(0, craters.length - 8);
       for (let i = 0; i < 8; i++) {
@@ -1304,27 +1427,72 @@ export function createArchipelagoScene(
         if (cr) craterUniforms[i]!.set(cr.x, cr.z, cr.radius, cr.age);
         else craterUniforms[i]!.set(0, 0, 0, 0);
       }
+
+      let sealedGateCount = 0;
       for (let i = 0; i < bridgeBarriers.length; i++) {
         const bb = bridgeBarriers[i]!;
-        const unlocked = unlockedStage >= bb.toStage;
-        bb.barrierMesh.visible = !unlocked;
-        if (!unlocked) {
+        const liveBridge = liveMap.bridges[bb.bridgeIndex];
+        const bg = bridgeVisualGroups[bb.bridgeIndex];
+        if (!liveBridge || !bg) continue;
+        const fromZone = liveMap.zones[liveBridge.fromZoneId];
+        const toZone = liveMap.zones[liveBridge.toZoneId];
+
+        if (liveBridge.routeKind === 'side_vault') {
+          bb.barrierMesh.visible = false;
+          const inWin = inViewXZ(focusX, focusZ, bg.mx, bg.mz, 12, 11);
+          if (liveBridge.unlocked) {
+            bg.grp.visible = inWin;
+            bg.grp.position.y += (0 - bg.grp.position.y) * 0.16;
+            if (Math.abs(bg.grp.position.y) < 0.01) bg.grp.position.y = 0;
+            bb.guideMesh.visible = inWin;
+          } else {
+            bg.grp.position.y = -6.2;
+            bg.grp.visible = false;
+            bb.guideMesh.visible = false;
+          }
+          continue;
+        }
+
+        const isOpen = (liveBridge.unlocked || unlockedStage >= liveBridge.toStage) && !liveBridge.sealedByChoice;
+        const showBarrier = !isOpen && !liveBridge.sealedByChoice && Boolean(fromZone?.activated);
+        bb.barrierMesh.visible = showBarrier;
+        if (showBarrier) {
           bb.barrierMat.uniforms.uPulse!.value = 0.58 + Math.sin(time * 4.8 + i) * 0.16;
         }
-        const highlightGuide = unlockedStage === bb.toStage;
-        bb.guideMesh.visible = highlightGuide;
+        bb.guideMesh.visible = isOpen && !toZone?.activated;
+
+        if (
+          liveBridge.sealedByChoice &&
+          Boolean(fromZone?.activated) &&
+          inViewXZ(focusX, focusZ, liveBridge.gateX, liveBridge.gateZ, 9, 9)
+        ) {
+          dummy.position.set(liveBridge.gateX, 0, liveBridge.gateZ);
+          dummy.rotation.set(0, -liveBridge.gateAngle + Math.PI * 0.5, 0);
+          dummy.scale.set(liveBridge.halfWidth / 2.95, 1.0, 1.0);
+          dummy.updateMatrix();
+          sealedGateInst.setMatrixAt(sealedGateCount, dummy.matrix);
+          sealedGateInst.setColorAt(sealedGateCount, tmpColor.setHex(0xffffff));
+          sealedGateCount++;
+        }
       }
+      sealedGateInst.count = sealedGateCount;
+      sealedGateInst.visible = sealedGateCount > 0;
+      if (sealedGateCount > 0) {
+        sealedGateInst.instanceMatrix.needsUpdate = true;
+        if (sealedGateInst.instanceColor) sealedGateInst.instanceColor.needsUpdate = true;
+      }
+
       for (let i = 0; i < portalVisuals.length; i++) {
         const pv = portalVisuals[i]!;
-        const zone = liveMap.zones[pv.stageIndex - 1];
+        const zone = liveMap.zones[pv.zoneIdx];
         const isDescent = pv.kind === 'descent';
         const spec = isDescent ? zone?.descentPortal : zone?.portal;
         const active = Boolean(spec?.active && spec?.enabled);
-        const prog = isDescent
-          ? descentProgress
-          : extractingStage === pv.stageIndex
-            ? extractionProgress
-            : 0;
+        const matchExtract =
+          extractingZoneId >= 0
+            ? pv.zoneIdx === extractingZoneId
+            : extractingStage === pv.stageIndex;
+        const prog = isDescent ? descentProgress : matchExtract ? extractionProgress : 0;
         const channeling = active && prog > 0.01;
 
         pv.outerRing.visible = active;
@@ -1392,11 +1560,10 @@ export function createArchipelagoScene(
       // Ch 3: Animate wind-lane directional chevrons (calm -> 1.4s warning -> 2.4s active gale)
       if (windChevronInst) {
         let wIdx = 0;
-        const inZ = (z: number): boolean => z >= focusZ - 42 && z <= focusZ + 28;
         for (let li = 0; li < windStates.length; li++) {
           const ws = windStates[li]!;
           const sp = ws.spec;
-          if (!inZ(sp.cz)) continue;
+          if (!inViewXZ(focusX, focusZ, sp.cx, sp.cz, sp.halfLength + 6, 12)) continue;
           const ry = Math.atan2(sp.dirX, sp.dirZ);
           const perpX = -sp.dirZ;
           const perpZ = sp.dirX;
@@ -1433,16 +1600,18 @@ export function createArchipelagoScene(
         }
       }
 
-      // Ch 5: Sync Celestial Balance Counterweight Plates (physical depression + golden charge glow)
+      // Ch 5: Sync Celestial Balance Counterweight Plates (physical depression + golden charge glow, 2D culled)
       if (balancePlateInst && liveMap.balancePlates.length > 0) {
+        let bpCount = 0;
         for (let i = 0; i < liveMap.balancePlates.length; i++) {
           const bp = liveMap.balancePlates[i]!;
+          if (!inViewXZ(focusX, focusZ, bp.x, bp.z, 10, 10)) continue;
           const depressY = -0.095 * bp.charge;
           dummy.position.set(bp.x, depressY, bp.z);
           dummy.rotation.set(0, bp.charge * 0.25, 0);
           dummy.scale.setScalar((bp.radius / 2.45) * (1 + bp.charge * 0.04));
           dummy.updateMatrix();
-          balancePlateInst.setMatrixAt(i, dummy.matrix);
+          balancePlateInst.setMatrixAt(bpCount, dummy.matrix);
           const hex =
             bp.cooldown > 0
               ? 0x76829e
@@ -1451,10 +1620,15 @@ export function createArchipelagoScene(
                   ? 0xfff099
                   : 0xffae42
                 : 0xffffff;
-          balancePlateInst.setColorAt(i, tmpColor.setHex(hex));
+          balancePlateInst.setColorAt(bpCount, tmpColor.setHex(hex));
+          bpCount++;
         }
-        balancePlateInst.instanceMatrix.needsUpdate = true;
-        if (balancePlateInst.instanceColor) balancePlateInst.instanceColor.needsUpdate = true;
+        balancePlateInst.count = bpCount;
+        balancePlateInst.visible = bpCount > 0;
+        if (bpCount > 0) {
+          balancePlateInst.instanceMatrix.needsUpdate = true;
+          if (balancePlateInst.instanceColor) balancePlateInst.instanceColor.needsUpdate = true;
+        }
       }
 
       lanternGlowMat.opacity = 0.44 + Math.sin(time * 3.1) * 0.06;
@@ -1723,4 +1897,59 @@ function bakeCopperLanternGeometry(): BufferGeometry {
   b.box(2, 16, 2, 5, 16, 5, 0x36425e);
   b.box(3, 17, 3, 4, 17, 4, 0xf5c676, 0.45);
   return b.bake(0.125);
+}
+
+/** Left Armory Route Signpost: Bronze Sword-and-Cannon Totem with Cyan-Steel Star Crest */
+function bakeWeaponSignpostGeometry(): BufferGeometry {
+  const b = new VoxelGridBuilder(12, 24, 10);
+  // Heavy slate-bronze base
+  b.box(2, 0, 2, 9, 2, 7, 0x242e44);
+  b.box(3, 3, 3, 8, 5, 6, 0xa86b2c);
+  // Central forged-bronze standard post + crossguard
+  b.box(5, 6, 4, 6, 13, 5, 0xd98f38);
+  b.box(1, 12, 3, 10, 13, 6, 0xe8ab48);
+  // Crossed Gun Barrel & Glowing Cyan-Steel Broadsword Blade!
+  b.box(1, 14, 4, 10, 15, 5, 0x3b4966);
+  b.box(9, 14, 4, 11, 16, 5, 0xf5c676);
+  b.box(4, 14, 4, 7, 21, 5, 0x52f2e8, 0.88);
+  b.box(5, 21, 4, 6, 23, 5, 0xd8fffc, 1.0);
+  return b.bake(0.12);
+}
+
+/** Right Treasure Route Signpost: Gilded Imperial Amphora Column with Radiant Amber Relic Gem */
+function bakeTreasureSignpostGeometry(): BufferGeometry {
+  const b = new VoxelGridBuilder(12, 24, 12);
+  // Stepped obsidian-gold plinth
+  b.box(2, 0, 2, 9, 2, 9, 0x282136);
+  b.box(3, 3, 3, 8, 7, 8, 0xc98232);
+  // Sculpted Gilded Treasure Amphora Urn + Twin Handles
+  b.ellipsoid(5.5, 12.5, 5.5, 4.2, 4.4, 4.2, 0xf5b942, 0.25);
+  b.cylinderY(5.5, 5.5, 4.4, 12, 13, 0xffe484, 0.55);
+  b.box(1, 11, 5, 2, 15, 6, 0xe09b38);
+  b.box(9, 11, 5, 10, 15, 6, 0xe09b38);
+  b.cylinderY(5.5, 5.5, 2.6, 17, 18, 0xd98f38);
+  // Crowned Radiant Gold-Amber Relic Gem
+  b.box(4, 19, 4, 7, 22, 7, 0xffd866, 0.96);
+  b.box(5, 22, 5, 6, 23, 6, 0xfff8c8, 1.0);
+  return b.bake(0.12);
+}
+
+/** Physical Bronze Rune Seal Portcullis Gate blocking unchosen sibling bridges after route commitment */
+function bakeBronzeSealPortcullisGeometry(): BufferGeometry {
+  // ~5.9m wide (36 * 0.164), ~2.95m tall (18 * 0.164), ~0.82m deep (5 * 0.164)
+  const b = new VoxelGridBuilder(36, 18, 5);
+  // Threshold sill & heavy bronze header lintel
+  b.box(0, 0, 1, 35, 1, 3, 0x24283b);
+  b.box(0, 15, 0, 35, 17, 4, 0xa86428);
+  b.box(1, 9, 1, 34, 10, 3, 0xc97b30);
+  // Forged vertical bronze portcullis bars
+  for (let x = 2; x <= 33; x += 5) {
+    b.box(x, 1, 1, x + 1, 15, 3, 0x8f5324);
+    b.box(x, 16, 1, x + 1, 17, 3, 0xf5b952);
+  }
+  // Central Glowing Crimson-Gold Lock Sigil Emblem
+  b.box(14, 6, 0, 21, 13, 4, 0x3b1f2b);
+  b.box(15, 7, 0, 20, 12, 4, 0xff4769, 0.92);
+  b.box(17, 8, 0, 18, 11, 4, 0xffd866, 1.0);
+  return b.bake(0.164);
 }

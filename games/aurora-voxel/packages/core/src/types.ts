@@ -91,6 +91,7 @@ export interface RaidSettlement {
 
 export interface ExtractionPortalSpec {
   stageIndex: number;
+  zoneId?: number;
   x: number;
   z: number;
   radius: number;
@@ -101,6 +102,7 @@ export interface ExtractionPortalSpec {
 export interface GlazeFuseLink {
   id: number;
   stageIndex: number;
+  zoneId?: number;
   propIdA: number;
   propIdB: number;
   x1: number;
@@ -113,6 +115,7 @@ export interface GlazeFusePulse {
   id: number;
   linkId: number;
   stageIndex: number;
+  zoneId?: number;
   fromX: number;
   fromZ: number;
   toX: number;
@@ -125,6 +128,7 @@ export interface GlazeFusePulse {
 export interface WindLaneSpec {
   id: number;
   stageIndex: number;
+  zoneId?: number;
   cx: number;
   cz: number;
   dirX: number;
@@ -145,6 +149,7 @@ export interface WindLaneState {
 export interface MirrorPanelSpec {
   id: number;
   stageIndex: number;
+  zoneId?: number;
   x: number;
   z: number;
   normalX: number;
@@ -157,6 +162,7 @@ export interface BalancePlateSpec {
   id: number;
   pairId: number;
   stageIndex: number;
+  zoneId?: number;
   side: 'left' | 'right';
   x: number;
   z: number;
@@ -185,11 +191,12 @@ export interface InputState {
   chargeJustReleased?: boolean;
 }
 
-export type PropKind = 'jar' | 'pillar' | 'parapet' | 'brazier';
+export type PropKind = 'jar' | 'pillar' | 'parapet' | 'brazier' | 'vault_seal';
 
 export interface PropEntity {
   id: number;
   stageIndex: number;
+  zoneId?: number;
   kind: PropKind;
   x: number;
   z: number;
@@ -204,6 +211,7 @@ export interface PropEntity {
   hitDirZ: number;
   damageStage: 0 | 1 | 2;
   respawnTimer?: number;
+  sealExpired?: boolean;
 }
 
 export interface BonsaiSpot {
@@ -249,9 +257,25 @@ export interface BlackHoleEntity {
 
 export type IslandTheme = 'outpost' | 'kiln_bombs' | 'cliff_gauntlet' | 'boss_sanctum';
 export type IslandShape = 'octagon' | 'twin_fortress' | 'ring' | 'citadel';
+export type IslandNodeId = '1' | '2W' | '2T' | '3W' | '3M' | '3T' | '4B' | 'SV_L' | 'SV_R';
+export type BridgeRouteKind = 'weapon' | 'treasure' | 'boss' | 'side_vault';
+export type RouteBiasKind = 'weapon' | 'treasure' | 'side_vault';
+export type SideVaultState = 'idle' | 'countdown' | 'unlocked' | 'expired';
+export type ChestVariant = 'standard' | 'side_vault';
 
 export interface IslandZone {
-  stageIndex: number; // 1..4
+  zoneId: number;
+  nodeId: IslandNodeId;
+  stageIndex: number; // islandOrdinal 1..4
+  routeKind: 'start' | 'weapon' | 'treasure' | 'mixed' | 'boss' | 'side_vault';
+  resolvedRouteKind?: 'weapon' | 'treasure';
+  isSideVault?: boolean;
+  parentZoneId?: number;
+  sideBridgeId?: number;
+  sideVaultState?: SideVaultState;
+  sideVaultTimer?: number;
+  sideVaultSealPropId?: number;
+  lockedByChoice?: boolean;
   theme: IslandTheme;
   shape: IslandShape;
   title: string;
@@ -282,14 +306,23 @@ export interface IslandZone {
 
 export interface BridgeSpan {
   id: number;
+  fromZoneId: number;
+  toZoneId: number;
+  fromNodeId: IslandNodeId;
+  toNodeId: IslandNodeId;
   fromStage: number;
   toStage: number;
+  routeKind: BridgeRouteKind;
+  label: string;
+  unlocked: boolean;
+  sealedByChoice: boolean;
+  committed: boolean;
   x1: number;
   z1: number;
   x2: number;
   z2: number;
   halfWidth: number;
-  /** Barrier center position blocking entry until fromStage is cleared */
+  /** Barrier center position blocking entry until fromZone is cleared */
   gateX: number;
   gateZ: number;
   gateAngle: number;
@@ -455,6 +488,11 @@ export interface PickupEntity {
   /** Attached permanent GearItem for 'loot' drops & loot crates */
   gearItem?: GearItem;
   rarity?: LootRarity;
+  chestVariant?: ChestVariant;
+  routeBias?: RouteBiasKind | null;
+  lockpickProgress?: number;
+  lockpickDuration?: number;
+  zoneId?: number;
 }
 
 export type EnemyKind = 'roller' | 'prism' | 'sentinel' | 'sniper' | 'bomber' | 'boss';
@@ -474,6 +512,7 @@ export type BossTelegraphKind =
 export interface EnemyState {
   id: number;
   stageIndex: number;
+  zoneId?: number;
   kind: EnemyKind;
   bossId?: BossId;
   isElite: boolean;
@@ -627,12 +666,38 @@ export type SimEvent =
   | { type: 'boss_phase2'; x: number; z: number }
   | { type: 'boss_stunned'; x: number; y: number; z: number; reason?: string }
   | { type: 'chapter_boss_cleared'; chapter: ChapterId; depthTier: number }
-  | { type: 'bridge_unlocked'; bridgeId: number; x: number; z: number; toStage: number }
-  | { type: 'zone_entered'; stageIndex: number; theme: IslandTheme }
+  | { type: 'bridge_unlocked'; bridgeId: number; x: number; z: number; toStage: number; routeKind?: BridgeRouteKind }
+  | {
+      type: 'route_committed';
+      bridgeId: number;
+      routeKind: BridgeRouteKind;
+      sealedBridgeIds: number[];
+      x: number;
+      z: number;
+    }
+  | { type: 'side_vault_unlocked'; bridgeId: number; zoneId: number; x: number; z: number }
+  | { type: 'side_vault_expired'; zoneId: number; x: number; z: number }
+  | { type: 'zone_entered'; stageIndex: number; zoneId: number; theme: IslandTheme; isSideVault?: boolean }
   | { type: 'player_damaged'; amount: number; shielded: boolean }
   | { type: 'pickup_collected'; kind: PickupKind; x: number; z: number; value: number }
   | { type: 'overdrive_triggered'; x: number; z: number }
-  | { type: 'chest_opened'; x: number; z: number }
+  | {
+      type: 'chest_lockpick_interrupted';
+      chestId: number;
+      reason: 'damaged' | 'left_circle';
+      x: number;
+      z: number;
+    }
+  | {
+      type: 'chest_opened';
+      chestId: number;
+      x: number;
+      z: number;
+      chestVariant: ChestVariant;
+      appraisedItems: GearItem[];
+      safeForModal: boolean;
+    }
+  | { type: 'chest_double_appraised'; chestId: number; item: GearItem; x: number; z: number }
   | { type: 'revive_triggered'; x: number; z: number }
   | { type: 'upgrade_picked'; upgradeId: UpgradeId | 'shrine_heal'; level: number }
   | { type: 'upgrade_rerolled' }
@@ -647,6 +712,33 @@ export type SimEvent =
   | { type: 'depth_descended'; depthTier: number }
   | { type: 'run_ended'; victory: boolean; extracted?: boolean };
 
+export interface HudRouteCallout {
+  bridgeId: number;
+  routeKind: 'weapon' | 'treasure';
+  label: string;
+  x: number;
+  z: number;
+  unlocked: boolean;
+  sealedByChoice: boolean;
+}
+
+export interface HudVaultSealStatus {
+  zoneId: number;
+  state: SideVaultState;
+  secondsLeft: number;
+  x: number;
+  z: number;
+}
+
+export interface HudLockpickStatus {
+  chestId: number;
+  chestVariant: ChestVariant;
+  progress: number;
+  remainingSeconds: number;
+  x: number;
+  z: number;
+}
+
 export interface HudViewModel {
   phase: RunPhase;
   chapter: ChapterId;
@@ -660,6 +752,8 @@ export interface HudViewModel {
   weaponPermanentRarity: LootRarity;
   weaponPermanentRarities: Record<WeaponId, LootRarity>;
   stageIndex: number;
+  activeZoneId: number;
+  isOnSideVault: boolean;
   unlockedStage: number;
   totalStages: number;
   stageTitle: string;
@@ -709,6 +803,10 @@ export interface HudViewModel {
   extractionBonusStardust: number;
   nearestParryOrbDist: number;
   lockedGateWorldPos: { x: number; z: number; remaining: number } | null;
+  routeCallouts: HudRouteCallout[];
+  vaultSealStatus: HudVaultSealStatus | null;
+  lockpickingChest: HudLockpickStatus | null;
+  doubleChestAppraisalAvailable: boolean;
   extracting: boolean;
   extractionProgress: number;
   extractionSecondsLeft: number;

@@ -6,6 +6,7 @@ import type {
   GearItem,
   LootRarity,
   PlayerLoadout,
+  RouteBiasKind,
   ValuableKind,
   VaultState,
   WeaponId,
@@ -362,6 +363,35 @@ export interface RollLootOptions {
   chapter?: ChapterId;
   depthTier?: number;
   isElite?: boolean;
+  routeBias?: RouteBiasKind | null;
+}
+
+function pickWeightedWeapon(rng: SeededRng, tracked: WeaponId | null, strongTrack = false): WeaponId {
+  const weapons: WeaponId[] = ['pistol', 'shotgun', 'railgun'];
+  if (tracked && weapons.indexOf(tracked) >= 0) {
+    const trackedWeight = strongTrack ? 4.4 : 3.2;
+    let totalW = 0;
+    const weights: number[] = [];
+    for (let i = 0; i < weapons.length; i++) {
+      const weight = weapons[i] === tracked ? trackedWeight : 1.0;
+      weights.push(weight);
+      totalW += weight;
+    }
+    let pick = rng.next() * totalW;
+    for (let i = 0; i < weapons.length; i++) {
+      pick -= weights[i]!;
+      if (pick <= 0) return weapons[i]!;
+    }
+    return tracked;
+  }
+  return weapons[Math.floor(rng.next() * weapons.length) % weapons.length]!;
+}
+
+function resolveValuableKindForRarity(rng: SeededRng, rarity: LootRarity, depthTier: number): ValuableKind {
+  if (rarity === 'epic') {
+    return depthTier >= 2 && rng.next() < 0.35 ? 'celestial_seal' : 'kiln_heart';
+  }
+  return rarity === 'rare' ? 'astrolabe' : 'shard';
 }
 
 export function rollLootItem(
@@ -373,49 +403,79 @@ export function rollLootItem(
 ): GearItem {
   const chapter = options.chapter ?? 1;
   const depthTier = options.depthTier ?? 1;
-  const eliteDepthOffset = options.isElite && depthTier >= 2 ? 1 : 0;
-  const rarity = rollLootRarity(rng, stageIndex, source, difficulty, chapter, depthTier + eliteDepthOffset);
+  const routeBias = options.routeBias ?? null;
+  const eliteDepthOffset = (options.isElite && depthTier >= 2 ? 1 : 0) + (routeBias === 'side_vault' ? 1 : 0);
+  const effectiveStage = routeBias === 'side_vault' ? Math.max(3, stageIndex + 1) : stageIndex;
+  let rarity = rollLootRarity(rng, effectiveStage, source, difficulty, chapter, depthTier + eliteDepthOffset);
+  if (routeBias === 'side_vault' && (rarity === 'common' || rarity === 'uncommon')) {
+    rarity = 'rare';
+  }
+  if (routeBias === 'weapon' && source === 'crate' && stageIndex >= 2 && rarity === 'common') {
+    rarity = 'uncommon';
+  }
+
+  const tracked = options.trackedWeaponId ?? null;
+  const cores: CoreRelicKind[] = ['aegis', 'thruster', 'prism'];
+
+  // Left Armory Route: Crate is 100% Weapon (with elevated trackedWeaponId weight!); Enemy strongly favors Weapons
+  if (routeBias === 'weapon') {
+    if (source === 'crate') {
+      return makeWeaponGear(pickWeightedWeapon(rng, tracked, true), rarity, options.uid);
+    }
+    const rW = rng.next();
+    if (rW < 0.72) {
+      return makeWeaponGear(pickWeightedWeapon(rng, tracked, true), rarity, options.uid);
+    }
+    if (rW < 0.88) {
+      const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
+      return makeCoreGear(c, rarity, options.uid);
+    }
+    return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+  }
+
+  // Right Treasure Kiln Route: Crate is 100% Antique or Core Relic; Enemy strongly favors Antiques & Cores
+  if (routeBias === 'treasure') {
+    if (source === 'crate') {
+      if (rng.next() < 0.64) {
+        return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+      }
+      const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
+      return makeCoreGear(c, rarity, options.uid);
+    }
+    const rT = rng.next();
+    if (rT < 0.58) {
+      return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+    }
+    if (rT < 0.86) {
+      const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
+      return makeCoreGear(c, rarity, options.uid);
+    }
+    return makeWeaponGear(pickWeightedWeapon(rng, tracked, false), rarity, options.uid);
+  }
+
+  // Side Vault Grand Reliquary Chest: high-value Antique (50%), Weapon (32%), or Core Relic (18%), Rare/Epic (0% Legendary)
+  if (routeBias === 'side_vault') {
+    const rS = rng.next();
+    if (rS < 0.5) {
+      return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
+    }
+    if (rS < 0.82) {
+      return makeWeaponGear(pickWeightedWeapon(rng, tracked, true), rarity, options.uid);
+    }
+    const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
+    return makeCoreGear(c, rarity, options.uid);
+  }
+
   const rollType = rng.next();
   const valuableThreshold = depthTier >= 2 && (source === 'boss' || options.isElite) ? 0.44 : 0.36;
 
-  // High-value extraction valuables (~36-44% of drops), weapons (~42%), core relics (~22%)
+  // Balanced default pool: Extraction valuables (~36-44%), weapons (~42%), core relics (~22%)
   if (rollType < valuableThreshold) {
-    const valKind: ValuableKind =
-      rarity === 'epic'
-        ? depthTier >= 2 && rng.next() < 0.35
-          ? 'celestial_seal'
-          : 'kiln_heart'
-        : rarity === 'rare'
-          ? 'astrolabe'
-          : 'shard';
-    return makeValuableGear(valKind, rarity, options.uid);
+    return makeValuableGear(resolveValuableKindForRarity(rng, rarity, depthTier), rarity, options.uid);
   }
   if (rollType < Math.min(0.84, valuableThreshold + 0.42)) {
-    const weapons: WeaponId[] = ['pistol', 'shotgun', 'railgun'];
-    const tracked = options.trackedWeaponId ?? null;
-    if (tracked && weapons.includes(tracked)) {
-      let totalW = 0;
-      const weights: number[] = [];
-      for (let i = 0; i < weapons.length; i++) {
-        const weight = weapons[i] === tracked ? 2.5 : 1.0;
-        weights.push(weight);
-        totalW += weight;
-      }
-      let pick = rng.next() * totalW;
-      let chosen: WeaponId = weapons[0]!;
-      for (let i = 0; i < weapons.length; i++) {
-        pick -= weights[i]!;
-        if (pick <= 0) {
-          chosen = weapons[i]!;
-          break;
-        }
-      }
-      return makeWeaponGear(chosen, rarity, options.uid);
-    }
-    const w = weapons[Math.floor(rng.next() * weapons.length) % weapons.length]!;
-    return makeWeaponGear(w, rarity, options.uid);
+    return makeWeaponGear(pickWeightedWeapon(rng, tracked, false), rarity, options.uid);
   }
-  const cores: CoreRelicKind[] = ['aegis', 'thruster', 'prism'];
   const c = cores[Math.floor(rng.next() * cores.length) % cores.length]!;
   return makeCoreGear(c, rarity, options.uid);
 }

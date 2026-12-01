@@ -3,11 +3,14 @@ import {
   AuroraWorld,
   describeCoreStats,
   getChapterInfo,
-  getZoneIndexAt,
+  getZoneAt,
   getZoneSDF,
+  isBridgePassable,
+  isZoneWalkable,
   RARITY_META,
   WEAPON_GEAR_META,
   type AutoTargetInfo,
+  type ChestVariant,
   type GearItem,
   type HudViewModel,
   type InputState,
@@ -52,6 +55,12 @@ const floatingLayer = document.getElementById('floating-text-layer') as HTMLDivE
 const portalWorldTag = document.getElementById('portal-world-tag') as HTMLDivElement;
 const descentWorldTag = document.getElementById('descent-world-tag') as HTMLDivElement;
 const gateWorldTag = document.getElementById('gate-world-tag') as HTMLDivElement;
+const routeWeaponTag = document.getElementById('route-weapon-tag') as HTMLDivElement;
+const routeTreasureTag = document.getElementById('route-treasure-tag') as HTMLDivElement;
+const vaultSealTag = document.getElementById('vault-seal-tag') as HTMLDivElement;
+const chestLockTag = document.getElementById('chest-lock-tag') as HTMLDivElement;
+const chestLockTxt = document.getElementById('chest-lock-txt') as HTMLSpanElement;
+const chestLockFill = document.getElementById('chest-lock-fill') as HTMLDivElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLDivElement;
 
 // WeChat Mini-Game Top-Right System Capsule Safe Inset (prevents HUD buttons colliding with native capsule!)
@@ -127,6 +136,7 @@ const revealTitle = document.getElementById('reveal-title') as HTMLHeadingElemen
 const revealItemsEl = document.getElementById('reveal-items') as HTMLDivElement;
 const revealSub = document.getElementById('reveal-sub') as HTMLParagraphElement;
 const revealAdSlot = document.getElementById('reveal-ad-slot') as HTMLDivElement;
+const btnRevealDouble = document.getElementById('btn-reveal-double') as HTMLButtonElement;
 const btnRevealEquip = document.getElementById('btn-reveal-equip') as HTMLButtonElement;
 const btnRevealClose = document.getElementById('btn-reveal-close') as HTMLButtonElement;
 
@@ -383,6 +393,10 @@ let started = false;
 let runSettled = false;
 let paused = false;
 let raidBagOpen = false;
+let raidAppraisalOpen = false;
+let activeAppraisalChestId = 0;
+let activeAppraisalVariant: ChestVariant = 'standard';
+let activeAppraisalItems: GearItem[] = [];
 let armoryOpen = false;
 let minimapVisible = window.innerWidth >= 1024;
 let lastRenderedUpgradeKey = '';
@@ -426,6 +440,17 @@ function showLootToast(item: GearItem, inSafeBox: boolean, bouncedFromSafe?: Gea
   }
   if (lootToastTimer) clearTimeout(lootToastTimer);
   lootToastTimer = setTimeout(() => lootToast.classList.add('hidden'), 2400);
+}
+
+function showCombatChestBanner(items: readonly GearItem[]): void {
+  if (items.length === 0) return;
+  const top = items[0]!;
+  const rm = RARITY_META[top.rarity];
+  const inSafe = world.player.safeBox.some((it) => it.uid === top.uid);
+  lootToast.className = `loot-toast chest-combat-banner rarity-${top.rarity}`;
+  lootToast.textContent = `✦ 秘匣瞬鉴 [${rm.label}] ${top.name} · ✦${top.value}（${inSafe ? '已入保险箱' : '已入背包'}·战中免弹窗）`;
+  if (lootToastTimer) clearTimeout(lootToastTimer);
+  lootToastTimer = setTimeout(() => lootToast.classList.add('hidden'), 2900);
 }
 
 const MAX_FLOATING_POPUPS = 14;
@@ -489,6 +514,7 @@ function openRewardReveal(
   closeLabel = '收入仓库',
 ): void {
   cancelActiveInlineAd();
+  raidAppraisalOpen = false;
   pendingRevealEquipItem = equipCandidate;
   revealKicker.textContent = kicker;
   revealTitle.textContent = title;
@@ -505,18 +531,131 @@ function openRewardReveal(
       </div>`,
     )
     .join('');
+  btnRevealDouble.classList.add('hidden');
   btnRevealEquip.classList.toggle('hidden', !equipCandidate);
   btnRevealClose.textContent = closeLabel;
   rewardRevealModal.classList.remove('hidden');
 }
 
+function renderRaidAppraisalModal(): void {
+  const first = activeAppraisalItems[0];
+  if (!first) return;
+  revealKicker.textContent =
+    activeAppraisalVariant === 'side_vault'
+      ? '✦ 侧翼秘宝浮台 · 传世金匣鉴定 ✦'
+      : '✦ 星穹秘匣 · 战利品安全鉴定 ✦';
+  revealTitle.textContent = activeAppraisalDoubled
+    ? `双倍鉴定完成 · 共获 ${activeAppraisalItems.length} 件秘宝！`
+    : `鉴定获得 [${RARITY_META[first.rarity].label}] ${first.name}`;
+
+  let safeCount = 0;
+  let hasWeapon = false;
+  revealItemsEl.innerHTML = activeAppraisalItems
+    .map((item) => {
+      const inSafe = world.player.safeBox.some((s) => s.uid === item.uid);
+      if (inSafe) safeCount++;
+      if (item.category === 'weapon') hasWeapon = true;
+      const storageTag = inSafe
+        ? `<span class="gear-eq-tag auto-safe">已入保险箱</span>`
+        : `<span class="gear-eq-tag risk-pack">入普通背包</span>`;
+      return `
+      <div class="gear-card rarity-${item.rarity}">
+        <span class="gear-badge">${RARITY_META[item.rarity].label}</span>
+        ${storageTag}
+        <span class="gear-ico">${getGearIcon(item)}</span>
+        <span class="gear-name">${item.name}</span>
+        <span class="gear-trait">${getGearTraitHint(item)}</span>
+        <span class="gear-sub">${item.category === 'valuable' ? `古董 ✦${item.value}` : `战力 ${item.power} · ✦${item.value}`}</span>
+      </div>`;
+    })
+    .join('');
+
+  const safeNote =
+    safeCount === activeAppraisalItems.length
+      ? '已自动锁入随身保险箱（阵亡100%保全）'
+      : safeCount > 0
+        ? `${safeCount} 件锁入保险箱，其余存入普通背包（需绿门撤离带回）`
+        : '已存入普通背包（需抵达绿门撤离带回）';
+  revealSub.textContent = hasWeapon ? `${safeNote} · 可在右上背包点「试用枪」即刻换握` : safeNote;
+
+  const targetId = `chest_${activeAppraisalChestId}`;
+  const canDouble = session.canOfferRewardedAd('double_chest_appraisal', world.runId, targetId);
+  if (canDouble) {
+    btnRevealDouble.classList.remove('hidden');
+    btnRevealDouble.disabled = session.isAdInFlight();
+    btnRevealDouble.textContent = '✦ 激励双倍鉴定 · 再获1件同匣秘宝';
+  } else if (activeAppraisalDoubled) {
+    btnRevealDouble.classList.remove('hidden');
+    btnRevealDouble.disabled = true;
+    btnRevealDouble.textContent = '✓ 本局双倍鉴定已领';
+  } else {
+    btnRevealDouble.classList.add('hidden');
+  }
+  btnRevealEquip.classList.add('hidden');
+  btnRevealClose.textContent = '继续行动';
+}
+
+let activeAppraisalDoubled = false;
+
+function openRaidChestAppraisal(
+  chestId: number,
+  chestVariant: ChestVariant,
+  items: readonly GearItem[],
+): void {
+  if (items.length === 0) return;
+  cancelActiveInlineAd();
+  pendingRevealEquipItem = null;
+  raidAppraisalOpen = true;
+  activeAppraisalDoubled = false;
+  activeAppraisalChestId = chestId;
+  activeAppraisalVariant = chestVariant;
+  activeAppraisalItems = items.slice();
+  renderRaidAppraisalModal();
+  rewardRevealModal.classList.remove('hidden');
+}
+
+btnRevealDouble.addEventListener('click', () => {
+  if (!raidAppraisalOpen || session.isAdInFlight()) return;
+  const targetId = `chest_${activeAppraisalChestId}`;
+  if (!session.canOfferRewardedAd('double_chest_appraisal', world.runId, targetId)) return;
+  sound.unlock();
+  btnRevealDouble.disabled = true;
+  void session.requestRewardedAd('double_chest_appraisal', targetId).then((outcome) => {
+    if (!outcome.granted) {
+      if (raidAppraisalOpen) renderRaidAppraisalModal();
+      return;
+    }
+    const evs = world.consumeEvents();
+    if (evs.length > 0) {
+      renderer.consumeEvents(evs, world);
+      for (let i = 0; i < evs.length; i++) {
+        const ev = evs[i]!;
+        if (ev.type === 'chest_double_appraised') {
+          activeAppraisalDoubled = true;
+          activeAppraisalItems.push(ev.item);
+          if (ev.item.rarity === 'epic') {
+            audioBackend.playStudioFanfare(0.72);
+          } else {
+            sound.playHighlight('parry_chime', performance.now(), 0);
+          }
+        }
+      }
+    }
+    popBagHud();
+    if (raidAppraisalOpen) renderRaidAppraisalModal();
+    updateHud();
+  });
+});
+
 btnRevealClose.addEventListener('click', () => {
   cancelActiveInlineAd();
+  raidAppraisalOpen = false;
   pendingRevealEquipItem = null;
   rewardRevealModal.classList.add('hidden');
 });
 btnRevealEquip.addEventListener('click', () => {
   cancelActiveInlineAd();
+  raidAppraisalOpen = false;
   const item = pendingRevealEquipItem;
   pendingRevealEquipItem = null;
   rewardRevealModal.classList.add('hidden');
@@ -787,15 +926,24 @@ function resetToCampScene(): void {
   renderer.rebuildWorld(world);
 }
 
-function openArmoryModal(): void {
-  sound.unlock();
-  armoryOpen = true;
-  startOverlay.classList.add('hidden');
-  summaryModal.classList.add('hidden');
-  floatingLayer.innerHTML = '';
+function hideAllWorldCallouts(): void {
   portalWorldTag.classList.add('hidden');
   descentWorldTag.classList.add('hidden');
   gateWorldTag.classList.add('hidden');
+  routeWeaponTag.classList.add('hidden');
+  routeTreasureTag.classList.add('hidden');
+  vaultSealTag.classList.add('hidden');
+  chestLockTag.classList.add('hidden');
+}
+
+function openArmoryModal(): void {
+  sound.unlock();
+  armoryOpen = true;
+  raidAppraisalOpen = false;
+  startOverlay.classList.add('hidden');
+  summaryModal.classList.add('hidden');
+  floatingLayer.innerHTML = '';
+  hideAllWorldCallouts();
   resetToCampScene();
   renderer.resetArmoryYaw();
   setArmoryTab('gear');
@@ -1030,88 +1178,242 @@ for (let i = 0; i < 4; i++) {
 
 let portalTagNearTopCenter = false;
 
+interface PlacedCalloutBox {
+  cx: number;
+  cy: number;
+  hw: number;
+  hh: number;
+}
+const placedCalloutBoxes: PlacedCalloutBox[] = [];
+
+function placeWorldCallout(
+  el: HTMLElement,
+  wx: number,
+  wy: number,
+  wz: number,
+  estHalfW: number,
+  estHalfH = 14,
+  hasBoss = false,
+): boolean {
+  const scr = renderer.projectToScreen(wx, wy, wz);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (!scr.visible || scr.x < 34 || scr.x > w - 34 || scr.y < 14 || scr.y > h - 22) {
+    el.classList.add('hidden');
+    return false;
+  }
+
+  let x = Math.max(estHalfW + 12, Math.min(w - estHalfW - 12, scr.x));
+  let y = Math.max(54 + estHalfH, Math.min(h - 44, scr.y));
+
+  // Strictly avoid Top-Left .hud-tl (.vital-chip + #hud-objective)
+  if (x - estHalfW < 262 && y - estHalfH * 2 < 108) {
+    y = Math.max(y, 110 + estHalfH * 2);
+  }
+  // Strictly avoid Top-Right .hud-tr (#btn-raid-bag + stardust + circle buttons)
+  if (x + estHalfW > w - 344 && y - estHalfH * 2 < 60) {
+    y = Math.max(y, 62 + estHalfH * 2);
+  }
+  // Strictly avoid expanded Top-Right #minimap-panel
+  if (minimapVisible && x + estHalfW > w - 126 && y - estHalfH * 2 < 186) {
+    x = Math.min(x, w - 128 - estHalfW);
+  }
+  // Strictly avoid Top-Center #boss-bar-wrap / #extract-banner / #loot-toast
+  const topCenterBusy =
+    hasBoss || !extractBanner.classList.contains('hidden') || !lootToast.classList.contains('hidden');
+  if (Math.abs(x - w * 0.5) < 168 + estHalfW * 0.5 && y - estHalfH * 2 < 108) {
+    if (topCenterBusy) {
+      y = Math.max(y, 112 + estHalfH * 2);
+    } else {
+      portalTagNearTopCenter = true;
+    }
+  }
+  // Strictly avoid Bottom-Right .thumb-arc action buttons
+  if (x + estHalfW > w - 204 && y > h - 182) {
+    y = Math.min(y, h - 184);
+  }
+
+  // De-overlap against higher-priority world callouts already placed this frame
+  for (let pass = 0; pass < 3; pass++) {
+    let collided = false;
+    for (let i = 0; i < placedCalloutBoxes.length; i++) {
+      const b = placedCalloutBoxes[i]!;
+      const overlapX = Math.abs(x - b.cx) < estHalfW + b.hw + 8;
+      const overlapY = Math.abs(y - estHalfH - (b.cy - b.hh)) < estHalfH + b.hh + 5;
+      if (overlapX && overlapY) {
+        collided = true;
+        const pushDown = b.cy + estHalfH * 2 + 6;
+        const pushUp = b.cy - b.hh * 2 - 6;
+        if (pushDown <= h - 46) {
+          y = pushDown;
+        } else if (pushUp >= 62 + estHalfH) {
+          y = pushUp;
+        } else {
+          el.classList.add('hidden');
+          return false;
+        }
+      }
+    }
+    if (!collided) break;
+  }
+
+  if (y < 52 + estHalfH || y > h - 38) {
+    el.classList.add('hidden');
+    return false;
+  }
+
+  placedCalloutBoxes.push({ cx: x, cy: y, hw: estHalfW, hh: estHalfH });
+  el.classList.remove('hidden');
+  el.style.left = `${x.toFixed(1)}px`;
+  el.style.top = `${y.toFixed(1)}px`;
+  return true;
+}
+
 function updatePortalWorldTag(): void {
   portalTagNearTopCenter = false;
-  if (!started || raidBagOpen || armoryOpen || (world.phase !== 'combat' && world.phase !== 'bridge_open')) {
-    portalWorldTag.classList.add('hidden');
-    descentWorldTag.classList.add('hidden');
-    gateWorldTag.classList.add('hidden');
+  placedCalloutBoxes.length = 0;
+  if (
+    !started ||
+    raidBagOpen ||
+    raidAppraisalOpen ||
+    armoryOpen ||
+    (world.phase !== 'combat' && world.phase !== 'bridge_open')
+  ) {
+    hideAllWorldCallouts();
     return;
   }
 
-  // Locked Bridge Gate World Tag (clearly tells player why the pink barrier is closed!)
   const vm = world.getHudViewModel();
-  if (vm.lockedGateWorldPos) {
-    const gScr = renderer.projectToScreen(vm.lockedGateWorldPos.x, 2.35, vm.lockedGateWorldPos.z);
-    if (gScr.visible && gScr.x > 40 && gScr.x < window.innerWidth - 40 && gScr.y > 46 && gScr.y < window.innerHeight - 40) {
-      gateWorldTag.classList.remove('hidden');
-      gateWorldTag.textContent = `清敌解封石桥 · 剩 ${vm.enemiesRemaining} 敌`;
-      gateWorldTag.style.left = `${gScr.x}px`;
-      gateWorldTag.style.top = `${gScr.y}px`;
+  const hasBoss = vm.bossMaxHp > 0 && (vm.phase === 'combat' || vm.phase === 'bridge_open');
+
+  // 1. Priority #1: Active Chest 1.2s/1.4s Lockpick Channeling Tag
+  if (vm.lockpickingChest) {
+    const lc = vm.lockpickingChest;
+    chestLockTxt.textContent = `🔑 撬锁开启中 · ${lc.remainingSeconds.toFixed(1)}s`;
+    chestLockFill.style.width = `${Math.round(lc.progress * 100)}%`;
+    placeWorldCallout(chestLockTag, lc.x, 1.48, lc.z, 76, 18, hasBoss);
+  } else {
+    chestLockTag.classList.add('hidden');
+  }
+
+  // 2. Priority #2: Outer-Flank Side Vault Seal Countdown / Raised Bridge Callout
+  if (vm.vaultSealStatus) {
+    const vs = vm.vaultSealStatus;
+    const distToSeal = Math.hypot(world.player.x - vs.x, world.player.z - vs.z);
+    if (vs.state === 'countdown') {
+      vaultSealTag.className = 'vault-world-tag';
+      vaultSealTag.textContent = `🔓 击破秘宝锁柱升桥 · ${Math.ceil(vs.secondsLeft)}s`;
+      placeWorldCallout(vaultSealTag, vs.x, 2.35, vs.z, 92, 13, hasBoss);
+    } else if (vs.state === 'unlocked' && !vm.isOnSideVault && distToSeal < 26) {
+      vaultSealTag.className = 'vault-world-tag unlocked';
+      vaultSealTag.textContent = '✨ 秘宝短桥已升起 · 登台开大金匣';
+      placeWorldCallout(vaultSealTag, vs.x, 1.85, vs.z, 98, 13, hasBoss);
+    } else if (vs.state === 'expired' && distToSeal < 11) {
+      vaultSealTag.className = 'vault-world-tag expired';
+      vaultSealTag.textContent = '🔒 秘宝锁柱超时已封死';
+      placeWorldCallout(vaultSealTag, vs.x, 1.9, vs.z, 78, 13, hasBoss);
     } else {
-      gateWorldTag.classList.add('hidden');
+      vaultSealTag.classList.add('hidden');
     }
   } else {
-    gateWorldTag.classList.add('hidden');
+    vaultSealTag.classList.add('hidden');
   }
 
   const activeZone = world.getActiveZone();
   const portal = activeZone.portal;
   const inCircleChanneling =
-    world.extractingPortalStage === portal.stageIndex && vm.extractionInCircle && world.extractionTimer > 0.02;
+    world.extractingPortalZoneId === activeZone.zoneId && vm.extractionInCircle && world.extractionTimer > 0.02;
 
-  // Green Extraction Portal World Tag (Stage 1 disabled; Stage 2/3 12s holdout; Stage 4 2.2s safe extract)
+  // 3. Green Extraction Portal World Tag (Stage 1 disabled; Stage 2/3 12s holdout; Stage 4 2.2s safe extract)
   if (!portal.enabled || !portal.active || inCircleChanneling) {
     portalWorldTag.classList.add('hidden');
   } else {
-    const scr = renderer.projectToScreen(portal.x, 1.05, portal.z);
-    const inBounds =
-      scr.visible && scr.x > 44 && scr.x < window.innerWidth - 44 && scr.y > -24 && scr.y < window.innerHeight - 30;
-    if (!inBounds) {
-      portalWorldTag.classList.add('hidden');
-    } else {
-      const clampedY = Math.max(76, Math.min(window.innerHeight - 40, scr.y));
-      portalWorldTag.classList.remove('hidden');
-      const holdoutPaused = portal.stageIndex < 4 && world.extractionTimer > 0.05;
-      portalWorldTag.classList.toggle('channeling', holdoutPaused);
-      portalWorldTag.textContent =
-        portal.stageIndex === 4
-          ? '🟢 归航绿门 · 100%安全归仓'
-          : holdoutPaused
-            ? `警报守点撤离 · 速回圈内 ${vm.extractionSecondsLeft.toFixed(1)}s`
-            : '绿光撤离信标 · 入圈坚守12秒';
-      portalWorldTag.style.left = `${Math.max(108, Math.min(window.innerWidth - 108, scr.x))}px`;
-      portalWorldTag.style.top = `${clampedY}px`;
-      portalTagNearTopCenter = clampedY < 120 && Math.abs(scr.x - window.innerWidth * 0.5) < 190;
-    }
+    const holdoutPaused = portal.stageIndex < 4 && world.extractionTimer > 0.05;
+    portalWorldTag.classList.toggle('channeling', holdoutPaused);
+    portalWorldTag.textContent =
+      portal.stageIndex === 4
+        ? '🟢 归航绿门 · 100%安全归仓'
+        : holdoutPaused
+          ? `警报守点撤离 · 速回圈内 ${vm.extractionSecondsLeft.toFixed(1)}s`
+          : '绿光撤离信标 · 入圈坚守12秒';
+    placeWorldCallout(portalWorldTag, portal.x, 1.05, portal.z, 96, 13, hasBoss);
   }
 
-  // Stage 4 Right Red Abyss-Descent Portal World Tag
+  // 4. Stage 4 Right Red Abyss-Descent Portal World Tag
   const descentPortal = activeZone.descentPortal;
   if (!descentPortal || !descentPortal.enabled || !descentPortal.active || vm.descending) {
     descentWorldTag.classList.add('hidden');
   } else {
-    const dScr = renderer.projectToScreen(descentPortal.x, 1.05, descentPortal.z);
-    const dInBounds =
-      dScr.visible && dScr.x > 44 && dScr.x < window.innerWidth - 44 && dScr.y > -24 && dScr.y < window.innerHeight - 30;
-    if (!dInBounds) {
-      descentWorldTag.classList.add('hidden');
-    } else {
-      const clampedDY = Math.max(76, Math.min(window.innerHeight - 40, dScr.y));
-      descentWorldTag.classList.remove('hidden');
-      descentWorldTag.textContent = `🔴 深潜 D${vm.depthTier + 1} · 携技再战/高爆紫装`;
-      descentWorldTag.style.left = `${Math.max(108, Math.min(window.innerWidth - 108, dScr.x))}px`;
-      descentWorldTag.style.top = `${clampedDY}px`;
-      if (clampedDY < 120 && Math.abs(dScr.x - window.innerWidth * 0.5) < 190) {
-        portalTagNearTopCenter = true;
+    descentWorldTag.textContent = `🔴 深潜 D${vm.depthTier + 1} · 携技再战/高爆紫装`;
+    placeWorldCallout(descentWorldTag, descentPortal.x, 1.05, descentPortal.z, 102, 13, hasBoss);
+  }
+
+  // 5. Left Weapon vs Right Treasure Dual-Bridge Signpost Callouts
+  let showedRouteCallout = false;
+  let wCalloutPlaced = false;
+  let tCalloutPlaced = false;
+  for (let i = 0; i < vm.routeCallouts.length; i++) {
+    const rc = vm.routeCallouts[i]!;
+    const dist = Math.hypot(world.player.x - rc.x, world.player.z - rc.z);
+    const el = rc.routeKind === 'weapon' ? routeWeaponTag : routeTreasureTag;
+    if (rc.sealedByChoice) {
+      if (dist > 22) continue;
+      el.className = 'route-world-tag sealed';
+      el.textContent = rc.routeKind === 'weapon' ? '🔒 军械桥已封闸' : '🔒 秘窖桥已封闸';
+      if (placeWorldCallout(el, rc.x, 2.25, rc.z, 68, 13, hasBoss)) {
+        showedRouteCallout = true;
+        if (rc.routeKind === 'weapon') wCalloutPlaced = true;
+        else tCalloutPlaced = true;
+      }
+    } else if (rc.unlocked) {
+      el.className = `route-world-tag ${rc.routeKind}`;
+      el.textContent = rc.label;
+      if (placeWorldCallout(el, rc.x, 2.35, rc.z, 108, 13, hasBoss)) {
+        showedRouteCallout = true;
+        if (rc.routeKind === 'weapon') wCalloutPlaced = true;
+        else tCalloutPlaced = true;
+      }
+    } else if (dist < 20) {
+      el.className = `route-world-tag ${rc.routeKind} locked-preview`;
+      el.textContent =
+        rc.routeKind === 'weapon'
+          ? `⚔ 军械桥 · 清敌解封 (剩${vm.enemiesRemaining}敌)`
+          : `🏺 秘窖桥 · 清敌解封 (剩${vm.enemiesRemaining}敌)`;
+      if (placeWorldCallout(el, rc.x, 2.35, rc.z, 98, 13, hasBoss)) {
+        showedRouteCallout = true;
+        if (rc.routeKind === 'weapon') wCalloutPlaced = true;
+        else tCalloutPlaced = true;
       }
     }
+  }
+  if (!wCalloutPlaced) routeWeaponTag.classList.add('hidden');
+  if (!tCalloutPlaced) routeTreasureTag.classList.add('hidden');
+
+  // 6. Locked Single-Bridge Gate Tag (Stage 3 -> Boss Citadel, when dual route tags aren't already covering it)
+  if (!showedRouteCallout && vm.lockedGateWorldPos) {
+    gateWorldTag.textContent = `清敌解封石桥 · 剩 ${vm.enemiesRemaining} 敌`;
+    placeWorldCallout(
+      gateWorldTag,
+      vm.lockedGateWorldPos.x,
+      2.35,
+      vm.lockedGateWorldPos.z,
+      86,
+      13,
+      hasBoss,
+    );
+  } else {
+    gateWorldTag.classList.add('hidden');
   }
 }
 
 function updateEdgeIndicators(): void {
   updatePortalWorldTag();
-  if (!started || raidBagOpen || (world.phase !== 'combat' && world.phase !== 'bridge_open')) {
+  if (
+    !started ||
+    raidBagOpen ||
+    raidAppraisalOpen ||
+    (world.phase !== 'combat' && world.phase !== 'bridge_open')
+  ) {
     for (let i = 0; i < edgeArrowPool.length; i++) edgeArrowPool[i]!.classList.add('hidden');
     return;
   }
@@ -1146,13 +1448,15 @@ function updateEdgeIndicators(): void {
   }
 
   if (world.phase === 'bridge_open') {
-    const bridge = world.map.bridges.find((b) => b.fromStage === world.stageIndex);
-    if (bridge) {
+    for (let i = 0; i < world.map.bridges.length; i++) {
+      const b = world.map.bridges[i]!;
+      if (b.fromZoneId !== world.mainZoneId || b.routeKind === 'side_vault') continue;
+      if (!isBridgePassable(world.map, b, world.unlockedStage)) continue;
       targets.push({
-        wx: bridge.x1 + (bridge.x2 - bridge.x1) * 0.35,
-        wz: bridge.z1 + (bridge.z2 - bridge.z1) * 0.35,
-        cls: 'bridge',
-        prio: 1,
+        wx: b.x1 + (b.x2 - b.x1) * 0.35,
+        wz: b.z1 + (b.z2 - b.z1) * 0.35,
+        cls: b.routeKind === 'treasure' ? 'bridge-treasure' : 'bridge',
+        prio: b.routeKind === 'weapon' ? 1.0 : 1.05,
       });
     }
   }
@@ -1162,10 +1466,11 @@ function updateEdgeIndicators(): void {
   for (let i = 0; i < world.pickups.length; i++) {
     const pk = world.pickups[i]!;
     if (!pk.alive) continue;
+    if (pk.zoneId !== undefined && !isZoneWalkable(world.map.zones[pk.zoneId]!, world.unlockedStage)) continue;
     if (pk.kind === 'chest' || (pk.kind === 'loot' && (pk.rarity === 'epic' || pk.rarity === 'legendary'))) {
       if (bossActive && chestCount >= 1) continue;
       chestCount++;
-      targets.push({ wx: pk.x, wz: pk.z, cls: 'chest', prio: 2 });
+      targets.push({ wx: pk.x, wz: pk.z, cls: 'chest', prio: pk.chestVariant === 'side_vault' ? 0.8 : 2 });
     }
   }
 
@@ -1202,7 +1507,7 @@ function updateEdgeIndicators(): void {
     // Pit-Aware Tangent Guidance: if straight path crosses Island 2/3 central pit, guide around the walkable ring!
     let guideWx = t.wx;
     let guideWz = t.wz;
-    if (hasCentralPit && getZoneIndexAt(world.map, pxNow, pzNow) === activeZone.stageIndex) {
+    if (hasCentralPit && getZoneAt(world.map, pxNow, pzNow)?.zoneId === activeZone.zoneId) {
       const midX = (pxNow + t.wx) * 0.5;
       const midZ = (pzNow + t.wz) * 0.5;
       if (getZoneSDF(activeZone, midX, midZ) < 0.35) {
@@ -1309,40 +1614,115 @@ function drawMinimap(): void {
   ctx.stroke();
   ctx.restore();
 
-  // Draw Bridges (open glowing cyan conduit vs locked crimson barrier)
+  // Draw Bridges (Weapon cyan, Treasure gold, Boss emerald, Sunken/Unlocked Side-Vault violet, Sealed dashed + red gate)
   for (const b of world.map.bridges) {
-    const open = world.unlockedStage >= b.toStage;
-    ctx.strokeStyle = open ? 'rgba(77, 240, 230, 0.85)' : 'rgba(255, 76, 106, 0.48)';
-    ctx.lineWidth = Math.max(4.5, b.halfWidth * 2 * scale);
+    const passable = isBridgePassable(world.map, b, world.unlockedStage);
+    ctx.save();
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(toX(b.x1), toY(b.z1));
-    ctx.lineTo(toX(b.x2), toY(b.z2));
-    ctx.stroke();
-    if (!open) {
+    ctx.lineWidth = Math.max(b.routeKind === 'side_vault' ? 3.2 : 4.2, b.halfWidth * 2 * scale);
+
+    if (b.sealedByChoice) {
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(130, 144, 172, 0.34)';
+      ctx.beginPath();
+      ctx.moveTo(toX(b.x1), toY(b.z1));
+      ctx.lineTo(toX(b.x2), toY(b.z2));
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Red seal bar across gate
       const gx = toX(b.gateX);
       const gy = toY(b.gateZ);
+      const nx = Math.cos(b.gateAngle) * 4.4;
+      const ny = Math.sin(b.gateAngle) * 4.4;
       ctx.strokeStyle = '#ff4c6a';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+      ctx.moveTo(gx - nx, gy - ny);
+      ctx.lineTo(gx + nx, gy + ny);
       ctx.stroke();
+    } else if (b.routeKind === 'side_vault') {
+      const parentZone = world.map.zones[b.fromZoneId];
+      if (parentZone?.lockedByChoice) {
+        ctx.restore();
+        continue;
+      }
+      if (!passable) {
+        ctx.setLineDash([2.5, 2.5]);
+        ctx.strokeStyle = 'rgba(198, 134, 255, 0.36)';
+      } else {
+        ctx.strokeStyle = 'rgba(218, 156, 255, 0.94)';
+      }
+      ctx.beginPath();
+      ctx.moveTo(toX(b.x1), toY(b.z1));
+      ctx.lineTo(toX(b.x2), toY(b.z2));
+      ctx.stroke();
+    } else {
+      if (passable) {
+        ctx.strokeStyle =
+          b.routeKind === 'weapon'
+            ? 'rgba(77, 240, 230, 0.92)'
+            : b.routeKind === 'treasure'
+              ? 'rgba(255, 198, 88, 0.92)'
+              : 'rgba(61, 245, 176, 0.90)';
+      } else {
+        ctx.strokeStyle =
+          b.routeKind === 'weapon'
+            ? 'rgba(77, 200, 230, 0.34)'
+            : b.routeKind === 'treasure'
+              ? 'rgba(245, 182, 72, 0.34)'
+              : 'rgba(255, 76, 106, 0.40)';
+      }
+      ctx.beginPath();
+      ctx.moveTo(toX(b.x1), toY(b.z1));
+      ctx.lineTo(toX(b.x2), toY(b.z2));
+      ctx.stroke();
+      if (!passable) {
+        const gx = toX(b.gateX);
+        const gy = toY(b.gateZ);
+        ctx.strokeStyle = '#ff4c6a';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.arc(gx, gy, 2.8, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
+    ctx.restore();
   }
 
-  // Draw All 4 Islands with Distinct Walkable Corridors & Glowing Pit Rims
+  // Draw All Diamond Nodes & Outer-Flank Side Vault Platforms
   for (const z of world.map.zones) {
-    const unlocked = world.unlockedStage >= z.stageIndex;
-    const isCurrent = world.stageIndex === z.stageIndex;
-    ctx.fillStyle = z.cleared
-      ? 'rgba(61, 245, 176, 0.24)'
-      : isCurrent
-        ? 'rgba(245, 198, 118, 0.30)'
-        : unlocked
-          ? 'rgba(130, 185, 220, 0.22)'
-          : 'rgba(110, 128, 165, 0.14)';
-    ctx.strokeStyle = z.cleared ? '#3df5b0' : isCurrent ? '#ffe08a' : unlocked ? '#7ec8e3' : 'rgba(160, 175, 205, 0.32)';
-    ctx.lineWidth = isCurrent ? 2.0 : 1.3;
+    if (z.isSideVault && z.parentZoneId !== undefined && world.map.zones[z.parentZoneId]?.lockedByChoice) {
+      continue;
+    }
+    const unlocked = isZoneWalkable(z, world.unlockedStage);
+    const isCurrent = world.activeZoneId === z.zoneId;
+    if (z.lockedByChoice) {
+      ctx.fillStyle = 'rgba(72, 84, 110, 0.10)';
+      ctx.strokeStyle = 'rgba(128, 142, 172, 0.22)';
+    } else if (z.isSideVault) {
+      ctx.fillStyle = unlocked ? 'rgba(198, 134, 255, 0.28)' : 'rgba(162, 110, 224, 0.14)';
+      ctx.strokeStyle = unlocked ? '#dfb0ff' : 'rgba(198, 134, 255, 0.45)';
+    } else {
+      ctx.fillStyle = z.cleared
+        ? 'rgba(61, 245, 176, 0.24)'
+        : isCurrent
+          ? 'rgba(245, 198, 118, 0.30)'
+          : unlocked
+            ? 'rgba(130, 185, 220, 0.22)'
+            : 'rgba(110, 128, 165, 0.14)';
+      ctx.strokeStyle = z.cleared
+        ? '#3df5b0'
+        : isCurrent
+          ? '#ffe08a'
+          : unlocked
+            ? z.routeKind === 'weapon'
+              ? '#5cebe2'
+              : z.routeKind === 'treasure'
+                ? '#ffc864'
+                : '#7ec8e3'
+            : 'rgba(160, 175, 205, 0.32)';
+    }
+    ctx.lineWidth = isCurrent ? 2.0 : 1.25;
     const cx = toX(z.cx);
     const cy = toY(z.cz);
     if (z.shape === 'twin_fortress') {
@@ -1354,8 +1734,8 @@ function drawMinimap(): void {
       const hh = z.holeHalfD * 2 * scale;
       ctx.fillStyle = '#070b16';
       ctx.fillRect(cx - hw * 0.5, cy - hh * 0.5, hw, hh);
-      ctx.strokeStyle = 'rgba(255, 140, 66, 0.78)';
-      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = z.lockedByChoice ? 'rgba(140, 150, 175, 0.25)' : 'rgba(255, 140, 66, 0.78)';
+      ctx.lineWidth = 1.3;
       ctx.strokeRect(cx - hw * 0.5, cy - hh * 0.5, hw, hh);
     } else if (z.shape === 'ring') {
       ctx.beginPath();
@@ -1366,8 +1746,8 @@ function drawMinimap(): void {
       ctx.beginPath();
       ctx.arc(cx, cy, z.holeRadius * scale, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(77, 240, 230, 0.78)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = z.lockedByChoice ? 'rgba(140, 150, 175, 0.25)' : 'rgba(77, 240, 230, 0.78)';
+      ctx.lineWidth = 1.4;
       ctx.stroke();
     } else {
       ctx.beginPath();
@@ -1376,11 +1756,11 @@ function drawMinimap(): void {
       ctx.stroke();
     }
 
-    // Extraction Portal Diamond Marker (skipped on Stage 1 where portal is disabled!)
-    if (z.portal.enabled) {
+    // Extraction Portal Diamond Marker (skipped on Stage 1 / locked branches)
+    if (z.portal.enabled && !z.lockedByChoice) {
       const px = toX(z.portal.x);
       const py = toY(z.portal.z);
-      const pr = z.portal.active ? 5.2 : 2.8;
+      const pr = z.portal.active ? 4.8 : 2.5;
       ctx.fillStyle = z.portal.active ? '#3df5b0' : 'rgba(61, 245, 176, 0.34)';
       ctx.beginPath();
       ctx.moveTo(px, py - pr);
@@ -1395,7 +1775,7 @@ function drawMinimap(): void {
     if (z.descentPortal && z.descentPortal.enabled) {
       const dxp = toX(z.descentPortal.x);
       const dyp = toY(z.descentPortal.z);
-      const dr = z.descentPortal.active ? 5.2 : 2.8;
+      const dr = z.descentPortal.active ? 4.8 : 2.5;
       ctx.fillStyle = z.descentPortal.active ? '#ff4571' : 'rgba(255, 69, 113, 0.36)';
       ctx.beginPath();
       ctx.moveTo(dxp, dyp - dr);
@@ -1407,11 +1787,38 @@ function drawMinimap(): void {
     }
   }
 
-  // Unopened Supply Chests (gold dots)
+  // Active Vault Seal Monolith Marker (purple diamond)
+  for (const pr of world.props) {
+    if (!pr.alive || pr.kind !== 'vault_seal' || pr.sealExpired) continue;
+    if (pr.zoneId !== undefined && world.map.zones[pr.zoneId]?.lockedByChoice) continue;
+    const sx = toX(pr.x);
+    const sy = toY(pr.z);
+    ctx.fillStyle = '#d98bff';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 3.6);
+    ctx.lineTo(sx + 3.6, sy);
+    ctx.lineTo(sx, sy + 3.6);
+    ctx.lineTo(sx - 3.6, sy);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Unopened Supply & Side-Vault Grand Chests
   for (const pk of world.pickups) {
     if (!pk.alive || pk.kind !== 'chest') continue;
-    ctx.fillStyle = '#ffe066';
-    ctx.fillRect(toX(pk.x) - 2, toY(pk.z) - 2, 4, 4);
+    if (pk.zoneId !== undefined && world.map.zones[pk.zoneId]?.lockedByChoice) continue;
+    const kx = toX(pk.x);
+    const ky = toY(pk.z);
+    if (pk.chestVariant === 'side_vault') {
+      ctx.fillStyle = '#ffe57f';
+      ctx.strokeStyle = '#c87dff';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(kx - 2.8, ky - 2.8, 5.6, 5.6);
+      ctx.strokeRect(kx - 2.8, ky - 2.8, 5.6, 5.6);
+    } else {
+      ctx.fillStyle = '#ffe066';
+      ctx.fillRect(kx - 2, ky - 2, 4, 4);
+    }
   }
 
   // Enemies & Sovereign Boss
@@ -1539,9 +1946,7 @@ function clearTransientHudDom(): void {
   ownedIconsEl.innerHTML = '';
   floatingLayer.innerHTML = '';
   lootToast.classList.add('hidden');
-  portalWorldTag.classList.add('hidden');
-  descentWorldTag.classList.add('hidden');
-  gateWorldTag.classList.add('hidden');
+  hideAllWorldCallouts();
   ftueBanner.classList.add('hidden');
   btnDash.classList.remove('parry-alert');
   lastRenderedUpgradeKey = '__dirty__';
@@ -1569,6 +1974,7 @@ function returnToBaseLobby(): void {
   runSettled = false;
   paused = false;
   raidBagOpen = false;
+  raidAppraisalOpen = false;
   armoryOpen = false;
   clearTransientHudDom();
   upgradeModal.classList.add('hidden');
@@ -1589,6 +1995,7 @@ function startNewRaid(): void {
   runSettled = false;
   paused = false;
   raidBagOpen = false;
+  raidAppraisalOpen = false;
   armoryOpen = false;
   ftueHasMoved = false;
   ftueHasFired = false;
@@ -1703,6 +2110,13 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') closeArmoryModal();
     return;
   }
+  if (raidAppraisalOpen) {
+    if ((e.code === 'Escape' || e.code === 'Space' || e.code === 'Enter') && !session.isAdInFlight()) {
+      e.preventDefault();
+      btnRevealClose.click();
+    }
+    return;
+  }
   if (raidBagOpen) {
     if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyB') {
       e.preventDefault();
@@ -1781,7 +2195,7 @@ canvas.addEventListener('pointermove', (e) => {
 
 canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'mouse') return;
-  if (armoryOpen || raidBagOpen || !started) return;
+  if (armoryOpen || raidBagOpen || raidAppraisalOpen || !started) return;
   inputMode = 'kbm';
   sound.unlock();
   if (e.button === 0) mouseLeftDown = true;
@@ -2064,6 +2478,16 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
   const px = world.player.x;
   const panOf = (x: number): number => Math.max(-1, Math.min(1, (x - px) / 14));
 
+  const chestAppraisedUids = new Set<string>();
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i]!;
+    if (ev.type === 'chest_opened') {
+      for (let j = 0; j < ev.appraisedItems.length; j++) {
+        chestAppraisedUids.add(ev.appraisedItems[j]!.uid);
+      }
+    }
+  }
+
   for (let i = 0; i < events.length; i++) {
     const ev = events[i]!;
     if (ev.type === 'shot') {
@@ -2083,7 +2507,7 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
     } else if (ev.type === 'prop_hit') {
       sound.play('ceramic_break_0', nowMs, 0.42, 1.18, 40, panOf(ev.x));
     } else if (ev.type === 'prop_shattered') {
-      sound.playVoxelBreak(nowMs, ev.kind === 'pillar' || ev.kind === 'parapet', panOf(ev.x));
+      sound.playVoxelBreak(nowMs, ev.kind === 'pillar' || ev.kind === 'parapet' || ev.kind === 'vault_seal', panOf(ev.x));
     } else if (ev.type === 'parry_success') {
       sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
       spawnFloatingText(ev.x, ev.y + 0.9, ev.z, '弹反!', 'parry');
@@ -2094,6 +2518,21 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
     } else if (ev.type === 'bridge_unlocked') {
       sound.play('portal_warp', nowMs, 0.92, 1.12, 50, panOf(ev.x));
       spawnFloatingText(ev.x, 1.8, ev.z, '石桥解封', 'parry');
+    } else if (ev.type === 'route_committed') {
+      sound.play('wall_slam', nowMs, 0.84, 0.92, 50, panOf(ev.x));
+      spawnFloatingText(
+        world.player.x,
+        1.85,
+        world.player.z,
+        ev.routeKind === 'weapon' ? '⚔ 已锁定军械路线!' : '🏺 已锁定秘窖路线!',
+        'parry',
+      );
+    } else if (ev.type === 'side_vault_unlocked') {
+      sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
+      spawnFloatingText(ev.x, 2.0, ev.z, '秘宝短桥升起!', 'parry');
+    } else if (ev.type === 'side_vault_expired') {
+      sound.play('ceramic_break_0', nowMs, 0.52, 0.72, 50, panOf(ev.x));
+      spawnFloatingText(ev.x, 1.85, ev.z, '秘宝锁柱封死', 'normal');
     } else if (ev.type === 'portal_activated') {
       sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
       spawnFloatingText(ev.x, 2.0, ev.z, ev.stageIndex === 4 ? '双门开启!' : '撤离信标开启!', 'heal');
@@ -2132,7 +2571,9 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
       ftueHasLooted = true;
       sound.play('upgrade_pick', nowMs, 0.85, ev.item.rarity === 'legendary' ? 1.35 : 1.12, 40, panOf(ev.x));
       popBagHud();
-      showLootToast(ev.item, ev.inSafeBox, ev.bouncedFromSafe);
+      if (!chestAppraisedUids.has(ev.item.uid)) {
+        showLootToast(ev.item, ev.inSafeBox, ev.bouncedFromSafe);
+      }
       spawnFloatingText(
         ev.x,
         1.4,
@@ -2178,6 +2619,11 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
     } else if (ev.type === 'player_damaged') {
       sound.play('player_hit', nowMs, 0.85, 1.0, 80, 0);
       triggerVignette(ev.shielded ? 'shield' : 'hit');
+    } else if (ev.type === 'chest_lockpick_interrupted') {
+      if (ev.reason === 'damaged') {
+        sound.play('ceramic_break_0', nowMs, 0.6, 0.86, 45, panOf(ev.x));
+        spawnFloatingText(world.player.x, 1.75, world.player.z, '受击打断！', 'slam');
+      }
     } else if (ev.type === 'pickup_collected') {
       sound.play('upgrade_pick', nowMs, 0.52, ev.kind === 'heal' ? 1.18 : 1.38, 45, panOf(ev.x));
       if (ev.kind === 'heal') {
@@ -2188,8 +2634,25 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
       triggerVignette('overdrive');
       spawnFloatingText(ev.x, 1.8, ev.z, '星穹过载!', 'parry');
     } else if (ev.type === 'chest_opened') {
-      sound.play('upgrade_pick', nowMs, 0.95, 1.12, 40, panOf(ev.x));
-      spawnFloatingText(ev.x, 1.6, ev.z, '物资箱开启!', 'crit');
+      ftueHasLooted = true;
+      popBagHud();
+      if (ev.appraisedItems.some((it) => it.rarity === 'epic')) {
+        audioBackend.playStudioFanfare(0.7);
+      } else {
+        sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
+      }
+      spawnFloatingText(
+        ev.x,
+        1.65,
+        ev.z,
+        ev.chestVariant === 'side_vault' ? '传世秘匣开启!' : '星穹秘匣开启!',
+        'crit',
+      );
+      if (ev.safeForModal) {
+        openRaidChestAppraisal(ev.chestId, ev.chestVariant, ev.appraisedItems);
+      } else {
+        showCombatChestBanner(ev.appraisedItems);
+      }
     } else if (ev.type === 'run_ended') {
       if (ev.victory || ev.extracted) {
         audioBackend.playStudioFanfare(0.85);
@@ -2209,7 +2672,9 @@ function openSummaryModal(extracted: boolean): void {
   lastCodexBonus = 0;
   cancelActiveInlineAd();
   raidBagOpen = false;
+  raidAppraisalOpen = false;
   raidBagModal.classList.add('hidden');
+  rewardRevealModal.classList.add('hidden');
   upgradeModal.classList.add('hidden');
 
   const vm = world.getHudViewModel();
@@ -2375,27 +2840,55 @@ function updateHud(): void {
   btnRaidBag.classList.toggle('has-risk', vm.atRiskBagValue > 0);
 
   // Live Stage Objective Pill
-  const rawOnBridge = getZoneIndexAt(world.map, world.player.x, world.player.z) === 0;
+  const rawOnBridge = getZoneAt(world.map, world.player.x, world.player.z) === null;
   const activeBridge = rawOnBridge
-    ? world.map.bridges.find(
-        (b) =>
-          world.player.z <= Math.max(b.z1, b.z2) + 2.5 &&
-          world.player.z >= Math.min(b.z1, b.z2) - 2.5,
-      )
+    ? world.map.bridges.find((b) => {
+        if (!isBridgePassable(world.map, b, world.unlockedStage)) return false;
+        const minX = Math.min(b.x1, b.x2) - b.halfWidth - 1.5;
+        const maxX = Math.max(b.x1, b.x2) + b.halfWidth + 1.5;
+        const minZ = Math.min(b.z1, b.z2) - 2.5;
+        const maxZ = Math.max(b.z1, b.z2) + 2.5;
+        return (
+          world.player.x >= minX &&
+          world.player.x <= maxX &&
+          world.player.z >= minZ &&
+          world.player.z <= maxZ
+        );
+      })
     : undefined;
-  const onBridge = Boolean(activeBridge && world.unlockedStage >= activeBridge.toStage);
-  const isCleared = !onBridge && (vm.bridgeOpen || world.getActiveZone().cleared);
+  const onBridge = Boolean(activeBridge);
+  const curZone = world.getActiveZone();
+  const committedOutBridge = world.map.bridges.find(
+    (b) => b.fromZoneId === curZone.zoneId && b.committed && b.routeKind !== 'side_vault',
+  );
+  const isCleared = !onBridge && (vm.bridgeOpen || curZone.cleared);
   hudObjective.classList.toggle('cleared', isCleared);
-  if (onBridge) {
+  if (vm.isOnSideVault) {
     hudObjective.textContent =
-      vm.enemiesRemaining > 0 ? `石桥遭遇战 · 剩 ${vm.enemiesRemaining} 敌` : '跨桥推进 · 前往下一浮岛';
+      vm.enemiesRemaining > 0
+        ? `星穹秘宝台 · 警惕追兵(${vm.enemiesRemaining}敌) · 开启大金匣`
+        : '星穹秘宝台 · 开启传世秘宝大金匣';
+  } else if (onBridge) {
+    hudObjective.textContent =
+      activeBridge?.routeKind === 'side_vault'
+        ? '秘宝短桥 · 登台开启传世大金匣'
+        : vm.enemiesRemaining > 0
+          ? `石桥遭遇战 · 剩 ${vm.enemiesRemaining} 敌`
+          : activeBridge?.routeKind === 'weapon'
+            ? '⚔ 军械石桥 · 跨桥前往重垒'
+            : activeBridge?.routeKind === 'treasure'
+              ? '🏺 秘窖石桥 · 跨桥前往火庭'
+              : '跨桥推进 · 前往关底圣殿';
   } else if (isCleared) {
-    hudObjective.textContent =
-      vm.stageIndex === 1
-        ? '前哨清场 · 搜宝箱过石桥'
-        : vm.stageIndex >= 4
-          ? `双门抉择 · 绿门归仓 / 红门D${vm.depthTier + 1}`
-          : '已清场 · 12s守撤 / 过石桥';
+    hudObjective.textContent = committedOutBridge
+      ? `路线已锁定 · 沿已选${committedOutBridge.routeKind === 'weapon' ? '⚔军械桥' : committedOutBridge.routeKind === 'treasure' ? '🏺秘窖桥' : '圣桥'}推进`
+      : vm.stageIndex === 1
+        ? '前哨清场 · 抉择左⚔军械桥 / 右🏺秘窖桥'
+        : vm.stageIndex === 2
+          ? '已清场 · 12s守撤 / 抉择⚔军械·🏺秘窖双桥'
+          : vm.stageIndex >= 4
+            ? `双门抉择 · 绿门归仓 / 红门D${vm.depthTier + 1}`
+            : '已清场 · 12s守撤 / 过桥决战首领';
   } else if (vm.bossMaxHp > 0) {
     hudObjective.textContent = `关底首领「${vm.bossName}」 · 剩 ${vm.enemiesRemaining} 敌`;
   } else {
@@ -2489,22 +2982,39 @@ function updateHud(): void {
   const hasBoss = vm.bossMaxHp > 0 && (vm.phase === 'combat' || vm.phase === 'bridge_open');
   hudRoot.classList.toggle('has-boss', hasBoss);
 
+  const hasSiblingChoiceBridge =
+    activeBridge !== undefined &&
+    world.map.bridges.some(
+      (b) => b.fromZoneId === activeBridge.fromZoneId && b.id !== activeBridge.id && b.routeKind !== 'side_vault',
+    );
   const showToast =
     vm.extracting || vm.descending || hasBoss || portalTagNearTopCenter
       ? ''
-      : onBridge
+      : vm.isOnSideVault
         ? vm.enemiesRemaining > 0
-          ? '桥面伏兵来袭！迎战或冲向对岸'
-          : '已离开安全区 · 跨桥进入下一浮岛'
-        : vm.bridgeOpen
-          ? vm.stageIndex === 1
-            ? '前哨已清场！搜刮宝箱后踏上石桥前往第 2 岛'
-            : vm.stageIndex >= 4
-              ? `首领伏诛！左绿门100%安全归仓 · 右红门深潜 D${vm.depthTier + 1}`
-              : '本岛已安全！入绿圈坚守12秒撤离，或过桥挑战下岛'
-          : vm.bannerText
-            ? vm.bannerText
-            : '';
+          ? `已登临秘宝台！当心追兵(${vm.enemiesRemaining}敌)打断，卡位驻留1.4秒开匣`
+          : '已登临星穹秘宝台！靠近中央金匣驻留1.4秒开启传世秘宝'
+        : onBridge
+          ? vm.enemiesRemaining > 0
+            ? '桥面伏兵来袭！迎战或冲向对岸'
+            : activeBridge?.routeKind === 'side_vault'
+              ? '沿秘宝短桥登台 · 开启中央传世大金匣'
+              : hasSiblingChoiceBridge && !activeBridge?.committed
+                ? '过承诺线将锁定未选支线 · 跨桥进入目标浮岛'
+                : '跨过石桥 · 前往前方目标圣域'
+          : vm.bridgeOpen
+            ? committedOutBridge
+              ? `路线已锁选 · 请沿已选${committedOutBridge.routeKind === 'weapon' ? '「⚔军械桥」' : '「🏺秘窖桥」'}推进`
+              : vm.stageIndex === 1
+                ? '前哨已清场！抉择左「⚔军械桥」或右「🏺秘窖桥」（过桥锁选）'
+                : vm.stageIndex === 2
+                  ? '本岛已安全！入绿圈坚守12秒撤离，或择左⚔军械桥 / 右🏺秘窖桥'
+                  : vm.stageIndex >= 4
+                    ? `首领伏诛！左绿门100%安全归仓 · 右红门深潜 D${vm.depthTier + 1}`
+                    : '本岛已安全！入绿圈坚守12秒撤离，或跨桥迎战关底首领'
+            : vm.bannerText
+              ? vm.bannerText
+              : '';
   zoneToast.classList.toggle('hidden', !showToast);
   if (showToast) zoneToast.textContent = showToast;
 
@@ -2570,8 +3080,12 @@ function tick(nowMs: number): void {
 
   accumulator += frameDt;
   let stepped = false;
-  if (started && !paused && !raidBagOpen && !armoryOpen) {
+  if (started && !paused && !raidBagOpen && !armoryOpen && !raidAppraisalOpen) {
     while (accumulator >= FIXED_DT) {
+      if (raidAppraisalOpen) {
+        accumulator = 0;
+        break;
+      }
       const input = buildInputState(FIXED_DT);
       world.step(FIXED_DT, input);
       const events = world.consumeEvents();

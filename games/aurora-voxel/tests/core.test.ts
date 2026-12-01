@@ -3,14 +3,18 @@ import {
   ABYSS_DESCENT_DURATION,
   AuroraWorld,
   BOSS_EXTRACT_DURATION,
+  BRIDGE_COMMIT_FRACTION,
   CHAPTER_IDS,
   CHAPTER_INFO,
+  CHEST_LOCKPICK_DURATION,
   countMergeableGroups,
   createStarterVault,
   equipBestInVault,
   getArchipelagoSDF,
+  getZoneAt,
   getZoneIndexAt,
   HOLDOUT_EXTRACTION_DURATION,
+  isBridgePassable,
   makeCoreGear,
   makeValuableGear,
   makeWeaponGear,
@@ -20,6 +24,8 @@ import {
   rollLootItem,
   SeededRng,
   sellAllValuablesInVault,
+  SIDE_VAULT_CHEST_DURATION,
+  SIDE_VAULT_SEAL_DURATION,
   type ChapterId,
   type DifficultyId,
   type InputState,
@@ -349,15 +355,20 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     const crates = world.pickups.filter((pk) => pk.kind === 'chest');
     expect(crates.length).toBeGreaterThanOrEqual(2);
 
-    // Walk onto crates -> burst open into physical permanent Gear Loot -> collect into Safe Box!
+    // Channel 1.2s lockpick on both crates at safe south shore -> auto-appraises directly into Safe Box & Backpack!
+    world.player.x = 0;
+    world.player.z = 11.5;
     for (const c of crates) {
       c.x = world.player.x;
       c.z = world.player.z;
       c.age = 0.5;
     }
-    world.step(1 / 60, IDLE_INPUT);
-    const floorLoot = world.pickups.filter((pk) => pk.kind === 'loot');
-    expect(floorLoot.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < 165; i++) {
+      world.player.x = 0;
+      world.player.z = 11.5;
+      world.step(1 / 60, IDLE_INPUT);
+    }
+    expect(world.player.safeBox.length + world.player.backpack.length).toBeGreaterThanOrEqual(2);
 
     // Also drop a Legendary Seal to prove Auto-Safe-Box puts the highest-value item into Safe Box!
     const legSeal = makeValuableGear('celestial_seal', 'legendary', 'leg_seal_1');
@@ -376,13 +387,6 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
       gearItem: legSeal,
       rarity: 'legendary',
     });
-    for (const pk of world.pickups) {
-      if (pk.kind === 'loot') {
-        pk.x = world.player.x;
-        pk.z = world.player.z;
-        pk.age = 0.5;
-      }
-    }
     world.step(1 / 60, IDLE_INPUT);
     expect(world.player.safeBox.some((it) => it.uid === 'leg_seal_1')).toBe(true);
     expect(world.player.safeBox.length).toBe(1);
@@ -1000,5 +1004,406 @@ describe('AuroraWorld Seamless Archipelago & Hardcore Combat Invariants', () => 
     );
     const mergeRes = mergeAllInVault(vault);
     expect(mergeRes.created.some((it) => it.weaponId === 'railgun' && it.rarity === 'legendary')).toBe(true);
+  });
+
+  it('builds planar zero-crossing diamond topology with >=9m dual-bridge separation, smooth SDF > 0, and 35% commitment seal', () => {
+    const world = new AuroraWorld(20261202);
+    const { zones, bridges } = world.map;
+    expect(zones.length).toBe(9);
+    expect(bridges.length).toBe(11);
+
+    // Every branching main island (1, 2W, 2T) offers 1 Left 'weapon' bridge and 1 Right 'treasure' bridge with >= 9m shore gap
+    const branchingNodeIds = ['1', '2W', '2T'] as const;
+    for (const nid of branchingNodeIds) {
+      const srcZone = zones.find((z) => z.nodeId === nid)!;
+      const outMain = bridges.filter((b) => b.fromZoneId === srcZone.zoneId && b.routeKind !== 'side_vault');
+      expect(outMain.length).toBe(2);
+      const wBridge = outMain.find((b) => b.routeKind === 'weapon')!;
+      const tBridge = outMain.find((b) => b.routeKind === 'treasure')!;
+      expect(wBridge).toBeDefined();
+      expect(tBridge).toBeDefined();
+      expect(wBridge.x1).toBeLessThan(tBridge.x1);
+      const shoreGap = Math.hypot(wBridge.x1 - tBridge.x1, wBridge.z1 - tBridge.z1);
+      expect(shoreGap).toBeGreaterThanOrEqual(9.0);
+    }
+
+    // All 3 Stage-3 islands (3W, 3M, 3T) converge cleanly into Stage-4 Boss Citadel (4B)
+    const bossZone = zones.find((z) => z.nodeId === '4B')!;
+    const intoBoss = bridges.filter((b) => b.toZoneId === bossZone.zoneId);
+    expect(intoBoss.map((b) => b.fromNodeId).sort()).toEqual(['3M', '3T', '3W']);
+
+    // Verify smooth walkable SDF > 0 along every unlocked main bridge & shore junction (zero dead-corners!)
+    const testMap = new AuroraWorld(20261202).map;
+    for (const b of testMap.bridges) {
+      if (b.routeKind === 'side_vault') continue;
+      b.unlocked = true;
+      for (let s = 0; s <= 40; s++) {
+        const t = s / 40;
+        const px = b.x1 + (b.x2 - b.x1) * t;
+        const pz = b.z1 + (b.z2 - b.z1) * t;
+        expect(getArchipelagoSDF(testMap, px, pz, 4)).toBeGreaterThan(1.5);
+      }
+    }
+
+    // Clear Island 1 -> both outgoing bridges unlock; crossing 35% commitment line on Left weapon bridge seals Right treasure bridge!
+    for (let w = 0; w < 2; w++) {
+      for (const e of world.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+    }
+    expect(world.pickUpgrade(0)).toBe(true);
+
+    const leftB = bridges.find((b) => b.fromNodeId === '1' && b.routeKind === 'weapon')!;
+    const rightB = bridges.find((b) => b.fromNodeId === '1' && b.routeKind === 'treasure')!;
+    expect(leftB.unlocked).toBe(true);
+    expect(rightB.unlocked).toBe(true);
+    expect(rightB.sealedByChoice).toBe(false);
+
+    // At 20% (< BRIDGE_COMMIT_FRACTION = 0.35), route is not yet locked
+    expect(BRIDGE_COMMIT_FRACTION).toBeCloseTo(0.35, 2);
+    world.player.x = leftB.x1 + (leftB.x2 - leftB.x1) * 0.2;
+    world.player.z = leftB.z1 + (leftB.z2 - leftB.z1) * 0.2;
+    world.step(1 / 60, IDLE_INPUT);
+    expect(rightB.sealedByChoice).toBe(false);
+
+    // Cross past 35% (t = 0.42) -> Right bridge immediately seals with bronze gate (SDF < 0 beyond gate) and prunes 2T/3T/SV_R!
+    world.consumeEvents();
+    world.player.x = leftB.x1 + (leftB.x2 - leftB.x1) * 0.42;
+    world.player.z = leftB.z1 + (leftB.z2 - leftB.z1) * 0.42;
+    world.step(1 / 60, IDLE_INPUT);
+    const commitEvs = world.consumeEvents();
+    expect(commitEvs.some((ev) => ev.type === 'route_committed' && ev.routeKind === 'weapon')).toBe(true);
+    expect(rightB.sealedByChoice).toBe(true);
+    expect(isBridgePassable(world.map, rightB, world.unlockedStage)).toBe(false);
+
+    const midRightX = rightB.x1 + (rightB.x2 - rightB.x1) * 0.5;
+    const midRightZ = rightB.z1 + (rightB.z2 - rightB.z1) * 0.5;
+    expect(getArchipelagoSDF(world.map, midRightX, midRightZ, world.unlockedStage)).toBeLessThan(0);
+
+    expect(zones.find((z) => z.nodeId === '2T')!.lockedByChoice).toBe(true);
+    expect(zones.find((z) => z.nodeId === '3T')!.lockedByChoice).toBe(true);
+    expect(zones.find((z) => z.nodeId === 'SV_R')!.lockedByChoice).toBe(true);
+    expect(zones.find((z) => z.nodeId === '2W')!.lockedByChoice).toBeFalsy();
+    expect(zones.find((z) => z.nodeId === '3W')!.lockedByChoice).toBeFalsy();
+    expect(zones.find((z) => z.nodeId === '3M')!.lockedByChoice).toBeFalsy();
+    expect(zones.find((z) => z.nodeId === '4B')!.lockedByChoice).toBeFalsy();
+  });
+
+  it('differentiates Left Weapon vs Right Treasure garrisons & loot bias (with trackedWeaponId boost and 0% Legendary)', () => {
+    // Garrison differentiation: 2W spawns heavy sentinel/sniper guard; 2T spawns kiln braziers + roller/bomber swarm
+    const wLeft = new AuroraWorld(8801);
+    wLeft.unlockedStage = 2;
+    const z2W = wLeft.map.zones.find((z) => z.nodeId === '2W')!;
+    wLeft.player.x = z2W.cx + 12;
+    wLeft.player.z = z2W.cz;
+    wLeft.step(1 / 60, IDLE_INPUT);
+    const leftKinds = wLeft.enemies.filter((e) => e.zoneId === z2W.zoneId).map((e) => e.kind);
+    expect(leftKinds.some((k) => k === 'sentinel' || k === 'sniper')).toBe(true);
+
+    const wRight = new AuroraWorld(8801);
+    wRight.unlockedStage = 2;
+    const z2T = wRight.map.zones.find((z) => z.nodeId === '2T')!;
+    const braziersOn2T = wRight.props.filter((p) => p.zoneId === z2T.zoneId && p.kind === 'brazier');
+    expect(braziersOn2T.length).toBeGreaterThanOrEqual(4);
+    wRight.player.x = z2T.cx - 12;
+    wRight.player.z = z2T.cz;
+    wRight.step(1 / 60, IDLE_INPUT);
+    const rightKinds = wRight.enemies.filter((e) => e.zoneId === z2T.zoneId).map((e) => e.kind);
+    expect(rightKinds.some((k) => k === 'roller' || k === 'bomber')).toBe(true);
+
+    // Loot bias: Weapon route guarantees weapons & boosts trackedWeaponId; Treasure route prioritizes antiques/cores; 0% Legendary!
+    const rngBase = new SeededRng(5501);
+    const rngTracked = new SeededRng(5501);
+    const rngTreasure = new SeededRng(5502);
+    const rngVault = new SeededRng(5503);
+    let baseRailCount = 0;
+    let trackedRailCount = 0;
+    let treasureNonWeapon = 0;
+    let legendaryTotal = 0;
+
+    for (let i = 0; i < 240; i++) {
+      const wItemBase = rollLootItem(rngBase, 2, 'crate', 'standard', {
+        uid: `wb_${i}`,
+        routeBias: 'weapon',
+        trackedWeaponId: null,
+      });
+      const wItemTracked = rollLootItem(rngTracked, 2, 'crate', 'standard', {
+        uid: `wt_${i}`,
+        routeBias: 'weapon',
+        trackedWeaponId: 'railgun',
+      });
+      const tItem = rollLootItem(rngTreasure, 2, 'crate', 'standard', {
+        uid: `tr_${i}`,
+        routeBias: 'treasure',
+      });
+      const svItem = rollLootItem(rngVault, 2, 'crate', 'hardcore', {
+        uid: `sv_${i}`,
+        routeBias: 'side_vault',
+        trackedWeaponId: 'shotgun',
+      });
+
+      expect(wItemBase.category).toBe('weapon');
+      expect(wItemTracked.category).toBe('weapon');
+      if (wItemBase.weaponId === 'railgun') baseRailCount++;
+      if (wItemTracked.weaponId === 'railgun') trackedRailCount++;
+      if (tItem.category === 'valuable' || tItem.category === 'core') treasureNonWeapon++;
+      if (
+        wItemBase.rarity === 'legendary' ||
+        wItemTracked.rarity === 'legendary' ||
+        tItem.rarity === 'legendary' ||
+        svItem.rarity === 'legendary'
+      ) {
+        legendaryTotal++;
+      }
+      expect(['rare', 'epic']).toContain(svItem.rarity);
+    }
+
+    expect(trackedRailCount).toBeGreaterThan(baseRailCount + 35);
+    expect(trackedRailCount / 240).toBeGreaterThan(0.52);
+    expect(treasureNonWeapon / 240).toBeGreaterThan(0.85);
+    expect(legendaryTotal).toBe(0);
+  });
+
+  it('supports outer-flank Side Vault 25s seal break -> short bridge rise -> grand chest, and safe timeout expiry', () => {
+    // 1. Break seal within 25s -> short sunken bridge rises -> walk onto SV_L and open 1.4s grand chest!
+    const world = new AuroraWorld(9901);
+    world.unlockedStage = 2;
+    const z2W = world.map.zones.find((z) => z.nodeId === '2W')!;
+    const zSvL = world.map.zones.find((z) => z.nodeId === 'SV_L')!;
+    const svBridge = world.map.bridges.find((b) => b.toZoneId === zSvL.zoneId)!;
+    const svMidX = (svBridge.x1 + svBridge.x2) * 0.5;
+    const svMidZ = (svBridge.z1 + svBridge.z2) * 0.5;
+
+    // Sunken before breaking seal: strictly unpassable in SDF!
+    expect(svBridge.unlocked).toBe(false);
+    expect(getArchipelagoSDF(world.map, svMidX, svMidZ, world.unlockedStage)).toBeLessThan(-2.0);
+
+    // Enter 2W -> 25s seal countdown begins
+    world.player.x = z2W.cx - 12;
+    world.player.z = z2W.cz;
+    world.step(1 / 60, IDLE_INPUT);
+    expect(z2W.sideVaultState).toBe('countdown');
+    expect(z2W.sideVaultTimer).toBeCloseTo(SIDE_VAULT_SEAL_DURATION - 1 / 60, 1);
+
+    const sealProp = world.props.find((p) => p.id === z2W.sideVaultSealPropId)!;
+    expect(sealProp).toBeDefined();
+    expect(sealProp.alive).toBe(true);
+
+    // Trying to walk west across the sunken bridge gap is blocked by abyss SDF
+    for (let i = 0; i < 60; i++) {
+      world.step(1 / 60, { ...IDLE_INPUT, moveX: -1, moveY: 0 });
+    }
+    expect(getZoneAt(world.map, world.player.x, world.player.z)?.nodeId).not.toBe('SV_L');
+
+    // Shatter vault_seal with overcharge shot -> short stone bridge rises and SDF connects!
+    world.consumeEvents();
+    world.projectiles.push({
+      id: 99501,
+      kind: 'player_rail',
+      x: sealProp.x + 0.4,
+      y: 0.9,
+      z: sealProp.z,
+      vx: -30,
+      vy: 0,
+      vz: 0,
+      radius: 0.4,
+      damage: 999,
+      knockback: 0,
+      life: 0,
+      maxLife: 0.5,
+      alive: true,
+      bouncesLeft: 0,
+      piercesLeft: 2,
+      procCoeff: 1,
+      lastHitId: -1,
+    });
+    world.step(1 / 60, IDLE_INPUT);
+    const unlockEvs = world.consumeEvents();
+    expect(unlockEvs.some((ev) => ev.type === 'side_vault_unlocked')).toBe(true);
+    expect(z2W.sideVaultState).toBe('unlocked');
+    expect(svBridge.unlocked).toBe(true);
+    expect(getArchipelagoSDF(world.map, svMidX, svMidZ, world.unlockedStage)).toBeGreaterThan(1.5);
+    expect(getArchipelagoSDF(world.map, zSvL.cx, zSvL.cz, world.unlockedStage)).toBeGreaterThan(5.0);
+
+    // Step onto SV_L and channel the 1.4s grand chest -> opens with safeForModal = true!
+    expect(SIDE_VAULT_CHEST_DURATION).toBeCloseTo(1.4, 2);
+    const grandChest = world.pickups.find((pk) => pk.kind === 'chest' && pk.chestVariant === 'side_vault' && pk.zoneId === zSvL.zoneId)!;
+    expect(grandChest).toBeDefined();
+    world.player.x = grandChest.x;
+    world.player.z = grandChest.z;
+    world.consumeEvents();
+    let openedSafeModal = false;
+    for (let i = 0; i < 95; i++) {
+      world.step(1 / 60, IDLE_INPUT);
+      for (const ev of world.consumeEvents()) {
+        if (ev.type === 'chest_opened' && ev.chestId === grandChest.id) {
+          openedSafeModal = ev.safeForModal;
+        }
+      }
+    }
+    expect(grandChest.alive).toBe(false);
+    expect(openedSafeModal).toBe(true);
+
+    // 2. Timeout expiry after 25s: seal petrifies, bridge stays sunken, and main progression never softlocks!
+    const wExpire = new AuroraWorld(9902);
+    wExpire.unlockedStage = 2;
+    const z2T = wExpire.map.zones.find((z) => z.nodeId === '2T')!;
+    const svBridgeR = wExpire.map.bridges.find((b) => b.fromZoneId === z2T.zoneId && b.routeKind === 'side_vault')!;
+    wExpire.player.x = z2T.cx - 12;
+    wExpire.player.z = z2T.cz;
+    wExpire.player.maxHp = 9999;
+    wExpire.player.hp = 9999;
+    let sawExpiredEvent = false;
+    for (let i = 0; i < Math.ceil((SIDE_VAULT_SEAL_DURATION + 0.6) * 60); i++) {
+      wExpire.step(1 / 60, IDLE_INPUT);
+      if (wExpire.consumeEvents().some((ev) => ev.type === 'side_vault_expired')) {
+        sawExpiredEvent = true;
+        break;
+      }
+    }
+    expect(sawExpiredEvent).toBe(true);
+    expect(z2T.sideVaultState).toBe('expired');
+    expect(svBridgeR.unlocked).toBe(false);
+    const expiredSeal = wExpire.props.find((p) => p.id === z2T.sideVaultSealPropId)!;
+    expect(expiredSeal.sealExpired).toBe(true);
+
+    // Clearing main enemies on 2T still unlocks outgoing Stage-3 bridges cleanly!
+    for (let w = 0; w < 2; w++) {
+      for (const e of wExpire.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) wExpire.step(1 / 60, IDLE_INPUT);
+    }
+    expect(wExpire.phase).toBe('choosing_upgrade');
+    expect(wExpire.pickUpgrade(0)).toBe(true);
+    expect(wExpire.unlockedStage).toBe(3);
+  });
+
+  it('enforces 1.2s chest lockpick channeling, walk-out & hit interruptions, combat vs safe appraisal, and 1x double appraisal', () => {
+    const world = new AuroraWorld(7701);
+    expect(CHEST_LOCKPICK_DURATION).toBeCloseTo(1.2, 2);
+    const chests = world.pickups.filter((pk) => pk.kind === 'chest' && pk.zoneId === 0);
+    expect(chests.length).toBe(2);
+    const c1 = chests[0]!;
+    const c2 = chests[1]!;
+
+    // Place c1 at safe south-west spot and c2 at south-east spot while Island 1 enemies are still alive ('combat')
+    c1.x = -6;
+    c1.z = 10;
+    c1.age = 1.0;
+    c2.x = 6;
+    c2.z = 10;
+    c2.age = 1.0;
+    for (const e of world.enemies) {
+      e.x = 0;
+      e.z = -10;
+      e.attackCooldown = 99;
+    }
+
+    // 1. Channel c1 for 0.7s (< 1.2s) -> not opened yet!
+    world.player.x = c1.x;
+    world.player.z = c1.z;
+    for (let i = 0; i < 42; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(c1.alive).toBe(true);
+    expect(c1.lockpickProgress ?? 0).toBeGreaterThan(0.6);
+    expect(world.getHudViewModel().lockpickingChest?.chestId).toBe(c1.id);
+
+    // 2. Walk outside 2.5m radius -> lockpickProgress immediately resets to 0 ('left_circle')!
+    world.consumeEvents();
+    world.player.x = c1.x + 3.2;
+    world.player.z = c1.z;
+    world.step(1 / 60, IDLE_INPUT);
+    expect(c1.lockpickProgress).toBe(0);
+    expect(
+      world
+        .consumeEvents()
+        .some((ev) => ev.type === 'chest_lockpick_interrupted' && ev.reason === 'left_circle'),
+    ).toBe(true);
+
+    // 3. Re-enter c1 for 0.6s, then take effective HP damage from enemy projectile -> resets to 0 ('damaged')!
+    world.player.x = c1.x;
+    world.player.z = c1.z;
+    world.player.shield = 0;
+    for (let i = 0; i < 36; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(c1.lockpickProgress ?? 0).toBeGreaterThan(0.5);
+
+    world.consumeEvents();
+    world.projectiles.push({
+      id: 88901,
+      kind: 'enemy_orb',
+      x: world.player.x,
+      y: 0.8,
+      z: world.player.z,
+      vx: 0,
+      vy: 0,
+      vz: 5,
+      radius: 0.45,
+      damage: 12,
+      knockback: 3,
+      life: 0,
+      maxLife: 1.0,
+      alive: true,
+      bouncesLeft: 0,
+      piercesLeft: 0,
+      procCoeff: 0,
+      lastHitId: -1,
+    });
+    world.step(1 / 60, IDLE_INPUT);
+    expect(c1.lockpickProgress).toBe(0);
+    expect(
+      world
+        .consumeEvents()
+        .some((ev) => ev.type === 'chest_lockpick_interrupted' && ev.reason === 'damaged'),
+    ).toBe(true);
+
+    // 4. Channel c1 uninterrupted after hit stun clears during active combat -> opens with safeForModal === false!
+    world.player.x = c1.x;
+    world.player.z = c1.z;
+    world.player.vx = 0;
+    world.player.vz = 0;
+    let c1SafeModal: boolean | null = null;
+    for (let i = 0; i < 110; i++) {
+      world.player.x = c1.x;
+      world.player.z = c1.z;
+      world.step(1 / 60, IDLE_INPUT);
+      for (const ev of world.consumeEvents()) {
+        if (ev.type === 'chest_opened' && ev.chestId === c1.id) {
+          c1SafeModal = ev.safeForModal;
+        }
+      }
+    }
+    expect(c1.alive).toBe(false);
+    expect(c1SafeModal).toBe(false);
+
+    // 5. Clear Island 1 ('bridge_open'), then channel c2 -> opens with safeForModal === true & supports 1x double appraisal!
+    for (let w = 0; w < 2; w++) {
+      for (const e of world.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+    }
+    expect(world.pickUpgrade(0)).toBe(true);
+    expect(world.phase).toBe('bridge_open');
+
+    world.player.x = c2.x;
+    world.player.z = c2.z;
+    let c2SafeModal: boolean | null = null;
+    for (let i = 0; i < 80; i++) {
+      world.step(1 / 60, IDLE_INPUT);
+      for (const ev of world.consumeEvents()) {
+        if (ev.type === 'chest_opened' && ev.chestId === c2.id) {
+          c2SafeModal = ev.safeForModal;
+        }
+      }
+    }
+    expect(c2.alive).toBe(false);
+    expect(c2SafeModal).toBe(true);
+    expect(world.getHudViewModel().doubleChestAppraisalAvailable).toBe(true);
+
+    const countBeforeDouble = world.player.safeBox.length + world.player.backpack.length;
+    const bonusItem = world.claimDoubleChestAppraisal();
+    expect(bonusItem).not.toBeNull();
+    expect(bonusItem!.rarity).not.toBe('legendary');
+    expect(world.player.safeBox.length + world.player.backpack.length).toBe(countBeforeDouble + 1);
+    expect(world.getHudViewModel().doubleChestAppraisalAvailable).toBe(false);
+    // Strict once-per-run cap (even after descending into D2!)
+    expect(world.claimDoubleChestAppraisal()).toBeNull();
+    expect(world.descendToNextDepth()).toBe(true);
+    expect(world.doubleChestAppraisalUsed).toBe(true);
   });
 });

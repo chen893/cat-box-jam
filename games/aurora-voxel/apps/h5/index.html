@@ -18,10 +18,17 @@
     <!-- 3D-to-2D Floating Damage / Parry / Loot Popups -->
     <div id="floating-text-layer" class="floating-layer"></div>
 
-    <!-- World-Space 3D-Projected Extraction Portal, Abyss Descent Portal & Locked Bridge Gate Callouts -->
+    <!-- World-Space 3D-Projected Extraction Portal, Abyss Descent Portal, Dual-Bridge Route, Vault Seal & Lockpick Callouts -->
     <div id="portal-world-tag" class="portal-world-tag hidden">绿光撤离点</div>
     <div id="descent-world-tag" class="portal-world-tag descent hidden">深潜红门</div>
     <div id="gate-world-tag" class="gate-world-tag hidden">清敌解锁 · 剩 4 敌</div>
+    <div id="route-weapon-tag" class="route-world-tag weapon hidden">⚔ 军械桥 · 重装守卫 · 必出武器箱</div>
+    <div id="route-treasure-tag" class="route-world-tag treasure hidden">🏺 秘窖桥 · 火盆虫潮 · 必出古董/圣物</div>
+    <div id="vault-seal-tag" class="vault-world-tag hidden">🔓 击破秘宝锁柱升桥 · 25s</div>
+    <div id="chest-lock-tag" class="chest-lock-tag hidden">
+      <span id="chest-lock-txt">🔑 撬锁开启中 · 1.2s</span>
+      <div class="chest-lock-bar"><div id="chest-lock-fill" class="chest-lock-fill"></div></div>
+    </div>
 
     <!-- Screen-Edge Damage / Shield / Overdrive Vignette -->
     <div id="damage-vignette" class="damage-vignette"></div>
@@ -109,7 +116,7 @@
           <button id="btn-reset" class="icon-circle" type="button" aria-label="撤回基地"></button>
         </div>
         <div id="minimap-panel" class="minimap-panel hidden">
-          <canvas id="minimap-canvas" width="200" height="228"></canvas>
+          <canvas id="minimap-canvas" width="208" height="236"></canvas>
         </div>
       </div>
 
@@ -295,6 +302,7 @@
         <p id="reveal-sub" class="reveal-sub"></p>
         <div id="reveal-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="summary-cta-row">
+          <button id="btn-reveal-double" class="cta-btn emerald hidden" type="button">✦ 激励双倍鉴定 · 再获1件同匣秘宝</button>
           <button id="btn-reveal-equip" class="cta-btn emerald hidden" type="button">立即装备</button>
           <button id="btn-reveal-close" class="cta-btn" type="button">收入仓库</button>
         </div>

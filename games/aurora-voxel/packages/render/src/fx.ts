@@ -961,9 +961,10 @@ export class FxSystem {
       pillar: [0xdcd5c7, 0xb8ae9c, 0xd98a36, 0x4df0e6],
       parapet: [0xd4cdbf, 0xe3ddd0, 0x3b4459, 0x4df0e6],
       brazier: [0xd98a36, 0xf5c676, 0xff5a36, 0xffe066, 0x252b3d],
+      vault_seal: [0xd896ff, 0x9b5cff, 0xffd866, 0xf5b952, 0x261e3d],
     };
     const colors = palettes[kind];
-    const isStone = kind === 'pillar' || kind === 'parapet';
+    const isStone = kind === 'pillar' || kind === 'parapet' || kind === 'vault_seal';
 
     for (let i = 0; i < count; i++) {
       const idx = this.nextDebrisSlot;

@@ -101,25 +101,24 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     const r1 = s1.dispatch({ type: 'start_raid', seedOffset: 7 }).raidOutcome!;
     expect(r1.runId).toBe(1);
 
-    // Open Island 1 crates to generate deterministic r1_d* drops
+    // Channel 1.2s lockpick on Island 1 crates at safe south shore to generate deterministic r1_d* drops
+    r1.world.player.x = 0;
+    r1.world.player.z = 11.5;
     for (const pk of r1.world.pickups) {
-      if (pk.kind === 'chest') {
+      if (pk.kind === 'chest' && pk.zoneId === 0) {
         pk.x = r1.world.player.x;
         pk.z = r1.world.player.z;
         pk.age = 1.0;
       }
     }
-    r1.world.step(1 / 60, IDLE_INPUT);
-    for (const pk of r1.world.pickups) {
-      if (pk.kind === 'loot') {
-        pk.x = r1.world.player.x;
-        pk.z = r1.world.player.z;
-        pk.age = 1.0;
-      }
+    for (let i = 0; i < 165; i++) {
+      r1.world.player.x = 0;
+      r1.world.player.z = 11.5;
+      r1.world.step(1 / 60, IDLE_INPUT);
     }
-    r1.world.step(1 / 60, IDLE_INPUT);
     r1.world.phase = 'extracted';
     const settle1 = r1.world.getRaidSettlement();
+    expect(settle1.keptItems.length).toBeGreaterThanOrEqual(2);
     expect(settle1.keptItems.every((it) => it.uid.startsWith('r1_d'))).toBe(true);
     expect(s1.commitRaidSettlement(r1.runId, settle1).committed).toBe(true);
     expect(s1.dispatch({ type: 'buy_supply_crate' }).ok).toBe(true);
@@ -377,5 +376,60 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     const r2 = reloaded.dispatch({ type: 'start_raid', seedOffset: 5 }).raidOutcome!;
     expect(r2.world.chapter).toBe(2);
     expect(r2.world.map.glazeFuses.length).toBeGreaterThan(0);
+  });
+
+  it('grants double_chest_appraisal extra loot once per run via RewardedAdAdapter and blocks second chest reuse', async () => {
+    const storage = new MemoryStorageAdapter();
+    let adCompleted = false;
+    const adAdapter: RewardedAdAdapter = {
+      async showRewardedAd(): Promise<RewardedAdResult> {
+        return adCompleted ? { completed: true } : { completed: false, cancelled: true };
+      },
+    };
+
+    const session = new AuroraSession({ storage, adAdapter });
+    const { runId, world } = session.dispatch({ type: 'start_raid', seedOffset: 19 }).raidOutcome!;
+    const chests = world.pickups.filter((pk) => pk.kind === 'chest' && pk.zoneId === 0);
+    expect(chests.length).toBe(2);
+    const c1 = chests[0]!;
+    const c2 = chests[1]!;
+
+    // Clear Island 1 and open first chest safely
+    for (let w = 0; w < 2; w++) {
+      for (const e of world.enemies) e.alive = false;
+      for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+    }
+    expect(world.pickUpgrade(0)).toBe(true);
+    world.player.x = c1.x;
+    world.player.z = c1.z;
+    for (let i = 0; i < 80; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(c1.alive).toBe(false);
+    const countAfterFirstChest = world.player.safeBox.length + world.player.backpack.length;
+    expect(countAfterFirstChest).toBe(1);
+
+    // 1. Cancelled ad grants 0 extra items and preserves availability
+    expect(session.canOfferRewardedAd('double_chest_appraisal', runId, `chest_${c1.id}`)).toBe(true);
+    const cancelRes = await session.requestRewardedAd('double_chest_appraisal', `chest_${c1.id}`);
+    expect(cancelRes.granted).toBe(false);
+    expect(world.player.safeBox.length + world.player.backpack.length).toBe(countAfterFirstChest);
+    expect(session.canOfferRewardedAd('double_chest_appraisal', runId, `chest_${c1.id}`)).toBe(true);
+
+    // 2. Completed ad grants 1 extra item from the same chest pool!
+    adCompleted = true;
+    world.consumeEvents();
+    const grantRes = await session.requestRewardedAd('double_chest_appraisal', `chest_${c1.id}`);
+    expect(grantRes.granted).toBe(true);
+    expect(world.player.safeBox.length + world.player.backpack.length).toBe(countAfterFirstChest + 1);
+    expect(world.consumeEvents().some((ev) => ev.type === 'chest_double_appraised')).toBe(true);
+
+    // 3. Opening a second chest in the SAME run MUST NOT offer or grant double_chest_appraisal again!
+    world.player.x = c2.x;
+    world.player.z = c2.z;
+    for (let i = 0; i < 80; i++) world.step(1 / 60, IDLE_INPUT);
+    expect(c2.alive).toBe(false);
+    expect(session.canOfferRewardedAd('double_chest_appraisal', runId, `chest_${c2.id}`)).toBe(false);
+    const secondChestAttempt = await session.requestRewardedAd('double_chest_appraisal', `chest_${c2.id}`);
+    expect(secondChestAttempt.granted).toBe(false);
+    expect(secondChestAttempt.reason).toBe('already_consumed');
   });
 });

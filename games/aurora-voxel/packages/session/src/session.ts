@@ -571,7 +571,18 @@ export class AuroraSession {
   }
 
   isAdTargetConsumed(placement: RewardedAdPlacement, runId: number, targetId: string): boolean {
-    return this.consumedAdTargets.has(formatAdTargetKey(placement, runId, targetId));
+    if (this.consumedAdTargets.has(formatAdTargetKey(placement, runId, targetId))) {
+      return true;
+    }
+    if (placement === 'double_chest_appraisal') {
+      if (this.consumedAdTargets.has(formatAdTargetKey('double_chest_appraisal', runId, '__run_limit__'))) {
+        return true;
+      }
+      if (this.activeWorld && this.activeWorld.runId === runId && this.activeWorld.doubleChestAppraisalUsed) {
+        return true;
+      }
+    }
+    return false;
   }
 
   canOfferRewardedAd(placement: RewardedAdPlacement, runId: number, targetId: string): boolean {
@@ -994,7 +1005,11 @@ export class AuroraSession {
     }
 
     const targetKey = formatAdTargetKey(req.placement, req.runId, req.targetId);
-    if (this.consumedAdTargets.has(targetKey)) {
+    const runLimitKey =
+      req.placement === 'double_chest_appraisal'
+        ? formatAdTargetKey('double_chest_appraisal', req.runId, '__run_limit__')
+        : null;
+    if (this.consumedAdTargets.has(targetKey) || (runLimitKey !== null && this.consumedAdTargets.has(runLimitKey))) {
       return { granted: false, reason: 'already_consumed', requestId: req.requestId };
     }
 
@@ -1020,16 +1035,26 @@ export class AuroraSession {
         applied = this.activeWorld.adRerollUpgrades();
       }
     } else if (req.placement === 'double_chest_appraisal') {
-      applied = true;
+      if (this.activeWorld && this.activeWorld.runId === req.runId) {
+        applied = this.activeWorld.claimDoubleChestAppraisal() !== null;
+      }
     }
 
     if (!applied) {
       return { granted: false, reason: 'invalid_target_state', requestId: req.requestId };
     }
 
-    this.consumedAdTargets.add(targetKey);
-    if (this.vault.consumedAdKeys.indexOf(targetKey) < 0) {
-      this.vault.consumedAdKeys.push(targetKey);
+    const keysToRecord = runLimitKey !== null ? [targetKey, runLimitKey] : [targetKey];
+    let ledgerChanged = false;
+    for (let k = 0; k < keysToRecord.length; k++) {
+      const key = keysToRecord[k]!;
+      this.consumedAdTargets.add(key);
+      if (this.vault.consumedAdKeys.indexOf(key) < 0) {
+        this.vault.consumedAdKeys.push(key);
+        ledgerChanged = true;
+      }
+    }
+    if (ledgerChanged) {
       if (this.vault.consumedAdKeys.length > MAX_STORED_AD_KEYS) {
         const removed = this.vault.consumedAdKeys.splice(0, this.vault.consumedAdKeys.length - MAX_STORED_AD_KEYS);
         for (let i = 0; i < removed.length; i++) {

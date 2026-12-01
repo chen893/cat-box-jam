@@ -2,8 +2,9 @@ import {
   generateArchipelago,
   getArchipelagoInwardNormal,
   getArchipelagoSDF,
-  getZoneIndexAt,
+  getZoneAt,
   isInsidePool,
+  isZoneWalkable,
 } from './archipelago.ts';
 import { clampChapterId, getChapterInfo } from './chapters.ts';
 import {
@@ -20,13 +21,18 @@ import type {
   BlackHoleEntity,
   BossId,
   BossTelegraphKind,
+  BridgeSpan,
   ChapterId,
+  ChestVariant,
   CraterMark,
   DifficultyId,
   EnemyKind,
   EnemyState,
   GearItem,
   GlazeFusePulse,
+  HudLockpickStatus,
+  HudRouteCallout,
+  HudVaultSealStatus,
   HudViewModel,
   InputState,
   IslandZone,
@@ -41,6 +47,7 @@ import type {
   ProjectileState,
   PropEntity,
   RaidSettlement,
+  RouteBiasKind,
   RunPhase,
   SimEvent,
   UpgradeArchetype,
@@ -58,6 +65,12 @@ export const HOLDOUT_EXTRACTION_DURATION = 12.0;
 export const HOLDOUT_DECAY_RATE = 0.35;
 export const BOSS_EXTRACT_DURATION = 2.2;
 export const ABYSS_DESCENT_DURATION = 2.5;
+export const CHEST_LOCKPICK_DURATION = 1.2;
+export const SIDE_VAULT_CHEST_DURATION = 1.4;
+export const CHEST_LOCKPICK_START_RADIUS = 2.3;
+export const CHEST_LOCKPICK_BREAK_RADIUS = 2.5;
+export const SIDE_VAULT_SEAL_DURATION = 25.0;
+export const BRIDGE_COMMIT_FRACTION = 0.35;
 
 const WIND_CYCLE_CALM = 3.8;
 const WIND_CYCLE_WARN = 1.4;
@@ -87,12 +100,15 @@ export class AuroraWorld {
   depthTier = 1;
   difficulty: DifficultyId;
   stageIndex = 1;
+  activeZoneId = 0;
+  mainZoneId = 0;
   unlockedStage = 1;
   waveInStage = 1;
   totalWavesInStage = 2;
   phase: RunPhase = 'combat';
   upgradeChoices: UpgradeChoiceView[] = [];
   upgradeOfferSeq = 0;
+  doubleChestAppraisalUsed = false;
   private pendingChestUpgrade = false;
 
   simTime = 0;
@@ -100,6 +116,7 @@ export class AuroraWorld {
   waveDelayTimer = 0;
   extractionTimer = 0;
   extractingPortalStage = 0;
+  extractingPortalZoneId = -1;
   extractionInCircle = false;
   descentTimer = 0;
   bannerText = '';
@@ -113,6 +130,16 @@ export class AuroraWorld {
   private pendingEvents: SimEvent[] = [];
   private maxCraters = 24;
   private lightningArcsThisStep = 0;
+  private activeLockpickChestId: number | null = null;
+  private chestInterruptCooldown = 0;
+  private lastAppraisedChestContext: {
+    chestId: number;
+    crateStage: number;
+    routeBias: RouteBiasKind | null;
+    chestVariant: ChestVariant;
+    x: number;
+    z: number;
+  } | null = null;
 
   private instantDashBuffer = 0;
   private tacticalBuffer = 0;
@@ -145,7 +172,8 @@ export class AuroraWorld {
     this.map = map;
     this.props = props;
     this.player = this.createInitialPlayer(loadout?.meta ?? meta, initialWeapon, loadout);
-    this.activateZone(1);
+    this.spawnSideVaultChests();
+    this.activateZoneById(0);
   }
 
   private nextDropUid(): string {
@@ -285,7 +313,11 @@ export class AuroraWorld {
   }
 
   getActiveZone(): IslandZone {
-    return this.map.zones[this.stageIndex - 1] ?? this.map.zones[0]!;
+    return this.map.zones[this.activeZoneId] ?? this.map.zones[this.mainZoneId] ?? this.map.zones[0]!;
+  }
+
+  getMainActiveZone(): IslandZone {
+    return this.map.zones[this.mainZoneId] ?? this.map.zones[0]!;
   }
 
   getUpgradeLevel(id: UpgradeId): number {
@@ -328,6 +360,7 @@ export class AuroraWorld {
     for (let i = 0; i < this.map.windLanes.length; i++) {
       const wl = this.map.windLanes[i]!;
       if (wl.stageIndex > this.unlockedStage) continue;
+      if (wl.zoneId !== undefined && this.map.zones[wl.zoneId]?.lockedByChoice) continue;
       out.push(this.getWindLaneState(wl));
     }
     return out;
@@ -394,7 +427,19 @@ export class AuroraWorld {
 
     for (let i = 0; i < this.props.length; i++) {
       const prop = this.props[i]!;
-      if (!prop.alive || prop.kind !== 'brazier') continue;
+      if (!prop.alive) continue;
+      if (prop.kind === 'vault_seal' && !prop.sealExpired && prop.zoneId === this.mainZoneId) {
+        const dSeal = Math.hypot(prop.x - p.x, prop.z - p.z);
+        if (dSeal <= Math.min(maxRange, 12.5)) {
+          const sealScore = dSeal - (dSeal < 6.5 ? 4.0 : 0);
+          if (sealScore < bestScore) {
+            bestScore = sealScore;
+            best = { kind: 'brazier', id: prop.id, x: prop.x, z: prop.z };
+          }
+        }
+        continue;
+      }
+      if (prop.kind !== 'brazier') continue;
       const d = Math.hypot(prop.x - p.x, prop.z - p.z);
       if (d > maxRange - 1.5) continue;
 
@@ -517,24 +562,210 @@ export class AuroraWorld {
     this.unlockedStage = Math.max(this.unlockedStage, nextStage);
     this.phase = 'bridge_open';
 
-    const bridge = this.map.bridges.find((b) => b.fromStage === this.stageIndex);
-    if (bridge) {
+    const outgoing = this.map.bridges.filter(
+      (b) => b.fromZoneId === this.mainZoneId && b.routeKind !== 'side_vault' && !b.sealedByChoice,
+    );
+    for (let i = 0; i < outgoing.length; i++) {
+      const bridge = outgoing[i]!;
+      bridge.unlocked = true;
       this.pendingEvents.push({
         type: 'bridge_unlocked',
         bridgeId: bridge.id,
         x: bridge.gateX,
         z: bridge.gateZ,
         toStage: bridge.toStage,
+        routeKind: bridge.routeKind,
       });
     }
 
-    const targetZone = this.map.zones[nextStage - 1]!;
-    if (this.stageIndex === 1) {
-      this.bannerText = `前哨已肃清 · 搜刮宝箱后过石桥闯 ${targetZone.title}`;
+    if (outgoing.length >= 2) {
+      if (this.stageIndex === 1) {
+        this.bannerText = '前哨已肃清 · 左军械桥 vs 右秘窖桥 二选一进发';
+      } else {
+        this.bannerText = '撤离信标已启 · 12秒守撤或择 左军械桥 / 右秘窖桥 深闯';
+      }
     } else {
-      this.bannerText = `撤离信标已启 · 12秒警报守撤或过桥闯 ${targetZone.title}`;
+      const nextZone = outgoing[0] ? this.map.zones[outgoing[0].toZoneId]! : this.map.zones[nextStage - 1]!;
+      if (this.stageIndex === 1) {
+        this.bannerText = `前哨已肃清 · 搜刮宝箱后过石桥闯 ${nextZone.title}`;
+      } else {
+        this.bannerText = `撤离信标已启 · 12秒警报守撤或过桥闯 ${nextZone.title}`;
+      }
     }
     this.bannerTimer = 4.2;
+  }
+
+  private propagateRoutePruning(): void {
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let zi = 1; zi < this.map.zones.length; zi++) {
+        const z = this.map.zones[zi]!;
+        if (z.lockedByChoice) continue;
+        if (z.isSideVault) {
+          const parent = z.parentZoneId !== undefined ? this.map.zones[z.parentZoneId] : undefined;
+          if (parent?.lockedByChoice) {
+            z.lockedByChoice = true;
+            changed = true;
+          }
+          continue;
+        }
+        const incoming = this.map.bridges.filter((b) => b.toZoneId === z.zoneId && b.routeKind !== 'side_vault');
+        if (incoming.length > 0) {
+          const anyOpen = incoming.some((b) => !b.sealedByChoice && !this.map.zones[b.fromZoneId]?.lockedByChoice);
+          if (!anyOpen) {
+            z.lockedByChoice = true;
+            changed = true;
+          }
+        }
+      }
+      for (let bi = 0; bi < this.map.bridges.length; bi++) {
+        const b = this.map.bridges[bi]!;
+        if (b.sealedByChoice) continue;
+        if (this.map.zones[b.fromZoneId]?.lockedByChoice || this.map.zones[b.toZoneId]?.lockedByChoice) {
+          b.sealedByChoice = true;
+          b.unlocked = false;
+          changed = true;
+        }
+      }
+    }
+  }
+
+  private commitBridgeChoice(chosenBridge: BridgeSpan): void {
+    if (chosenBridge.committed || chosenBridge.routeKind === 'side_vault' || chosenBridge.sealedByChoice) {
+      return;
+    }
+    chosenBridge.committed = true;
+    chosenBridge.unlocked = true;
+
+    const toZone = this.map.zones[chosenBridge.toZoneId];
+    if (toZone && (chosenBridge.routeKind === 'weapon' || chosenBridge.routeKind === 'treasure')) {
+      toZone.resolvedRouteKind = chosenBridge.routeKind;
+    }
+
+    const sealedBridgeIds: number[] = [];
+    for (let i = 0; i < this.map.bridges.length; i++) {
+      const other = this.map.bridges[i]!;
+      if (
+        other.fromZoneId === chosenBridge.fromZoneId &&
+        other.id !== chosenBridge.id &&
+        other.routeKind !== 'side_vault' &&
+        !other.sealedByChoice
+      ) {
+        other.sealedByChoice = true;
+        other.unlocked = false;
+        sealedBridgeIds.push(other.id);
+      }
+    }
+
+    this.propagateRoutePruning();
+
+    if (sealedBridgeIds.length > 0) {
+      this.pendingEvents.push({
+        type: 'route_committed',
+        bridgeId: chosenBridge.id,
+        routeKind: chosenBridge.routeKind,
+        sealedBridgeIds,
+        x: chosenBridge.gateX,
+        z: chosenBridge.gateZ,
+      });
+    }
+  }
+
+  private commitZoneEntryChoice(targetZone: IslandZone): void {
+    if (targetZone.isSideVault || targetZone.zoneId === 0) return;
+    const directBridge = this.map.bridges.find(
+      (b) =>
+        b.fromZoneId === this.mainZoneId &&
+        b.toZoneId === targetZone.zoneId &&
+        b.routeKind !== 'side_vault' &&
+        !b.sealedByChoice,
+    );
+    if (directBridge) {
+      this.commitBridgeChoice(directBridge);
+    }
+  }
+
+  private resolveZoneRouteBias(zone: IslandZone): RouteBiasKind | null {
+    if (zone.isSideVault) return 'side_vault';
+    if (zone.resolvedRouteKind === 'weapon' || zone.routeKind === 'weapon') return 'weapon';
+    if (zone.resolvedRouteKind === 'treasure' || zone.routeKind === 'treasure') return 'treasure';
+    return null;
+  }
+
+  private spawnSideVaultChests(): void {
+    for (let i = 0; i < this.map.zones.length; i++) {
+      const z = this.map.zones[i]!;
+      if (!z.isSideVault) continue;
+      this.pickups.push({
+        id: this.nextEntityId++,
+        kind: 'chest',
+        x: z.cx,
+        y: 0.35,
+        z: z.cz,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        value: 3,
+        age: 1.0,
+        alive: true,
+        chestVariant: 'side_vault',
+        routeBias: 'side_vault',
+        lockpickProgress: 0,
+        lockpickDuration: SIDE_VAULT_CHEST_DURATION,
+        zoneId: z.zoneId,
+      });
+    }
+  }
+
+  private spawnZoneChest(zone: IslandZone, x: number, z: number): void {
+    const safe = this.clampToWalkableGround(x, z, 0.9);
+    this.pickups.push({
+      id: this.nextEntityId++,
+      kind: 'chest',
+      x: safe.x,
+      y: 0.45,
+      z: safe.z,
+      vx: 0,
+      vy: 5.2,
+      vz: 0,
+      value: zone.stageIndex,
+      age: 0,
+      alive: true,
+      chestVariant: 'standard',
+      routeBias: this.resolveZoneRouteBias(zone),
+      lockpickProgress: 0,
+      lockpickDuration: CHEST_LOCKPICK_DURATION,
+      zoneId: zone.zoneId,
+    });
+  }
+
+  claimDoubleChestAppraisal(expectedChestId?: number): GearItem | null {
+    if (this.doubleChestAppraisalUsed || !this.lastAppraisedChestContext) {
+      return null;
+    }
+    if (expectedChestId !== undefined && this.lastAppraisedChestContext.chestId !== expectedChestId) {
+      return null;
+    }
+    const ctx = this.lastAppraisedChestContext;
+    this.doubleChestAppraisalUsed = true;
+    const bonusItem = rollLootItem(this.rng, ctx.crateStage, 'crate', this.difficulty, {
+      uid: this.nextDropUid(),
+      trackedWeaponId: this.trackedWeaponId,
+      chapter: this.chapter,
+      depthTier: this.depthTier,
+      isElite: ctx.chestVariant === 'side_vault',
+      routeBias: ctx.routeBias,
+    });
+    this.collectLootItem(bonusItem, ctx.x, ctx.z);
+    this.pendingEvents.push({
+      type: 'chest_double_appraised',
+      chestId: ctx.chestId,
+      item: bonusItem,
+      x: ctx.x,
+      z: ctx.z,
+    });
+    return bonusItem;
   }
 
   togglePinSafeItem(uid: string): boolean {
@@ -599,7 +830,7 @@ export class AuroraWorld {
     p.dashCharges = p.maxDashCharges;
     this.projectiles.length = 0;
     this.detonateShockwave(p.x, p.z, 6.8, 42, 34, false);
-    this.phase = this.getActiveZone().cleared ? 'bridge_open' : 'combat';
+    this.phase = this.getMainActiveZone().cleared ? 'bridge_open' : 'combat';
     this.bannerText = '应急空投复活 · 速保背包撤离!';
     this.bannerTimer = 2.8;
     this.pendingEvents.push({ type: 'emergency_revive_used', x: p.x, z: p.z });
@@ -722,11 +953,17 @@ export class AuroraWorld {
     this.windWarnedCycles.clear();
     this.pendingChestUpgrade = false;
     this.bridgeAmbushTriggered.clear();
+    this.activeLockpickChestId = null;
+    this.chestInterruptCooldown = 0;
+    this.lastAppraisedChestContext = null;
     this.extractionTimer = 0;
     this.extractingPortalStage = 0;
+    this.extractingPortalZoneId = -1;
     this.extractionInCircle = false;
     this.descentTimer = 0;
     this.stageIndex = 1;
+    this.activeZoneId = 0;
+    this.mainZoneId = 0;
     this.unlockedStage = 1;
     this.player.x = 0;
     this.player.y = 0;
@@ -741,7 +978,8 @@ export class AuroraWorld {
     );
     this.player.dashCharges = this.player.maxDashCharges;
     this.player.rerollsRemaining++;
-    this.activateZone(1);
+    this.spawnSideVaultChests();
+    this.activateZoneById(0);
     const chInfo = getChapterInfo(this.chapter);
     this.bannerText = `${chInfo.name} · D${this.depthTier} · 深潜再战`;
     this.bannerTimer = 3.4;
@@ -749,46 +987,71 @@ export class AuroraWorld {
     return true;
   }
 
-  private activateZone(stageIndex: number): void {
-    const zone = this.map.zones[stageIndex - 1]!;
+  private activateZoneById(zoneId: number): void {
+    const zone = this.map.zones[zoneId]!;
     zone.activated = true;
-    this.stageIndex = stageIndex;
+    this.activeZoneId = zoneId;
+    this.mainZoneId = zoneId;
+    this.stageIndex = zone.stageIndex;
     this.waveInStage = 1;
-    this.totalWavesInStage = stageIndex === TOTAL_STAGES ? 1 : 2;
+    this.totalWavesInStage = zone.stageIndex === TOTAL_STAGES ? 1 : 2;
     this.phase = 'combat';
     this.waveDelayTimer = 0;
     this.extractionTimer = 0;
     this.extractingPortalStage = 0;
+    this.extractingPortalZoneId = -1;
     this.extractionInCircle = false;
     this.descentTimer = 0;
+
+    // Start 25s Side-Vault Seal countdown when entering a Stage 2 main island!
+    if (zone.sideBridgeId !== undefined && (!zone.sideVaultState || zone.sideVaultState === 'idle')) {
+      zone.sideVaultState = 'countdown';
+      zone.sideVaultTimer = SIDE_VAULT_SEAL_DURATION;
+      const sideZone = this.map.zones.find((z) => z.parentZoneId === zone.zoneId);
+      if (sideZone) {
+        sideZone.sideVaultState = 'countdown';
+      }
+    }
 
     this.spawnZoneWave(zone, 1);
 
     const crateCount = 2;
     for (let c = 0; c < crateCount; c++) {
       const pos = this.findSafeSpawnInZone(zone, 4.2);
-      this.spawnPickup('chest', pos.x, pos.z, stageIndex);
+      this.spawnZoneChest(zone, pos.x, pos.z);
     }
 
     const chInfo = getChapterInfo(this.chapter);
     const depthTag = this.depthTier > 1 ? ` · D${this.depthTier}` : '';
-    if (stageIndex === 1) {
-      this.bannerText = `${zone.title}${depthTag} · 肃清前哨解封石桥`;
-    } else if (stageIndex === 2) {
-      this.bannerText = `${zone.title}${depthTag} · 清场后可12秒警报撤离`;
-    } else if (stageIndex === 3) {
-      this.bannerText = `${zone.title}${depthTag} · 高危蓝紫秘匣区`;
+    const routeBias = this.resolveZoneRouteBias(zone);
+    const routeHint =
+      routeBias === 'weapon'
+        ? ' · 重装守军 · 必出武器秘匣'
+        : routeBias === 'treasure'
+          ? ' · 火盆虫潮 · 必出古董圣物'
+          : '';
+    if (zone.stageIndex === 1) {
+      this.bannerText = `${zone.title}${depthTag} · 肃清前哨解封双岔石桥`;
+    } else if (zone.stageIndex === 2) {
+      this.bannerText = `${zone.title}${depthTag}${routeHint} · 25s破侧翼锁柱升秘宝台`;
+    } else if (zone.stageIndex === 3) {
+      this.bannerText = `${zone.title}${depthTag}${routeHint || ' · 高危蓝紫秘匣区'}`;
     } else {
       this.bannerText = `${zone.title}${depthTag} · 迎战「${chInfo.bossName}」`;
     }
-    this.bannerTimer = 3.2;
-    this.pendingEvents.push({ type: 'zone_entered', stageIndex, theme: zone.theme });
+    this.bannerTimer = 3.4;
+    this.pendingEvents.push({
+      type: 'zone_entered',
+      stageIndex: zone.stageIndex,
+      zoneId: zone.zoneId,
+      theme: zone.theme,
+    });
   }
 
   private describeBossHudStatus(boss: EnemyState | null): string {
     if (!boss) return '';
     if (boss.stunTimer > 0) {
-      return `破防重创 · 易伤窗口 (${boss.stunTimer.toFixed(1)}s)`;
+      return `破防重创 · 易伤时机 (${boss.stunTimer.toFixed(1)}s)`;
     }
     const id = boss.bossId ?? 'bronze_colossus';
     if (id === 'bronze_colossus') {
@@ -822,13 +1085,14 @@ export class AuroraWorld {
 
   getHudViewModel(): HudViewModel {
     let aliveEnemies = 0;
-    let aliveInStage = 0;
+    let aliveInMainZone = 0;
     let bossRef: EnemyState | null = null;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
       if (!e.alive) continue;
       aliveEnemies++;
-      if (e.stageIndex === this.stageIndex && !e.isAlarmRaider) aliveInStage++;
+      const belongsToMain = e.zoneId !== undefined ? e.zoneId === this.mainZoneId : e.stageIndex === this.stageIndex;
+      if (belongsToMain && !e.isAlarmRaider) aliveInMainZone++;
       if (e.kind === 'boss') {
         bossRef = e;
       }
@@ -851,17 +1115,79 @@ export class AuroraWorld {
 
     let lockedGateWorldPos: { x: number; z: number; remaining: number } | null = null;
     if (this.phase === 'combat' && this.stageIndex < TOTAL_STAGES) {
-      const lockedBridge = this.map.bridges.find((b) => b.fromStage === this.stageIndex && this.unlockedStage < b.toStage);
-      if (lockedBridge) {
-        const distGate = Math.hypot(this.player.x - lockedBridge.gateX, this.player.z - lockedBridge.gateZ);
-        if (distGate < 9.5) {
-          const remainingWaves = Math.max(0, this.totalWavesInStage - this.waveInStage);
-          lockedGateWorldPos = {
-            x: lockedBridge.gateX,
-            z: lockedBridge.gateZ,
-            remaining: Math.max(1, aliveInStage) + remainingWaves * 5,
-          };
+      let nearestLocked: BridgeSpan | null = null;
+      let nearestDist = 9.5;
+      for (let i = 0; i < this.map.bridges.length; i++) {
+        const b = this.map.bridges[i]!;
+        if (b.fromZoneId !== this.mainZoneId || b.routeKind === 'side_vault' || b.unlocked) continue;
+        const d = Math.hypot(this.player.x - b.gateX, this.player.z - b.gateZ);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestLocked = b;
         }
+      }
+      if (nearestLocked) {
+        const remainingWaves = Math.max(0, this.totalWavesInStage - this.waveInStage);
+        lockedGateWorldPos = {
+          x: nearestLocked.gateX,
+          z: nearestLocked.gateZ,
+          remaining: Math.max(1, aliveInMainZone) + remainingWaves * 5,
+        };
+      }
+    }
+
+    const routeCallouts: HudRouteCallout[] = [];
+    if (this.stageIndex <= 2 && !this.getActiveZone().isSideVault) {
+      for (let i = 0; i < this.map.bridges.length; i++) {
+        const b = this.map.bridges[i]!;
+        if (b.fromZoneId !== this.mainZoneId || (b.routeKind !== 'weapon' && b.routeKind !== 'treasure')) continue;
+        const distBridge = Math.hypot(this.player.x - b.gateX, this.player.z - b.gateZ);
+        if (this.phase === 'bridge_open' || b.unlocked || b.sealedByChoice || distBridge < 14.5) {
+          routeCallouts.push({
+            bridgeId: b.id,
+            routeKind: b.routeKind,
+            label: b.sealedByChoice
+              ? `🔒 已封闸 · 另一路线已锁定`
+              : b.label,
+            x: b.gateX,
+            z: b.gateZ,
+            unlocked: b.unlocked && !b.sealedByChoice,
+            sealedByChoice: b.sealedByChoice,
+          });
+        }
+      }
+    }
+
+    let vaultSealStatus: HudVaultSealStatus | null = null;
+    const mainZone = this.getMainActiveZone();
+    if (mainZone.sideBridgeId !== undefined && mainZone.sideVaultState && mainZone.sideVaultState !== 'idle') {
+      const sealProp = this.props.find((pr) => pr.id === mainZone.sideVaultSealPropId);
+      const sideBridge = this.map.bridges.find((b) => b.id === mainZone.sideBridgeId);
+      const sx = sealProp ? sealProp.x : sideBridge ? sideBridge.x1 : mainZone.cx;
+      const sz = sealProp ? sealProp.z : sideBridge ? sideBridge.z1 : mainZone.cz;
+      vaultSealStatus = {
+        zoneId: mainZone.zoneId,
+        state: mainZone.sideVaultState,
+        secondsLeft: Math.max(0, mainZone.sideVaultTimer ?? 0),
+        x: sx,
+        z: sz,
+      };
+    }
+
+    let lockpickingChest: HudLockpickStatus | null = null;
+    if (this.activeLockpickChestId !== null) {
+      const chest = this.pickups.find((pk) => pk.alive && pk.id === this.activeLockpickChestId && pk.kind === 'chest');
+      if (chest && (chest.lockpickProgress ?? 0) > 0) {
+        const dur = chest.lockpickDuration ?? CHEST_LOCKPICK_DURATION;
+        const prog = chest.lockpickProgress ?? 0;
+        lockpickingChest = {
+          chestId: chest.id,
+          chestVariant: chest.chestVariant ?? 'standard',
+          progress: Math.min(1, prog / dur),
+          remainingSeconds: Math.max(0, dur - prog),
+          x: chest.x,
+          z: chest.z,
+        };
       }
     }
 
@@ -882,6 +1208,7 @@ export class AuroraWorld {
     const isHoldoutStage = this.extractingPortalStage === 2 || this.extractingPortalStage === 3;
     const extTargetDuration = isHoldoutStage ? HOLDOUT_EXTRACTION_DURATION : BOSS_EXTRACT_DURATION;
     const z4 = this.map.zones[3]!;
+    const activeZone = this.getActiveZone();
 
     return {
       phase: this.phase,
@@ -896,9 +1223,11 @@ export class AuroraWorld {
       weaponPermanentRarity: this.player.weaponPermanentRarities[this.player.weapon],
       weaponPermanentRarities: { ...this.player.weaponPermanentRarities },
       stageIndex: this.stageIndex,
+      activeZoneId: this.activeZoneId,
+      isOnSideVault: Boolean(activeZone.isSideVault),
       unlockedStage: this.unlockedStage,
       totalStages: TOTAL_STAGES,
-      stageTitle: this.getActiveZone().title,
+      stageTitle: activeZone.title,
       waveInStage: this.waveInStage,
       totalWavesInStage: this.totalWavesInStage,
       hp: Math.max(0, Math.ceil(this.player.hp)),
@@ -948,6 +1277,10 @@ export class AuroraWorld {
       extractionBonusStardust,
       nearestParryOrbDist,
       lockedGateWorldPos,
+      routeCallouts,
+      vaultSealStatus,
+      lockpickingChest,
+      doubleChestAppraisalAvailable: !this.doubleChestAppraisalUsed,
       extracting: this.extractionTimer > 0.01,
       extractionProgress: Math.min(1, this.extractionTimer / extTargetDuration),
       extractionSecondsLeft: Math.max(0, extTargetDuration - this.extractionTimer),
@@ -1010,6 +1343,7 @@ export class AuroraWorld {
     this.instantDashBuffer = Math.max(0, this.instantDashBuffer - safeDt);
     this.tacticalBuffer = Math.max(0, this.tacticalBuffer - safeDt);
 
+    this.updateSideVaultSeals(safeDt);
     this.updateChapterHazards(safeDt);
     this.updatePlayer(safeDt, input);
     this.updateActiveSlashSweep();
@@ -1020,6 +1354,36 @@ export class AuroraWorld {
     this.updatePropsAndCraters(safeDt);
     this.updateZoneProgression(safeDt);
     this.updateExtractionPortal(safeDt);
+  }
+
+  private updateSideVaultSeals(dt: number): void {
+    for (let i = 0; i < this.map.zones.length; i++) {
+      const zone = this.map.zones[i]!;
+      if (zone.isSideVault || zone.sideVaultState !== 'countdown') continue;
+      zone.sideVaultTimer = Math.max(0, (zone.sideVaultTimer ?? SIDE_VAULT_SEAL_DURATION) - dt);
+      if (zone.sideVaultTimer <= 0) {
+        zone.sideVaultState = 'expired';
+        const child = this.map.zones.find((z) => z.parentZoneId === zone.zoneId);
+        if (child) {
+          child.sideVaultState = 'expired';
+        }
+        const sealProp = this.props.find((pr) => pr.id === zone.sideVaultSealPropId);
+        if (sealProp && sealProp.alive) {
+          sealProp.sealExpired = true;
+          sealProp.hitFlash = 0;
+        }
+        if (this.mainZoneId === zone.zoneId) {
+          this.bannerText = '秘宝锁灵柱超时封死 · 主线推进不受影响';
+          this.bannerTimer = 2.5;
+        }
+        this.pendingEvents.push({
+          type: 'side_vault_expired',
+          zoneId: zone.zoneId,
+          x: sealProp ? sealProp.x : zone.cx,
+          z: sealProp ? sealProp.z : zone.cz,
+        });
+      }
+    }
   }
 
   private updateChapterHazards(dt: number): void {
@@ -1083,7 +1447,8 @@ export class AuroraWorld {
     if (this.chapter === 3) {
       for (let i = 0; i < this.map.windLanes.length; i++) {
         const spec = this.map.windLanes[i]!;
-        if (spec.stageIndex !== this.stageIndex) continue;
+        const activeMatch = spec.zoneId !== undefined ? spec.zoneId === this.mainZoneId : spec.stageIndex === this.stageIndex;
+        if (!activeMatch) continue;
         const cycleIdx = Math.floor((this.simTime + spec.phaseOffset) / WIND_CYCLE_TOTAL);
         const st = this.getWindLaneState(spec);
         if (st.phase === 'warning' && this.windWarnedCycles.get(spec.id) !== cycleIdx) {
@@ -1107,7 +1472,8 @@ export class AuroraWorld {
     if (this.chapter === 5) {
       for (let i = 0; i < this.map.balancePlates.length; i++) {
         const plate = this.map.balancePlates[i]!;
-        if (plate.stageIndex !== this.stageIndex) continue;
+        const activeMatch = plate.zoneId !== undefined ? plate.zoneId === this.mainZoneId : plate.stageIndex === this.stageIndex;
+        if (!activeMatch) continue;
         if (plate.cooldown > 0) {
           plate.cooldown = Math.max(0, plate.cooldown - dt);
           plate.charge = 0;
@@ -1188,7 +1554,9 @@ export class AuroraWorld {
     // Erupt nearby braziers around the counter-side plate!
     for (let i = 0; i < this.props.length; i++) {
       const pr = this.props[i]!;
-      if (!pr.alive || pr.stageIndex !== plate.stageIndex || pr.kind !== 'brazier') continue;
+      if (!pr.alive || pr.kind !== 'brazier') continue;
+      const sameZone = plate.zoneId !== undefined ? pr.zoneId === plate.zoneId : pr.stageIndex === plate.stageIndex;
+      if (!sameZone) continue;
       if (Math.hypot(pr.x - partner.x, pr.z - partner.z) <= 6.8) {
         this.damageProp(pr, 999, 0, 1, 1.8);
       }
@@ -1228,7 +1596,17 @@ export class AuroraWorld {
         sx = cand.x;
         sz = cand.z;
       }
-      this.spawnOneEnemy(kinds[i]!, sx, sz, zone.stageIndex, i === 2 && this.difficulty !== 'standard', 0.55, i, true);
+      this.spawnOneEnemy(
+        kinds[i]!,
+        sx,
+        sz,
+        zone.stageIndex,
+        i === 2 && this.difficulty !== 'standard',
+        0.55,
+        i,
+        true,
+        zone.zoneId,
+      );
     }
   }
 
@@ -1236,6 +1614,7 @@ export class AuroraWorld {
     if (this.phase !== 'combat' && this.phase !== 'bridge_open') {
       this.extractionTimer = 0;
       this.extractingPortalStage = 0;
+      this.extractingPortalZoneId = -1;
       this.extractionInCircle = false;
       this.descentTimer = 0;
       return;
@@ -1250,6 +1629,7 @@ export class AuroraWorld {
       if (dRed <= z4.descentPortal.radius + 0.72) {
         this.extractionTimer = 0;
         this.extractingPortalStage = 0;
+        this.extractingPortalZoneId = -1;
         this.extractionInCircle = false;
         this.descentTimer += dt;
         if (this.descentTimer >= ABYSS_DESCENT_DURATION) {
@@ -1264,37 +1644,39 @@ export class AuroraWorld {
     }
 
     // 2. Check Green Extraction Portals (Stage 1 disabled; Stage 2/3 12.0s holdout; Stage 4 2.2s safe extract)
-    let insideStage = 0;
+    let matchedZone: IslandZone | null = null;
     for (let i = 0; i < this.map.zones.length; i++) {
-      const portal = this.map.zones[i]!.portal;
+      const z = this.map.zones[i]!;
+      const portal = z.portal;
       if (!portal.enabled || !portal.active) continue;
       if (Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius + 0.72) {
-        insideStage = portal.stageIndex;
+        matchedZone = z;
         break;
       }
     }
 
-    if (insideStage > 0) {
-      const zone = this.map.zones[insideStage - 1]!;
+    if (matchedZone) {
+      const insideStage = matchedZone.stageIndex;
       const isHoldout = insideStage === 2 || insideStage === 3;
       const targetDur = isHoldout ? HOLDOUT_EXTRACTION_DURATION : BOSS_EXTRACT_DURATION;
 
-      if (this.extractingPortalStage !== insideStage && !isHoldout) {
+      if (this.extractingPortalZoneId !== matchedZone.zoneId) {
         this.extractionTimer = 0;
       }
       this.extractingPortalStage = insideStage;
+      this.extractingPortalZoneId = matchedZone.zoneId;
       this.extractionInCircle = true;
 
-      if (isHoldout && !zone.alarmWaveSpawned) {
-        zone.alarmWaveSpawned = true;
-        this.spawnHoldoutAlarmWave(zone);
+      if (isHoldout && !matchedZone.alarmWaveSpawned) {
+        matchedZone.alarmWaveSpawned = true;
+        this.spawnHoldoutAlarmWave(matchedZone);
         this.bannerText = '撤离警报拉响！坚守信标 12.0s 迎击追兵';
         this.bannerTimer = 3.2;
         this.pendingEvents.push({
           type: 'extraction_alarm_started',
           stageIndex: insideStage,
-          x: zone.portal.x,
-          z: zone.portal.z,
+          x: matchedZone.portal.x,
+          z: matchedZone.portal.z,
         });
       }
 
@@ -1315,14 +1697,18 @@ export class AuroraWorld {
       this.extractionInCircle = false;
       if (this.extractionTimer > 0) {
         const isHoldout = this.extractingPortalStage === 2 || this.extractingPortalStage === 3;
-        const zoneNow = getZoneIndexAt(this.map, p.x, p.z);
-        if (zoneNow > 0 && zoneNow !== this.extractingPortalStage) {
+        const zoneNow = getZoneAt(this.map, p.x, p.z);
+        if (zoneNow && !zoneNow.isSideVault && zoneNow.zoneId !== this.extractingPortalZoneId) {
           this.extractionTimer = 0;
           this.extractingPortalStage = 0;
+          this.extractingPortalZoneId = -1;
         } else {
           const decayRate = isHoldout ? HOLDOUT_DECAY_RATE : 2.4;
           this.extractionTimer = Math.max(0, this.extractionTimer - dt * decayRate);
-          if (this.extractionTimer === 0) this.extractingPortalStage = 0;
+          if (this.extractionTimer === 0) {
+            this.extractingPortalStage = 0;
+            this.extractingPortalZoneId = -1;
+          }
         }
       }
     }
@@ -1445,10 +1831,12 @@ export class AuroraWorld {
       this.checkParryWindow();
     }
 
-    // Delayed Bridge Ambush
+    // Delayed Bridge Ambush + 35% Commitment Line Route Lock
     for (let bi = 0; bi < this.map.bridges.length; bi++) {
       const br = this.map.bridges[bi]!;
-      if (this.unlockedStage < br.toStage || this.bridgeAmbushTriggered.has(br.id)) continue;
+      if (br.routeKind === 'side_vault' || br.sealedByChoice) continue;
+      if (!br.unlocked && this.unlockedStage < br.toStage) continue;
+      if (this.map.zones[br.fromZoneId]?.lockedByChoice) continue;
       const bdx = br.x2 - br.x1;
       const bdz = br.z2 - br.z1;
       const blen = Math.hypot(bdx, bdz) || 1;
@@ -1458,24 +1846,67 @@ export class AuroraWorld {
       const rz = p.z - br.z1;
       const along = rx * ux + rz * uz;
       const across = Math.abs(rx * -uz + rz * ux);
-      if (along > 2.2 && along < blen - 1.5 && across <= br.halfWidth + 0.8) {
-        this.bridgeAmbushTriggered.add(br.id);
-        const mxPos = br.x1 + bdx * 0.66;
-        const mzPos = br.z1 + bdz * 0.66;
-        const fx = br.x1 + bdx * 0.86;
-        const fz = br.z1 + bdz * 0.86;
-        this.spawnOneEnemy(br.toStage === 2 ? 'roller' : 'bomber', mxPos, mzPos, br.toStage, false, 0.55, 0);
-        this.spawnOneEnemy(br.toStage === 4 ? 'sentinel' : 'sniper', fx, fz, br.toStage, false, 0.55, 1);
-        this.bannerText = '桥面伏兵来袭！';
-        this.bannerTimer = 1.8;
+      if (across <= br.halfWidth + 0.85) {
+        if (!br.committed && along >= blen * BRIDGE_COMMIT_FRACTION && along <= blen + 2.0) {
+          this.commitBridgeChoice(br);
+        }
+        if (!this.bridgeAmbushTriggered.has(br.id) && along > 2.2 && along < blen - 1.5) {
+          this.bridgeAmbushTriggered.add(br.id);
+          const mxPos = br.x1 + bdx * 0.66;
+          const mzPos = br.z1 + bdz * 0.66;
+          const fx = br.x1 + bdx * 0.86;
+          const fz = br.z1 + bdz * 0.86;
+          this.spawnOneEnemy(
+            br.routeKind === 'weapon' ? 'sentinel' : br.toStage === 2 ? 'roller' : 'bomber',
+            mxPos,
+            mzPos,
+            br.toStage,
+            false,
+            0.55,
+            0,
+            false,
+            br.toZoneId,
+          );
+          this.spawnOneEnemy(
+            br.toStage === 4 ? 'sentinel' : br.routeKind === 'treasure' ? 'bomber' : 'sniper',
+            fx,
+            fz,
+            br.toStage,
+            false,
+            0.55,
+            1,
+            false,
+            br.toZoneId,
+          );
+          this.bannerText = '桥面伏兵来袭！';
+          this.bannerTimer = 1.8;
+        }
       }
     }
 
-    const zoneNow = getZoneIndexAt(this.map, p.x, p.z);
-    if (zoneNow > 0 && zoneNow <= this.unlockedStage) {
-      const z = this.map.zones[zoneNow - 1]!;
-      if (!z.activated) {
-        this.activateZone(zoneNow);
+    const zoneAtPlayer = getZoneAt(this.map, p.x, p.z);
+    if (zoneAtPlayer && isZoneWalkable(zoneAtPlayer, this.unlockedStage)) {
+      if (zoneAtPlayer.isSideVault) {
+        if (this.activeZoneId !== zoneAtPlayer.zoneId) {
+          this.activeZoneId = zoneAtPlayer.zoneId;
+          zoneAtPlayer.activated = true;
+          this.bannerText = '已登临星穹秘宝台 · 驻留开启中央传世秘宝金箱！';
+          this.bannerTimer = 2.8;
+          this.pendingEvents.push({
+            type: 'zone_entered',
+            stageIndex: zoneAtPlayer.stageIndex,
+            zoneId: zoneAtPlayer.zoneId,
+            theme: zoneAtPlayer.theme,
+            isSideVault: true,
+          });
+        }
+      } else if (!zoneAtPlayer.activated) {
+        this.commitZoneEntryChoice(zoneAtPlayer);
+        this.activateZoneById(zoneAtPlayer.zoneId);
+      } else {
+        this.activeZoneId = zoneAtPlayer.zoneId;
+        this.mainZoneId = zoneAtPlayer.zoneId;
+        this.stageIndex = zoneAtPlayer.stageIndex;
       }
     }
   }
@@ -1512,6 +1943,26 @@ export class AuroraWorld {
       }
     }
 
+    for (let i = 0; i < this.props.length; i++) {
+      const prop = this.props[i]!;
+      if (!prop.alive || prop.kind !== 'vault_seal' || prop.sealExpired) continue;
+      const dx = prop.x - px;
+      const dz = prop.z - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.2 || dist > 18) continue;
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const dot = nx * rawX + nz * rawZ;
+      if (dot >= maxCos) {
+        const score = dot * 1.95 - dist * 0.03;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = nx;
+          bestZ = nz;
+        }
+      }
+    }
+
     const bx = rawX * 0.45 + bestX * 0.55;
     const bz = rawZ * 0.45 + bestZ * 0.55;
     const bLen = Math.hypot(bx, bz) || 1;
@@ -1524,6 +1975,7 @@ export class AuroraWorld {
     for (let i = 0; i < this.map.mirrorPanels.length; i++) {
       const mp = this.map.mirrorPanels[i]!;
       if (mp.stageIndex > this.unlockedStage) continue;
+      if (mp.zoneId !== undefined && this.map.zones[mp.zoneId]?.lockedByChoice) continue;
       const tx = -mp.normalZ;
       const tz = mp.normalX;
       const rx = cx - mp.x;
@@ -1571,7 +2023,7 @@ export class AuroraWorld {
 
     for (let zi = 0; zi < this.map.zones.length; zi++) {
       const zone = this.map.zones[zi]!;
-      if (zone.stageIndex > this.unlockedStage) continue;
+      if (!isZoneWalkable(zone, this.unlockedStage)) continue;
       for (let i = 0; i < zone.bonsais.length; i++) {
         const b = zone.bonsais[i]!;
         const dx = x - b.x;
@@ -1815,6 +2267,7 @@ export class AuroraWorld {
     for (let i = 0; i < this.map.mirrorPanels.length; i++) {
       const mp = this.map.mirrorPanels[i]!;
       if (mp.stageIndex > this.unlockedStage) continue;
+      if (mp.zoneId !== undefined && this.map.zones[mp.zoneId]?.lockedByChoice) continue;
       const denom = dirX * mp.normalX + dirZ * mp.normalZ;
       if (Math.abs(denom) < 0.08) continue;
       const t = ((mp.x - sx) * mp.normalX + (mp.z - sz) * mp.normalZ) / denom;
@@ -2073,7 +2526,8 @@ export class AuroraWorld {
       if (targetEnemy && this.map.mirrorPanels.length > 0 && this.isLineBlockedByPillar(p.x, p.z, targetEnemy.x, targetEnemy.z)) {
         for (let m = 0; m < this.map.mirrorPanels.length; m++) {
           const mp = this.map.mirrorPanels[m]!;
-          if (mp.stageIndex !== this.stageIndex) continue;
+          const sameZone = mp.zoneId !== undefined ? mp.zoneId === this.mainZoneId : mp.stageIndex === this.stageIndex;
+          if (!sameZone) continue;
           if (this.isLineBlockedByPillar(p.x, p.z, mp.x, mp.z)) continue;
           const mdx = mp.x - p.x;
           const mdz = mp.z - p.z;
@@ -2373,6 +2827,7 @@ export class AuroraWorld {
 
   private damageProp(prop: PropEntity, amount: number, dirX: number, dirZ: number, power: number): void {
     if (!prop.alive) return;
+    if (prop.kind === 'vault_seal' && prop.sealExpired) return;
     prop.hp -= amount;
     prop.hitFlash = 0.11;
     prop.hitDirX = dirX;
@@ -2383,7 +2838,7 @@ export class AuroraWorld {
 
     if (prop.hp <= 0) {
       prop.alive = false;
-      prop.respawnTimer = 11.0;
+      prop.respawnTimer = prop.kind === 'vault_seal' ? undefined : 11.0;
       this.player.propsBroken++;
       this.pendingEvents.push({
         type: 'prop_shattered',
@@ -2395,6 +2850,31 @@ export class AuroraWorld {
         dirZ,
         power,
       });
+
+      if (prop.kind === 'vault_seal') {
+        const parentZone = prop.zoneId !== undefined ? this.map.zones[prop.zoneId] : undefined;
+        if (parentZone && parentZone.sideVaultState === 'countdown' && parentZone.sideBridgeId !== undefined) {
+          parentZone.sideVaultState = 'unlocked';
+          const sideBridge = this.map.bridges.find((b) => b.id === parentZone.sideBridgeId);
+          const sideZone = this.map.zones.find((z) => z.parentZoneId === parentZone.zoneId);
+          if (sideBridge) {
+            sideBridge.unlocked = true;
+          }
+          if (sideZone) {
+            sideZone.sideVaultState = 'unlocked';
+          }
+          this.hitstopTimer = Math.max(this.hitstopTimer, 0.055);
+          this.bannerText = '秘宝锁柱击破！侧翼短石桥升起 · 登台开启传世秘宝金箱';
+          this.bannerTimer = 3.6;
+          this.pendingEvents.push({
+            type: 'side_vault_unlocked',
+            bridgeId: sideBridge ? sideBridge.id : parentZone.sideBridgeId,
+            zoneId: sideZone ? sideZone.zoneId : parentZone.zoneId,
+            x: sideBridge ? sideBridge.x1 : prop.x,
+            z: sideBridge ? sideBridge.z1 : prop.z,
+          });
+        }
+      }
 
       if (prop.kind === 'pillar' || prop.kind === 'parapet') {
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.022);
@@ -2716,12 +3196,14 @@ export class AuroraWorld {
         const baseChance = e.isElite || e.kind === 'sentinel' ? 0.58 : 0.2;
         const lootChance = this.depthTier >= 2 && e.isElite ? Math.min(0.85, baseChance + 0.2) : baseChance;
         if (this.rng.next() < lootChance) {
+          const enemyZone = e.zoneId !== undefined ? this.map.zones[e.zoneId] : undefined;
           const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty, {
             uid: this.nextDropUid(),
             trackedWeaponId: this.trackedWeaponId,
             chapter: this.chapter,
             depthTier: this.depthTier,
             isElite: e.isElite,
+            routeBias: enemyZone ? this.resolveZoneRouteBias(enemyZone) : null,
           });
           this.spawnLootPickup(loot, e.x, e.z);
         }
@@ -2767,6 +3249,7 @@ export class AuroraWorld {
     for (let i = 0; i < this.map.mirrorPanels.length; i++) {
       const mp = this.map.mirrorPanels[i]!;
       if (mp.stageIndex > this.unlockedStage || mp.id === proj.lastMirrorId) continue;
+      if (mp.zoneId !== undefined && this.map.zones[mp.zoneId]?.lockedByChoice) continue;
 
       const tx = -mp.normalZ;
       const tz = mp.normalX;
@@ -3083,7 +3566,30 @@ export class AuroraWorld {
     return true;
   }
 
-  private damagePlayer(amount: number): void {
+  private interruptActiveChestLockpick(reason: 'damaged' | 'left_circle'): void {
+    let interrupted = false;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const pk = this.pickups[i]!;
+      if (!pk.alive || pk.kind !== 'chest') continue;
+      if ((pk.lockpickProgress ?? 0) > 0) {
+        pk.lockpickProgress = 0;
+        interrupted = true;
+        this.pendingEvents.push({
+          type: 'chest_lockpick_interrupted',
+          chestId: pk.id,
+          reason,
+          x: pk.x,
+          z: pk.z,
+        });
+      }
+    }
+    this.activeLockpickChestId = null;
+    if (interrupted && reason === 'damaged') {
+      this.chestInterruptCooldown = 0.35;
+    }
+  }
+
+  private damagePlayer(amount: number, causedKnockback = false): void {
     if (this.phase !== 'combat' && this.phase !== 'bridge_open') return;
     const p = this.player;
     p.hitFlash = 0.22;
@@ -3099,6 +3605,9 @@ export class AuroraWorld {
     if (remaining > 0) {
       p.hp = Math.max(0, p.hp - remaining);
       p.combo = Math.max(0, Math.floor(p.combo * 0.5));
+    }
+    if (remaining > 0 || causedKnockback) {
+      this.interruptActiveChestLockpick('damaged');
     }
     this.pendingEvents.push({ type: 'player_damaged', amount, shielded });
 
@@ -3177,6 +3686,7 @@ export class AuroraWorld {
       alive: true,
       gearItem: item,
       rarity: item.rarity,
+      zoneId: this.activeZoneId,
     });
     this.pendingEvents.push({ type: 'loot_dropped', item, x: px, z: pz });
   }
@@ -3187,6 +3697,7 @@ export class AuroraWorld {
     const pz = safe.z;
     const ang = this.rng.range(0, Math.PI * 2);
     const spd = kind === 'chest' ? 0 : this.rng.range(1.8, 3.6);
+    const mainZ = this.getMainActiveZone();
     this.pickups.push({
       id: this.nextEntityId++,
       kind,
@@ -3199,11 +3710,20 @@ export class AuroraWorld {
       value,
       age: 0,
       alive: true,
+      chestVariant: kind === 'chest' ? 'standard' : undefined,
+      routeBias: kind === 'chest' ? this.resolveZoneRouteBias(mainZ) : undefined,
+      lockpickProgress: kind === 'chest' ? 0 : undefined,
+      lockpickDuration: kind === 'chest' ? CHEST_LOCKPICK_DURATION : undefined,
+      zoneId: this.activeZoneId,
     });
   }
 
   private updatePickups(dt: number): void {
     const p = this.player;
+    if (this.chestInterruptCooldown > 0) {
+      this.chestInterruptCooldown = Math.max(0, this.chestInterruptCooldown - dt);
+    }
+
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const item = this.pickups[i]!;
       if (!item.alive) {
@@ -3250,8 +3770,24 @@ export class AuroraWorld {
         item.z = grounded.z;
       }
 
-      const collectDist = item.kind === 'chest' ? 1.65 : 1.2;
-      if (dist <= collectDist && (item.kind !== 'chest' || item.age > 0.35) && (item.kind !== 'loot' || item.age > 0.25)) {
+      if (item.kind === 'chest') {
+        if ((item.lockpickProgress ?? 0) > 0 && dist > CHEST_LOCKPICK_BREAK_RADIUS) {
+          item.lockpickProgress = 0;
+          if (this.activeLockpickChestId === item.id) {
+            this.activeLockpickChestId = null;
+          }
+          this.pendingEvents.push({
+            type: 'chest_lockpick_interrupted',
+            chestId: item.id,
+            reason: 'left_circle',
+            x: item.x,
+            z: item.z,
+          });
+        }
+        continue;
+      }
+
+      if (dist <= 1.2 && (item.kind !== 'loot' || item.age > 0.25)) {
         item.alive = false;
         if (item.kind === 'heal') {
           p.hp = Math.min(p.maxHp, p.hp + item.value);
@@ -3263,22 +3799,123 @@ export class AuroraWorld {
           this.pendingEvents.push({ type: 'pickup_collected', kind: 'stardust', x: item.x, z: item.z, value: gain });
         } else if (item.kind === 'loot' && item.gearItem) {
           this.collectLootItem(item.gearItem, item.x, item.z);
-        } else if (item.kind === 'chest') {
-          this.pendingEvents.push({ type: 'chest_opened', x: item.x, z: item.z });
-          const crateStage = Math.max(1, Math.min(4, item.value || this.stageIndex));
-          const dropCount = crateStage >= 3 ? 2 : 1;
+        }
+        this.pickups.splice(i, 1);
+      }
+    }
+
+    // 1.2s / 1.4s Chest Lockpick Channeling (world does NOT pause while channeling!)
+    if (this.chestInterruptCooldown <= 0) {
+      let targetChest: PickupEntity | null = null;
+      if (this.activeLockpickChestId !== null) {
+        const current = this.pickups.find(
+          (pk) => pk.alive && pk.kind === 'chest' && pk.id === this.activeLockpickChestId,
+        );
+        if (current && Math.hypot(p.x - current.x, p.z - current.z) <= CHEST_LOCKPICK_BREAK_RADIUS) {
+          targetChest = current;
+        } else {
+          this.activeLockpickChestId = null;
+        }
+      }
+
+      if (!targetChest) {
+        let bestDist = CHEST_LOCKPICK_START_RADIUS;
+        for (let i = 0; i < this.pickups.length; i++) {
+          const pk = this.pickups[i]!;
+          if (!pk.alive || pk.kind !== 'chest' || pk.age <= 0.2) continue;
+          const d = Math.hypot(p.x - pk.x, p.z - pk.z);
+          if (d <= bestDist) {
+            bestDist = d;
+            targetChest = pk;
+          }
+        }
+      }
+
+      for (let i = 0; i < this.pickups.length; i++) {
+        const pk = this.pickups[i]!;
+        if (pk.alive && pk.kind === 'chest' && pk !== targetChest && (pk.lockpickProgress ?? 0) > 0) {
+          pk.lockpickProgress = 0;
+        }
+      }
+
+      if (targetChest) {
+        this.activeLockpickChestId = targetChest.id;
+        const dur = targetChest.lockpickDuration ?? CHEST_LOCKPICK_DURATION;
+        targetChest.lockpickProgress = (targetChest.lockpickProgress ?? 0) + dt;
+        if (targetChest.lockpickProgress >= dur) {
+          targetChest.alive = false;
+          this.activeLockpickChestId = null;
+          const idx = this.pickups.indexOf(targetChest);
+          if (idx >= 0) this.pickups.splice(idx, 1);
+
+          const variant: ChestVariant = targetChest.chestVariant ?? 'standard';
+          const crateStage =
+            variant === 'side_vault'
+              ? Math.max(3, this.stageIndex)
+              : Math.max(1, Math.min(4, targetChest.value || this.stageIndex));
+          const dropCount = 1;
+          if (variant === 'side_vault') {
+            p.stardust += Math.round(45 * this.stardustRewardMult());
+          }
+          const routeBias: RouteBiasKind | null =
+            targetChest.routeBias !== undefined
+              ? targetChest.routeBias
+              : variant === 'side_vault'
+                ? 'side_vault'
+                : this.resolveZoneRouteBias(this.getActiveZone());
+
+          const appraisedItems: GearItem[] = [];
           for (let d = 0; d < dropCount; d++) {
             const gear = rollLootItem(this.rng, crateStage, 'crate', this.difficulty, {
               uid: this.nextDropUid(),
               trackedWeaponId: this.trackedWeaponId,
               chapter: this.chapter,
               depthTier: this.depthTier,
+              isElite: variant === 'side_vault',
+              routeBias,
             });
-            this.spawnLootPickup(gear, item.x, item.z);
+            appraisedItems.push(gear);
+            this.collectLootItem(gear, targetChest.x, targetChest.z);
           }
-          this.spawnPickup('stardust', item.x, item.z, Math.round((12 + crateStage * 7) * this.stardustRewardMult()));
+
+          const dustBonus = Math.round(
+            (variant === 'side_vault' ? 38 : 14 + crateStage * 7) * this.stardustRewardMult(),
+          );
+          p.stardust += dustBonus;
+
+          this.lastAppraisedChestContext = {
+            chestId: targetChest.id,
+            crateStage,
+            routeBias,
+            chestVariant: variant,
+            x: targetChest.x,
+            z: targetChest.z,
+          };
+
+          const chestZone = getZoneAt(this.map, targetChest.x, targetChest.z) ?? this.getActiveZone();
+          const liveEnemiesOnZone = this.enemies.some(
+            (e) =>
+              e.alive &&
+              !e.falling &&
+              (e.zoneId !== undefined ? e.zoneId === chestZone.zoneId : Math.hypot(e.x - p.x, e.z - p.z) < 22),
+          );
+          const safeForModal = Boolean(
+            variant === 'side_vault' ||
+              chestZone.isSideVault ||
+              this.phase === 'bridge_open' ||
+              !liveEnemiesOnZone,
+          );
+
+          this.pendingEvents.push({
+            type: 'chest_opened',
+            chestId: targetChest.id,
+            x: targetChest.x,
+            z: targetChest.z,
+            chestVariant: variant,
+            appraisedItems,
+            safeForModal,
+          });
         }
-        this.pickups.splice(i, 1);
       }
     }
   }
@@ -3466,7 +4103,7 @@ export class AuroraWorld {
           const d = Math.sqrt(dSq) || 0.001;
           const nx = dx / d;
           const nz = dz / d;
-          if (speed > 12.0 && prop.kind !== 'pillar') {
+          if (speed > 12.0 && prop.kind !== 'pillar' && prop.kind !== 'vault_seal') {
             this.damageProp(prop, 32, -nx, -nz, 1.4);
             if (!prop.alive) {
               e.vx *= 0.72;
@@ -4227,14 +4864,16 @@ export class AuroraWorld {
   private updateZoneProgression(dt: number): void {
     if (this.phase !== 'combat') return;
 
-    let aliveInStage = 0;
+    let aliveInMainZone = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
-      if (e.alive && e.stageIndex === this.stageIndex && !e.isAlarmRaider) aliveInStage++;
+      if (!e.alive || e.isAlarmRaider) continue;
+      const belongs = e.zoneId !== undefined ? e.zoneId === this.mainZoneId : e.stageIndex === this.stageIndex;
+      if (belongs) aliveInMainZone++;
     }
-    if (aliveInStage > 0) return;
+    if (aliveInMainZone > 0) return;
 
-    const zone = this.getActiveZone();
+    const zone = this.getMainActiveZone();
     this.waveDelayTimer += dt;
     if (this.waveInStage < this.totalWavesInStage) {
       if (this.waveDelayTimer === dt) {
@@ -4242,8 +4881,8 @@ export class AuroraWorld {
         this.bannerTimer = 1.4;
         if (zone.stageIndex === 2 || zone.stageIndex === 3) {
           const chestPos = this.findSafeSpawnInZone(zone, 3.0);
-          this.spawnPickup('chest', chestPos.x, chestPos.z, 1);
-          this.bannerText = '星穹宝箱降临!';
+          this.spawnZoneChest(zone, chestPos.x, chestPos.z);
+          this.bannerText = '星穹秘匣降临 · 驻留1.2s撬锁!';
           this.bannerTimer = 2.0;
         }
       }
@@ -4423,6 +5062,16 @@ export class AuroraWorld {
           break;
         }
       }
+      if (!hitProp) {
+        for (let k = 0; k < this.pickups.length; k++) {
+          const pk = this.pickups[k]!;
+          if (!pk.alive || pk.kind !== 'chest') continue;
+          if (Math.hypot(sx - pk.x, sz - pk.z) < 3.6) {
+            hitProp = true;
+            break;
+          }
+        }
+      }
       if (!hitProp) return { x: sx, z: sz };
     }
     return { x: zone.cx, z: zone.cz - (zone.shape === 'ring' ? 12.5 : 5.5) };
@@ -4438,6 +5087,7 @@ export class AuroraWorld {
       this.enemies.push({
         id: this.nextEntityId++,
         stageIndex: 4,
+        zoneId: zone.zoneId,
         kind: 'boss',
         bossId,
         isElite: true,
@@ -4488,11 +5138,11 @@ export class AuroraWorld {
         alive: true,
         walkCycle: 0,
       });
-      this.spawnOneEnemy('roller', zone.cx - 7.5, zone.cz + 3.5, 4, false, 0.72, 0);
-      this.spawnOneEnemy('roller', zone.cx + 7.5, zone.cz + 3.5, 4, false, 0.72, 1);
-      this.spawnOneEnemy('sentinel', zone.cx - 11.5, zone.cz - 7.5, 4, false, 0.82, 2);
+      this.spawnOneEnemy('roller', zone.cx - 7.5, zone.cz + 3.5, 4, false, 0.72, 0, false, zone.zoneId);
+      this.spawnOneEnemy('roller', zone.cx + 7.5, zone.cz + 3.5, 4, false, 0.72, 1, false, zone.zoneId);
+      this.spawnOneEnemy('sentinel', zone.cx - 11.5, zone.cz - 7.5, 4, false, 0.82, 2, false, zone.zoneId);
       if (this.difficulty === 'abyss' || this.depthTier >= 2) {
-        this.spawnOneEnemy('sentinel', zone.cx + 11.5, zone.cz - 7.5, 4, true, 0.9, 3);
+        this.spawnOneEnemy('sentinel', zone.cx + 11.5, zone.cz - 7.5, 4, true, 0.9, 3, false, zone.zoneId);
       }
       return;
     }
@@ -4501,36 +5151,75 @@ export class AuroraWorld {
       const isStd = this.difficulty === 'standard';
       const delay = isStd ? 0.95 : 0.3;
       const extraStagger = isStd ? 2 : 0;
-      this.spawnOneEnemy('roller', isStd ? 11.8 : 10.5, isStd ? 2.4 : 3.2, 1, false, delay, 0 + extraStagger);
-      this.spawnOneEnemy('roller', isStd ? 9.2 : 7.8, isStd ? -6.2 : -4.6, 1, false, delay, 1 + extraStagger);
-      this.spawnOneEnemy('prism', isStd ? -7.2 : -5.4, isStd ? -8.6 : -7.2, 1, false, delay, 2 + extraStagger);
-      this.spawnOneEnemy('sentinel', 2.2, isStd ? -11.4 : -9.8, 1, this.difficulty === 'abyss', delay, 3 + extraStagger);
+      this.spawnOneEnemy('roller', isStd ? 11.8 : 10.5, isStd ? 2.4 : 3.2, 1, false, delay, 0 + extraStagger, false, zone.zoneId);
+      this.spawnOneEnemy('roller', isStd ? 9.2 : 7.8, isStd ? -6.2 : -4.6, 1, false, delay, 1 + extraStagger, false, zone.zoneId);
+      this.spawnOneEnemy('prism', isStd ? -7.2 : -5.4, isStd ? -8.6 : -7.2, 1, false, delay, 2 + extraStagger, false, zone.zoneId);
+      this.spawnOneEnemy('sentinel', 2.2, isStd ? -11.4 : -9.8, 1, this.difficulty === 'abyss', delay, 3 + extraStagger, false, zone.zoneId);
       if (this.difficulty === 'abyss') {
-        this.spawnOneEnemy('bomber', -9.8, -2.0, 1, false, delay, 4);
+        this.spawnOneEnemy('bomber', -9.8, -2.0, 1, false, delay, 4, false, zone.zoneId);
       }
       return;
     }
 
-    const baseCount = zone.stageIndex === 1 ? 4 : zone.stageIndex === 2 ? 6 : 7;
-    const count = baseCount + (waveInStage > 1 ? 1 : 0) + (this.difficulty === 'abyss' ? 2 : this.difficulty === 'hardcore' ? 1 : 0);
+    const routeBias = this.resolveZoneRouteBias(zone);
+    const baseCount =
+      zone.stageIndex === 1
+        ? 4
+        : routeBias === 'treasure'
+          ? zone.stageIndex === 2
+            ? 7
+            : 8
+          : zone.stageIndex === 2
+            ? 6
+            : 7;
+    const count =
+      baseCount +
+      (waveInStage > 1 ? 1 : 0) +
+      (this.difficulty === 'abyss' ? 2 : this.difficulty === 'hardcore' ? 1 : 0);
 
     for (let i = 0; i < count; i++) {
       let kind: EnemyKind = 'roller';
       let isElite = false;
-      if ((zone.stageIndex === 3 && waveInStage === 2 && i === 0) || (this.difficulty !== 'standard' && zone.stageIndex >= 2 && i === 0)) {
-        kind = 'sentinel';
-        isElite = true;
-      } else if (i === 0) {
-        kind = 'sentinel';
-      } else if (i === 1 || (zone.stageIndex >= 2 && i === 4)) {
-        kind = 'sniper';
-      } else if (zone.stageIndex >= 2 && (i === 2 || i === 5)) {
-        kind = 'bomber';
-      } else if (i % 2 === 1) {
-        kind = 'prism';
+      if (routeBias === 'weapon') {
+        // Left Armory Route: heavy Sentinels + long-range Snipers + tactical Prism support!
+        if ((zone.stageIndex === 3 && waveInStage === 2 && i === 0) || (this.difficulty !== 'standard' && i === 0)) {
+          kind = 'sentinel';
+          isElite = true;
+        } else if (i === 0 || i === 3) {
+          kind = 'sentinel';
+        } else if (i === 1 || i === 4) {
+          kind = 'sniper';
+        } else if (i % 2 === 0) {
+          kind = 'prism';
+        } else {
+          kind = 'roller';
+        }
+      } else if (routeBias === 'treasure') {
+        // Right Treasure Kiln Route: swarming Rollers & volatile Bombers weaving between braziers!
+        if (i === 0) {
+          kind = 'sentinel';
+          isElite = (zone.stageIndex === 3 && waveInStage === 2) || this.difficulty !== 'standard';
+        } else if (i % 2 === 1) {
+          kind = 'bomber';
+        } else {
+          kind = 'roller';
+        }
+      } else {
+        if ((zone.stageIndex === 3 && waveInStage === 2 && i === 0) || (this.difficulty !== 'standard' && zone.stageIndex >= 2 && i === 0)) {
+          kind = 'sentinel';
+          isElite = true;
+        } else if (i === 0) {
+          kind = 'sentinel';
+        } else if (i === 1 || (zone.stageIndex >= 2 && i === 4)) {
+          kind = 'sniper';
+        } else if (zone.stageIndex >= 2 && (i === 2 || i === 5)) {
+          kind = 'bomber';
+        } else if (i % 2 === 1) {
+          kind = 'prism';
+        }
       }
       const pos = this.findSafeSpawnInZone(zone, 6.2);
-      this.spawnOneEnemy(kind, pos.x, pos.z, zone.stageIndex, isElite, 0.72, i);
+      this.spawnOneEnemy(kind, pos.x, pos.z, zone.stageIndex, isElite, 0.72, i, false, zone.zoneId);
     }
   }
 
@@ -4543,6 +5232,7 @@ export class AuroraWorld {
     spawnDelay = 0.72,
     staggerIdx = 0,
     isAlarmRaider = false,
+    zoneId?: number,
   ): void {
     const dm = this.diffMult();
     const stageScale = 1 + (stageIndex - 1) * 0.24;
@@ -4563,6 +5253,7 @@ export class AuroraWorld {
     this.enemies.push({
       id: this.nextEntityId++,
       stageIndex,
+      zoneId: zoneId !== undefined ? zoneId : this.mainZoneId,
       kind,
       isElite,
       isAlarmRaider,

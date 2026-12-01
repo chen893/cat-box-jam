@@ -78,6 +78,7 @@ export function getBakedModelLibrary(): BakedModelLibrary {
       pillar: bakeTravertinePillar(),
       parapet: bakeCarvedParapet(),
       brazier: bakeExplosiveBrazier(),
+      vault_seal: bakeVaultSealMonolith(),
     },
   };
   return cachedLibrary;
@@ -690,6 +691,27 @@ function bakeExplosiveBrazier(): BufferGeometry {
   b.box(3, 9, 3, 6, 11, 6, 0xff9e32, 0.95);
   b.box(4, 11, 4, 5, 12, 5, 0xfff29c, 1.0);
   return b.bake(0.102);
+}
+
+/** Prop 5: Outer-Flank Side-Vault Royal Violet-Gold Seal Monolith (`vault_seal`) */
+function bakeVaultSealMonolith(): BufferGeometry {
+  const b = new VoxelGridBuilder(12, 22, 12);
+  // Stepped obsidian-violet plinth + forged gold lock base
+  b.box(1, 0, 1, 10, 2, 10, 0x221b38);
+  b.box(2, 3, 2, 9, 4, 9, 0xd99b38);
+  b.box(3, 5, 3, 8, 6, 8, 0x322652);
+  // Faceted glowing royal-violet crystal obelisk core
+  b.box(4, 6, 4, 7, 17, 7, 0xa855f7, 0.86);
+  b.box(3, 8, 5, 8, 14, 6, 0xd896ff, 0.92);
+  b.box(5, 8, 3, 6, 14, 8, 0xd896ff, 0.92);
+  // Forged golden seal shackle bands + luminous star-gold keyhole heart
+  b.box(2, 10, 2, 9, 11, 9, 0xf5c676, 0.35);
+  b.box(5, 11, 2, 6, 13, 9, 0xfff0a6, 1.0);
+  b.box(2, 11, 5, 9, 13, 6, 0xfff0a6, 1.0);
+  // Crown apex crystal
+  b.box(4, 18, 4, 7, 19, 7, 0xe8b8ff, 0.95);
+  b.box(5, 20, 5, 6, 21, 6, 0xfff4b8, 1.0);
+  return b.bake(0.106);
 }
 
 export interface PlayerVisual {
