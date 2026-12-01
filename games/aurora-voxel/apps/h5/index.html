@@ -18,8 +18,9 @@
     <!-- 3D-to-2D Floating Damage / Parry / Loot Popups -->
     <div id="floating-text-layer" class="floating-layer"></div>
 
-    <!-- World-Space 3D-Projected Extraction Portal & Locked Bridge Gate Callouts -->
-    <div id="portal-world-tag" class="portal-world-tag hidden">撤离点 · 站3秒</div>
+    <!-- World-Space 3D-Projected Extraction Portal, Abyss Descent Portal & Locked Bridge Gate Callouts -->
+    <div id="portal-world-tag" class="portal-world-tag hidden">绿光撤离点</div>
+    <div id="descent-world-tag" class="portal-world-tag descent hidden">深潜红门</div>
     <div id="gate-world-tag" class="gate-world-tag hidden">清敌解锁 · 剩 4 敌</div>
 
     <!-- Screen-Edge Damage / Shield / Overdrive Vignette -->
@@ -76,10 +77,11 @@
 
       <div id="boss-bar-wrap" class="boss-pill hidden">
         <div class="boss-row">
-          <span id="boss-name">赤铜巨像</span>
-          <span id="boss-status" class="boss-stagger">弹反 0/2</span>
+          <span id="boss-name">赤铜守窑像</span>
+          <span id="boss-status" class="boss-stagger">方盾完好</span>
         </div>
         <div class="slim-track boss-track"><div id="boss-hp-fill" class="slim-fill boss"></div></div>
+        <div id="boss-hint" class="boss-hint">弹反黄球破盾 · 绕背轰击炉心</div>
       </div>
       <div id="zone-toast" class="zone-toast hidden"></div>
       <div id="loot-toast" class="loot-toast hidden"></div>
@@ -208,7 +210,7 @@
       <div class="modal-card ornate-frame">
         <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
         <i class="corner-orn bl"></i><i class="corner-orn br"></i>
-        <div class="modal-head"><span>✦</span>星穹赐福 · 本岛已清场，撤离门开启<span>✦</span></div>
+        <div id="upgrade-modal-head" class="modal-head"><span>✦</span>星穹赐福 · 潜能强化<span>✦</span></div>
         <div id="upgrade-cards" class="upgrade-row"></div>
         <div id="upgrade-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="modal-actions">
@@ -430,20 +432,10 @@
           </div>
         </div>
 
-        <!-- Right: Risk Zone Picker + Clear Diff Info Strip + Armory Button + Primary Deploy CTA -->
+        <!-- Right: 5-Chapter Star-Realm Picker + Chapter Info Strip + Armory Button + Primary Deploy CTA -->
         <div class="lobby-deploy-dock">
-          <div class="pick-row compact-diff">
-            <button class="seg-btn diff-opt active" data-diff="standard" type="button">
-              <span>外围勘探</span><small>1.0×</small>
-            </button>
-            <button class="seg-btn diff-opt" data-diff="hardcore" type="button">
-              <span>高危深潜</span><small>1.5×</small>
-            </button>
-            <button class="seg-btn diff-opt" data-diff="abyss" type="button">
-              <span>绝命金库</span><small>2.2×</small>
-            </button>
-          </div>
-          <div id="lobby-diff-detail" class="lobby-diff-detail">推荐战力 280+ · 收益 1.0× · 稳出绿/蓝</div>
+          <div id="lobby-chapter-row" class="pick-row compact-diff chapter-picker" role="tablist" aria-label="五大星域章节"></div>
+          <div id="lobby-diff-detail" class="lobby-diff-detail">推荐战力 260+ · 收益 1.0× · 首领「赤铜守窑像」</div>
           <div class="title-cta-row">
             <button id="btn-open-armory" class="armory-entry-btn" type="button">
               <span id="ico-btn-armory" class="inline-ico gold"></span>

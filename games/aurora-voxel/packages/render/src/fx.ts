@@ -3,14 +3,13 @@ import {
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
-  CircleGeometry,
   Color,
   DoubleSide,
   DynamicDrawUsage,
   Group,
   InstancedMesh,
-  Line,
   LineBasicMaterial,
+  LineSegments,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
@@ -18,8 +17,6 @@ import {
   PlaneGeometry,
   RingGeometry,
   SphereGeometry,
-  Sprite,
-  SpriteMaterial,
   type Texture,
 } from 'three';
 import {
@@ -32,37 +29,105 @@ import {
 } from '@aurora-voxel/core';
 
 const MAX_DEBRIS = 380;
-const MAX_SPARKS = 140;
+const MAX_SPARKS = 160;
+const MAX_RINGS = 28;
+const MAX_STARBURSTS = 24;
+const MAX_GLOW_QUADS = 36;
+const MAX_AFTERIMAGES = 12;
+const MAX_TRANSIENT_SEGS = 128;
+const MAX_TOTAL_LINE_SEGS = 192;
+const SLASH_POOL_SIZE = 1;
+const SLASH_SEGS = 24;
+const CONE_SEGS = 24;
 
-interface DynamicSlashFx {
+interface SlashRibbonSlot {
   mesh: Mesh;
   geo: BufferGeometry;
-  innerMesh: Mesh;
-  innerGeo: BufferGeometry;
+  posAttr: BufferAttribute;
+  colAttr: BufferAttribute;
+  baseR: number;
+  baseG: number;
+  baseB: number;
+  baseOpacity: number;
   range: number;
   halfArc: number;
   age: number;
   maxAge: number;
+  active: boolean;
 }
 
-interface RingFx {
-  mesh: Mesh;
-  age: number;
-  maxAge: number;
+interface RingSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  rotX: number;
+  rotY: number;
+  r: number;
+  g: number;
+  b: number;
   endScale: number;
-}
-
-interface FlashFx {
-  group: Group;
-  mats: Array<MeshBasicMaterial | SpriteMaterial>;
   age: number;
   maxAge: number;
 }
 
-interface LightningArcFx {
-  line: Line;
-  geo: BufferGeometry;
-  mat: LineBasicMaterial;
+interface StarburstSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  r: number;
+  g: number;
+  b: number;
+  startScale: number;
+  endScale: number;
+  age: number;
+  maxAge: number;
+}
+
+interface GlowQuadSlot {
+  active: boolean;
+  mode: 'static' | 'homing_orb' | 'suck';
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  cx: number;
+  cy: number;
+  cz: number;
+  r: number;
+  g: number;
+  b: number;
+  baseScale: number;
+  age: number;
+  duration: number;
+  onArrive?: () => void;
+}
+
+interface AfterimageSlot {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  age: number;
+  maxAge: number;
+}
+
+interface TransientLineSeg {
+  active: boolean;
+  x1: number;
+  y1: number;
+  z1: number;
+  x2: number;
+  y2: number;
+  z2: number;
+  r: number;
+  g: number;
+  b: number;
   age: number;
   maxAge: number;
 }
@@ -74,41 +139,48 @@ interface BlackHoleVisual {
   core: Mesh;
 }
 
-interface AfterimageFx {
-  mesh: Mesh;
-  age: number;
-  maxAge: number;
-}
-
-interface ChargeParticle {
-  mesh: Mesh;
-  sx: number;
-  sy: number;
-  sz: number;
-  age: number;
-  duration: number;
-}
-
-interface StardustOrb {
-  mesh: Sprite;
-  sx: number;
-  sy: number;
-  sz: number;
-  cx: number;
-  cy: number;
-  cz: number;
-  age: number;
-  duration: number;
-  onArrive?: () => void;
+function buildMergedStarburstGeometry(): BufferGeometry {
+  const parts: Array<{ geo: BufferGeometry; rx: number }> = [
+    { geo: new PlaneGeometry(2.8, 0.24), rx: -0.78 },
+    { geo: new PlaneGeometry(0.24, 2.8), rx: -0.78 },
+    { geo: new SphereGeometry(0.32, 8, 6), rx: 0 },
+  ];
+  let vTotal = 0;
+  let iTotal = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i]!;
+    if (p.rx !== 0) p.geo.rotateX(p.rx);
+    vTotal += p.geo.getAttribute('position').count;
+    iTotal += p.geo.getIndex()!.count;
+  }
+  const pos = new Float32Array(vTotal * 3);
+  const idx = new Uint16Array(iTotal);
+  let vOff = 0;
+  let iOff = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const g = parts[i]!.geo;
+    const pa = g.getAttribute('position') as BufferAttribute;
+    const ia = g.getIndex()!;
+    pos.set(pa.array as Float32Array, vOff * 3);
+    for (let k = 0; k < ia.count; k++) {
+      idx[iOff + k] = (ia.array as Uint16Array)[k]! + vOff;
+    }
+    vOff += pa.count;
+    iOff += ia.count;
+    g.dispose();
+  }
+  const merged = new BufferGeometry();
+  merged.setAttribute('position', new BufferAttribute(pos, 3));
+  merged.setIndex(new BufferAttribute(idx, 1));
+  return merged;
 }
 
 export class FxSystem {
   readonly group = new Group();
   private map: ArchipelagoMap;
   private unlockedStage = 1;
-  private readonly glowTex: Texture;
 
-  // 1. Zero-GC 380-instance Non-Uniform Voxel Debris & Shell Casing Pool (1 Draw Call!)
+  // 1. Batched Non-Uniform Voxel Debris & Shell Casings (1 Draw Call)
   private readonly debrisMesh: InstancedMesh;
   private readonly px = new Float32Array(MAX_DEBRIS);
   private readonly py = new Float32Array(MAX_DEBRIS);
@@ -134,7 +206,7 @@ export class FxSystem {
   private readonly baseB = new Float32Array(MAX_DEBRIS);
   private nextDebrisSlot = 0;
 
-  // 2. Zero-GC 140-instance Directional Stretched Spark Pool (1 Draw Call!)
+  // 2. Batched Stretched Impact Sparks & Wind/Suction Streamlines (1 Draw Call)
   private readonly sparkMesh: InstancedMesh;
   private readonly spX = new Float32Array(MAX_SPARKS);
   private readonly spY = new Float32Array(MAX_SPARKS);
@@ -142,37 +214,60 @@ export class FxSystem {
   private readonly spVx = new Float32Array(MAX_SPARKS);
   private readonly spVy = new Float32Array(MAX_SPARKS);
   private readonly spVz = new Float32Array(MAX_SPARKS);
+  private readonly spGrav = new Float32Array(MAX_SPARKS);
+  private readonly spLenMul = new Float32Array(MAX_SPARKS);
   private readonly spAge = new Float32Array(MAX_SPARKS);
   private readonly spMaxAge = new Float32Array(MAX_SPARKS);
   private readonly spActive = new Uint8Array(MAX_SPARKS);
   private nextSparkSlot = 0;
 
-  private readonly slashes: DynamicSlashFx[] = [];
-  private readonly rings: RingFx[] = [];
-  private readonly flashes: FlashFx[] = [];
-  private readonly afterimages: AfterimageFx[] = [];
-  private readonly chargeParticles: ChargeParticle[] = [];
-  private readonly stardustOrbs: StardustOrb[] = [];
-  private readonly lightningArcs: LightningArcFx[] = [];
-  private readonly blackHolePool: BlackHoleVisual[] = [];
-  private readonly sniperLaserPool: Array<{ line: Line; posAttr: BufferAttribute; mat: LineBasicMaterial }> = [];
+  // 3. Batched Expanding Shockwave Rings (MAX_RINGS -> 1 Draw Call!)
+  private readonly ringInst: InstancedMesh;
+  private readonly ringSlots: RingSlot[] = [];
+  private nextRingCursor = 0;
 
+  // 4. Batched 3D Starbursts & Muzzle Flash Cores (MAX_STARBURSTS -> 1 Draw Call!)
+  private readonly starburstInst: InstancedMesh;
+  private readonly starburstSlots: StarburstSlot[] = [];
+  private nextStarburstCursor = 0;
+
+  // 5. Batched Soft Glow Halos, Stardust Return Orbs & Charge Particles (MAX_GLOW_QUADS -> 1 Draw Call!)
+  private readonly glowQuadInst: InstancedMesh;
+  private readonly glowQuadSlots: GlowQuadSlot[] = [];
+  private nextGlowCursor = 0;
+
+  // 6. Batched Dash Afterimage Ghosts (MAX_AFTERIMAGES -> 1 Draw Call!)
+  private readonly afterimageInst: InstancedMesh;
+  private readonly afterimageSlots: AfterimageSlot[] = [];
+  private nextAfterimageCursor = 0;
+
+  // 7. Unified Dynamic LineSegments for Sniper Lasers, Rail Beams, Mirror Beams & Chain Lightning (1 Draw Call!)
+  private readonly beamSegments: LineSegments;
+  private readonly beamGeo: BufferGeometry;
+  private readonly beamPosAttr: BufferAttribute;
+  private readonly beamColAttr: BufferAttribute;
+  private readonly beamMat: LineBasicMaterial;
+  private readonly transientSegs: TransientLineSeg[] = [];
+  private nextTransientSegCursor = 0;
+  private liveSniperSegCount = 0;
+
+  // 8. Pre-allocated Merged Crescent Slash Ribbons (0 runtime allocations)
+  private readonly slashPool: SlashRibbonSlot[] = [];
+  private nextSlashCursor = 0;
+
+  // 9. Pooled Boss Slam Ring, Boss Suction/Sweep Cone & Black Hole Vortexes
   private readonly bossSlamGroup = new Group();
   private readonly bossSlamOuter: Mesh;
   private readonly bossSlamFill: Mesh;
   private readonly bossSlamFillMat: MeshBasicMaterial;
   private readonly bossSlamOuterMat: MeshBasicMaterial;
 
-  private readonly dummy = new Object3D();
-  private readonly tmpCol = new Color();
-  private readonly afterimageGeo = new BoxGeometry(0.68, 1.35, 0.52);
-  private readonly chargeDotGeo = new BoxGeometry(0.14, 0.14, 0.14);
-  // Shared zero-leak geometries for muzzle flashes, starbursts, black holes & slam rings
-  private readonly flashFinGeo = new PlaneGeometry(0.45, 0.95);
-  private readonly flashCoreGeo = new SphereGeometry(0.2, 8, 8);
-  private readonly starArm1Geo = new PlaneGeometry(3.0, 0.26);
-  private readonly starArm2Geo = new PlaneGeometry(0.26, 3.0);
-  private readonly starCoreGeo = new SphereGeometry(0.36, 10, 10);
+  private readonly bossConeMesh: Mesh;
+  private readonly bossConeGeo: BufferGeometry;
+  private readonly bossConePosAttr: BufferAttribute;
+  private readonly bossConeMat: MeshBasicMaterial;
+
+  private readonly blackHolePool: BlackHoleVisual[] = [];
   private readonly bhCoreGeo = new SphereGeometry(0.62, 14, 14);
   private readonly bhOuterRingGeo = new RingGeometry(0.75, 1.0, 28).rotateX(-Math.PI / 2);
   private readonly bhInnerRingGeo = new RingGeometry(0.35, 0.55, 24).rotateX(-Math.PI / 2);
@@ -193,33 +288,273 @@ export class FxSystem {
     blending: AdditiveBlending,
     depthWrite: false,
   });
+
+  private readonly dummy = new Object3D();
+  private readonly tmpCol = new Color();
   private randState = 987654321;
 
   constructor(map: ArchipelagoMap, glowTex: Texture) {
     this.map = map;
-    this.glowTex = glowTex;
     this.group.name = 'celestial-fx';
 
-    // Pre-allocate 6 pooled Sniper Crimson Laser Sightlines (zero GC!)
-    for (let i = 0; i < 6; i++) {
+    // 1. Debris InstancedMesh
+    const debrisGeo = new BoxGeometry(1, 1, 1);
+    const debrisMat = new MeshLambertMaterial({ color: 0xffffff });
+    this.debrisMesh = new InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
+    this.debrisMesh.frustumCulled = false;
+    this.debrisMesh.visible = false;
+    this.debrisMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < MAX_DEBRIS; i++) {
+      this.dummy.scale.set(0, 0, 0);
+      this.dummy.updateMatrix();
+      this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
+      this.debrisMesh.setColorAt(i, this.tmpCol.setHex(0xffffff));
+    }
+    this.group.add(this.debrisMesh);
+
+    // 2. Spark, Wind-Streak & Dash-Afterimage InstancedMesh (1 DC!)
+    const sparkGeo = new BoxGeometry(0.065, 0.065, 0.44);
+    const sparkMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.sparkMesh = new InstancedMesh(sparkGeo, sparkMat, MAX_SPARKS + MAX_AFTERIMAGES);
+    this.sparkMesh.frustumCulled = false;
+    this.sparkMesh.visible = false;
+    this.sparkMesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < MAX_SPARKS + MAX_AFTERIMAGES; i++) {
+      this.dummy.scale.set(0, 0, 0);
+      this.dummy.updateMatrix();
+      this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
+      this.sparkMesh.setColorAt(i, this.tmpCol.setHex(0xffffff));
+    }
+    this.group.add(this.sparkMesh);
+
+    // 3. Shockwave Ring InstancedMesh (1 DC for all shock rings!)
+    const ringGeo = new RingGeometry(0.86, 1.0, 32).rotateX(-Math.PI / 2);
+    const ringMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1.0,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.ringInst = new InstancedMesh(ringGeo, ringMat, MAX_RINGS);
+    this.ringInst.frustumCulled = false;
+    this.ringInst.count = 0;
+    this.ringInst.visible = false;
+    this.ringInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < MAX_RINGS; i++) {
+      this.ringInst.setColorAt(i, this.tmpCol.setHex(0xffffff));
+      this.ringSlots.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        rotX: 0,
+        rotY: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        endScale: 1,
+        age: 0,
+        maxAge: 0.2,
+      });
+    }
+    this.group.add(this.ringInst);
+
+    // 4. Starburst & Muzzle Core InstancedMesh (1 DC!)
+    const starGeo = buildMergedStarburstGeometry();
+    const starMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1.0,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.starburstInst = new InstancedMesh(starGeo, starMat, MAX_STARBURSTS);
+    this.starburstInst.frustumCulled = false;
+    this.starburstInst.count = 0;
+    this.starburstInst.visible = false;
+    this.starburstInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < MAX_STARBURSTS; i++) {
+      this.starburstInst.setColorAt(i, this.tmpCol.setHex(0xffffff));
+      this.starburstSlots.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        rotY: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        startScale: 1,
+        endScale: 1.5,
+        age: 0,
+        maxAge: 0.1,
+      });
+    }
+    this.group.add(this.starburstInst);
+
+    // 5. Soft Glow Quad InstancedMesh (muzzle halo + abyss stardust orbs + charge orbs -> 1 DC!)
+    const glowGeo = new PlaneGeometry(1, 1);
+    const glowMat = new MeshBasicMaterial({
+      map: glowTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1.0,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.glowQuadInst = new InstancedMesh(glowGeo, glowMat, MAX_GLOW_QUADS);
+    this.glowQuadInst.frustumCulled = false;
+    this.glowQuadInst.count = 0;
+    this.glowQuadInst.visible = false;
+    this.glowQuadInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < MAX_GLOW_QUADS; i++) {
+      this.glowQuadInst.setColorAt(i, this.tmpCol.setHex(0xffffff));
+      this.glowQuadSlots.push({
+        active: false,
+        mode: 'static',
+        x: 0,
+        y: 0,
+        z: 0,
+        sx: 0,
+        sy: 0,
+        sz: 0,
+        cx: 0,
+        cy: 0,
+        cz: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        baseScale: 1,
+        age: 0,
+        duration: 0.1,
+      });
+    }
+    this.group.add(this.glowQuadInst);
+
+    // 6. Dash Afterimage InstancedMesh (1 DC only while dashing!)
+    const afterGeo = new BoxGeometry(0.68, 1.35, 0.52);
+    const afterMat = new MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 1.0,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.afterimageInst = new InstancedMesh(afterGeo, afterMat, MAX_AFTERIMAGES);
+    this.afterimageInst.frustumCulled = false;
+    this.afterimageInst.count = 0;
+    this.afterimageInst.visible = false;
+    this.afterimageInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    for (let i = 0; i < MAX_AFTERIMAGES; i++) {
+      this.afterimageInst.setColorAt(i, this.tmpCol.setHex(0x4df0e6));
+      this.afterimageSlots.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        rotY: 0,
+        age: 0,
+        maxAge: 0.16,
+      });
+    }
+    this.group.add(this.afterimageInst);
+
+    // 7. Unified LineSegments for ALL Lasers, Rail Beams, Mirror Refractions & Lightning (1 DC!)
+    this.beamGeo = new BufferGeometry();
+    this.beamPosAttr = new BufferAttribute(new Float32Array(MAX_TOTAL_LINE_SEGS * 2 * 3), 3);
+    this.beamColAttr = new BufferAttribute(new Float32Array(MAX_TOTAL_LINE_SEGS * 2 * 3), 3);
+    this.beamPosAttr.setUsage(DynamicDrawUsage);
+    this.beamColAttr.setUsage(DynamicDrawUsage);
+    this.beamGeo.setAttribute('position', this.beamPosAttr);
+    this.beamGeo.setAttribute('color', this.beamColAttr);
+    this.beamGeo.setDrawRange(0, 0);
+    this.beamMat = new LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 1.0,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.beamSegments = new LineSegments(this.beamGeo, this.beamMat);
+    this.beamSegments.frustumCulled = false;
+    this.beamSegments.visible = false;
+    this.group.add(this.beamSegments);
+    for (let i = 0; i < MAX_TRANSIENT_SEGS; i++) {
+      this.transientSegs.push({
+        active: false,
+        x1: 0,
+        y1: 0,
+        z1: 0,
+        x2: 0,
+        y2: 0,
+        z2: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        age: 0,
+        maxAge: 0.14,
+      });
+    }
+
+    // 8. Pre-allocated Merged Crescent Slash Ribbons (outer body + inner white razor in 1 Mesh!)
+    const vertPerLayer = (SLASH_SEGS + 1) * 2;
+    const slashIndices: number[] = [];
+    for (let layer = 0; layer < 2; layer++) {
+      const base = layer * vertPerLayer;
+      for (let i = 0; i < SLASH_SEGS; i++) {
+        const a = base + i * 2;
+        slashIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    for (let s = 0; s < SLASH_POOL_SIZE; s++) {
       const geo = new BufferGeometry();
-      const posAttr = new BufferAttribute(new Float32Array(6), 3);
+      const posAttr = new BufferAttribute(new Float32Array(vertPerLayer * 2 * 3), 3);
+      const colAttr = new BufferAttribute(new Float32Array(vertPerLayer * 2 * 3), 3);
       posAttr.setUsage(DynamicDrawUsage);
+      colAttr.setUsage(DynamicDrawUsage);
       geo.setAttribute('position', posAttr);
-      const mat = new LineBasicMaterial({
-        color: 0xff2a5f,
+      geo.setAttribute('color', colAttr);
+      geo.setIndex(slashIndices);
+      const mat = new MeshBasicMaterial({
+        vertexColors: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: 1.0,
+        side: DoubleSide,
         blending: AdditiveBlending,
         depthWrite: false,
       });
-      const line = new Line(geo, mat);
-      line.visible = false;
-      this.group.add(line);
-      this.sniperLaserPool.push({ line, posAttr, mat });
+      const mesh = new Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.slashPool.push({
+        mesh,
+        geo,
+        posAttr,
+        colAttr,
+        baseR: 0.3,
+        baseG: 0.94,
+        baseB: 0.9,
+        baseOpacity: 0.92,
+        range: 3.45,
+        halfArc: 1.3,
+        age: 0,
+        maxAge: 0.22,
+        active: false,
+      });
     }
 
-    // Boss 5.6m Ground Slam Danger Ring (100% readable expanding crimson telegraph!)
+    // 9. Boss Slam Danger Ring & Boss Suction/Judgment Cone Warning
     this.bossSlamOuterMat = new MeshBasicMaterial({
       color: 0xff3e6c,
       transparent: true,
@@ -237,12 +572,48 @@ export class FxSystem {
       blending: AdditiveBlending,
       depthWrite: false,
     });
-    this.bossSlamFill = new Mesh(new CircleGeometry(1.0, 36).rotateX(-Math.PI / 2), this.bossSlamFillMat);
+    this.bossSlamFill = new Mesh(new PlaneGeometry(2.0, 2.0).rotateX(-Math.PI / 2), this.bossSlamFillMat);
+    // Use CircleGeometry-like vertices on bossSlamFill
+    this.bossSlamFill.geometry.dispose();
+    const slamCirclePos = new Float32Array((36 + 2) * 3);
+    const slamCircleIdx: number[] = [];
+    for (let i = 0; i <= 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      slamCirclePos[(i + 1) * 3] = Math.cos(a);
+      slamCirclePos[(i + 1) * 3 + 1] = 0;
+      slamCirclePos[(i + 1) * 3 + 2] = Math.sin(a);
+      if (i < 36) slamCircleIdx.push(0, i + 2, i + 1);
+    }
+    const slamFillGeo = new BufferGeometry();
+    slamFillGeo.setAttribute('position', new BufferAttribute(slamCirclePos, 3));
+    slamFillGeo.setIndex(slamCircleIdx);
+    this.bossSlamFill.geometry = slamFillGeo;
     this.bossSlamGroup.add(this.bossSlamOuter, this.bossSlamFill);
     this.bossSlamGroup.visible = false;
     this.group.add(this.bossSlamGroup);
 
-    // Pre-allocate 3 pooled black hole visuals (zero runtime allocations!)
+    this.bossConeGeo = new BufferGeometry();
+    this.bossConePosAttr = new BufferAttribute(new Float32Array((CONE_SEGS + 2) * 3), 3);
+    this.bossConePosAttr.setUsage(DynamicDrawUsage);
+    const coneIdx: number[] = [];
+    for (let i = 0; i < CONE_SEGS; i++) {
+      coneIdx.push(0, i + 2, i + 1);
+    }
+    this.bossConeGeo.setAttribute('position', this.bossConePosAttr);
+    this.bossConeGeo.setIndex(coneIdx);
+    this.bossConeMat = new MeshBasicMaterial({
+      color: 0xff8c38,
+      transparent: true,
+      opacity: 0.34,
+      side: DoubleSide,
+      blending: AdditiveBlending,
+      depthWrite: false,
+    });
+    this.bossConeMesh = new Mesh(this.bossConeGeo, this.bossConeMat);
+    this.bossConeMesh.frustumCulled = false;
+    this.bossConeMesh.visible = false;
+    this.group.add(this.bossConeMesh);
+
     for (let i = 0; i < 3; i++) {
       const g = new Group();
       const core = new Mesh(this.bhCoreGeo, this.bhCoreMat);
@@ -256,42 +627,6 @@ export class FxSystem {
       this.group.add(g);
       this.blackHolePool.push({ group: g, ringOuter, ringInner, core });
     }
-
-    const debrisGeo = new BoxGeometry(1, 1, 1);
-    const debrisMat = new MeshLambertMaterial({ color: 0xffffff });
-    this.debrisMesh = new InstancedMesh(debrisGeo, debrisMat, MAX_DEBRIS);
-    this.debrisMesh.frustumCulled = false;
-    this.debrisMesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    for (let i = 0; i < MAX_DEBRIS; i++) {
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
-      this.debrisMesh.setColorAt(i, this.tmpCol.setHex(0xffffff));
-    }
-    this.debrisMesh.instanceMatrix.needsUpdate = true;
-    if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
-    this.group.add(this.debrisMesh);
-
-    const sparkGeo = new BoxGeometry(0.065, 0.065, 0.44);
-    const sparkMat = new MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.95,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    this.sparkMesh = new InstancedMesh(sparkGeo, sparkMat, MAX_SPARKS);
-    this.sparkMesh.frustumCulled = false;
-    this.sparkMesh.instanceMatrix.setUsage(DynamicDrawUsage);
-    for (let i = 0; i < MAX_SPARKS; i++) {
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
-      this.sparkMesh.setColorAt(i, this.tmpCol.setHex(0xffffff));
-    }
-    this.sparkMesh.instanceMatrix.needsUpdate = true;
-    if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
-    this.group.add(this.sparkMesh);
   }
 
   private rand(): number {
@@ -317,144 +652,168 @@ export class FxSystem {
     this.unlockedStage = unlockedStage;
   }
 
-  /** Pooled crimson laser sightlines for every aiming Sniper (turns bright white-red on final lock!) */
+  private pushTransientLineSeg(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    colorHex: number,
+    maxAge: number,
+  ): void {
+    const slot = this.transientSegs[this.nextTransientSegCursor]!;
+    this.nextTransientSegCursor = (this.nextTransientSegCursor + 1) % MAX_TRANSIENT_SEGS;
+    this.tmpCol.setHex(colorHex);
+    slot.active = true;
+    slot.x1 = x1;
+    slot.y1 = y1;
+    slot.z1 = z1;
+    slot.x2 = x2;
+    slot.y2 = y2;
+    slot.z2 = z2;
+    slot.r = this.tmpCol.r;
+    slot.g = this.tmpCol.g;
+    slot.b = this.tmpCol.b;
+    slot.age = 0;
+    slot.maxAge = maxAge;
+  }
+
+  /** Pooled crimson laser sightlines for aiming Snipers & Boss Judgment Beams (merged into 1 LineSegments DC!) */
   syncSniperLasers(enemies: readonly EnemyState[], time: number): void {
-    let slot = 0;
-    for (let i = 0; i < enemies.length && slot < this.sniperLaserPool.length; i++) {
+    const posArr = this.beamPosAttr.array as Float32Array;
+    const colArr = this.beamColAttr.array as Float32Array;
+    let segIdx = 0;
+    const maxSniperSegs = MAX_TOTAL_LINE_SEGS - MAX_TRANSIENT_SEGS;
+
+    for (let i = 0; i < enemies.length && segIdx < maxSniperSegs; i++) {
       const e = enemies[i]!;
-      if (!e.alive || e.falling || e.kind !== 'sniper' || e.telegraphTimer <= 0) continue;
-      const item = this.sniperLaserPool[slot++]!;
-      const arr = item.posAttr.array as Float32Array;
-      arr[0] = e.x + e.sniperAimX * 0.6;
-      arr[1] = 1.15;
-      arr[2] = e.z + e.sniperAimZ * 0.6;
-      arr[3] = e.x + e.sniperAimX * 26;
-      arr[4] = 1.05;
-      arr[5] = e.z + e.sniperAimZ * 26;
-      item.posAttr.needsUpdate = true;
-      item.mat.color.setHex(e.sniperLocked && Math.sin(time * 55) > 0 ? 0xffffff : 0xff2a5f);
-      item.mat.opacity = e.sniperLocked ? 1.0 : 0.72;
-      item.line.visible = true;
+      if (!e.alive || e.falling || e.telegraphTimer <= 0) continue;
+      if (e.kind === 'sniper') {
+        const base = segIdx * 6;
+        posArr[base] = e.x + e.sniperAimX * 0.6;
+        posArr[base + 1] = 1.15;
+        posArr[base + 2] = e.z + e.sniperAimZ * 0.6;
+        posArr[base + 3] = e.x + e.sniperAimX * 26;
+        posArr[base + 4] = 1.05;
+        posArr[base + 5] = e.z + e.sniperAimZ * 26;
+        const lockedWhite = e.sniperLocked && Math.sin(time * 55) > 0;
+        const r = 1.0;
+        const g = lockedWhite ? 0.95 : 0.16;
+        const b = lockedWhite ? 0.98 : 0.37;
+        const intensity = e.sniperLocked ? 1.0 : 0.72;
+        colArr[base] = r * intensity;
+        colArr[base + 1] = g * intensity;
+        colArr[base + 2] = b * intensity;
+        colArr[base + 3] = r * intensity * 0.35;
+        colArr[base + 4] = g * intensity * 0.35;
+        colArr[base + 5] = b * intensity * 0.35;
+        segIdx++;
+      } else if (e.kind === 'boss' && e.bossTelegraphKind === 'judgment_sweep') {
+        const baseA = Math.atan2(e.facingZ, e.facingX);
+        for (const side of [-0.36, 0.36]) {
+          if (segIdx >= maxSniperSegs) break;
+          const a = baseA + side;
+          const dx = Math.cos(a);
+          const dz = Math.sin(a);
+          const base = segIdx * 6;
+          posArr[base] = e.x + dx * 1.6;
+          posArr[base + 1] = 1.45;
+          posArr[base + 2] = e.z + dz * 1.6;
+          posArr[base + 3] = e.x + dx * 28;
+          posArr[base + 4] = 1.05;
+          posArr[base + 5] = e.z + dz * 28;
+          colArr[base] = 1.0;
+          colArr[base + 1] = 0.85;
+          colArr[base + 2] = 0.32;
+          colArr[base + 3] = 0.95;
+          colArr[base + 4] = 0.25;
+          colArr[base + 5] = 0.18;
+          segIdx++;
+        }
+      }
     }
-    for (let i = slot; i < this.sniperLaserPool.length; i++) {
-      this.sniperLaserPool[i]!.line.visible = false;
-    }
+    this.liveSniperSegCount = segIdx;
   }
 
   resetTransient(): void {
     this.active.fill(0);
     this.spActive.fill(0);
-    for (let i = 0; i < MAX_DEBRIS; i++) {
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.debrisMesh.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.debrisMesh.instanceMatrix.needsUpdate = true;
-    for (let i = 0; i < MAX_SPARKS; i++) {
-      this.dummy.scale.set(0, 0, 0);
-      this.dummy.updateMatrix();
-      this.sparkMesh.setMatrixAt(i, this.dummy.matrix);
-    }
-    this.sparkMesh.instanceMatrix.needsUpdate = true;
+    this.debrisMesh.visible = false;
+    this.sparkMesh.visible = false;
 
-    for (const s of this.slashes) {
-      this.group.remove(s.mesh, s.innerMesh);
-      s.geo.dispose();
-      s.innerGeo.dispose();
-      (s.mesh.material as MeshBasicMaterial).dispose();
-      (s.innerMesh.material as MeshBasicMaterial).dispose();
-    }
-    this.slashes.length = 0;
+    for (let i = 0; i < this.ringSlots.length; i++) this.ringSlots[i]!.active = false;
+    this.ringInst.count = 0;
+    this.ringInst.visible = false;
 
-    for (const r of this.rings) {
-      this.group.remove(r.mesh);
-      r.mesh.geometry.dispose();
-      (r.mesh.material as MeshBasicMaterial).dispose();
-    }
-    this.rings.length = 0;
+    for (let i = 0; i < this.starburstSlots.length; i++) this.starburstSlots[i]!.active = false;
+    this.starburstInst.count = 0;
+    this.starburstInst.visible = false;
 
-    for (const f of this.flashes) {
-      this.group.remove(f.group);
-      for (const m of f.mats) m.dispose();
+    for (let i = 0; i < this.glowQuadSlots.length; i++) {
+      this.glowQuadSlots[i]!.active = false;
+      this.glowQuadSlots[i]!.onArrive = undefined;
     }
-    this.flashes.length = 0;
+    this.glowQuadInst.count = 0;
+    this.glowQuadInst.visible = false;
 
-    for (const a of this.afterimages) {
-      this.group.remove(a.mesh);
-      (a.mesh.material as MeshBasicMaterial).dispose();
-    }
-    this.afterimages.length = 0;
+    for (let i = 0; i < this.afterimageSlots.length; i++) this.afterimageSlots[i]!.active = false;
+    this.afterimageInst.count = 0;
+    this.afterimageInst.visible = false;
 
-    for (const cp of this.chargeParticles) {
-      this.group.remove(cp.mesh);
-      (cp.mesh.material as MeshBasicMaterial).dispose();
-    }
-    this.chargeParticles.length = 0;
+    for (let i = 0; i < this.transientSegs.length; i++) this.transientSegs[i]!.active = false;
+    this.liveSniperSegCount = 0;
+    this.beamGeo.setDrawRange(0, 0);
+    this.beamSegments.visible = false;
 
-    for (const orb of this.stardustOrbs) {
-      this.group.remove(orb.mesh);
-      (orb.mesh.material as SpriteMaterial).dispose();
+    for (let i = 0; i < this.slashPool.length; i++) {
+      this.slashPool[i]!.active = false;
+      this.slashPool[i]!.mesh.visible = false;
     }
-    this.stardustOrbs.length = 0;
-
-    for (const l of this.lightningArcs) {
-      this.group.remove(l.line);
-      l.geo.dispose();
-      l.mat.dispose();
-    }
-    this.lightningArcs.length = 0;
 
     for (const bh of this.blackHolePool) bh.group.visible = false;
     this.bossSlamGroup.visible = false;
+    this.bossConeMesh.visible = false;
   }
 
-  /** Jagged cyan-white 3D electric chain lightning bolt */
-  spawnLightningArc(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): void {
-    const segs = 7;
-    const pts = new Float32Array((segs + 1) * 3);
+  /** Jagged cyan-white 3D electric chain lightning bolt (written into shared LineSegments!) */
+  spawnLightningArc(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, colorHex = 0x7affff): void {
+    const segs = 6;
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz) || 1;
     const perpX = -dz / len;
     const perpZ = dx / len;
-    for (let i = 0; i <= segs; i++) {
+    let prevX = x1;
+    let prevY = y1;
+    let prevZ = z1;
+    for (let i = 1; i <= segs; i++) {
       const t = i / segs;
-      const jitter = i === 0 || i === segs ? 0 : (this.rand() - 0.5) * 0.75;
-      const arcLift = Math.sin(t * Math.PI) * 0.45 + (i === 0 || i === segs ? 0 : (this.rand() - 0.5) * 0.3);
-      pts[i * 3] = x1 + dx * t + perpX * jitter;
-      pts[i * 3 + 1] = y1 + (y2 - y1) * t + arcLift;
-      pts[i * 3 + 2] = z1 + dz * t + perpZ * jitter;
+      const jitter = i === segs ? 0 : (this.rand() - 0.5) * 0.72;
+      const arcLift = Math.sin(t * Math.PI) * 0.42 + (i === segs ? 0 : (this.rand() - 0.5) * 0.25);
+      const nx = x1 + dx * t + perpX * jitter;
+      const ny = y1 + (y2 - y1) * t + arcLift;
+      const nz = z1 + dz * t + perpZ * jitter;
+      this.pushTransientLineSeg(prevX, prevY, prevZ, nx, ny, nz, colorHex, 0.16);
+      prevX = nx;
+      prevY = ny;
+      prevZ = nz;
     }
-    const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(pts, 3));
-    const mat = new LineBasicMaterial({
-      color: 0x7affff,
-      transparent: true,
-      opacity: 1.0,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const line = new Line(geo, mat);
-    this.group.add(line);
-    this.lightningArcs.push({ line, geo, mat, age: 0, maxAge: 0.16 });
   }
 
-  /** Crisp straight cyan-white laser rail tracer for Railgun */
-  spawnRailBeam(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number): void {
-    const pts = new Float32Array([x1, y1, z1, x2, y2, z2]);
-    const geo = new BufferGeometry();
-    geo.setAttribute('position', new BufferAttribute(pts, 3));
-    const mat = new LineBasicMaterial({
-      color: 0x9ffffc,
-      transparent: true,
-      opacity: 0.96,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const line = new Line(geo, mat);
-    this.group.add(line);
-    this.lightningArcs.push({ line, geo, mat, age: 0, maxAge: 0.14 });
-    this.spawnShockRing(x2, y2 * 0.25, z2, 0x4df0e6, 1.4, 0.16);
+  /** Crisp straight laser / mirror-refraction beam tracer */
+  spawnRailBeam(
+    x1: number,
+    y1: number,
+    z1: number,
+    x2: number,
+    y2: number,
+    z2: number,
+    colorHex = 0x9ffffc,
+  ): void {
+    this.pushTransientLineSeg(x1, y1, z1, x2, y2, z2, colorHex, 0.16);
+    this.pushTransientLineSeg(x1, y1 + 0.04, z1, x2, y2 + 0.04, z2, 0xffffff, 0.12);
+    this.spawnShockRing(x2, y2 * 0.25, z2, colorHex, 1.4, 0.16);
   }
 
   /** Sync pooled swirling 3D black hole vortexes */
@@ -470,7 +829,6 @@ export class FxSystem {
       vis.group.position.set(bh.x, 0, bh.z);
       const lifeRatio = Math.min(1, bh.life / Math.max(0.01, bh.maxLife));
       const pulse = 1 + Math.sin(time * 24) * 0.08;
-      // Outer accretion disk contracts slightly right before collapse!
       const outerScale = bh.radius * (0.94 - lifeRatio * 0.18) * pulse;
       vis.ringOuter.scale.set(outerScale, 1, outerScale);
       vis.ringOuter.rotation.y = time * 4.5;
@@ -481,7 +839,7 @@ export class FxSystem {
     }
   }
 
-  /** Sync Boss 5.6m Ground Slam expanding red danger telegraph ring */
+  /** Sync Boss Ground Slam expanding red danger telegraph ring */
   syncBossSlamWarning(x: number, z: number, radius: number, progress: number, active: boolean): void {
     this.bossSlamGroup.visible = active;
     if (!active) return;
@@ -493,40 +851,70 @@ export class FxSystem {
     this.bossSlamOuterMat.opacity = 0.72 + Math.sin(progress * 28) * 0.22;
   }
 
-  /** 42ms bright directional muzzle flash + warm copper shell casing ejection (zero geometry leak!) */
-  spawnMuzzleFlash(x: number, y: number, z: number, dirX: number, dirZ: number, overcharge: boolean): void {
-    const g = new Group();
-    g.position.set(x, y, z);
-    g.rotation.y = Math.atan2(dirX, dirZ);
-    const color = overcharge ? 0xffe066 : 0x4df0e6;
-    const mat = new MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 1,
-      blending: AdditiveBlending,
-      depthWrite: false,
-      side: DoubleSide,
-    });
-    const fin1 = new Mesh(this.flashFinGeo, mat);
-    fin1.rotation.x = Math.PI / 2;
-    fin1.position.z = 0.28;
-    const core = new Mesh(this.flashCoreGeo, mat);
-    core.scale.setScalar(overcharge ? 1.2 : 0.85);
-    const spMat = new SpriteMaterial({
-      map: this.glowTex,
-      color,
-      transparent: true,
-      opacity: 0.95,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const sp = new Sprite(spMat);
-    sp.scale.set(overcharge ? 2.1 : 1.45, overcharge ? 2.1 : 1.45, 1);
-    g.add(fin1, core, sp);
-    this.group.add(g);
-    this.flashes.push({ group: g, mats: [mat, spMat], age: 0, maxAge: overcharge ? 0.065 : 0.045 });
+  /** Sync Boss Directional Suction / Judgment Sector Cone Warning (e.g. Glaze Toad Inhale Cone!) */
+  syncBossConeWarning(
+    x: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    halfArcRad: number,
+    radius: number,
+    colorHex: number,
+    progress: number,
+    active: boolean,
+  ): void {
+    this.bossConeMesh.visible = active;
+    if (!active) return;
+    const arr = this.bossConePosAttr.array as Float32Array;
+    arr[0] = x;
+    arr[1] = 0.08;
+    arr[2] = z;
+    const baseAngle = Math.atan2(dirZ, dirX);
+    for (let i = 0; i <= CONE_SEGS; i++) {
+      const f = i / CONE_SEGS - 0.5;
+      const a = baseAngle + f * halfArcRad * 2;
+      const idx = (i + 1) * 3;
+      arr[idx] = x + Math.cos(a) * radius;
+      arr[idx + 1] = 0.08;
+      arr[idx + 2] = z + Math.sin(a) * radius;
+    }
+    this.bossConePosAttr.needsUpdate = true;
+    this.bossConeMat.color.setHex(colorHex);
+    this.bossConeMat.opacity = 0.22 + Math.sin(progress * 24) * 0.08;
+  }
 
-    // Eject warm golden brass shell casing to the right side of the pistol!
+  private allocGlowQuad(): GlowQuadSlot {
+    const slot = this.glowQuadSlots[this.nextGlowCursor]!;
+    this.nextGlowCursor = (this.nextGlowCursor + 1) % MAX_GLOW_QUADS;
+    slot.onArrive = undefined;
+    return slot;
+  }
+
+  private allocStarburst(): StarburstSlot {
+    const slot = this.starburstSlots[this.nextStarburstCursor]!;
+    this.nextStarburstCursor = (this.nextStarburstCursor + 1) % MAX_STARBURSTS;
+    return slot;
+  }
+
+  /** Pooled directional muzzle flash + brass shell casing ejection (ZERO runtime Mesh/Material creation!) */
+  spawnMuzzleFlash(x: number, y: number, z: number, dirX: number, dirZ: number, overcharge: boolean): void {
+    const color = overcharge ? 0xffe066 : 0x6df7f0;
+    const sb = this.allocStarburst();
+    this.tmpCol.setHex(color);
+    sb.active = true;
+    sb.x = x + dirX * 0.22;
+    sb.y = y;
+    sb.z = z + dirZ * 0.22;
+    sb.rotY = Math.atan2(dirX, dirZ);
+    sb.r = this.tmpCol.r;
+    sb.g = this.tmpCol.g;
+    sb.b = this.tmpCol.b;
+    sb.startScale = overcharge ? 0.62 : 0.44;
+    sb.endScale = overcharge ? 0.92 : 0.64;
+    sb.age = 0;
+    sb.maxAge = overcharge ? 0.068 : 0.048;
+
+    // Eject warm golden brass shell casing into debris pool
     const idx = this.nextDebrisSlot;
     this.nextDebrisSlot = (this.nextDebrisSlot + 1) % MAX_DEBRIS;
     const rightX = -dirZ;
@@ -558,7 +946,7 @@ export class FxSystem {
     if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
   }
 
-  /** Non-uniform 3-tier ceramic shards, travertine blocks & fine rubble! */
+  /** Non-uniform 3-tier ceramic shards, travertine blocks & fine rubble */
   spawnPropDebris(
     x: number,
     z: number,
@@ -581,7 +969,6 @@ export class FxSystem {
       const idx = this.nextDebrisSlot;
       this.nextDebrisSlot = (this.nextDebrisSlot + 1) % MAX_DEBRIS;
 
-      // 55% directional cone blast + 45% radial pop
       const useCone = i % 2 === 0;
       const spreadAngle = useCone
         ? Math.atan2(dirZ, dirX) + (this.rand() - 0.5) * 1.15
@@ -600,7 +987,6 @@ export class FxSystem {
       this.avx[idx] = (this.rand() - 0.5) * 18;
       this.avz[idx] = (this.rand() - 0.5) * 18;
 
-      // 3-tier non-uniform shapes (slender porcelain splinters, chunky stone blocks, tiny grit)
       const tier = i % 3;
       if (tier === 0) {
         this.sx[idx] = 0.36;
@@ -632,7 +1018,7 @@ export class FxSystem {
     if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
   }
 
-  /** Satisfying voxel gib explosion when an enemy shatters on the terrace! */
+  /** Satisfying voxel gib explosion when an enemy shatters on the terrace */
   spawnEnemyGibs(x: number, y: number, z: number, kind: EnemyKind, dirX: number, dirZ: number): void {
     const palettes: Record<EnemyKind, number[]> = {
       roller: [0x252b3d, 0xd98a36, 0xff3e6c, 0xf5c676],
@@ -679,79 +1065,52 @@ export class FxSystem {
     if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
   }
 
-  /** True 24-segment Dynamically Sweeping Dual-Layer Crescent Slash Ribbon! */
+  /** Pooled 24-segment Dynamically Sweeping Crescent Slash Ribbon (0 runtime allocations!) */
   spawnSweepingSlash(x: number, z: number, angle: number, heavy: boolean, range: number): void {
     const halfArc = ((heavy ? 82 : 74) * Math.PI) / 180;
-    const makeRibbon = (color: number, opacity: number, y: number, tilt: number): DynamicSlashFx => {
-      const segs = 24;
-      const geo = new BufferGeometry();
-      const verts = new Float32Array((segs + 1) * 2 * 3);
-      const indices: number[] = [];
-      for (let i = 0; i < segs; i++) {
-        const a = i * 2;
-        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
-      }
-      geo.setAttribute('position', new BufferAttribute(verts, 3));
-      geo.setIndex(indices);
-      const mat = new MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      });
-      const mesh = new Mesh(geo, mat);
-      mesh.position.set(x, y, z);
-      mesh.rotation.set(tilt, -angle, 0);
-      this.group.add(mesh);
-
-      // White-hot leading razor edge
-      const innerGeo = new BufferGeometry();
-      innerGeo.setAttribute('position', new BufferAttribute(new Float32Array((segs + 1) * 2 * 3), 3));
-      innerGeo.setIndex(indices);
-      const innerMat = new MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 1,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      });
-      const innerMesh = new Mesh(innerGeo, innerMat);
-      innerMesh.position.set(x, y + 0.03, z);
-      innerMesh.rotation.set(tilt, -angle, 0);
-      this.group.add(innerMesh);
-
-      return { mesh, geo, innerMesh, innerGeo, range, halfArc, age: 0, maxAge: heavy ? 0.26 : 0.21 };
+    const activateSlot = (colorHex: number, opacity: number, y: number, tilt: number): void => {
+      const slot = this.slashPool[this.nextSlashCursor]!;
+      this.nextSlashCursor = (this.nextSlashCursor + 1) % SLASH_POOL_SIZE;
+      this.tmpCol.setHex(colorHex);
+      slot.baseR = this.tmpCol.r;
+      slot.baseG = this.tmpCol.g;
+      slot.baseB = this.tmpCol.b;
+      slot.baseOpacity = opacity;
+      slot.range = range;
+      slot.halfArc = halfArc;
+      slot.age = 0;
+      slot.maxAge = heavy ? 0.26 : 0.21;
+      slot.active = true;
+      slot.mesh.position.set(x, y, z);
+      slot.mesh.rotation.set(tilt, -angle, 0);
+      slot.mesh.visible = true;
+      this.updateSlashRibbon(slot);
     };
 
-    this.slashes.push(makeRibbon(heavy ? 0xffe066 : 0x4df0e6, 0.92, 0.78, 0));
+    activateSlot(heavy ? 0xffe066 : 0x4df0e6, 0.92, 0.78, 0);
     if (heavy) {
-      // Secondary dramatic angled cross-slash + shockwave ring!
-      this.slashes.push(makeRibbon(0x4df0e6, 0.75, 0.92, 0.22));
+      activateSlot(0x4df0e6, 0.75, 0.92, 0.22);
       this.spawnShockRing(x, 0.2, z, 0xffe066, range * 1.15, 0.3);
     }
   }
 
-  private updateSlashRibbon(s: DynamicSlashFx): void {
+  private updateSlashRibbon(s: SlashRibbonSlot): void {
     const t = Math.min(1, s.age / s.maxAge);
-    // 0-30%: head whips rapidly across arc; 30-100%: tail chases head to sharpen and vanish!
     const headProg = 1 - Math.pow(1 - Math.min(1, t / 0.34), 4);
     const tailProg = t < 0.2 ? 0 : Math.pow((t - 0.2) / 0.8, 2.2);
     const aStart = -s.halfArc + tailProg * (s.halfArc * 2.08);
     const aEnd = -s.halfArc + headProg * (s.halfArc * 2.12);
 
-    const segs = 24;
-    const pos = s.geo.attributes.position as BufferAttribute;
-    const inPos = s.innerGeo.attributes.position as BufferAttribute;
-    const arr = pos.array as Float32Array;
-    const inArr = inPos.array as Float32Array;
+    const arr = s.posAttr.array as Float32Array;
+    const col = s.colAttr.array as Float32Array;
+    const vertPerLayer = (SLASH_SEGS + 1) * 2;
+    const layer2Offset = vertPerLayer * 3;
+    const bodyFade = (1 - t) * s.baseOpacity;
+    const razorFade = Math.max(0, 1 - t * 1.15);
 
-    for (let i = 0; i <= segs; i++) {
-      const f = i / segs;
+    for (let i = 0; i <= SLASH_SEGS; i++) {
+      const f = i / SLASH_SEGS;
       const a = aStart + (aEnd - aStart) * f;
-      // Crescent profile: tapered needle tail -> fat blade belly -> razor tip
       const widthFrac = Math.sin(f * Math.PI) * (0.28 + 0.32 * f);
       const outerR = s.range * (0.94 + 0.08 * f);
       const innerR = outerR * (1 - widthFrac);
@@ -767,99 +1126,125 @@ export class FxSystem {
       arr[idx + 4] = 0;
       arr[idx + 5] = sa * outerR;
 
-      inArr[idx] = ca * razorR;
-      inArr[idx + 1] = 0;
-      inArr[idx + 2] = sa * razorR;
-      inArr[idx + 3] = ca * outerR;
-      inArr[idx + 4] = 0;
-      inArr[idx + 5] = sa * outerR;
+      col[idx] = s.baseR * bodyFade * 0.55;
+      col[idx + 1] = s.baseG * bodyFade * 0.55;
+      col[idx + 2] = s.baseB * bodyFade * 0.55;
+      col[idx + 3] = s.baseR * bodyFade;
+      col[idx + 4] = s.baseG * bodyFade;
+      col[idx + 5] = s.baseB * bodyFade;
+
+      const rIdx = layer2Offset + idx;
+      arr[rIdx] = ca * razorR;
+      arr[rIdx + 1] = 0.03;
+      arr[rIdx + 2] = sa * razorR;
+      arr[rIdx + 3] = ca * outerR;
+      arr[rIdx + 4] = 0.03;
+      arr[rIdx + 5] = sa * outerR;
+
+      col[rIdx] = razorFade;
+      col[rIdx + 1] = razorFade;
+      col[rIdx + 2] = razorFade;
+      col[rIdx + 3] = razorFade;
+      col[rIdx + 4] = razorFade;
+      col[rIdx + 5] = razorFade;
     }
-    pos.needsUpdate = true;
-    inPos.needsUpdate = true;
-    (s.mesh.material as MeshBasicMaterial).opacity = (1 - t) * 0.92;
-    (s.innerMesh.material as MeshBasicMaterial).opacity = Math.max(0, 1 - t * 1.15);
+    s.posAttr.needsUpdate = true;
+    s.colAttr.needsUpdate = true;
   }
 
   spawnAfterimage(x: number, y: number, z: number, facingAngle: number): void {
-    const mat = new MeshBasicMaterial({
-      color: 0x4df0e6,
-      transparent: true,
-      opacity: 0.48,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const m = new Mesh(this.afterimageGeo, mat);
-    m.position.set(x, y + 0.72, z);
-    m.rotation.y = facingAngle;
-    this.group.add(m);
-    this.afterimages.push({ mesh: m, age: 0, maxAge: 0.16 });
+    const slot = this.afterimageSlots[this.nextAfterimageCursor]!;
+    this.nextAfterimageCursor = (this.nextAfterimageCursor + 1) % MAX_AFTERIMAGES;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y + 0.72;
+    slot.z = z;
+    slot.rotY = facingAngle;
+    slot.age = 0;
+    slot.maxAge = 0.16;
   }
 
   spawnChargeSuckParticle(targetX: number, targetY: number, targetZ: number): void {
     const a = this.rand() * Math.PI * 2;
     const rad = 1.9 + this.rand() * 0.9;
-    const mat = new MeshBasicMaterial({
-      color: this.rand() > 0.4 ? 0x4df0e6 : 0xffe066,
-      transparent: true,
-      opacity: 0.9,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const m = new Mesh(this.chargeDotGeo, mat);
-    const sx = targetX + Math.cos(a) * rad;
-    const sy = targetY + 0.4 + this.rand() * 1.1;
-    const sz = targetZ + Math.sin(a) * rad;
-    m.position.set(sx, sy, sz);
-    this.group.add(m);
-    this.chargeParticles.push({ mesh: m, sx, sy, sz, age: 0, duration: 0.22 });
+    const gq = this.allocGlowQuad();
+    this.tmpCol.setHex(this.rand() > 0.4 ? 0x4df0e6 : 0xffe066);
+    gq.active = true;
+    gq.mode = 'suck';
+    gq.sx = targetX + Math.cos(a) * rad;
+    gq.sy = targetY + 0.4 + this.rand() * 1.1;
+    gq.sz = targetZ + Math.sin(a) * rad;
+    gq.x = gq.sx;
+    gq.y = gq.sy;
+    gq.z = gq.sz;
+    gq.r = this.tmpCol.r;
+    gq.g = this.tmpCol.g;
+    gq.b = this.tmpCol.b;
+    gq.baseScale = 0.45;
+    gq.age = 0;
+    gq.duration = 0.22;
   }
 
-  spawnShockRing(x: number, y: number, z: number, color: number, endScale: number, maxAge: number, verticalDir?: { x: number; z: number }): void {
-    const geo = new RingGeometry(0.87, 1.0, 32);
-    if (!verticalDir) geo.rotateX(-Math.PI / 2);
-    const mat = new MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.48,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const mesh = new Mesh(geo, mat);
-    mesh.position.set(x, y, z);
-    if (verticalDir) {
-      mesh.rotation.y = Math.atan2(verticalDir.x, verticalDir.z);
-    }
-    mesh.scale.setScalar(0.28);
-    this.group.add(mesh);
-    this.rings.push({ mesh, age: 0, maxAge, endScale });
+  spawnShockRing(
+    x: number,
+    y: number,
+    z: number,
+    color: number,
+    endScale: number,
+    maxAge: number,
+    verticalDir?: { x: number; z: number },
+  ): void {
+    const slot = this.ringSlots[this.nextRingCursor]!;
+    this.nextRingCursor = (this.nextRingCursor + 1) % MAX_RINGS;
+    this.tmpCol.setHex(color);
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.rotX = verticalDir ? Math.PI * 0.5 : 0;
+    slot.rotY = verticalDir ? Math.atan2(verticalDir.x, verticalDir.z) : 0;
+    slot.r = this.tmpCol.r;
+    slot.g = this.tmpCol.g;
+    slot.b = this.tmpCol.b;
+    slot.endScale = endScale;
+    slot.age = 0;
+    slot.maxAge = maxAge;
   }
 
   spawnParryStarburst(x: number, y: number, z: number, color = 0xffe066): void {
-    const g = new Group();
-    g.position.set(x, y, z);
-    const mat = new MeshBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 1,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    const arm1 = new Mesh(this.starArm1Geo, mat);
-    const arm2 = new Mesh(this.starArm2Geo, mat);
-    arm1.rotation.x = -0.82;
-    arm2.rotation.x = -0.82;
-    const core = new Mesh(this.starCoreGeo, mat);
-    g.add(arm1, arm2, core);
-    this.group.add(g);
-    this.flashes.push({ group: g, mats: [mat], age: 0, maxAge: 0.24 });
+    const sb = this.allocStarburst();
+    sb.active = true;
+    sb.x = x;
+    sb.y = y;
+    sb.z = z;
+    sb.rotY = this.rand() * Math.PI;
+    sb.r = 1;
+    sb.g = 1;
+    sb.b = 1;
+    sb.startScale = 0.95;
+    sb.endScale = 1.55;
+    sb.age = 0;
+    sb.maxAge = 0.24;
+
+    const gq = this.allocGlowQuad();
+    this.tmpCol.setHex(color);
+    gq.active = true;
+    gq.mode = 'static';
+    gq.x = x;
+    gq.y = y;
+    gq.z = z;
+    gq.r = this.tmpCol.r;
+    gq.g = this.tmpCol.g;
+    gq.b = this.tmpCol.b;
+    gq.baseScale = 2.8;
+    gq.age = 0;
+    gq.duration = 0.24;
 
     this.spawnShockRing(x, 0.22, z, color, 4.2, 0.26);
     this.spawnShockRing(x, 0.26, z, 0xffffff, 3.0, 0.2);
   }
 
-  /** Zero-GC cone-directed stretched impact sparks! */
+  /** Zero-GC cone-directed stretched impact sparks */
   spawnDirectionalSparks(
     x: number,
     y: number,
@@ -883,11 +1268,42 @@ export class FxSystem {
       this.spVx[idx] = Math.cos(a) * spd;
       this.spVy[idx] = 2.2 + this.rand() * 5.2;
       this.spVz[idx] = Math.sin(a) * spd;
+      this.spGrav[idx] = 16;
+      this.spLenMul[idx] = 1.15;
       this.spAge[idx] = 0;
       this.spMaxAge[idx] = 0.16 + this.rand() * 0.14;
       this.spActive[idx] = 1;
       this.sparkMesh.setColorAt(idx, this.tmpCol);
     }
+    if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
+  }
+
+  /** Zero-GC horizontal wind / suction streamline streak (shares sparkMesh -> 0 extra Draw Calls!) */
+  spawnWindStream(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vz: number,
+    colorHex: number,
+    duration = 0.34,
+    lenMul = 2.6,
+  ): void {
+    const idx = this.nextSparkSlot;
+    this.nextSparkSlot = (this.nextSparkSlot + 1) % MAX_SPARKS;
+    this.tmpCol.setHex(colorHex);
+    this.spX[idx] = x;
+    this.spY[idx] = y;
+    this.spZ[idx] = z;
+    this.spVx[idx] = vx;
+    this.spVy[idx] = 0;
+    this.spVz[idx] = vz;
+    this.spGrav[idx] = 0;
+    this.spLenMul[idx] = lenMul;
+    this.spAge[idx] = 0;
+    this.spMaxAge[idx] = duration;
+    this.spActive[idx] = 1;
+    this.sparkMesh.setColorAt(idx, this.tmpCol);
     if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
   }
 
@@ -905,32 +1321,27 @@ export class FxSystem {
     }
 
     for (let i = 0; i < 6; i++) {
-      const sp = new Sprite(
-        new SpriteMaterial({
-          map: this.glowTex,
-          color: i % 2 === 0 ? 0xf5c676 : 0x4df0e6,
-          transparent: true,
-          opacity: 0.96,
-          blending: AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      sp.scale.set(0.9, 0.9, 1);
+      const gq = this.allocGlowQuad();
+      this.tmpCol.setHex(i % 2 === 0 ? 0xf5c676 : 0x4df0e6);
       const sy = Math.max(-3.2, y);
-      sp.position.set(x, sy, z);
-      this.group.add(sp);
-      this.stardustOrbs.push({
-        mesh: sp,
-        sx: x,
-        sy,
-        sz: z,
-        cx: (x + playerX) * 0.5 + (this.rand() - 0.5) * 4.5,
-        cy: 4.8 + this.rand() * 2.5,
-        cz: (z + playerZ) * 0.5 + (this.rand() - 0.5) * 4.5,
-        age: -i * 0.045,
-        duration: 0.56 + i * 0.04,
-        onArrive: i === 0 ? onOrbArrive : undefined,
-      });
+      gq.active = true;
+      gq.mode = 'homing_orb';
+      gq.sx = x;
+      gq.sy = sy;
+      gq.sz = z;
+      gq.x = x;
+      gq.y = sy;
+      gq.z = z;
+      gq.cx = (x + playerX) * 0.5 + (this.rand() - 0.5) * 4.5;
+      gq.cy = 4.8 + this.rand() * 2.5;
+      gq.cz = (z + playerZ) * 0.5 + (this.rand() - 0.5) * 4.5;
+      gq.r = this.tmpCol.r;
+      gq.g = this.tmpCol.g;
+      gq.b = this.tmpCol.b;
+      gq.baseScale = 0.95;
+      gq.age = -i * 0.045;
+      gq.duration = 0.56 + i * 0.04;
+      gq.onArrive = i === 0 ? onOrbArrive : undefined;
     }
   }
 
@@ -1009,7 +1420,7 @@ export class FxSystem {
       if (colorDirty && this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
     }
 
-    // 2. Stretched directional spark pool
+    // 2. Stretched directional sparks & wind streamlines
     let anySpark = false;
     for (let i = 0; i < MAX_SPARKS; i++) {
       if (!this.spActive[i]) continue;
@@ -1023,12 +1434,12 @@ export class FxSystem {
         continue;
       }
       anySpark = true;
-      this.spVy[i]! -= 16 * dt;
+      this.spVy[i]! -= this.spGrav[i]! * dt;
       this.spX[i]! += this.spVx[i]! * dt;
       this.spY[i]! += this.spVy[i]! * dt;
       this.spZ[i]! += this.spVz[i]! * dt;
       const t = this.spAge[i]! / this.spMaxAge[i]!;
-      const lenScale = (1 - t) * 1.15;
+      const lenScale = (1 - t) * this.spLenMul[i]!;
       this.dummy.position.set(this.spX[i]!, this.spY[i]!, this.spZ[i]!);
       this.dummy.rotation.set(0, Math.atan2(this.spVx[i]!, this.spVz[i]!), 0);
       this.dummy.scale.set(1 - t * 0.5, 1 - t * 0.5, lenScale);
@@ -1038,124 +1449,197 @@ export class FxSystem {
     this.sparkMesh.visible = anySpark;
     if (anySpark) this.sparkMesh.instanceMatrix.needsUpdate = true;
 
-    // 3. Sweeping crescent slashes
-    for (let i = this.slashes.length - 1; i >= 0; i--) {
-      const s = this.slashes[i]!;
+    // 3. Sweeping crescent slashes (pooled)
+    for (let i = 0; i < this.slashPool.length; i++) {
+      const s = this.slashPool[i]!;
+      if (!s.active) continue;
       s.age += dt;
       if (s.age >= s.maxAge) {
-        this.group.remove(s.mesh, s.innerMesh);
-        s.geo.dispose();
-        s.innerGeo.dispose();
-        (s.mesh.material as MeshBasicMaterial).dispose();
-        (s.innerMesh.material as MeshBasicMaterial).dispose();
-        this.slashes.splice(i, 1);
+        s.active = false;
+        s.mesh.visible = false;
         continue;
       }
       this.updateSlashRibbon(s);
     }
 
-    // 4. Shock rings
-    for (let i = this.rings.length - 1; i >= 0; i--) {
-      const r = this.rings[i]!;
+    // 4. Batched Shock Rings (compacted into 1 Draw Call!)
+    let ringCnt = 0;
+    for (let i = 0; i < MAX_RINGS; i++) {
+      const r = this.ringSlots[i]!;
+      if (!r.active) continue;
       r.age += dt;
       if (r.age >= r.maxAge) {
-        this.group.remove(r.mesh);
-        r.mesh.geometry.dispose();
-        (r.mesh.material as MeshBasicMaterial).dispose();
-        this.rings.splice(i, 1);
+        r.active = false;
         continue;
       }
       const t = r.age / r.maxAge;
       const ease = 1 - Math.pow(1 - t, 3);
-      r.mesh.scale.setScalar(0.3 + ease * r.endScale);
-      (r.mesh.material as MeshBasicMaterial).opacity = (1 - t) * 0.9;
+      const sc = 0.3 + ease * r.endScale;
+      const intensity = (1 - t) * 0.85;
+      this.dummy.position.set(r.x, r.y, r.z);
+      this.dummy.rotation.set(r.rotX, r.rotY, 0);
+      this.dummy.scale.setScalar(sc);
+      this.dummy.updateMatrix();
+      this.ringInst.setMatrixAt(ringCnt, this.dummy.matrix);
+      this.ringInst.setColorAt(ringCnt, this.tmpCol.setRGB(r.r * intensity, r.g * intensity, r.b * intensity));
+      ringCnt++;
+    }
+    this.ringInst.count = ringCnt;
+    this.ringInst.visible = ringCnt > 0;
+    if (ringCnt > 0) {
+      this.ringInst.instanceMatrix.needsUpdate = true;
+      if (this.ringInst.instanceColor) this.ringInst.instanceColor.needsUpdate = true;
     }
 
-    // 5. Muzzle flashes & parry starbursts (zero GPU leak!)
-    for (let i = this.flashes.length - 1; i >= 0; i--) {
-      const f = this.flashes[i]!;
-      f.age += dt;
-      if (f.age >= f.maxAge) {
-        this.group.remove(f.group);
-        for (let m = 0; m < f.mats.length; m++) f.mats[m]!.dispose();
-        this.flashes.splice(i, 1);
+    // 5. Batched 3D Starbursts & Muzzle Cores (compacted into 1 Draw Call!)
+    let starCnt = 0;
+    for (let i = 0; i < MAX_STARBURSTS; i++) {
+      const sb = this.starburstSlots[i]!;
+      if (!sb.active) continue;
+      sb.age += dt;
+      if (sb.age >= sb.maxAge) {
+        sb.active = false;
         continue;
       }
-      const t = f.age / f.maxAge;
-      f.group.scale.setScalar(1 + t * 0.55);
-      for (let m = 0; m < f.mats.length; m++) {
-        f.mats[m]!.opacity = Math.pow(1 - t, 1.5);
-      }
+      const t = sb.age / sb.maxAge;
+      const sc = sb.startScale + (sb.endScale - sb.startScale) * t;
+      const intensity = Math.pow(1 - t, 1.5);
+      this.dummy.position.set(sb.x, sb.y, sb.z);
+      this.dummy.rotation.set(0, sb.rotY, 0);
+      this.dummy.scale.setScalar(sc);
+      this.dummy.updateMatrix();
+      this.starburstInst.setMatrixAt(starCnt, this.dummy.matrix);
+      this.starburstInst.setColorAt(starCnt, this.tmpCol.setRGB(sb.r * intensity, sb.g * intensity, sb.b * intensity));
+      starCnt++;
+    }
+    this.starburstInst.count = starCnt;
+    this.starburstInst.visible = starCnt > 0;
+    if (starCnt > 0) {
+      this.starburstInst.instanceMatrix.needsUpdate = true;
+      if (this.starburstInst.instanceColor) this.starburstInst.instanceColor.needsUpdate = true;
     }
 
-    // 5b. Chain lightning arcs
-    for (let i = this.lightningArcs.length - 1; i >= 0; i--) {
-      const l = this.lightningArcs[i]!;
-      l.age += dt;
-      if (l.age >= l.maxAge) {
-        this.group.remove(l.line);
-        l.geo.dispose();
-        l.mat.dispose();
-        this.lightningArcs.splice(i, 1);
+    // 6. Batched Soft Glow Halos, Stardust Homing Orbs & Charge Particles (1 Draw Call!)
+    let glowCnt = 0;
+    for (let i = 0; i < MAX_GLOW_QUADS; i++) {
+      const gq = this.glowQuadSlots[i]!;
+      if (!gq.active) continue;
+      gq.age += dt;
+      if (gq.age < 0) continue;
+      if (gq.age >= gq.duration) {
+        gq.onArrive?.();
+        gq.onArrive = undefined;
+        gq.active = false;
         continue;
       }
-      l.mat.opacity = 1 - l.age / l.maxAge;
+      const t = gq.age / gq.duration;
+      let sc = gq.baseScale;
+      let intensity = 1 - t;
+      if (gq.mode === 'homing_orb') {
+        const u = 1 - t;
+        gq.x = u * u * gq.sx + 2 * u * t * gq.cx + t * t * playerX;
+        gq.y = u * u * gq.sy + 2 * u * t * gq.cy + t * t * 1.1;
+        gq.z = u * u * gq.sz + 2 * u * t * gq.cz + t * t * playerZ;
+        sc = gq.baseScale * (1 - t * 0.4);
+        intensity = 0.96;
+      } else if (gq.mode === 'suck') {
+        const k = t * t;
+        gq.x = gq.sx + (playerX - gq.sx) * k;
+        gq.y = gq.sy + (0.85 - gq.sy) * k;
+        gq.z = gq.sz + (playerZ - gq.sz) * k;
+        sc = gq.baseScale * (1 - k * 0.7);
+        intensity = 0.9;
+      } else {
+        sc = gq.baseScale * (1 + t * 0.35);
+        intensity = Math.pow(1 - t, 1.45);
+      }
+      this.dummy.position.set(gq.x, gq.y, gq.z);
+      this.dummy.rotation.set(-0.68, 0, 0);
+      this.dummy.scale.set(sc, sc, 1);
+      this.dummy.updateMatrix();
+      this.glowQuadInst.setMatrixAt(glowCnt, this.dummy.matrix);
+      this.glowQuadInst.setColorAt(glowCnt, this.tmpCol.setRGB(gq.r * intensity, gq.g * intensity, gq.b * intensity));
+      glowCnt++;
+    }
+    this.glowQuadInst.count = glowCnt;
+    this.glowQuadInst.visible = glowCnt > 0;
+    if (glowCnt > 0) {
+      this.glowQuadInst.instanceMatrix.needsUpdate = true;
+      if (this.glowQuadInst.instanceColor) this.glowQuadInst.instanceColor.needsUpdate = true;
     }
 
-    // 6. Dash afterimage ghosts
-    for (let i = this.afterimages.length - 1; i >= 0; i--) {
-      const a = this.afterimages[i]!;
+    // 7. Fold Dash Afterimages directly into sparkMesh tail slots (0 extra Draw Calls!)
+    for (let i = 0; i < MAX_AFTERIMAGES; i++) {
+      const a = this.afterimageSlots[i]!;
+      const slotIdx = MAX_SPARKS + i;
+      if (!a.active) {
+        this.dummy.scale.set(0, 0, 0);
+        this.dummy.updateMatrix();
+        this.sparkMesh.setMatrixAt(slotIdx, this.dummy.matrix);
+        continue;
+      }
       a.age += dt;
       if (a.age >= a.maxAge) {
-        this.group.remove(a.mesh);
-        (a.mesh.material as MeshBasicMaterial).dispose();
-        this.afterimages.splice(i, 1);
+        a.active = false;
+        this.dummy.scale.set(0, 0, 0);
+        this.dummy.updateMatrix();
+        this.sparkMesh.setMatrixAt(slotIdx, this.dummy.matrix);
+        this.sparkMesh.instanceMatrix.needsUpdate = true;
         continue;
       }
+      anySpark = true;
       const t = a.age / a.maxAge;
-      (a.mesh.material as MeshBasicMaterial).opacity = (1 - t) * 0.48;
-      a.mesh.scale.setScalar(1 - t * 0.16);
+      const intensity = (1 - t) * 0.48;
+      const sc = 1 - t * 0.16;
+      this.dummy.position.set(a.x, a.y, a.z);
+      this.dummy.rotation.set(0, a.rotY, 0);
+      this.dummy.scale.set((0.68 / 0.065) * sc, (1.35 / 0.065) * sc, (0.52 / 0.44) * sc);
+      this.dummy.updateMatrix();
+      this.sparkMesh.setMatrixAt(slotIdx, this.dummy.matrix);
+      this.sparkMesh.setColorAt(
+        slotIdx,
+        this.tmpCol.setRGB(0.3 * intensity, 0.94 * intensity, 0.9 * intensity),
+      );
+      if (this.sparkMesh.instanceColor) this.sparkMesh.instanceColor.needsUpdate = true;
     }
+    this.afterimageInst.visible = false;
+    this.sparkMesh.visible = anySpark;
+    if (anySpark) this.sparkMesh.instanceMatrix.needsUpdate = true;
 
-    // 7. Charge-suction particles converging into player blade
-    for (let i = this.chargeParticles.length - 1; i >= 0; i--) {
-      const cp = this.chargeParticles[i]!;
-      cp.age += dt;
-      if (cp.age >= cp.duration) {
-        this.group.remove(cp.mesh);
-        (cp.mesh.material as MeshBasicMaterial).dispose();
-        this.chargeParticles.splice(i, 1);
+    // 8. Unified Beam & Lightning LineSegments (append transient segments right after live sniper lasers!)
+    const posArr = this.beamPosAttr.array as Float32Array;
+    const colArr = this.beamColAttr.array as Float32Array;
+    let totalSegs = this.liveSniperSegCount;
+    for (let i = 0; i < MAX_TRANSIENT_SEGS; i++) {
+      const seg = this.transientSegs[i]!;
+      if (!seg.active) continue;
+      seg.age += dt;
+      if (seg.age >= seg.maxAge) {
+        seg.active = false;
         continue;
       }
-      const t = Math.pow(cp.age / cp.duration, 2);
-      cp.mesh.position.set(
-        cp.sx + (playerX - cp.sx) * t,
-        cp.sy + (0.85 - cp.sy) * t,
-        cp.sz + (playerZ - cp.sz) * t,
-      );
-      cp.mesh.scale.setScalar(1 - t * 0.7);
+      if (totalSegs >= MAX_TOTAL_LINE_SEGS) continue;
+      const fade = 1 - seg.age / seg.maxAge;
+      const base = totalSegs * 6;
+      posArr[base] = seg.x1;
+      posArr[base + 1] = seg.y1;
+      posArr[base + 2] = seg.z1;
+      posArr[base + 3] = seg.x2;
+      posArr[base + 4] = seg.y2;
+      posArr[base + 5] = seg.z2;
+      colArr[base] = seg.r * fade;
+      colArr[base + 1] = seg.g * fade;
+      colArr[base + 2] = seg.b * fade;
+      colArr[base + 3] = seg.r * fade;
+      colArr[base + 4] = seg.g * fade;
+      colArr[base + 5] = seg.b * fade;
+      totalSegs++;
     }
-
-    // 8. Auto-returning abyssal stardust orbs
-    for (let i = this.stardustOrbs.length - 1; i >= 0; i--) {
-      const orb = this.stardustOrbs[i]!;
-      orb.age += dt;
-      if (orb.age < 0) continue;
-      if (orb.age >= orb.duration) {
-        orb.onArrive?.();
-        this.group.remove(orb.mesh);
-        (orb.mesh.material as SpriteMaterial).dispose();
-        this.stardustOrbs.splice(i, 1);
-        continue;
-      }
-      const t = orb.age / orb.duration;
-      const u = 1 - t;
-      orb.mesh.position.set(
-        u * u * orb.sx + 2 * u * t * orb.cx + t * t * playerX,
-        u * u * orb.sy + 2 * u * t * orb.cy + t * t * 1.1,
-        u * u * orb.sz + 2 * u * t * orb.cz + t * t * playerZ,
-      );
-      orb.mesh.scale.setScalar(0.95 * (1 - t * 0.4));
+    this.beamGeo.setDrawRange(0, totalSegs * 2);
+    this.beamSegments.visible = totalSegs > 0;
+    if (totalSegs > 0) {
+      this.beamPosAttr.needsUpdate = true;
+      this.beamColAttr.needsUpdate = true;
     }
   }
 
@@ -1164,29 +1648,49 @@ export class FxSystem {
     this.debrisMesh.geometry.dispose();
     (this.debrisMesh.material as MeshLambertMaterial).dispose();
     this.debrisMesh.dispose();
+
     this.sparkMesh.geometry.dispose();
     (this.sparkMesh.material as MeshBasicMaterial).dispose();
     this.sparkMesh.dispose();
-    this.afterimageGeo.dispose();
-    this.chargeDotGeo.dispose();
-    this.flashFinGeo.dispose();
-    this.flashCoreGeo.dispose();
-    this.starArm1Geo.dispose();
-    this.starArm2Geo.dispose();
-    this.starCoreGeo.dispose();
+
+    this.ringInst.geometry.dispose();
+    (this.ringInst.material as MeshBasicMaterial).dispose();
+    this.ringInst.dispose();
+
+    this.starburstInst.geometry.dispose();
+    (this.starburstInst.material as MeshBasicMaterial).dispose();
+    this.starburstInst.dispose();
+
+    this.glowQuadInst.geometry.dispose();
+    (this.glowQuadInst.material as MeshBasicMaterial).dispose();
+    this.glowQuadInst.dispose();
+
+    this.afterimageInst.geometry.dispose();
+    (this.afterimageInst.material as MeshBasicMaterial).dispose();
+    this.afterimageInst.dispose();
+
+    this.beamGeo.dispose();
+    this.beamMat.dispose();
+
+    for (let i = 0; i < this.slashPool.length; i++) {
+      const s = this.slashPool[i]!;
+      s.geo.dispose();
+      (s.mesh.material as MeshBasicMaterial).dispose();
+    }
+
     this.bhCoreGeo.dispose();
     this.bhOuterRingGeo.dispose();
     this.bhInnerRingGeo.dispose();
     this.bhCoreMat.dispose();
     this.bhOuterMat.dispose();
     this.bhInnerMat.dispose();
+
     this.bossSlamOuter.geometry.dispose();
     this.bossSlamOuterMat.dispose();
     this.bossSlamFill.geometry.dispose();
     this.bossSlamFillMat.dispose();
-    for (const s of this.sniperLaserPool) {
-      s.line.geometry.dispose();
-      s.mat.dispose();
-    }
+
+    this.bossConeGeo.dispose();
+    this.bossConeMat.dispose();
   }
 }

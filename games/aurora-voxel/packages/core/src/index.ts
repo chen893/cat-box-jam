@@ -1,5 +1,12 @@
 export { SeededRng } from './prng.ts';
 export {
+  BOSS_IDS,
+  CHAPTER_IDS,
+  CHAPTER_INFO,
+  clampChapterId,
+  getChapterInfo,
+} from './chapters.ts';
+export {
   generateArchipelago,
   getArchipelagoInwardNormal,
   getArchipelagoSDF,
@@ -45,15 +52,26 @@ export {
   type RollLootOptions,
 } from './loot.ts';
 export { getUpgradeDef, UPGRADE_CATALOG } from './upgrades.ts';
-export { AuroraWorld } from './world.ts';
+export {
+  ABYSS_DESCENT_DURATION,
+  AuroraWorld,
+  BOSS_EXTRACT_DURATION,
+  HOLDOUT_DECAY_RATE,
+  HOLDOUT_EXTRACTION_DURATION,
+} from './world.ts';
 export type {
   ArchipelagoMap,
   AutoTargetInfo,
+  BalancePlateSpec,
   BlackHoleEntity,
   BonsaiSpot,
+  BossId,
   BossTelegraphKind,
   BrazierLightSpot,
   BridgeSpan,
+  ChapterHazardKind,
+  ChapterId,
+  ChapterInfo,
   CoreRelicKind,
   CraterMark,
   DifficultyId,
@@ -62,6 +80,8 @@ export type {
   ExtractionPortalSpec,
   GearCategory,
   GearItem,
+  GlazeFuseLink,
+  GlazeFusePulse,
   HudViewModel,
   InputState,
   IslandShape,
@@ -69,6 +89,7 @@ export type {
   IslandZone,
   LootRarity,
   MetaBonus,
+  MirrorPanelSpec,
   MirrorPoolSpec,
   OwnedUpgradeView,
   PickupEntity,
@@ -89,4 +110,7 @@ export type {
   ValuableKind,
   VaultState,
   WeaponId,
+  WindLanePhase,
+  WindLaneSpec,
+  WindLaneState,
 } from './types.ts';

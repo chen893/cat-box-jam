@@ -13,7 +13,7 @@ import {
   type MeshLambertMaterial,
   type Texture,
 } from 'three';
-import type { EnemyKind, PickupKind, PropKind, WeaponId } from '@aurora-voxel/core';
+import type { BossId, EnemyKind, PickupKind, PropKind, WeaponId } from '@aurora-voxel/core';
 import { createStylizedVoxelMaterial, VoxelGridBuilder } from './voxel-baker.ts';
 
 /** Cached true-voxel geometries baked once via VoxelGridBuilder (zero runtime GC!) */
@@ -25,6 +25,8 @@ export interface BakedModelLibrary {
   parryOrb: BufferGeometry;
   missile: BufferGeometry;
   enemies: Record<EnemyKind, BufferGeometry>;
+  bossBodies: Record<BossId, BufferGeometry>;
+  bossSubParts: Record<BossId, BufferGeometry>;
   props: Record<PropKind, BufferGeometry>;
 }
 
@@ -32,6 +34,7 @@ let cachedLibrary: BakedModelLibrary | null = null;
 
 export function getBakedModelLibrary(): BakedModelLibrary {
   if (cachedLibrary) return cachedLibrary;
+  const bronzeColossusBody = bakeBronzeColossusBody();
   cachedLibrary = {
     playerBody: bakeAstrolabeArtificerBody(),
     playerSword: bakeCrystalLongblade(),
@@ -54,7 +57,21 @@ export function getBakedModelLibrary(): BakedModelLibrary {
       sentinel: bakeGildedSentinel(),
       sniper: bakeVoidSniper(),
       bomber: bakeKilnBomber(),
-      boss: bakeBossColossus(),
+      boss: bronzeColossusBody,
+    },
+    bossBodies: {
+      bronze_colossus: bronzeColossusBody,
+      glaze_toad: bakeGlazeToadBody(),
+      gale_manta: bakeGaleMantaBody(),
+      mirror_crane: bakeMirrorCraneBody(),
+      celestial_kiln_lord: bakeCelestialKilnLordBody(),
+    },
+    bossSubParts: {
+      bronze_colossus: bakeBronzeColossusShield(),
+      glaze_toad: bakeGlazeToadThroatSac(),
+      gale_manta: bakeGaleMantaBallastCores(),
+      mirror_crane: bakeMirrorCraneShieldLocks(),
+      celestial_kiln_lord: bakeCelestialBalanceBeam(),
     },
     props: {
       jar: bakeGlazedCeramicJars(),
@@ -361,47 +378,245 @@ function bakeKilnBomber(): BufferGeometry {
 }
 
 /**
- * Enemy 6 (BOSS): Crimson-Gold Astrolabe Sanctum Sovereign ("赤铜巨像") —
- * 26x28x20 micro-voxel dreadnought with blazing furnace weakpoint, twin shoulder cannons & imperial crown!
+ * Ch 1 Boss Body: bronze_colossus ("赤铜守窑像") —
+ * Wide-shouldered verdigris & antique-bronze guardian with blazing DORSAL (-Z) Kiln Furnace Core weakspot!
  */
-function bakeBossColossus(): BufferGeometry {
-  const b = new VoxelGridBuilder(26, 28, 20);
-  // Stepped obsidian-crimson pillar greaves with bronze knee-guards
-  b.box(5, 0, 6, 10, 6, 13, 0x1b1528);
-  b.box(15, 0, 6, 20, 6, 13, 0x1b1528);
-  b.box(5, 3, 13, 10, 5, 14, 0xd98a36);
-  b.box(15, 3, 13, 20, 5, 14, 0xd98a36);
+function bakeBronzeColossusBody(): BufferGeometry {
+  const b = new VoxelGridBuilder(28, 28, 22);
+  // Heavy square verdigris-bronze pillar greaves
+  b.box(5, 0, 7, 11, 7, 14, 0x262130);
+  b.box(16, 0, 7, 22, 7, 14, 0x262130);
+  b.box(5, 3, 14, 11, 6, 15, 0xc97e32);
+  b.box(16, 3, 14, 22, 6, 15, 0xc97e32);
 
-  // Massive imperial crimson-lacquer & forged-bronze armored torso
-  b.box(4, 6, 5, 21, 19, 14, 0x3b182c);
-  b.box(6, 7, 14, 19, 18, 15, 0xd98f38);
-  b.box(6, 7, 4, 19, 17, 5, 0x6e2038);
-  // Exposed blazing Star-Kiln Furnace Reactor in chest!
-  b.box(9, 9, 14, 16, 15, 16, 0x160d1e);
-  b.box(10, 10, 15, 15, 14, 16, 0xff335f, 0.95);
-  b.box(11, 11, 16, 14, 13, 17, 0xffe678, 1.0);
+  // Broad forged-copper & patina-jade armored torso
+  b.box(4, 7, 6, 23, 20, 15, 0x7c4626);
+  b.box(6, 8, 15, 21, 19, 16, 0xd48a38);
+  b.box(7, 10, 16, 20, 17, 16, 0x2c786c);
+  // Exposed blazing Dorsal Kiln Furnace Reactor on BACK (-Z, z = 2..5) — backstab weakspot!
+  b.box(8, 8, 3, 19, 18, 6, 0x1e1628);
+  b.box(9, 9, 2, 18, 17, 4, 0xff5a26, 0.95);
+  b.box(11, 11, 1, 16, 15, 3, 0xfff08a, 1.0);
 
-  // Towering twin shoulder-mounted siege plasma cannons
-  b.box(0, 15, 5, 4, 23, 13, 0x8f2238);
-  b.box(21, 15, 5, 25, 23, 13, 0x8f2238);
-  b.box(0, 18, 13, 4, 22, 18, 0xf5c676);
-  b.box(21, 18, 13, 25, 22, 18, 0xf5c676);
-  b.box(1, 19, 18, 3, 21, 19, 0xff3e6c, 1.0);
-  b.box(22, 19, 18, 24, 21, 19, 0xff3e6c, 1.0);
+  // Wide towering kiln-chimney pauldrons
+  b.box(0, 14, 6, 4, 23, 15, 0x9c5a2c);
+  b.box(23, 14, 6, 27, 23, 15, 0x9c5a2c);
+  b.box(1, 23, 8, 3, 26, 13, 0x2c786c);
+  b.box(24, 23, 8, 26, 26, 13, 0x2c786c);
+  b.box(1, 26, 9, 3, 27, 12, 0xffae38, 0.9);
+  b.box(24, 26, 9, 26, 27, 12, 0xffae38, 0.9);
 
-  // Heavy articulated magma-slam gauntlets
-  b.box(0, 5, 8, 4, 13, 15, 0x261a32);
-  b.box(21, 5, 8, 25, 13, 15, 0x261a32);
-  b.box(0, 5, 14, 4, 9, 16, 0xffae34, 0.85);
-  b.box(21, 5, 14, 25, 9, 16, 0xffae34, 0.85);
+  // Heavy bronze gauntlets
+  b.box(0, 6, 9, 4, 13, 16, 0x3b2c35);
+  b.box(23, 6, 9, 27, 13, 16, 0x3b2c35);
 
-  // Sovereign 3-horned Astrolabe Crown & burning golden visor
-  b.box(8, 19, 6, 17, 23, 13, 0x1f142b);
-  b.box(9, 21, 13, 16, 22, 14, 0xffe066, 1.0);
-  b.box(6, 22, 8, 8, 27, 11, 0xf5c676);
-  b.box(17, 22, 8, 19, 27, 11, 0xf5c676);
-  b.box(12, 23, 8, 13, 27, 11, 0xff3e6c, 0.95);
-  return b.bake(0.142);
+  // Square Kiln-Sentinel Visor Helm & Jade-Gold Crown
+  b.box(9, 20, 7, 18, 25, 14, 0x282136);
+  b.box(10, 22, 14, 17, 23, 15, 0xffe066, 1.0);
+  b.box(8, 24, 9, 19, 26, 12, 0xd98f38);
+  b.box(12, 26, 9, 15, 27, 12, 0x3ef5c8, 0.92);
+  return b.bake(0.14);
+}
+
+/** Ch 1 Boss Sub-Part: Detachable Front Square Bulwark Shield (shatters on golden orb parry!) */
+function bakeBronzeColossusShield(): BufferGeometry {
+  const b = new VoxelGridBuilder(22, 20, 6);
+  b.box(0, 0, 1, 21, 19, 3, 0x262d42);
+  b.box(0, 0, 3, 21, 2, 4, 0xd98f38);
+  b.box(0, 17, 3, 21, 19, 4, 0xd98f38);
+  b.box(0, 2, 3, 2, 17, 4, 0xd98f38);
+  b.box(19, 2, 3, 21, 17, 4, 0xd98f38);
+  b.box(3, 3, 3, 18, 16, 4, 0x2c786c);
+  // Central sun-kiln emblem
+  b.box(8, 7, 4, 13, 12, 5, 0xf5c676);
+  b.box(9, 8, 5, 12, 11, 5, 0xffe885, 0.95);
+  return b.bake(0.135);
+}
+
+/**
+ * Ch 2 Boss Body: glaze_toad ("双腹陶蟾") —
+ * Low, ultra-wide twin-bellied celadon & obsidian glazed ceramic toad with glowing magma belly & dorsal kiln vents!
+ */
+function bakeGlazeToadBody(): BufferGeometry {
+  const b = new VoxelGridBuilder(30, 20, 28);
+  // Splayed muscular ceramic hind & fore legs
+  b.box(1, 0, 5, 6, 7, 13, 0x231b28);
+  b.box(23, 0, 5, 28, 7, 13, 0x231b28);
+  b.box(2, 0, 16, 7, 6, 23, 0x2d6864);
+  b.box(22, 0, 16, 27, 6, 23, 0x2d6864);
+
+  // Twin bulbous glazed ceramic bellies (left & right lobes) + glowing molten kiln underbelly!
+  b.ellipsoid(10.0, 8.2, 13.0, 7.2, 6.2, 8.5, 0x2b6e68);
+  b.ellipsoid(19.0, 8.2, 13.0, 7.2, 6.2, 8.5, 0x2b6e68);
+  b.ellipsoid(14.5, 5.0, 14.0, 9.0, 4.0, 8.2, 0xff6b24, 0.95);
+  b.ellipsoid(14.5, 3.2, 14.5, 6.8, 2.2, 6.5, 0xfff08a, 1.0);
+
+  // Obsidian-gold glaze spots & twin dorsal smoking kiln chimneys
+  b.cylinderY(10, 8, 2.8, 12, 18, 0x241a26);
+  b.cylinderY(19, 8, 2.8, 12, 18, 0x241a26);
+  b.cylinderY(10, 8, 1.8, 17, 19, 0xff9432, 0.95);
+  b.cylinderY(19, 8, 1.8, 17, 19, 0xff9432, 0.95);
+
+  // Broad Amphibian Head, golden brow ridges & blazing furnace eyes
+  b.box(6, 8, 16, 23, 15, 25, 0x327c74);
+  b.box(6, 14, 19, 10, 17, 24, 0xd98f38);
+  b.box(19, 14, 19, 23, 17, 24, 0xd98f38);
+  b.box(7, 15, 24, 9, 16, 25, 0xffe066, 1.0);
+  b.box(20, 15, 24, 22, 16, 25, 0xffe066, 1.0);
+  // Wide cavernous kiln maw (+Z)
+  b.box(8, 6, 22, 21, 11, 26, 0x1a0e16);
+  b.box(9, 7, 23, 20, 10, 25, 0xff5420, 0.92);
+  return b.bake(0.145);
+}
+
+/** Ch 2 Boss Sub-Part: Inflating Molten Throat Sac & Furnace Jaw (swells dramatically during inhale!) */
+function bakeGlazeToadThroatSac(): BufferGeometry {
+  const b = new VoxelGridBuilder(18, 10, 12);
+  b.ellipsoid(8.5, 4.8, 6.0, 7.6, 4.2, 5.2, 0xff7b29, 0.92);
+  b.ellipsoid(8.5, 4.5, 7.2, 5.4, 3.0, 3.8, 0xfff29c, 1.0);
+  b.box(3, 7, 8, 14, 8, 11, 0xd98f38);
+  return b.bake(0.135);
+}
+
+/**
+ * Ch 3 Boss Body: gale_manta ("悬帆星鳐") —
+ * Wide-wingspan sleek aerodynamic white-jade & emerald hovering star-manta with dorsal sail & tail stinger!
+ */
+function bakeGaleMantaBody(): BufferGeometry {
+  const b = new VoxelGridBuilder(36, 14, 28);
+  // Sleek central fuselage (wind-carved white jade + dark slate spine)
+  b.ellipsoid(17.5, 6.5, 14.5, 5.2, 3.4, 8.2, 0xe4f2ef);
+  b.box(15, 8, 8, 20, 10, 20, 0x264b5c);
+
+  // Swept wide aerodynamic delta wings (~5.0m wingspan!)
+  for (let w = 0; w < 12; w++) {
+    const zStart = Math.max(4, 17 - w);
+    const zEnd = Math.max(8, 21 - Math.floor(w * 0.6));
+    const yMid = 6 + Math.floor(w * 0.16);
+    b.box(12 - w, yMid - 1, zStart, 13 - w, yMid + 1, zEnd, w > 8 ? 0x3ef7d8 : 0xcbe8e4, w > 8 ? 0.85 : 0);
+    b.box(22 + w, yMid - 1, zStart, 23 + w, yMid + 1, zEnd, w > 8 ? 0x3ef7d8 : 0xcbe8e4, w > 8 ? 0.85 : 0);
+  }
+
+  // Tall glowing emerald-gold dorsal wind-sail fin
+  b.box(17, 9, 9, 18, 13, 17, 0xd99b38);
+  b.box(17, 10, 10, 18, 12, 15, 0x4df7e2, 0.92);
+
+  // Twin forward cephalic wind-horns & glowing golden eyes (+Z)
+  b.box(12, 5, 21, 14, 7, 27, 0xd99b38);
+  b.box(21, 5, 21, 23, 7, 27, 0xd99b38);
+  b.box(13, 7, 23, 15, 8, 24, 0xffe066, 1.0);
+  b.box(20, 7, 23, 22, 8, 24, 0xffe066, 1.0);
+
+  // Long articulated tail stinger (-Z)
+  b.box(16, 6, 0, 19, 7, 7, 0x264b5c);
+  b.box(17, 6, 0, 18, 8, 3, 0x5ef7e8, 0.95);
+  return b.bake(0.14);
+}
+
+/** Ch 3 Boss Sub-Part: Twin Wingtip Ballast Star-Crystal Cores (shatter/dim to ground the Manta!) */
+function bakeGaleMantaBallastCores(): BufferGeometry {
+  const b = new VoxelGridBuilder(34, 10, 10);
+  // Left & Right suspended emerald-gold ballast crystal pods
+  for (const cx of [3.5, 29.5]) {
+    const x0 = Math.floor(cx - 2);
+    b.box(x0, 6, 3, x0 + 4, 8, 6, 0xd99b38);
+    b.box(x0, 2, 3, x0 + 4, 6, 6, 0x3ef7d8, 0.95);
+    b.box(x0 + 1, 0, 4, x0 + 3, 7, 5, 0xd8fffa, 1.0);
+  }
+  return b.bake(0.14);
+}
+
+/**
+ * Ch 4 Boss Body: mirror_crane ("折镜圣鹤") —
+ * Tall, graceful origami-prism mechanical crane on gilded stilts with swept crystalline wings & spear beak!
+ */
+function bakeMirrorCraneBody(): BufferGeometry {
+  const b = new VoxelGridBuilder(28, 32, 24);
+  // Tall slender gilded crane stilts
+  b.box(10, 0, 10, 11, 11, 12, 0xd99b38);
+  b.box(16, 0, 10, 17, 11, 12, 0xd99b38);
+  b.box(9, 0, 11, 12, 1, 15, 0x3b3560);
+  b.box(15, 0, 11, 18, 1, 15, 0x3b3560);
+
+  // Faceted silver-violet porcelain origami body & exposed prism heart
+  b.ellipsoid(13.5, 14.0, 11.5, 5.2, 4.2, 6.8, 0xdfe2ff);
+  b.box(11, 12, 15, 16, 16, 18, 0xc580ff, 0.92);
+  b.box(12, 13, 17, 15, 15, 18, 0xf2fbff, 1.0);
+
+  // Swept high origami prism wings (left & right ascending facets)
+  for (let s = 0; s < 9; s++) {
+    b.box(8 - s, 14 + s, 7, 10 - s, 17 + s, 15 - Math.floor(s * 0.5), s > 5 ? 0x8ae8ff : 0xc6caff, s > 5 ? 0.88 : 0.2);
+    b.box(17 + s, 14 + s, 7, 19 + s, 17 + s, 15 - Math.floor(s * 0.5), s > 5 ? 0x8ae8ff : 0xc6caff, s > 5 ? 0.88 : 0.2);
+  }
+
+  // Aristocratic S-curved neck, prism crest & sharp golden spear-beak (+Z)
+  b.box(12, 17, 14, 15, 26, 17, 0xe8ecff);
+  b.box(11, 26, 14, 16, 29, 19, 0x483878);
+  b.box(12, 29, 12, 15, 31, 16, 0xc985ff, 0.9);
+  b.box(13, 27, 19, 14, 28, 23, 0xffd257, 0.85);
+  // Fanning prism tail plumes (-Z)
+  b.box(9, 15, 2, 18, 20, 6, 0x9b7cff, 0.65);
+  return b.bake(0.135);
+}
+
+/** Ch 4 Boss Sub-Part: 3 Orbiting Mirror-Wing Prism Shield Locks (shattered by parried/mirror-reflected shots!) */
+function bakeMirrorCraneShieldLocks(): BufferGeometry {
+  const b = new VoxelGridBuilder(28, 14, 28);
+  const angles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
+  for (let i = 0; i < angles.length; i++) {
+    const a = angles[i]!;
+    const cx = Math.round(13.5 + Math.sin(a) * 10.5);
+    const cz = Math.round(13.5 + Math.cos(a) * 10.5);
+    b.box(cx - 2, 2, cz - 1, cx + 2, 11, cz + 1, 0xd9a6ff, 0.55);
+    b.box(cx - 1, 4, cz - 2, cx + 1, 9, cz + 2, 0x8ef5ff, 0.95);
+    b.box(cx, 5, cz - 2, cx, 8, cz + 2, 0xffffff, 1.0);
+  }
+  return b.bake(0.14);
+}
+
+/**
+ * Ch 5 Boss Body: celestial_kiln_lord ("天衡窑主") —
+ * Towering imperial obsidian-and-gold deity construct with 5-spired astrolabe crown & sacred furnace chest!
+ */
+function bakeCelestialKilnLordBody(): BufferGeometry {
+  const b = new VoxelGridBuilder(26, 32, 22);
+  // Ceremonial obsidian-gold pillar robes & greaves
+  b.box(5, 0, 6, 20, 9, 15, 0x1c172b);
+  b.box(8, 1, 15, 17, 10, 16, 0xe6ad3e);
+  b.box(4, 9, 6, 21, 22, 15, 0x2c2340);
+  b.box(6, 10, 15, 19, 21, 16, 0xf5c65c);
+
+  // Central Sacred Kiln Heart Cavity
+  b.box(9, 12, 14, 16, 19, 17, 0x140e20);
+  b.box(10, 13, 16, 15, 18, 18, 0xff6838, 0.95);
+  b.box(11, 14, 17, 14, 17, 19, 0xfff29c, 1.0);
+
+  // Imperial Sovereign Head & 5-Spired Celestial Astrolabe Crown
+  b.box(8, 22, 7, 17, 27, 14, 0x1f1830);
+  b.box(9, 24, 14, 16, 25, 15, 0xffe27a, 1.0);
+  b.box(6, 27, 8, 19, 28, 13, 0xf5c65c);
+  for (const sx of [6, 9, 12, 15, 18]) {
+    const topY = sx === 12 ? 31 : sx === 9 || sx === 15 ? 30 : 29;
+    b.box(sx, 28, 10, sx + 1, topY, 11, sx === 12 ? 0xfff08a : 0xf5be42, sx === 12 ? 0.95 : 0.35);
+  }
+  return b.bake(0.145);
+}
+
+/** Ch 5 Boss Sub-Part: Giant Shoulder Celestial Balance Scale Beam & Twin Hanging Counterweight Braziers! */
+function bakeCelestialBalanceBeam(): BufferGeometry {
+  const b = new VoxelGridBuilder(36, 18, 10);
+  // Massive gilded balance beam crossbar across shoulders
+  b.box(1, 13, 3, 34, 15, 6, 0xf5c65c);
+  b.box(15, 12, 2, 20, 17, 7, 0xffe885, 0.85);
+  // Left & Right hanging chains + glowing star-kiln counterweight pans!
+  for (const px of [3, 31]) {
+    b.box(px, 6, 4, px + 1, 13, 5, 0xd99238);
+    b.box(px - 2, 2, 2, px + 3, 5, 7, 0x2b2340);
+    b.box(px - 2, 5, 2, px + 3, 5, 7, 0xf5c65c);
+    b.box(px - 1, 3, 3, px + 2, 6, 6, 0xff9436, 0.95);
+    b.box(px, 6, 4, px + 1, 7, 5, 0xfff5a8, 1.0);
+  }
+  return b.bake(0.145);
 }
 
 /** Directed sleek cyan-gold homing star-missile */
@@ -578,30 +793,58 @@ export function createPlayerVisual(shadowTex: Texture): PlayerVisual {
   aimRing.add(aimLine);
   root.add(aimRing);
 
-  // 3D High-Contrast Foot Compass Pointer orbiting hero toward the Unlocked Bridge!
+  // 3D High-Contrast Foot Compass Pointer orbiting hero toward the Unlocked Bridge (merged into 1 Mesh -> saves 2 DCs!)
   const bridgeCompass = new Group();
   bridgeCompass.position.y = 0.08;
-  const compassOutline = new Mesh(
-    new CircleGeometry(0.56, 3).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: 0x0b1020, side: DoubleSide, transparent: true, opacity: 0.82, depthWrite: false }),
+  const cOutGeo = new CircleGeometry(0.56, 3).rotateX(-Math.PI / 2);
+  cOutGeo.rotateY(Math.PI / 2);
+  cOutGeo.translate(0, 0, 2.05);
+  const cArrGeo = new CircleGeometry(0.4, 3).rotateX(-Math.PI / 2);
+  cArrGeo.rotateY(Math.PI / 2);
+  cArrGeo.translate(0, 0.02, 2.05);
+  const cTailGeo = new PlaneGeometry(0.18, 0.52).rotateX(-Math.PI / 2);
+  cTailGeo.translate(0, 0.015, 1.54);
+  const compParts: Array<{ geo: BufferGeometry; r: number; g: number; b: number }> = [
+    { geo: cOutGeo, r: 0.05, g: 0.08, b: 0.16 },
+    { geo: cArrGeo, r: 0.3, g: 0.94, b: 0.9 },
+    { geo: cTailGeo, r: 0.96, g: 0.78, b: 0.46 },
+  ];
+  let compV = 0;
+  let compI = 0;
+  for (const cp of compParts) {
+    compV += cp.geo.getAttribute('position').count;
+    compI += cp.geo.getIndex()!.count;
+  }
+  const compPos = new Float32Array(compV * 3);
+  const compCol = new Float32Array(compV * 3);
+  const compIdx = new Uint16Array(compI);
+  let cvCur = 0;
+  let ciCur = 0;
+  for (const cp of compParts) {
+    const pa = cp.geo.getAttribute('position') as BufferAttribute;
+    const ia = cp.geo.getIndex()!;
+    compPos.set(pa.array as Float32Array, cvCur * 3);
+    for (let k = 0; k < pa.count; k++) {
+      compCol[(cvCur + k) * 3] = cp.r;
+      compCol[(cvCur + k) * 3 + 1] = cp.g;
+      compCol[(cvCur + k) * 3 + 2] = cp.b;
+    }
+    for (let k = 0; k < ia.count; k++) {
+      compIdx[ciCur + k] = (ia.array as Uint16Array)[k]! + cvCur;
+    }
+    cvCur += pa.count;
+    ciCur += ia.count;
+    cp.geo.dispose();
+  }
+  const mergedCompGeo = new BufferGeometry();
+  mergedCompGeo.setAttribute('position', new BufferAttribute(compPos, 3));
+  mergedCompGeo.setAttribute('color', new BufferAttribute(compCol, 3));
+  mergedCompGeo.setIndex(new BufferAttribute(compIdx, 1));
+  const mergedCompMesh = new Mesh(
+    mergedCompGeo,
+    new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, transparent: true, opacity: 0.94, depthWrite: false }),
   );
-  compassOutline.position.z = 2.05;
-  compassOutline.rotation.y = Math.PI / 2;
-  compassOutline.renderOrder = 1;
-  const compassArrow = new Mesh(
-    new CircleGeometry(0.4, 3).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: 0x4df0e6, side: DoubleSide, transparent: true, opacity: 0.98, depthWrite: false }),
-  );
-  compassArrow.position.set(0, 0.02, 2.05);
-  compassArrow.rotation.y = Math.PI / 2;
-  compassArrow.renderOrder = 2;
-  const compassTail = new Mesh(
-    new PlaneGeometry(0.18, 0.52).rotateX(-Math.PI / 2),
-    new MeshBasicMaterial({ color: 0xf5c676, side: DoubleSide, transparent: true, opacity: 0.92, depthWrite: false }),
-  );
-  compassTail.position.set(0, 0.015, 1.54);
-  compassTail.renderOrder = 2;
-  bridgeCompass.add(compassOutline, compassArrow, compassTail);
+  bridgeCompass.add(mergedCompMesh);
   bridgeCompass.visible = false;
   root.add(bridgeCompass);
 

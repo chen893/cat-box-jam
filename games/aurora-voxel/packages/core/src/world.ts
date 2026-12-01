@@ -5,6 +5,7 @@ import {
   getZoneIndexAt,
   isInsidePool,
 } from './archipelago.ts';
+import { clampChapterId, getChapterInfo } from './chapters.ts';
 import {
   DIFFICULTY_INFO,
   formatRaidDropUid,
@@ -17,17 +18,21 @@ import type {
   ArchipelagoMap,
   AutoTargetInfo,
   BlackHoleEntity,
+  BossId,
   BossTelegraphKind,
+  ChapterId,
   CraterMark,
   DifficultyId,
   EnemyKind,
   EnemyState,
   GearItem,
+  GlazeFusePulse,
   HudViewModel,
   InputState,
   IslandZone,
   LootRarity,
   MetaBonus,
+  MirrorPanelSpec,
   OwnedUpgradeView,
   PickupEntity,
   PickupKind,
@@ -42,11 +47,22 @@ import type {
   UpgradeChoiceView,
   UpgradeId,
   WeaponId,
+  WindLanePhase,
+  WindLaneSpec,
+  WindLaneState,
 } from './types.ts';
 import { getUpgradeDef, UPGRADE_CATALOG } from './upgrades.ts';
 
 const TOTAL_STAGES = 4;
-const EXTRACTION_DURATION = 3.0;
+export const HOLDOUT_EXTRACTION_DURATION = 12.0;
+export const HOLDOUT_DECAY_RATE = 0.35;
+export const BOSS_EXTRACT_DURATION = 2.2;
+export const ABYSS_DESCENT_DURATION = 2.5;
+
+const WIND_CYCLE_CALM = 3.8;
+const WIND_CYCLE_WARN = 1.4;
+const WIND_CYCLE_ACTIVE = 2.4;
+const WIND_CYCLE_TOTAL = WIND_CYCLE_CALM + WIND_CYCLE_WARN + WIND_CYCLE_ACTIVE;
 
 const DIFFICULTY_MULT: Record<DifficultyId, { hp: number; dmg: number; cd: number }> = {
   standard: { hp: 1.0, dmg: 1.0, cd: 1.0 },
@@ -62,9 +78,12 @@ export class AuroraWorld {
   readonly craters: CraterMark[] = [];
   readonly blackHoles: BlackHoleEntity[] = [];
   readonly pickups: PickupEntity[] = [];
+  readonly glazePulses: GlazeFusePulse[] = [];
   readonly player: PlayerState;
 
   readonly runId: number;
+  readonly chapter: ChapterId;
+  chapterClearedThisRun = false;
   depthTier = 1;
   difficulty: DifficultyId;
   stageIndex = 1;
@@ -81,7 +100,9 @@ export class AuroraWorld {
   waveDelayTimer = 0;
   extractionTimer = 0;
   extractingPortalStage = 0;
-  bannerText = '启明前哨 · 搜刮撤离';
+  extractionInCircle = false;
+  descentTimer = 0;
+  bannerText = '';
   bannerTimer = 2.4;
 
   private readonly seed: number;
@@ -98,6 +119,8 @@ export class AuroraWorld {
   private slashHitEnemies = new Set<number>();
   private slashHitProps = new Set<number>();
   private bridgeAmbushTriggered = new Set<number>();
+  private pulseScorchedEnemies = new Map<number, Set<number>>();
+  private windWarnedCycles = new Map<number, number>();
   private hasExplicitLoadout = false;
   private metaFortuneMult = 1.0;
   private metaReviveLevel = 0;
@@ -109,14 +132,16 @@ export class AuroraWorld {
     initialWeapon: WeaponId = 'pistol',
     loadout?: PlayerLoadout,
     runId = 1,
+    chapter: number = 1,
   ) {
     this.seed = seed;
     this.runId = Math.max(1, Math.floor(runId));
+    this.chapter = clampChapterId(chapter);
     this.difficulty = difficulty;
     this.hasExplicitLoadout = Boolean(loadout);
     this.trackedWeaponId = loadout?.trackedWeaponId ?? null;
-    this.rng = new SeededRng(seed);
-    const { map, props } = generateArchipelago(seed, 1);
+    this.rng = new SeededRng((seed ^ Math.imul(this.chapter, 2654435761)) >>> 0 || 20261129);
+    const { map, props } = generateArchipelago(seed, 1, this.chapter);
     this.map = map;
     this.props = props;
     this.player = this.createInitialPlayer(loadout?.meta ?? meta, initialWeapon, loadout);
@@ -282,19 +307,64 @@ export class AuroraWorld {
     return out;
   }
 
+  /** Evaluate deterministic phase ('calm' | 'warning' | 'active') for a Chapter 3 Wind Lane */
+  getWindLaneState(spec: WindLaneSpec): WindLaneState {
+    const t = (this.simTime + spec.phaseOffset) % WIND_CYCLE_TOTAL;
+    if (t < WIND_CYCLE_CALM) {
+      return { spec, phase: 'calm', phaseProgress: t / WIND_CYCLE_CALM };
+    }
+    if (t < WIND_CYCLE_CALM + WIND_CYCLE_WARN) {
+      return { spec, phase: 'warning', phaseProgress: (t - WIND_CYCLE_CALM) / WIND_CYCLE_WARN };
+    }
+    return {
+      spec,
+      phase: 'active',
+      phaseProgress: (t - WIND_CYCLE_CALM - WIND_CYCLE_WARN) / WIND_CYCLE_ACTIVE,
+    };
+  }
+
+  getActiveWindLanes(): WindLaneState[] {
+    const out: WindLaneState[] = [];
+    for (let i = 0; i < this.map.windLanes.length; i++) {
+      const wl = this.map.windLanes[i]!;
+      if (wl.stageIndex > this.unlockedStage) continue;
+      out.push(this.getWindLaneState(wl));
+    }
+    return out;
+  }
+
+  /** True if an intact stone pillar shields `(x, z)` from wind blowing along `(windDirX, windDirZ)` */
+  isShelteredFromWind(x: number, z: number, windDirX: number, windDirZ: number): boolean {
+    for (let i = 0; i < this.props.length; i++) {
+      const prop = this.props[i]!;
+      if (!prop.alive || prop.kind !== 'pillar') continue;
+      const dx = x - prop.x;
+      const dz = z - prop.z;
+      const downstream = dx * windDirX + dz * windDirZ;
+      if (downstream <= 0.1 || downstream > 4.6) continue;
+      const lateral = Math.abs(dx * -windDirZ + dz * windDirX);
+      if (lateral <= prop.radius + 0.72) return true;
+    }
+    return false;
+  }
+
   private diffMult(): { hp: number; dmg: number; cd: number } {
     const base = DIFFICULTY_MULT[this.difficulty];
-    const depthScale = 1 + (this.depthTier - 1) * 0.42;
+    const chapterHp = 1 + (this.chapter - 1) * 0.2;
+    const chapterDmg = 1 + (this.chapter - 1) * 0.13;
+    const depthHp = 1 + (this.depthTier - 1) * 0.35;
+    const depthDmg = 1 + (this.depthTier - 1) * 0.2;
     return {
-      hp: base.hp * depthScale,
-      dmg: base.dmg * (1 + (this.depthTier - 1) * 0.22),
-      cd: Math.max(0.55, base.cd * Math.pow(0.92, this.depthTier - 1)),
+      hp: base.hp * chapterHp * depthHp,
+      dmg: base.dmg * chapterDmg * depthDmg,
+      cd: Math.max(0.55, base.cd * Math.pow(0.93, this.depthTier - 1) * Math.pow(0.97, this.chapter - 1)),
     };
   }
 
   private stardustRewardMult(): number {
+    const chMult = getChapterInfo(this.chapter).rewardMult;
     const depthMult = 1 + (this.depthTier - 1) * 0.45;
-    return DIFFICULTY_INFO[this.difficulty].rewardMult * this.metaFortuneMult * depthMult;
+    return chMult * DIFFICULTY_INFO[this.difficulty].rewardMult * this.metaFortuneMult * depthMult;
   }
 
   /** Smart auto-target finder for touch auto-aim */
@@ -302,6 +372,10 @@ export class AuroraWorld {
     const p = this.player;
     let best: AutoTargetInfo | null = null;
     let bestScore = Infinity;
+
+    const inhalingBoss = this.enemies.find(
+      (e) => e.alive && e.kind === 'boss' && e.bossId === 'glaze_toad' && e.bossTelegraphKind === 'inhale' && e.telegraphTimer > 0,
+    );
 
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
@@ -322,18 +396,25 @@ export class AuroraWorld {
       const prop = this.props[i]!;
       if (!prop.alive || prop.kind !== 'brazier') continue;
       const d = Math.hypot(prop.x - p.x, prop.z - p.z);
-      if (d > maxRange - 2) continue;
-      let enemyNear = false;
-      for (let j = 0; j < this.enemies.length; j++) {
-        const e = this.enemies[j]!;
-        if (!e.alive || e.falling) continue;
-        if (Math.hypot(e.x - prop.x, e.z - prop.z) < 3.6) {
-          enemyNear = true;
-          break;
+      if (d > maxRange - 1.5) continue;
+
+      let worthShooting = false;
+      let bonusPrio = -2.0;
+      if (inhalingBoss && this.isPointInToadInhaleZone(inhalingBoss, prop.x, prop.z)) {
+        worthShooting = true;
+        bonusPrio = -9.5;
+      } else {
+        for (let j = 0; j < this.enemies.length; j++) {
+          const e = this.enemies[j]!;
+          if (!e.alive || e.falling) continue;
+          if (Math.hypot(e.x - prop.x, e.z - prop.z) < 4.2) {
+            worthShooting = true;
+            break;
+          }
         }
       }
-      if (!enemyNear) continue;
-      const score = d - 2.0;
+      if (!worthShooting) continue;
+      const score = d + bonusPrio;
       if (score < bestScore) {
         bestScore = score;
         best = { kind: 'brazier', id: prop.id, x: prop.x, z: prop.z };
@@ -368,7 +449,6 @@ export class AuroraWorld {
     this.pendingChestUpgrade = false;
 
     if (index === -1) {
-      // Risk/Reward choice: sacrifice offensive card to restore precious HP!
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + 38);
       this.upgradeChoices = [];
       if (fromChest) {
@@ -387,7 +467,6 @@ export class AuroraWorld {
     let appliedLevel: number = choice.nextLevel;
 
     if (choice.def.weaponId) {
-      // Progressive In-Run Weapon Unlock OR Overclock Evolution (T1 -> T2 -> T3), strictly preserving permanent rarity!
       const wId = choice.def.weaponId;
       const isUnlock = !this.player.unlockedWeapons.includes(wId);
       if (isUnlock) {
@@ -415,7 +494,6 @@ export class AuroraWorld {
       }
     }
 
-    // Small breather heal on clearing an island so picking fun build cards feels great!
     if (!fromChest) {
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + 15);
     }
@@ -451,11 +529,14 @@ export class AuroraWorld {
     }
 
     const targetZone = this.map.zones[nextStage - 1]!;
-    this.bannerText = `绿光撤离门已亮 · 或过桥闯 ${targetZone.title}`;
+    if (this.stageIndex === 1) {
+      this.bannerText = `前哨已肃清 · 搜刮宝箱后过石桥闯 ${targetZone.title}`;
+    } else {
+      this.bannerText = `撤离信标已启 · 12秒警报守撤或过桥闯 ${targetZone.title}`;
+    }
     this.bannerTimer = 4.2;
   }
 
-  /** Pin/unpin an item to lock it inside Safe Box */
   togglePinSafeItem(uid: string): boolean {
     const p = this.player;
     const exists =
@@ -476,7 +557,6 @@ export class AuroraWorld {
     return true;
   }
 
-  /** Drop an item from raid bag to make room */
   dropRaidItem(uid: string): boolean {
     const p = this.player;
     const prevLen = p.safeBox.length + p.backpack.length;
@@ -490,7 +570,6 @@ export class AuroraWorld {
     return true;
   }
 
-  /** Field-equip a weapon looted during the raid to try it out immediately (never mutates permanent rarity/power)! */
   fieldEquipLootedWeapon(uid: string): boolean {
     const p = this.player;
     const item =
@@ -510,7 +589,6 @@ export class AuroraWorld {
     return true;
   }
 
-  /** One-time Emergency Airdrop Revive (IAA Rewarded Ad Hook) to rescue your full raid backpack! */
   useEmergencyRevive(): boolean {
     if (this.phase !== 'defeat' || this.player.emergencyReviveUsed) return false;
     const p = this.player;
@@ -528,7 +606,7 @@ export class AuroraWorld {
     return true;
   }
 
-  /** Compute exact permanent haul returned to Vault on Extraction vs Defeat */
+  /** Compute exact permanent haul returned to Vault on Extraction vs Defeat (preserving chapter seal even on D2+ defeat!) */
   getRaidSettlement(): RaidSettlement {
     const extracted = this.phase === 'extracted' || this.phase === 'victory';
     const keptItems = extracted
@@ -546,7 +624,16 @@ export class AuroraWorld {
         : 0;
     const keptValue = keptItems.reduce((sum, it) => sum + it.value, 0);
     const lostValue = lostItems.reduce((sum, it) => sum + it.value, 0);
-    return { extracted, keptItems, lostItems, keptStardust, extractionBonusStardust, keptValue, lostValue };
+    return {
+      extracted,
+      keptItems,
+      lostItems,
+      keptStardust,
+      extractionBonusStardust,
+      keptValue,
+      lostValue,
+      clearedChapter: this.chapterClearedThisRun ? this.chapter : null,
+    };
   }
 
   private collectLootItem(item: GearItem, x: number, z: number): void {
@@ -558,7 +645,6 @@ export class AuroraWorld {
     if (current.length < maxTotal) {
       current.push(item);
     } else {
-      // Bag full: swap out cheapest non-pinned item if new loot is worth more, else salvage for 50% stardust!
       const pinned = new Set(p.pinnedSafeUids);
       let worstIdx = -1;
       let worstVal = item.value;
@@ -590,7 +676,6 @@ export class AuroraWorld {
       ? p.backpack.find((it) => prevSafeUids.has(it.uid))
       : undefined;
 
-    // Auto-unlock 2nd weapon slot for in-run trial if player brought only 1 weapon (never mutates permanent rarity!)
     if (item.category === 'weapon' && item.weaponId) {
       if (p.unlockedWeapons.length < 2 && !p.unlockedWeapons.includes(item.weaponId)) {
         p.unlockedWeapons.push(item.weaponId);
@@ -609,7 +694,6 @@ export class AuroraWorld {
     return true;
   }
 
-  /** Rewarded-Ad Altar Reroll after free rerolls are exhausted (idempotency enforced by AuroraSession) */
   adRerollUpgrades(): boolean {
     if (this.phase !== 'choosing_upgrade') return false;
     const prevIds = new Set(this.upgradeChoices.map((c) => c.def.id));
@@ -618,10 +702,14 @@ export class AuroraWorld {
     return true;
   }
 
-  /** Endless Depth Escalation: after beating Island 4 Boss, descend to Depth Tier +1 keeping upgrades! */
-  descendToNextDepth(): void {
+  /**
+   * Red Abyss Portal Descent:
+   * Preserves all blessings, weapon overclocks, Safe-Box & Backpack loot, Stardust, and earned Chapter Seal;
+   * restores 35% Max HP + 35% Max Shield and generates next Depth Tier (D2, D3...) in the same Chapter!
+   */
+  descendToNextDepth(): boolean {
     this.depthTier++;
-    const { map, props } = generateArchipelago(this.seed, this.depthTier);
+    const { map, props } = generateArchipelago(this.seed, this.depthTier, this.chapter);
     this.map = map;
     this.props = props;
     this.enemies.length = 0;
@@ -629,21 +717,36 @@ export class AuroraWorld {
     this.craters.length = 0;
     this.blackHoles.length = 0;
     this.pickups.length = 0;
+    this.glazePulses.length = 0;
+    this.pulseScorchedEnemies.clear();
+    this.windWarnedCycles.clear();
     this.pendingChestUpgrade = false;
     this.bridgeAmbushTriggered.clear();
+    this.extractionTimer = 0;
+    this.extractingPortalStage = 0;
+    this.extractionInCircle = false;
+    this.descentTimer = 0;
     this.stageIndex = 1;
     this.unlockedStage = 1;
     this.player.x = 0;
+    this.player.y = 0;
     this.player.z = 3.8;
     this.player.vx = 0;
+    this.player.vy = 0;
     this.player.vz = 0;
-    this.player.hp = Math.min(this.player.maxHp, this.player.hp + 30);
+    this.player.hp = Math.min(this.player.maxHp, this.player.hp + Math.round(this.player.maxHp * 0.35));
+    this.player.shield = Math.min(
+      this.player.maxShield,
+      this.player.shield + Math.round(this.player.maxShield * 0.35),
+    );
     this.player.dashCharges = this.player.maxDashCharges;
     this.player.rerollsRemaining++;
     this.activateZone(1);
-    this.bannerText = `深层 · 第 ${this.depthTier} 层`;
-    this.bannerTimer = 3.2;
+    const chInfo = getChapterInfo(this.chapter);
+    this.bannerText = `${chInfo.name} · D${this.depthTier} · 深潜再战`;
+    this.bannerTimer = 3.4;
     this.pendingEvents.push({ type: 'depth_descended', depthTier: this.depthTier });
+    return true;
   }
 
   private activateZone(stageIndex: number): void {
@@ -654,50 +757,89 @@ export class AuroraWorld {
     this.totalWavesInStage = stageIndex === TOTAL_STAGES ? 1 : 2;
     this.phase = 'combat';
     this.waveDelayTimer = 0;
+    this.extractionTimer = 0;
+    this.extractingPortalStage = 0;
+    this.extractionInCircle = false;
+    this.descentTimer = 0;
 
     this.spawnZoneWave(zone, 1);
 
-    // Spawn 2 Raid Supply Crates per island (riskier islands drop higher rarity gear!)
-    const crateCount = stageIndex === TOTAL_STAGES ? 2 : 2;
+    const crateCount = 2;
     for (let c = 0; c < crateCount; c++) {
       const pos = this.findSafeSpawnInZone(zone, 4.2);
       this.spawnPickup('chest', pos.x, pos.z, stageIndex);
     }
 
+    const chInfo = getChapterInfo(this.chapter);
+    const depthTag = this.depthTier > 1 ? ` · D${this.depthTier}` : '';
     if (stageIndex === 1) {
-      this.bannerText = '启明前哨 · 搜箱清敌开撤离门';
+      this.bannerText = `${zone.title}${depthTag} · 肃清前哨解封石桥`;
     } else if (stageIndex === 2) {
-      this.bannerText = '熔釉双桥堡 · 中危蓝紫物资区';
+      this.bannerText = `${zone.title}${depthTag} · 清场后可12秒警报撤离`;
     } else if (stageIndex === 3) {
-      this.bannerText = '裂隙星环 · 高危紫金秘匣区';
+      this.bannerText = `${zone.title}${depthTag} · 高危蓝紫秘匣区`;
     } else {
-      this.bannerText = '赤铜巨坛 · 击杀巨像爆传世金装';
+      this.bannerText = `${zone.title}${depthTag} · 迎战「${chInfo.bossName}」`;
     }
     this.bannerTimer = 3.2;
     this.pendingEvents.push({ type: 'zone_entered', stageIndex, theme: zone.theme });
   }
 
+  private describeBossHudStatus(boss: EnemyState | null): string {
+    if (!boss) return '';
+    if (boss.stunTimer > 0) {
+      return `破防重创 · 易伤窗口 (${boss.stunTimer.toFixed(1)}s)`;
+    }
+    const id = boss.bossId ?? 'bronze_colossus';
+    if (id === 'bronze_colossus') {
+      return boss.bossShieldIntact
+        ? '方盾护体 · 弹反黄球碎盾或绕背打炉心'
+        : '前盾已碎 · 弹反硬直 / 集火炉心';
+    }
+    if (id === 'glaze_toad') {
+      if (boss.bossTelegraphKind === 'inhale' && boss.telegraphTimer > 0) {
+        return '张口吸气中！速引爆前方火盆吞火炸膛';
+      }
+      return '吸气时引爆火盆吞火破防';
+    }
+    if (id === 'gale_manta') {
+      const maxB = Math.max(1, boss.bossBallastMaxHp ?? 100);
+      const curB = Math.max(0, Math.ceil(((boss.bossBallastHp ?? maxB) / maxB) * 100));
+      return `压舱晶核 ${curB}% · 碎核或弹反落锚`;
+    }
+    if (id === 'mirror_crane') {
+      const locks = boss.bossMirrorLocks ?? 0;
+      return locks > 0 ? `镜翼锁 ×${locks} · 弹反或借折镜破锁` : '护盾已破 · 集火核心';
+    }
+    // celestial_kiln_lord
+    if ((boss.bossBeamTiltedTimer ?? 0) > 0) {
+      return `横梁已倾 · 神枢炉心暴露 (${(boss.bossBeamTiltedTimer ?? 0).toFixed(1)}s)`;
+    }
+    return boss.bossPhase2Triggered
+      ? '狂暴审判 · 弹反黄球硬锁横梁'
+      : '炉心高悬 · 踩两侧配重板倾梁压炉';
+  }
+
   getHudViewModel(): HudViewModel {
     let aliveEnemies = 0;
     let aliveInStage = 0;
-    let bossHp = 0;
-    let bossMaxHp = 0;
-    let bossStunned = false;
-    let bossPhase2 = false;
-    let bossStaggerHits = 0;
+    let bossRef: EnemyState | null = null;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
       if (!e.alive) continue;
       aliveEnemies++;
-      if (e.stageIndex === this.stageIndex) aliveInStage++;
+      if (e.stageIndex === this.stageIndex && !e.isAlarmRaider) aliveInStage++;
       if (e.kind === 'boss') {
-        bossHp = Math.ceil(e.hp);
-        bossMaxHp = e.maxHp;
-        bossStunned = e.stunTimer > 0;
-        bossPhase2 = e.bossPhase2Triggered;
-        bossStaggerHits = e.bossStaggerHits;
+        bossRef = e;
       }
     }
+
+    const chInfo = getChapterInfo(this.chapter);
+    const bossHp = bossRef ? Math.ceil(bossRef.hp) : 0;
+    const bossMaxHp = bossRef ? bossRef.maxHp : 0;
+    const bossStunned = bossRef ? bossRef.stunTimer > 0 : false;
+    const bossPhase2 = bossRef ? bossRef.bossPhase2Triggered : false;
+    const bossStaggerHits = bossRef ? bossRef.bossStaggerHits : 0;
 
     let nearestParryOrbDist = 999;
     for (let i = 0; i < this.projectiles.length; i++) {
@@ -737,8 +879,14 @@ export class AuroraWorld {
     const atRiskBagValue = this.player.backpack.reduce((s, it) => s + it.value, 0);
     const extractionBonusStardust = Math.round(40 * this.stageIndex * this.stardustRewardMult());
 
+    const isHoldoutStage = this.extractingPortalStage === 2 || this.extractingPortalStage === 3;
+    const extTargetDuration = isHoldoutStage ? HOLDOUT_EXTRACTION_DURATION : BOSS_EXTRACT_DURATION;
+    const z4 = this.map.zones[3]!;
+
     return {
       phase: this.phase,
+      chapter: this.chapter,
+      chapterName: chInfo.name,
       depthTier: this.depthTier,
       difficulty: this.difficulty,
       weapon: this.player.weapon,
@@ -778,9 +926,12 @@ export class AuroraWorld {
           ? Math.min(1, this.player.overdriveTimer / 4.5)
           : Math.min(1, this.player.overdriveCharge / 100),
       overdriveActive: this.player.overdriveTimer > 0,
+      bossId: bossRef?.bossId ?? null,
       bossHp,
       bossMaxHp,
-      bossName: bossMaxHp > 0 ? `赤铜星轨巨像 · 深层 ${this.depthTier}` : '',
+      bossName: bossMaxHp > 0 ? chInfo.bossName : '',
+      bossHint: bossMaxHp > 0 ? chInfo.bossCounterHint : '',
+      bossStatusText: this.describeBossHudStatus(bossRef),
       bossStunned,
       bossPhase2,
       bossStaggerHits,
@@ -798,8 +949,14 @@ export class AuroraWorld {
       nearestParryOrbDist,
       lockedGateWorldPos,
       extracting: this.extractionTimer > 0.01,
-      extractionProgress: Math.min(1, this.extractionTimer / EXTRACTION_DURATION),
-      extractionSecondsLeft: Math.max(0, EXTRACTION_DURATION - this.extractionTimer),
+      extractionProgress: Math.min(1, this.extractionTimer / extTargetDuration),
+      extractionSecondsLeft: Math.max(0, extTargetDuration - this.extractionTimer),
+      extractionHoldoutMode: isHoldoutStage,
+      extractionInCircle: this.extractionInCircle,
+      descending: this.descentTimer > 0.01,
+      descentProgress: Math.min(1, this.descentTimer / ABYSS_DESCENT_DURATION),
+      descentSecondsLeft: Math.max(0, ABYSS_DESCENT_DURATION - this.descentTimer),
+      descentPortalActive: Boolean(z4.descentPortal?.active),
       activePortalStage: this.getNearestActivePortalStage(),
       emergencyReviveAvailable: !this.player.emergencyReviveUsed,
     };
@@ -810,7 +967,7 @@ export class AuroraWorld {
     let bestDist = Infinity;
     for (let i = 0; i < this.map.zones.length; i++) {
       const z = this.map.zones[i]!;
-      if (!z.portal.active) continue;
+      if (!z.portal.enabled || !z.portal.active) continue;
       const d = Math.hypot(this.player.x - z.portal.x, this.player.z - z.portal.z);
       if (d < bestDist) {
         bestDist = d;
@@ -853,6 +1010,7 @@ export class AuroraWorld {
     this.instantDashBuffer = Math.max(0, this.instantDashBuffer - safeDt);
     this.tacticalBuffer = Math.max(0, this.tacticalBuffer - safeDt);
 
+    this.updateChapterHazards(safeDt);
     this.updatePlayer(safeDt, input);
     this.updateActiveSlashSweep();
     this.updateBlackHoles(safeDt);
@@ -864,28 +1022,286 @@ export class AuroraWorld {
     this.updateExtractionPortal(safeDt);
   }
 
+  private updateChapterHazards(dt: number): void {
+    // 1. Chapter 2: Glaze Fuse 0.5s delayed chain-reaction flame pulses
+    for (let i = this.glazePulses.length - 1; i >= 0; i--) {
+      const pulse = this.glazePulses[i]!;
+      pulse.timer += dt;
+      const frac = Math.min(1, pulse.timer / Math.max(0.01, pulse.duration));
+      const fx = pulse.fromX + (pulse.toX - pulse.fromX) * frac;
+      const fz = pulse.fromZ + (pulse.toZ - pulse.fromZ) * frac;
+      let scorched = this.pulseScorchedEnemies.get(pulse.id);
+      if (!scorched) {
+        scorched = new Set<number>();
+        this.pulseScorchedEnemies.set(pulse.id, scorched);
+      }
+      for (let j = 0; j < this.enemies.length; j++) {
+        const e = this.enemies[j]!;
+        if (!e.alive || e.falling || e.spawnTimer > 0 || scorched.has(e.id)) continue;
+        if (Math.hypot(e.x - fx, e.z - fz) <= e.radius + 1.05) {
+          scorched.add(e.id);
+          const dx = pulse.toX - pulse.fromX;
+          const dz = pulse.toZ - pulse.fromZ;
+          const d = Math.hypot(dx, dz) || 1;
+          this.hitEnemy(e, 28, dx / d, dz / d, 8, false, true);
+        }
+      }
+
+      if (pulse.timer >= pulse.duration) {
+        this.pulseScorchedEnemies.delete(pulse.id);
+        this.glazePulses.splice(i, 1);
+        const target = this.props.find((pr) => pr.id === pulse.targetPropId);
+        if (target && target.alive) {
+          const dx = pulse.toX - pulse.fromX;
+          const dz = pulse.toZ - pulse.fromZ;
+          const d = Math.hypot(dx, dz) || 1;
+          this.damageProp(target, 999, dx / d, dz / d, 1.85);
+        }
+      }
+    }
+
+    // Chapter 2 Boss Arena: ensure spent braziers regrow after 11s so Glaze Toad fight never softlocks
+    if (this.chapter === 2 && this.stageIndex === 4) {
+      const bossAlive = this.enemies.some((e) => e.alive && e.kind === 'boss');
+      if (bossAlive) {
+        for (let i = 0; i < this.props.length; i++) {
+          const pr = this.props[i]!;
+          if (pr.stageIndex !== 4 || pr.kind !== 'brazier' || pr.alive) continue;
+          pr.respawnTimer = (pr.respawnTimer ?? 11.0) - dt;
+          if (pr.respawnTimer <= 0) {
+            pr.alive = true;
+            pr.hp = pr.maxHp;
+            pr.damageStage = 0;
+            pr.hitFlash = 0.14;
+            pr.respawnTimer = undefined;
+          }
+        }
+      }
+    }
+
+    // 2. Chapter 3: Lateral Wind Lanes (1.4s directional warning -> 2.4s lateral push, blocked by intact pillars!)
+    if (this.chapter === 3) {
+      for (let i = 0; i < this.map.windLanes.length; i++) {
+        const spec = this.map.windLanes[i]!;
+        if (spec.stageIndex !== this.stageIndex) continue;
+        const cycleIdx = Math.floor((this.simTime + spec.phaseOffset) / WIND_CYCLE_TOTAL);
+        const st = this.getWindLaneState(spec);
+        if (st.phase === 'warning' && this.windWarnedCycles.get(spec.id) !== cycleIdx) {
+          this.windWarnedCycles.set(spec.id, cycleIdx);
+          this.pendingEvents.push({
+            type: 'wind_gust_warn',
+            laneId: spec.id,
+            x: spec.cx,
+            z: spec.cz,
+            dirX: spec.dirX,
+            dirZ: spec.dirZ,
+          });
+        }
+        if (st.phase === 'active') {
+          this.applyWindLaneForces(spec, dt);
+        }
+      }
+    }
+
+    // 3. Chapter 5: Symmetric Celestial Balance Plates
+    if (this.chapter === 5) {
+      for (let i = 0; i < this.map.balancePlates.length; i++) {
+        const plate = this.map.balancePlates[i]!;
+        if (plate.stageIndex !== this.stageIndex) continue;
+        if (plate.cooldown > 0) {
+          plate.cooldown = Math.max(0, plate.cooldown - dt);
+          plate.charge = 0;
+          continue;
+        }
+
+        let weightRate = 0;
+        if (Math.hypot(this.player.x - plate.x, this.player.z - plate.z) <= plate.radius + 0.35) {
+          weightRate += 0.92;
+        }
+        for (let j = 0; j < this.enemies.length; j++) {
+          const e = this.enemies[j]!;
+          if (!e.alive || e.falling || e.kind === 'boss') continue;
+          if (Math.hypot(e.x - plate.x, e.z - plate.z) <= plate.radius + e.radius * 0.5) {
+            weightRate += e.stunTimer > 0 ? 1.25 : 0.62;
+          }
+        }
+
+        if (weightRate > 0) {
+          plate.charge = Math.min(1, plate.charge + weightRate * dt);
+          if (plate.charge >= 1) {
+            this.triggerBalancePlate(plate);
+          }
+        } else if (plate.charge > 0) {
+          plate.charge = Math.max(0, plate.charge - 0.28 * dt);
+        }
+      }
+    }
+  }
+
+  private isInsideWindLane(spec: WindLaneSpec, x: number, z: number): boolean {
+    const rx = x - spec.cx;
+    const rz = z - spec.cz;
+    const along = Math.abs(rx * spec.dirX + rz * spec.dirZ);
+    const across = Math.abs(rx * -spec.dirZ + rz * spec.dirX);
+    return along <= spec.halfLength && across <= spec.halfWidth;
+  }
+
+  private applyWindLaneForces(spec: WindLaneSpec, dt: number): void {
+    const p = this.player;
+    if (
+      p.dashTimer <= 0 &&
+      this.isInsideWindLane(spec, p.x, p.z) &&
+      !this.isShelteredFromWind(p.x, p.z, spec.dirX, spec.dirZ)
+    ) {
+      const pushed = this.resolvePlayerPosition(p.x + spec.dirX * 4.1 * dt, p.z + spec.dirZ * 4.1 * dt);
+      p.x = pushed.x;
+      p.z = pushed.z;
+    }
+
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (!e.alive || e.falling || e.spawnTimer > 0 || e.kind === 'boss') continue;
+      if (!this.isInsideWindLane(spec, e.x, e.z)) continue;
+      if (this.isShelteredFromWind(e.x, e.z, spec.dirX, spec.dirZ)) continue;
+      const mass = e.isElite ? 0.65 : 1.0;
+      e.vx += spec.dirX * 22.0 * mass * dt;
+      e.vz += spec.dirZ * 22.0 * mass * dt;
+    }
+  }
+
+  private triggerBalancePlate(plate: ArchBalancePlate): void {
+    plate.charge = 0;
+    plate.cooldown = 5.5;
+    const partner = this.map.balancePlates.find((bp) => bp.pairId === plate.pairId && bp.id !== plate.id) ?? plate;
+    partner.cooldown = Math.max(partner.cooldown, 1.6);
+    partner.charge = 0;
+
+    this.pendingEvents.push({
+      type: 'balance_plate_triggered',
+      x: plate.x,
+      z: plate.z,
+      targetX: partner.x,
+      targetZ: partner.z,
+    });
+    this.detonateShockwave(partner.x, partner.z, 5.4, 82, 28, false);
+
+    // Erupt nearby braziers around the counter-side plate!
+    for (let i = 0; i < this.props.length; i++) {
+      const pr = this.props[i]!;
+      if (!pr.alive || pr.stageIndex !== plate.stageIndex || pr.kind !== 'brazier') continue;
+      if (Math.hypot(pr.x - partner.x, pr.z - partner.z) <= 6.8) {
+        this.damageProp(pr, 999, 0, 1, 1.8);
+      }
+    }
+
+    // Against Chapter 5 Boss ("天衡窑主"), tilting the counterweight scale drops its suspended furnace core!
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (!e.alive || e.kind !== 'boss' || e.bossId !== 'celestial_kiln_lord') continue;
+      e.bossBeamTiltedTimer = 7.5;
+      e.stunTimer = Math.max(e.stunTimer, 3.4);
+      e.telegraphTimer = 0;
+      e.bossTelegraphKind = 'none';
+      this.bannerText = '天衡横梁失衡倾斜 · 神枢炉心坠地破防!';
+      this.bannerTimer = 3.0;
+      this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 2.0, z: e.z, reason: 'balance_tilt' });
+    }
+  }
+
+  private spawnHoldoutAlarmWave(zone: IslandZone): void {
+    const portal = zone.portal;
+    const kinds: EnemyKind[] =
+      this.difficulty === 'abyss'
+        ? ['roller', 'bomber', 'sentinel', 'sniper', 'roller']
+        : ['roller', 'bomber', 'sentinel', 'prism'];
+    for (let i = 0; i < kinds.length; i++) {
+      let sx = zone.cx;
+      let sz = zone.cz;
+      for (let tries = 0; tries < 25; tries++) {
+        const cand = this.findSafeSpawnInZone(zone, 6.5);
+        const dp = Math.hypot(cand.x - portal.x, cand.z - portal.z);
+        if (dp >= 6.8 && dp <= 18.0) {
+          sx = cand.x;
+          sz = cand.z;
+          break;
+        }
+        sx = cand.x;
+        sz = cand.z;
+      }
+      this.spawnOneEnemy(kinds[i]!, sx, sz, zone.stageIndex, i === 2 && this.difficulty !== 'standard', 0.55, i, true);
+    }
+  }
+
   private updateExtractionPortal(dt: number): void {
     if (this.phase !== 'combat' && this.phase !== 'bridge_open') {
       this.extractionTimer = 0;
       this.extractingPortalStage = 0;
+      this.extractionInCircle = false;
+      this.descentTimer = 0;
       return;
     }
+
     const p = this.player;
+
+    // 1. Check Stage 4 Red Abyss Descent Portal (2.5s channel; leaving immediately cancels to 0!)
+    const z4 = this.map.zones[3]!;
+    if (z4.descentPortal && z4.descentPortal.enabled && z4.descentPortal.active) {
+      const dRed = Math.hypot(p.x - z4.descentPortal.x, p.z - z4.descentPortal.z);
+      if (dRed <= z4.descentPortal.radius + 0.72) {
+        this.extractionTimer = 0;
+        this.extractingPortalStage = 0;
+        this.extractionInCircle = false;
+        this.descentTimer += dt;
+        if (this.descentTimer >= ABYSS_DESCENT_DURATION) {
+          this.descentTimer = 0;
+          this.descendToNextDepth();
+        }
+        return;
+      }
+      this.descentTimer = 0;
+    } else {
+      this.descentTimer = 0;
+    }
+
+    // 2. Check Green Extraction Portals (Stage 1 disabled; Stage 2/3 12.0s holdout; Stage 4 2.2s safe extract)
     let insideStage = 0;
     for (let i = 0; i < this.map.zones.length; i++) {
       const portal = this.map.zones[i]!.portal;
-      if (!portal.active) continue;
+      if (!portal.enabled || !portal.active) continue;
       if (Math.hypot(p.x - portal.x, p.z - portal.z) <= portal.radius + 0.72) {
         insideStage = portal.stageIndex;
         break;
       }
     }
+
     if (insideStage > 0) {
+      const zone = this.map.zones[insideStage - 1]!;
+      const isHoldout = insideStage === 2 || insideStage === 3;
+      const targetDur = isHoldout ? HOLDOUT_EXTRACTION_DURATION : BOSS_EXTRACT_DURATION;
+
+      if (this.extractingPortalStage !== insideStage && !isHoldout) {
+        this.extractionTimer = 0;
+      }
       this.extractingPortalStage = insideStage;
+      this.extractionInCircle = true;
+
+      if (isHoldout && !zone.alarmWaveSpawned) {
+        zone.alarmWaveSpawned = true;
+        this.spawnHoldoutAlarmWave(zone);
+        this.bannerText = '撤离警报拉响！坚守信标 12.0s 迎击追兵';
+        this.bannerTimer = 3.2;
+        this.pendingEvents.push({
+          type: 'extraction_alarm_started',
+          stageIndex: insideStage,
+          x: zone.portal.x,
+          z: zone.portal.z,
+        });
+      }
+
       this.extractionTimer += dt;
-      if (this.extractionTimer >= EXTRACTION_DURATION) {
-        this.extractionTimer = EXTRACTION_DURATION;
-        this.phase = 'extracted';
+      if (this.extractionTimer >= targetDur) {
+        this.extractionTimer = targetDur;
+        this.phase = insideStage === TOTAL_STAGES ? 'victory' : 'extracted';
         const settlement = this.getRaidSettlement();
         this.pendingEvents.push({
           type: 'extraction_complete',
@@ -895,9 +1311,20 @@ export class AuroraWorld {
         });
         this.pendingEvents.push({ type: 'run_ended', victory: true, extracted: true });
       }
-    } else if (this.extractionTimer > 0) {
-      this.extractionTimer = Math.max(0, this.extractionTimer - dt * 2.4);
-      if (this.extractionTimer === 0) this.extractingPortalStage = 0;
+    } else {
+      this.extractionInCircle = false;
+      if (this.extractionTimer > 0) {
+        const isHoldout = this.extractingPortalStage === 2 || this.extractingPortalStage === 3;
+        const zoneNow = getZoneIndexAt(this.map, p.x, p.z);
+        if (zoneNow > 0 && zoneNow !== this.extractingPortalStage) {
+          this.extractionTimer = 0;
+          this.extractingPortalStage = 0;
+        } else {
+          const decayRate = isHoldout ? HOLDOUT_DECAY_RATE : 2.4;
+          this.extractionTimer = Math.max(0, this.extractionTimer - dt * decayRate);
+          if (this.extractionTimer === 0) this.extractingPortalStage = 0;
+        }
+      }
     }
   }
 
@@ -936,7 +1363,6 @@ export class AuroraWorld {
       p.overdriveTimer = Math.max(0, p.overdriveTimer - dt);
     }
 
-    // Earned temp parry-shield gently decays instead of free auto-regeneration!
     if (p.shield > 0) {
       p.shield = Math.max(0, p.shield - dt * 1.15);
     }
@@ -954,7 +1380,6 @@ export class AuroraWorld {
       if (aLen > 0.05) {
         const rawX = input.aimX / aLen;
         const rawZ = input.aimY / aLen;
-        // Manual drag-aiming uses crisp 4-deg assist; quick-tap auto-aim uses 14-deg assist!
         const cone = input.manualAimActive ? 4 : input.isTouchMode ? 14 : 6;
         const assisted = this.applySoftMagnetAim(p.x, p.z, rawX, rawZ, cone);
         p.aimX = assisted.x;
@@ -969,7 +1394,6 @@ export class AuroraWorld {
       p.aimZ = p.facingZ;
     }
 
-    // Coherent 0ms Dash-Slash & Parry (respects dragged slash direction if provided!)
     if (this.instantDashBuffer > 0 && p.dashCharges > 0 && p.dashTimer <= 0.02) {
       this.instantDashBuffer = 0;
       let dX = p.aimX;
@@ -1021,7 +1445,7 @@ export class AuroraWorld {
       this.checkParryWindow();
     }
 
-    // Delayed Bridge Ambush: triggers ONLY when player actively steps onto an unlocked bridge (cleared islands stay 100% safe!)
+    // Delayed Bridge Ambush
     for (let bi = 0; bi < this.map.bridges.length; bi++) {
       const br = this.map.bridges[bi]!;
       if (this.unlockedStage < br.toStage || this.bridgeAmbushTriggered.has(br.id)) continue;
@@ -1036,18 +1460,17 @@ export class AuroraWorld {
       const across = Math.abs(rx * -uz + rz * ux);
       if (along > 2.2 && along < blen - 1.5 && across <= br.halfWidth + 0.8) {
         this.bridgeAmbushTriggered.add(br.id);
-        const mx = br.x1 + bdx * 0.66;
-        const mz = br.z1 + bdz * 0.66;
+        const mxPos = br.x1 + bdx * 0.66;
+        const mzPos = br.z1 + bdz * 0.66;
         const fx = br.x1 + bdx * 0.86;
         const fz = br.z1 + bdz * 0.86;
-        this.spawnOneEnemy(br.toStage === 2 ? 'roller' : 'bomber', mx, mz, br.toStage, false, 0.55, 0);
+        this.spawnOneEnemy(br.toStage === 2 ? 'roller' : 'bomber', mxPos, mzPos, br.toStage, false, 0.55, 0);
         this.spawnOneEnemy(br.toStage === 4 ? 'sentinel' : 'sniper', fx, fz, br.toStage, false, 0.55, 1);
         this.bannerText = '桥面伏兵来袭！';
         this.bannerTimer = 1.8;
       }
     }
 
-    // Check seamlessly walking across a bridge onto the next unlocked island!
     const zoneNow = getZoneIndexAt(this.map, p.x, p.z);
     if (zoneNow > 0 && zoneNow <= this.unlockedStage) {
       const z = this.map.zones[zoneNow - 1]!;
@@ -1095,12 +1518,37 @@ export class AuroraWorld {
     return { x: bx / bLen, z: bz / bLen };
   }
 
+  private resolveMirrorPanelCollision(x: number, z: number, radius: number): { x: number; z: number } {
+    let cx = x;
+    let cz = z;
+    for (let i = 0; i < this.map.mirrorPanels.length; i++) {
+      const mp = this.map.mirrorPanels[i]!;
+      if (mp.stageIndex > this.unlockedStage) continue;
+      const tx = -mp.normalZ;
+      const tz = mp.normalX;
+      const rx = cx - mp.x;
+      const rz = cz - mp.z;
+      const along = Math.max(-mp.halfWidth, Math.min(mp.halfWidth, rx * tx + rz * tz));
+      const nearX = mp.x + tx * along;
+      const nearZ = mp.z + tz * along;
+      const dx = cx - nearX;
+      const dz = cz - nearZ;
+      const minD = radius + mp.thickness;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < minD * minD) {
+        const d = Math.sqrt(dSq) || 0.001;
+        cx = nearX + (dx / d) * minD;
+        cz = nearZ + (dz / d) * minD;
+      }
+    }
+    return { x: cx, z: cz };
+  }
+
   private resolvePlayerPosition(nx: number, nz: number): { x: number; z: number } {
     let x = nx;
     let z = nz;
     const playerRadius = 0.56;
 
-    // Collide with alive props
     for (let i = 0; i < this.props.length; i++) {
       const prop = this.props[i]!;
       if (!prop.alive) continue;
@@ -1115,7 +1563,12 @@ export class AuroraWorld {
       }
     }
 
-    // Collide with decorative bonsais across all unlocked zones
+    if (this.map.mirrorPanels.length > 0) {
+      const mpRes = this.resolveMirrorPanelCollision(x, z, playerRadius);
+      x = mpRes.x;
+      z = mpRes.z;
+    }
+
     for (let zi = 0; zi < this.map.zones.length; zi++) {
       const zone = this.map.zones[zi]!;
       if (zone.stageIndex > this.unlockedStage) continue;
@@ -1133,7 +1586,6 @@ export class AuroraWorld {
       }
     }
 
-    // Universal Archipelago SDF Anti-Slip Edge Clamp (works seamlessly on islands, bridges & inner holes!)
     const minMargin = 0.58;
     for (let iter = 0; iter < 3; iter++) {
       const sdf = getArchipelagoSDF(this.map, x, z, this.unlockedStage);
@@ -1147,7 +1599,6 @@ export class AuroraWorld {
     return { x, z };
   }
 
-  /** 3 Distinct Weapons with Real T1 -> T2 -> T3 Mechanical Evolutions! */
   private fireCurrentWeapon(): void {
     const p = this.player;
     p.shotCounter++;
@@ -1160,7 +1611,7 @@ export class AuroraWorld {
 
     if (p.weapon === 'shotgun') {
       p.fireCooldown = (tier >= 2 ? 0.44 : 0.47) * odMult;
-      const tierExtra = tier >= 2 ? 2 : 0; // T2 Dragon-Breath 7 pellets!
+      const tierExtra = tier >= 2 ? 2 : 0;
       const extra = tierExtra + (multiLvl >= 2 ? 4 : multiLvl === 1 ? 2 : 0);
       const count = 5 + extra;
       const spreadSpan = 0.48 + extra * 0.05;
@@ -1194,9 +1645,9 @@ export class AuroraWorld {
           piercesLeft: tier >= 2 ? 1 : 0,
           procCoeff,
           lastHitId: -1,
+          mirrorBouncesLeft: ricochetBounces > 0 ? 1 : 0,
         });
       }
-      // T3 Awakened Shotgun: close-range Star-Blast cone shockwave launches entire packs off cliffs!
       if (tier >= 3) {
         const bx = p.x + p.aimX * 2.2;
         const bz = p.z + p.aimZ * 2.2;
@@ -1236,28 +1687,41 @@ export class AuroraWorld {
           damage: dmg,
           knockback: tier >= 2 ? 15.5 : 13.0,
           life: 0,
-          maxLife: 0.34,
+          maxLife: 0.36,
           alive: true,
           bouncesLeft: ricochetBounces,
           piercesLeft: 4 + (tier >= 2 ? 2 : 0),
           procCoeff: 0.9,
           lastHitId: -1,
+          mirrorBouncesLeft: 2,
         });
-        const beamLen = this.traceBeamLength(sx, sz, dirX, dirZ, 18.5);
-        const ex = sx + dirX * beamLen;
-        const ez = sz + dirZ * beamLen;
-        this.pendingEvents.push({
-          type: 'rail_beam',
-          x1: sx,
-          y1: 0.84,
-          z1: sz,
-          x2: ex,
-          y2: 0.84,
-          z2: ez,
-        });
-        // T3 Awakened Railgun: mini implosion blast at beam endpoint!
-        if (tier >= 3 && i === 0) {
-          this.detonateShockwave(ex, ez, 3.0, 22, 16, false);
+        const mirrorHit = this.traceMirrorRayHit(sx, sz, dirX, dirZ, 18.5);
+        if (mirrorHit) {
+          this.pendingEvents.push({
+            type: 'rail_beam',
+            x1: sx,
+            y1: 0.84,
+            z1: sz,
+            x2: mirrorHit.hx,
+            y2: 0.84,
+            z2: mirrorHit.hz,
+          });
+        } else {
+          const beamLen = this.traceBeamLength(sx, sz, dirX, dirZ, 18.5);
+          const ex = sx + dirX * beamLen;
+          const ez = sz + dirZ * beamLen;
+          this.pendingEvents.push({
+            type: 'rail_beam',
+            x1: sx,
+            y1: 0.84,
+            z1: sz,
+            x2: ex,
+            y2: 0.84,
+            z2: ez,
+          });
+          if (tier >= 3 && i === 0) {
+            this.detonateShockwave(ex, ez, 3.0, 22, 16, false);
+          }
         }
       }
       this.pendingEvents.push({
@@ -1271,7 +1735,6 @@ export class AuroraWorld {
         weapon: 'railgun',
       });
     } else {
-      // Spark Pistol: T1 Precision -> T2 Twin Parallel Bolts -> T3 Overcharge Homing Star-Split!
       p.fireCooldown = (tier >= 2 ? 0.14 : 0.148) * odMult;
       const overcharge = p.shotCounter % 4 === 0;
       const pellets =
@@ -1312,10 +1775,10 @@ export class AuroraWorld {
             piercesLeft: overcharge ? (tier >= 2 ? 2 : 1) : 0,
             procCoeff,
             lastHitId: -1,
+            mirrorBouncesLeft: overcharge || ricochetBounces > 0 ? 1 : 0,
           });
         }
       }
-      // T3 Awakened Pistol: every 4th overcharge splits 2 Homing Star Missiles!
       if (tier >= 3 && overcharge) {
         this.spawnHomingMissiles(2);
       }
@@ -1338,6 +1801,35 @@ export class AuroraWorld {
         this.spawnHomingMissiles(missileLvl >= 2 ? 3 : 2);
       }
     }
+  }
+
+  private traceMirrorRayHit(
+    sx: number,
+    sz: number,
+    dirX: number,
+    dirZ: number,
+    maxLen: number,
+  ): { panel: MirrorPanelSpec; dist: number; hx: number; hz: number } | null {
+    let best: { panel: MirrorPanelSpec; dist: number; hx: number; hz: number } | null = null;
+    let bestDist = maxLen;
+    for (let i = 0; i < this.map.mirrorPanels.length; i++) {
+      const mp = this.map.mirrorPanels[i]!;
+      if (mp.stageIndex > this.unlockedStage) continue;
+      const denom = dirX * mp.normalX + dirZ * mp.normalZ;
+      if (Math.abs(denom) < 0.08) continue;
+      const t = ((mp.x - sx) * mp.normalX + (mp.z - sz) * mp.normalZ) / denom;
+      if (t <= 0.2 || t >= bestDist) continue;
+      const hx = sx + dirX * t;
+      const hz = sz + dirZ * t;
+      const tx = -mp.normalZ;
+      const tz = mp.normalX;
+      const along = Math.abs((hx - mp.x) * tx + (hz - mp.z) * tz);
+      if (along <= mp.halfWidth + 0.35) {
+        bestDist = t;
+        best = { panel: mp, dist: t, hx, hz };
+      }
+    }
+    return best;
   }
 
   private traceBeamLength(sx: number, sz: number, dirX: number, dirZ: number, maxLen: number): number {
@@ -1400,7 +1892,6 @@ export class AuroraWorld {
     p.aimZ = dirZ;
 
     p.dashTimer = 0.14;
-    // Tighter skill-based i-frames (0.17s) & golden parry timing (0.19s)!
     p.invulnTimer = 0.17;
     p.parryWindowTimer = 0.19;
     p.slashAnimTimer = galeLvl > 0 ? 0.24 : 0.2;
@@ -1473,7 +1964,6 @@ export class AuroraWorld {
         const nx = dist > 0.01 ? dx / dist : Math.cos(p.slashAngle);
         const nz = dist > 0.01 ? dz / dist : Math.sin(p.slashAngle);
         const dmg = galeLvl >= 2 ? 42 : galeLvl === 1 ? 36 : 30;
-        // Bombers get launched extra far like living bowling bombs!
         const bomberBoost = e.kind === 'bomber' ? 1.45 : 1.0;
         const knock = 23.0 * knockMult * bomberBoost;
         this.hitEnemy(e, dmg, nx, nz, knock, true, galeLvl > 0);
@@ -1536,10 +2026,10 @@ export class AuroraWorld {
   }
 
   /**
-   * SMART HARDCORE PARRY RULE:
-   * - ONLY bright cyan-gold heavy orbs (`enemy_parryable`) can be parried & reflected!
-   * - Red bullets & sniper lances CANNOT be cut or parried -> MUST dodge or use pillar cover!
-   * - Reflected golden orbs SMART-SNAP straight at the Boss / nearest live enemy so sideways dodge-parries ALWAYS hit!
+   * SMART PARRY TARGETING:
+   * - ONLY golden orbs (`enemy_parryable`) can be parried.
+   * - Priority: Boss with active Mirror-Wing Shield Locks / Shield / Ballast > Boss > Sentinel > nearest live enemy;
+   *   if direct line to Boss is blocked by a pillar in Chapter 4, smart-aims at an angled Mirror Panel bank-shot!
    */
   private checkParryWindow(): void {
     const p = this.player;
@@ -1552,21 +2042,55 @@ export class AuroraWorld {
       const dz = proj.z - p.z;
       if (dx * dx + dz * dz > parryRadius * parryRadius) continue;
 
-      // Smart reflect vector: lock onto Boss first, else nearest Sentinel/Sniper/enemy within 24m!
       let refX = p.aimX;
       let refZ = p.aimZ;
       let bestScore = Infinity;
+      let targetEnemy: EnemyState | null = null;
       for (let j = 0; j < this.enemies.length; j++) {
         const e = this.enemies[j]!;
         if (!e.alive || e.falling || e.spawnTimer > 0) continue;
         const ed = Math.hypot(e.x - p.x, e.z - p.z);
-        if (ed > 24) continue;
-        const score = e.kind === 'boss' ? ed - 14 : e.kind === 'sentinel' ? ed - 5 : ed;
+        if (ed > 28) continue;
+        const hasMirrorLock = e.kind === 'boss' && (e.bossMirrorLocks ?? 0) > 0;
+        const prioOffset = hasMirrorLock
+          ? -45
+          : e.kind === 'boss'
+            ? -22
+            : e.kind === 'sentinel'
+              ? -5
+              : 0;
+        const score = ed + prioOffset;
         if (score < bestScore) {
           bestScore = score;
+          targetEnemy = e;
           const inv = 1 / Math.max(0.01, ed);
           refX = (e.x - p.x) * inv;
           refZ = (e.z - p.z) * inv;
+        }
+      }
+
+      // Chapter 4 Smart Mirror Bank-Shot Assist: if direct line to target is blocked by a pillar, aim via valid Mirror Panel!
+      if (targetEnemy && this.map.mirrorPanels.length > 0 && this.isLineBlockedByPillar(p.x, p.z, targetEnemy.x, targetEnemy.z)) {
+        for (let m = 0; m < this.map.mirrorPanels.length; m++) {
+          const mp = this.map.mirrorPanels[m]!;
+          if (mp.stageIndex !== this.stageIndex) continue;
+          if (this.isLineBlockedByPillar(p.x, p.z, mp.x, mp.z)) continue;
+          const mdx = mp.x - p.x;
+          const mdz = mp.z - p.z;
+          const md = Math.hypot(mdx, mdz) || 1;
+          const inX = mdx / md;
+          const inZ = mdz / md;
+          const dotN = inX * mp.normalX + inZ * mp.normalZ;
+          const outX = inX - 2 * dotN * mp.normalX;
+          const outZ = inZ - 2 * dotN * mp.normalZ;
+          const toEx = targetEnemy.x - mp.x;
+          const toEz = targetEnemy.z - mp.z;
+          const toEd = Math.hypot(toEx, toEz) || 1;
+          if ((outX * toEx + outZ * toEz) / toEd > 0.65) {
+            refX = inX;
+            refZ = inZ;
+            break;
+          }
         }
       }
 
@@ -1579,13 +2103,15 @@ export class AuroraWorld {
       proj.damage = 135;
       proj.knockback = 30;
       proj.life = 0;
-      proj.maxLife = 1.45;
+      proj.maxLife = 1.55;
       proj.bouncesLeft = 0;
       proj.piercesLeft = 0;
       proj.procCoeff = 1.0;
       proj.lastHitId = -1;
+      proj.mirrorBouncesLeft = 2;
+      proj.lastMirrorId = -1;
+      proj.mirrorBoosted = false;
 
-      // Earned temp parry shield + clutch HP recovery + dash charge refund + Overdrive burst!
       p.shield = Math.min(p.maxShield, p.shield + 18);
       if (p.hp < p.maxHp) {
         p.hp = Math.min(p.maxHp, p.hp + 8);
@@ -1625,7 +2151,6 @@ export class AuroraWorld {
     let tx = p.x + p.aimX * 6.8;
     let tz = p.z + p.aimZ * 6.8;
     if (manualTargetX !== undefined && manualTargetZ !== undefined) {
-      // Exact dragged aiming landing point (clamped within throw reach!)
       const dx = manualTargetX - p.x;
       const dz = manualTargetZ - p.z;
       const dist = Math.hypot(dx, dz);
@@ -1649,7 +2174,6 @@ export class AuroraWorld {
     const sz = p.z + p.aimZ * 0.65;
     const vx = (tx - sx) / flightTime;
     const vz = (tz - sz) / flightTime;
-    // Exact upward vy so grenade starts at y=1.08 and lands at y=0.25 after flightTime under g=19.5
     const vy = (0.25 - 1.08 + 0.5 * 19.5 * flightTime * flightTime) / flightTime;
     this.projectiles.push({
       id: this.nextEntityId++,
@@ -1673,6 +2197,43 @@ export class AuroraWorld {
       targetX: tx,
       targetZ: tz,
     });
+  }
+
+  private isPointInToadInhaleZone(toad: EnemyState, x: number, z: number): boolean {
+    const dx = x - toad.x;
+    const dz = z - toad.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 14.2) return false;
+    if (dist < 4.6) return true;
+    const dot = (dx / dist) * toad.facingX + (dz / dist) * toad.facingZ;
+    return dot >= 0.32;
+  }
+
+  private checkGlazeToadSwallowBlast(blastX: number, blastZ: number, isFriendlyBlast: boolean): void {
+    if (!isFriendlyBlast) return;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i]!;
+      if (
+        !e.alive ||
+        e.kind !== 'boss' ||
+        e.bossId !== 'glaze_toad' ||
+        e.bossTelegraphKind !== 'inhale' ||
+        e.telegraphTimer <= 0
+      ) {
+        continue;
+      }
+      if (this.isPointInToadInhaleZone(e, blastX, blastZ)) {
+        e.bossTelegraphKind = 'none';
+        e.telegraphTimer = 0;
+        e.stunTimer = 4.5;
+        e.bossStaggerHits = 0;
+        const backfireDmg = Math.max(95, Math.round(e.maxHp * 0.14));
+        this.bannerText = '双腹陶蟾吞火炸膛 · 翻肚大破防!';
+        this.bannerTimer = 3.2;
+        this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 1.9, z: e.z, reason: 'swallow_fire' });
+        this.hitEnemy(e, backfireDmg, -e.facingX, -e.facingZ, 12, true, true);
+      }
+    }
   }
 
   private detonateShockwave(
@@ -1699,9 +2260,12 @@ export class AuroraWorld {
     if (canHurtPlayer && this.player.invulnTimer <= 0) {
       const pd = Math.hypot(this.player.x - cx, this.player.z - cz);
       if (pd <= radius) {
-        this.damagePlayer(Math.round(26 * this.diffMult().dmg));
+        this.damagePlayer(Math.round(24 * this.diffMult().dmg));
       }
     }
+
+    // Check Glaze Toad swallow-blast counterplay on friendly explosions / braziers!
+    this.checkGlazeToadSwallowBlast(cx, cz, !canHurtPlayer);
 
     for (let i = 0; i < this.props.length; i++) {
       const prop = this.props[i]!;
@@ -1716,17 +2280,19 @@ export class AuroraWorld {
       }
     }
 
-    for (let i = 0; i < this.enemies.length; i++) {
-      const e = this.enemies[i]!;
-      if (!e.alive || e.falling || e.spawnTimer > 0) continue;
-      const dx = e.x - cx;
-      const dz = e.z - cz;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= radius + e.radius) {
-        const nx = dist > 0.01 ? dx / dist : 1;
-        const nz = dist > 0.01 ? dz / dist : 0;
-        const falloff = 1 - Math.min(0.4, dist / (radius * 1.4));
-        this.hitEnemy(e, damage * falloff, nx, nz, knockback * falloff, true, true);
+    if (!canHurtPlayer) {
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i]!;
+        if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+        const dx = e.x - cx;
+        const dz = e.z - cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= radius + e.radius) {
+          const nx = dist > 0.01 ? dx / dist : 1;
+          const nz = dist > 0.01 ? dz / dist : 0;
+          const falloff = 1 - Math.min(0.4, dist / (radius * 1.4));
+          this.hitEnemy(e, damage * falloff, nx, nz, knockback * falloff, true, true);
+        }
       }
     }
 
@@ -1754,7 +2320,6 @@ export class AuroraWorld {
       }
 
       if (bh.life >= bh.maxLife) {
-        // Eject captured enemies OUTWARD toward the nearest cliff / chasm / bridge edge using exact SDF gradient!
         const { nx, nz } = getArchipelagoInwardNormal(this.map, bh.x, bh.z, this.unlockedStage);
         const outX = -nx;
         const outZ = -nz;
@@ -1775,6 +2340,37 @@ export class AuroraWorld {
     }
   }
 
+  private enqueueGlazeFusesFromBrazier(prop: PropEntity): void {
+    if (this.map.glazeFuses.length === 0) return;
+    for (let i = 0; i < this.map.glazeFuses.length; i++) {
+      const link = this.map.glazeFuses[i]!;
+      if (link.propIdA !== prop.id && link.propIdB !== prop.id) continue;
+      const targetId = link.propIdA === prop.id ? link.propIdB : link.propIdA;
+      const target = this.props.find((pr) => pr.id === targetId);
+      if (!target || !target.alive) continue;
+      const alreadyQueued = this.glazePulses.some((pl) => pl.targetPropId === targetId);
+      if (alreadyQueued) continue;
+
+      const fromX = link.propIdA === prop.id ? link.x1 : link.x2;
+      const fromZ = link.propIdA === prop.id ? link.z1 : link.z2;
+      const toX = link.propIdA === prop.id ? link.x2 : link.x1;
+      const toZ = link.propIdA === prop.id ? link.z2 : link.z1;
+      this.glazePulses.push({
+        id: this.nextEntityId++,
+        linkId: link.id,
+        stageIndex: link.stageIndex,
+        fromX,
+        fromZ,
+        toX,
+        toZ,
+        targetPropId: targetId,
+        timer: 0,
+        duration: 0.5,
+      });
+      this.pendingEvents.push({ type: 'fuse_ignited', x1: fromX, z1: fromZ, x2: toX, z2: toZ });
+    }
+  }
+
   private damageProp(prop: PropEntity, amount: number, dirX: number, dirZ: number, power: number): void {
     if (!prop.alive) return;
     prop.hp -= amount;
@@ -1787,6 +2383,7 @@ export class AuroraWorld {
 
     if (prop.hp <= 0) {
       prop.alive = false;
+      prop.respawnTimer = 11.0;
       this.player.propsBroken++;
       this.pendingEvents.push({
         type: 'prop_shattered',
@@ -1803,11 +2400,11 @@ export class AuroraWorld {
         this.hitstopTimer = Math.max(this.hitstopTimer, 0.022);
       }
       if (prop.kind === 'brazier') {
+        this.enqueueGlazeFusesFromBrazier(prop);
         const chainBonus = this.getUpgradeLevel('explosive_chain') >= 2 ? 1.35 : 1.0;
         this.detonateShockwave(prop.x, prop.z, 4.7 * chainBonus, 74, 28);
       }
       if (prop.kind === 'jar') {
-        // Smashing porcelain urns actually pays off! Drops emerald Heal Orbs when hurt + Stardust!
         const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
         const healChance = hpRatio < 0.65 ? 0.55 : hpRatio < 0.9 ? 0.34 : 0.14;
         if (this.rng.next() < healChance) {
@@ -1855,6 +2452,149 @@ export class AuroraWorld {
     }
   }
 
+  private computeBossDamageMult(
+    e: EnemyState,
+    dirX: number,
+    dirZ: number,
+    heavy: boolean,
+  ): { mult: number; weakspotCrit: boolean } {
+    const bId = e.bossId ?? 'bronze_colossus';
+    if (e.stunTimer > 0) {
+      const stunMult = bId === 'glaze_toad' || bId === 'celestial_kiln_lord' ? 1.85 : 1.7;
+      return { mult: stunMult, weakspotCrit: true };
+    }
+    if (bId === 'bronze_colossus') {
+      const dot = dirX * e.facingX + dirZ * e.facingZ;
+      if (dot > 0.15) {
+        // Backstab straight into dorsal crimson-gold kiln core!
+        return { mult: 1.65, weakspotCrit: true };
+      }
+      if (e.bossShieldIntact && dot < -0.2) {
+        return { mult: 0.58, weakspotCrit: false };
+      }
+      return { mult: 1.0, weakspotCrit: false };
+    }
+    if (bId === 'gale_manta') {
+      // Shred wingtip ballast stability on every hit (2.2x faster when hit inside an active crosswind!)
+      let inCrosswind = false;
+      for (let i = 0; i < this.map.windLanes.length; i++) {
+        const wl = this.map.windLanes[i]!;
+        if (wl.stageIndex === 4 && this.getWindLaneState(wl).phase === 'active' && this.isInsideWindLane(wl, e.x, e.z)) {
+          inCrosswind = true;
+          break;
+        }
+      }
+      const shred = (heavy ? 36 : 14) * (inCrosswind ? 2.2 : 1.0);
+      e.bossBallastHp = Math.max(0, (e.bossBallastHp ?? 100) - shred);
+      if (e.bossBallastHp <= 0 && e.bossAirborne) {
+        e.bossAirborne = false;
+        e.y = 0;
+        e.stunTimer = 4.2;
+        e.telegraphTimer = 0;
+        e.bossTelegraphKind = 'none';
+        this.bannerText = '压舱晶核击破 · 悬帆星鳐坠地露腹!';
+        this.bannerTimer = 3.0;
+        this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 1.4, z: e.z, reason: 'ballast_broken' });
+        return { mult: 1.75, weakspotCrit: true };
+      }
+      return { mult: 0.88, weakspotCrit: inCrosswind };
+    }
+    if (bId === 'mirror_crane') {
+      if ((e.bossMirrorLocks ?? 0) > 0) {
+        if (heavy) {
+          e.bossStaggerHits++;
+          if (e.bossStaggerHits >= 3) {
+            e.bossStaggerHits = 0;
+            this.shatterMirrorCraneLocks(e, 1);
+          }
+        }
+        return { mult: 0.52, weakspotCrit: false };
+      }
+      return { mult: 1.35, weakspotCrit: true };
+    }
+    if (bId === 'celestial_kiln_lord') {
+      if ((e.bossBeamTiltedTimer ?? 0) > 0) {
+        return { mult: 1.75, weakspotCrit: true };
+      }
+      return { mult: e.bossPhase2Triggered ? 0.85 : 0.58, weakspotCrit: false };
+    }
+    return { mult: 1.0, weakspotCrit: false };
+  }
+
+  private shatterMirrorCraneLocks(e: EnemyState, count: number): void {
+    const prev = e.bossMirrorLocks ?? 0;
+    if (prev <= 0) return;
+    e.bossMirrorLocks = Math.max(0, prev - count);
+    if (e.bossMirrorLocks === 0) {
+      e.stunTimer = 4.2;
+      e.telegraphTimer = 0;
+      e.bossTelegraphKind = 'none';
+      this.bannerText = '镜翼护盾锁尽碎 · 折镜圣鹤落地破防!';
+      this.bannerTimer = 3.0;
+      this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 2.1, z: e.z, reason: 'mirror_unlocked' });
+    } else {
+      this.bannerText = `镜翼锁击碎！剩余 ×${e.bossMirrorLocks}`;
+      this.bannerTimer = 2.0;
+    }
+  }
+
+  private applyBossSiegeCounter(e: EnemyState, isSiege: boolean, mirrorBoosted: boolean): void {
+    const bId = e.bossId ?? 'bronze_colossus';
+    if (bId === 'mirror_crane' && (isSiege || mirrorBoosted)) {
+      this.shatterMirrorCraneLocks(e, isSiege && mirrorBoosted ? 2 : 1);
+      return;
+    }
+    if (!isSiege) return;
+
+    if (bId === 'bronze_colossus') {
+      if (e.bossShieldIntact) {
+        e.bossShieldIntact = false;
+        e.stunTimer = 3.8;
+        e.chargeState = 'idle';
+        e.telegraphTimer = 0;
+        e.bossTelegraphKind = 'none';
+        this.bannerText = '黄金球震碎前盾 · 赤铜守窑像破防!';
+        this.bannerTimer = 3.0;
+        this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 2.2, z: e.z, reason: 'shield_broken' });
+        return;
+      }
+    } else if (bId === 'gale_manta') {
+      e.bossBallastHp = 0;
+      e.bossAirborne = false;
+      e.y = 0;
+      e.stunTimer = 4.2;
+      e.telegraphTimer = 0;
+      e.bossTelegraphKind = 'none';
+      this.bannerText = '弹反落锚 · 悬帆星鳐坠地露腹!';
+      this.bannerTimer = 3.0;
+      this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 1.5, z: e.z, reason: 'parry_anchor' });
+      return;
+    } else if (bId === 'celestial_kiln_lord') {
+      e.bossBeamTiltedTimer = 8.0;
+      e.stunTimer = 4.0;
+      e.telegraphTimer = 0;
+      e.bossTelegraphKind = 'none';
+      this.bannerText = '黄金反制硬锁天衡横梁 · 神枢破防!';
+      this.bannerTimer = 3.0;
+      this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 2.3, z: e.z, reason: 'beam_locked' });
+      return;
+    }
+
+    e.bossStaggerHits++;
+    if (e.bossStaggerHits >= 2) {
+      e.bossStaggerHits = 0;
+      e.stunTimer = 3.6;
+      e.telegraphTimer = 0;
+      e.bossTelegraphKind = 'none';
+      this.bannerText = `${getChapterInfo(this.chapter).bossName} 破防!`;
+      this.bannerTimer = 2.8;
+      this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 2.2, z: e.z });
+    } else {
+      this.bannerText = '核心震荡 1/2 · 再弹反 1 次破防';
+      this.bannerTimer = 2.0;
+    }
+  }
+
   private hitEnemy(
     e: EnemyState,
     damage: number,
@@ -1865,7 +2605,14 @@ export class AuroraWorld {
     crit: boolean,
   ): void {
     if (!e.alive || e.falling) return;
-    const vulnMult = e.kind === 'boss' && e.stunTimer > 0 ? 1.5 : 1.0;
+
+    let vulnMult = 1.0;
+    let weakCrit = false;
+    if (e.kind === 'boss') {
+      const bm = this.computeBossDamageMult(e, dirX, dirZ, heavy);
+      vulnMult = bm.mult;
+      weakCrit = bm.weakspotCrit;
+    }
     const finalDmg = Math.max(1, Math.round(damage * vulnMult));
     e.hp -= finalDmg;
     e.hitFlash = heavy ? 0.14 : 0.09;
@@ -1898,14 +2645,17 @@ export class AuroraWorld {
       dirZ,
       damage: finalDmg,
       heavy,
-      crit: crit || vulnMult > 1,
+      crit: crit || weakCrit,
     });
 
     // Boss Phase 2 at <= 55% HP!
     if (e.kind === 'boss' && !e.bossPhase2Triggered && e.hp > 0 && e.hp <= e.maxHp * 0.55) {
       e.bossPhase2Triggered = true;
+      if (e.bossId === 'mirror_crane') {
+        e.bossMirrorLocks = Math.max(e.bossMirrorLocks ?? 0, 2);
+      }
       this.pendingEvents.push({ type: 'boss_phase2', x: e.x, z: e.z });
-      this.bannerText = 'Boss 狂暴!';
+      this.bannerText = `${getChapterInfo(this.chapter).bossName} · 二阶段狂暴!`;
       this.bannerTimer = 2.6;
       const z4 = this.map.zones[3]!;
       this.spawnOneEnemy('bomber', z4.cx - 8.5, z4.cz + 4.0, 4, false);
@@ -1915,7 +2665,6 @@ export class AuroraWorld {
     }
 
     if (e.hp <= 0) {
-      // Cinematic cliff-launch grace!
       if (e.kind !== 'boss') {
         const projSdf = getArchipelagoSDF(
           this.map,
@@ -1938,24 +2687,41 @@ export class AuroraWorld {
       const baseGain = e.kind === 'boss' ? 120 : e.isElite ? 30 : e.kind === 'sentinel' ? 16 : 8;
       const stardustGain = Math.round(baseGain * rewardMult);
       this.player.stardust += stardustGain;
-      // Pop physical magnetic loot orbs & permanent gear drops on the floor!
+
       if (e.kind === 'boss') {
-        // Boss Jackpot Fountain: 3 guaranteed Rare/Epic/Legendary permanent items + Stardust shower!
-        for (let b = 0; b < 3; b++) {
+        // Immediately grant Chapter Seal upon Stage 4 Boss kill (preserved even if player enters Red Portal D2 and dies!)
+        if (!this.chapterClearedThisRun) {
+          this.chapterClearedThisRun = true;
+          this.pendingEvents.push({
+            type: 'chapter_boss_cleared',
+            chapter: this.chapter,
+            depthTier: this.depthTier,
+          });
+        }
+
+        const dropCount = this.depthTier >= 2 ? 4 : 3;
+        for (let b = 0; b < dropCount; b++) {
           const loot = rollLootItem(this.rng, 4, 'boss', this.difficulty, {
             uid: this.nextDropUid(),
             trackedWeaponId: this.trackedWeaponId,
+            chapter: this.chapter,
+            depthTier: this.depthTier,
+            isElite: true,
           });
           this.spawnLootPickup(loot, e.x, e.z);
           this.spawnPickup('stardust', e.x, e.z, Math.round(22 * rewardMult));
         }
       } else {
         this.spawnPickup('stardust', e.x, e.z, Math.max(4, Math.round(stardustGain * 0.42)));
-        const lootChance = e.isElite || e.kind === 'sentinel' ? 0.58 : 0.2;
+        const baseChance = e.isElite || e.kind === 'sentinel' ? 0.58 : 0.2;
+        const lootChance = this.depthTier >= 2 && e.isElite ? Math.min(0.85, baseChance + 0.2) : baseChance;
         if (this.rng.next() < lootChance) {
           const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty, {
             uid: this.nextDropUid(),
             trackedWeaponId: this.trackedWeaponId,
+            chapter: this.chapter,
+            depthTier: this.depthTier,
+            isElite: e.isElite,
           });
           this.spawnLootPickup(loot, e.x, e.z);
         }
@@ -1978,7 +2744,6 @@ export class AuroraWorld {
         stardustGain,
       });
 
-      // Killing a bomber blows up its neighboring allies (tactical bowling bomb!)
       if (e.kind === 'bomber') {
         this.detonateShockwave(e.x, e.z, 4.4, 70, 26, false);
       }
@@ -1988,6 +2753,103 @@ export class AuroraWorld {
         this.detonateShockwave(e.x, e.z, expLvl >= 2 ? 4.2 : 3.2, expLvl >= 2 ? 34 : 24, 18);
       }
     }
+  }
+
+  private tryReflectProjectileOffMirrorPanels(proj: ProjectileState, prevX: number, prevZ: number): boolean {
+    if (this.map.mirrorPanels.length === 0) return false;
+    const dx = proj.x - prevX;
+    const dz = proj.z - prevZ;
+    const segLen = Math.hypot(dx, dz);
+    if (segLen < 0.001) return false;
+    const ux = dx / segLen;
+    const uz = dz / segLen;
+
+    for (let i = 0; i < this.map.mirrorPanels.length; i++) {
+      const mp = this.map.mirrorPanels[i]!;
+      if (mp.stageIndex > this.unlockedStage || mp.id === proj.lastMirrorId) continue;
+
+      const tx = -mp.normalZ;
+      const tz = mp.normalX;
+      const rx = proj.x - mp.x;
+      const rz = proj.z - mp.z;
+      const along = rx * tx + rz * tz;
+      const across = rx * mp.normalX + rz * mp.normalZ;
+      if (Math.abs(along) > mp.halfWidth + proj.radius || Math.abs(across) > mp.thickness + proj.radius) {
+        continue;
+      }
+
+      const isReflectable =
+        proj.kind === 'reflected_siege' ||
+        proj.kind === 'player_rail' ||
+        proj.bouncesLeft > 0 ||
+        (proj.mirrorBouncesLeft ?? 0) > 0;
+      const isEnemyShot =
+        proj.kind === 'enemy_orb' || proj.kind === 'enemy_sniper';
+
+      if (isEnemyShot) {
+        // Mirror panels cleanly block direct ordinary enemy gunfire!
+        proj.alive = false;
+        return true;
+      }
+      if (!isReflectable) {
+        proj.alive = false;
+        return true;
+      }
+
+      const dotN = ux * mp.normalX + uz * mp.normalZ;
+      let refX = ux - 2 * dotN * mp.normalX;
+      let refZ = uz - 2 * dotN * mp.normalZ;
+
+      // Smart Refracted Aim Assist toward Boss (especially Mirror Crane locks) or enemies behind cover!
+      let bestCos = 0.72;
+      for (let j = 0; j < this.enemies.length; j++) {
+        const e = this.enemies[j]!;
+        if (!e.alive || e.falling || e.spawnTimer > 0) continue;
+        const ex = e.x - mp.x;
+        const ez = e.z - mp.z;
+        const ed = Math.hypot(ex, ez) || 1;
+        if (ed > 28) continue;
+        const nx = ex / ed;
+        const nz = ez / ed;
+        const cos = nx * refX + nz * refZ + (e.kind === 'boss' ? 0.14 : 0);
+        if (cos > bestCos) {
+          bestCos = cos;
+          refX = nx;
+          refZ = nz;
+        }
+      }
+
+      const spd = Math.hypot(proj.vx, proj.vz) || 38;
+      proj.x = mp.x + refX * (mp.thickness + proj.radius + 0.2);
+      proj.z = mp.z + refZ * (mp.thickness + proj.radius + 0.2);
+      proj.vx = refX * spd;
+      proj.vz = refZ * spd;
+      proj.life = 0;
+      proj.damage = Math.round(proj.damage * 1.28);
+      proj.lastMirrorId = mp.id;
+      proj.mirrorBoosted = true;
+      proj.mirrorBouncesLeft = Math.max(0, (proj.mirrorBouncesLeft ?? 1) - 1);
+
+      this.pendingEvents.push({
+        type: 'mirror_reflected',
+        x: mp.x,
+        z: mp.z,
+        dirX: refX,
+        dirZ: refZ,
+      });
+      this.pendingEvents.push({
+        type: 'rail_beam',
+        x1: mp.x,
+        y1: 0.9,
+        z1: mp.z,
+        x2: mp.x + refX * 15.0,
+        y2: 0.9,
+        z2: mp.z + refZ * 15.0,
+        colorHex: 0xc278ff,
+      });
+      return true;
+    }
+    return false;
   }
 
   private updateProjectiles(dt: number): void {
@@ -2008,20 +2870,25 @@ export class AuroraWorld {
         proj.z += proj.vz * dt;
         if (proj.y <= 0.25 || proj.life >= proj.maxLife) {
           proj.alive = false;
-          const bhLvl = this.getUpgradeLevel('black_hole_grenade');
-          if (bhLvl > 0) {
-            const bhRadius = bhLvl >= 2 ? 7.6 : 6.2;
-            this.blackHoles.push({
-              id: this.nextEntityId++,
-              x: proj.x,
-              z: proj.z,
-              radius: bhRadius,
-              life: 0,
-              maxLife: 1.25,
-            });
-            this.pendingEvents.push({ type: 'black_hole_open', x: proj.x, z: proj.z, radius: bhRadius });
+          if (proj.isEnemyMortar) {
+            this.detonateShockwave(proj.x, proj.z, 3.8, proj.damage, proj.knockback, true);
           } else {
-            this.detonateShockwave(proj.x, proj.z, 4.5, proj.damage, proj.knockback);
+            const bhLvl = this.getUpgradeLevel('black_hole_grenade');
+            if (bhLvl > 0) {
+              const bhRadius = bhLvl >= 2 ? 7.6 : 6.2;
+              this.blackHoles.push({
+                id: this.nextEntityId++,
+                x: proj.x,
+                z: proj.z,
+                radius: bhRadius,
+                life: 0,
+                maxLife: 1.25,
+              });
+              this.checkGlazeToadSwallowBlast(proj.x, proj.z, true);
+              this.pendingEvents.push({ type: 'black_hole_open', x: proj.x, z: proj.z, radius: bhRadius });
+            } else {
+              this.detonateShockwave(proj.x, proj.z, 4.5, proj.damage, proj.knockback, false);
+            }
           }
         }
         continue;
@@ -2047,6 +2914,8 @@ export class AuroraWorld {
         }
       }
 
+      const prevX = proj.x;
+      const prevZ = proj.z;
       proj.x += proj.vx * dt;
       proj.z += proj.vz * dt;
       if (proj.life >= proj.maxLife) {
@@ -2054,11 +2923,15 @@ export class AuroraWorld {
         continue;
       }
 
+      // Chapter 4 Mirror Panel collision & specular bank-shot reflection!
+      if (proj.kind !== 'player_missile' && this.tryReflectProjectileOffMirrorPanels(proj, prevX, prevZ)) {
+        if (!proj.alive) continue;
+      }
+
       const speed = Math.hypot(proj.vx, proj.vz) || 1;
       const dirX = proj.vx / speed;
       const dirZ = proj.vz / speed;
 
-      // Collide with destructible props
       if (proj.kind !== 'player_missile') {
         let hitProp = false;
         for (let j = 0; j < this.props.length; j++) {
@@ -2122,23 +2995,19 @@ export class AuroraWorld {
             const isSiege = proj.kind === 'reflected_siege';
             const isOver = proj.kind === 'player_overcharge' || proj.kind === 'player_rail';
 
-            if (isSiege && e.kind === 'boss') {
-              e.bossStaggerHits++;
-              if (e.bossStaggerHits >= 2) {
-                e.bossStaggerHits = 0;
-                e.stunTimer = 3.5;
-                e.telegraphTimer = 0;
-                e.bossTelegraphKind = 'none';
-                this.bannerText = 'Boss 破防!';
-                this.bannerTimer = 2.6;
-                this.pendingEvents.push({ type: 'boss_stunned', x: e.x, y: 2.2, z: e.z });
-              } else {
-                this.bannerText = '核心破防 1/2';
-                this.bannerTimer = 2.0;
-              }
+            if (e.kind === 'boss' && (isSiege || proj.mirrorBoosted)) {
+              this.applyBossSiegeCounter(e, isSiege, Boolean(proj.mirrorBoosted));
             }
 
-            this.hitEnemy(e, proj.damage, dirX, dirZ, proj.knockback, isSiege || proj.kind === 'player_rail', isSiege || isOver);
+            this.hitEnemy(
+              e,
+              proj.damage,
+              dirX,
+              dirZ,
+              proj.knockback,
+              isSiege || proj.kind === 'player_rail',
+              isSiege || isOver || Boolean(proj.mirrorBoosted),
+            );
 
             const isEvolvedRail = proj.kind === 'player_rail' && this.player.weaponOverclockTiers.railgun >= 2;
             if ((this.hasUpgrade('chain_lightning') && proj.kind !== 'player_missile') || isEvolvedRail) {
@@ -2161,7 +3030,6 @@ export class AuroraWorld {
               this.detonateShockwave(proj.x, proj.z, 3.6, 32, 22);
             }
 
-            // Railgun / Overcharge piercing through lines of enemies on bridges!
             if (proj.piercesLeft > 0) {
               proj.piercesLeft--;
               proj.lastHitId = e.id;
@@ -2176,8 +3044,6 @@ export class AuroraWorld {
           }
         }
       } else {
-        // Enemy projectiles hurt player unless inside timed dash i-frames!
-        // Note: parryWindowTimer ONLY protects against enemy_parryable (already reflected in checkParryWindow)
         if (p.invulnTimer <= 0) {
           const dx = proj.x - p.x;
           const dz = proj.z - p.z;
@@ -2398,7 +3264,6 @@ export class AuroraWorld {
         } else if (item.kind === 'loot' && item.gearItem) {
           this.collectLootItem(item.gearItem, item.x, item.z);
         } else if (item.kind === 'chest') {
-          // Raid Supply Crate bursts open into physical permanent Gear Loot + Stardust (zero modal interruption!)
           this.pendingEvents.push({ type: 'chest_opened', x: item.x, z: item.z });
           const crateStage = Math.max(1, Math.min(4, item.value || this.stageIndex));
           const dropCount = crateStage >= 3 ? 2 : 1;
@@ -2406,6 +3271,8 @@ export class AuroraWorld {
             const gear = rollLootItem(this.rng, crateStage, 'crate', this.difficulty, {
               uid: this.nextDropUid(),
               trackedWeaponId: this.trackedWeaponId,
+              chapter: this.chapter,
+              depthTier: this.depthTier,
             });
             this.spawnLootPickup(gear, item.x, item.z);
           }
@@ -2427,8 +3294,22 @@ export class AuroraWorld {
       }
 
       e.hitFlash = Math.max(0, e.hitFlash - dt);
+      const prevStun = e.stunTimer;
       e.stunTimer = Math.max(0, e.stunTimer - dt);
       e.microStunTimer = Math.max(0, e.microStunTimer - dt);
+      if (e.bossBeamTiltedTimer !== undefined && e.bossBeamTiltedTimer > 0) {
+        e.bossBeamTiltedTimer = Math.max(0, e.bossBeamTiltedTimer - dt);
+      }
+
+      // Restore airborne / shield-lock states cleanly when Boss recovers from stun
+      if (e.kind === 'boss' && prevStun > 0 && e.stunTimer === 0) {
+        if (e.bossId === 'gale_manta') {
+          e.bossAirborne = true;
+          e.bossBallastHp = e.bossBallastMaxHp ?? 200;
+        } else if (e.bossId === 'mirror_crane' && (e.bossMirrorLocks ?? 0) === 0) {
+          e.bossMirrorLocks = e.bossPhase2Triggered ? 2 : 1;
+        }
+      }
 
       if (e.spawnTimer > 0) {
         e.spawnTimer = Math.max(0, e.spawnTimer - dt);
@@ -2455,7 +3336,6 @@ export class AuroraWorld {
           const baseBonus = e.isElite ? 48 : e.kind === 'sentinel' ? 28 : 15;
           const bonus = Math.round((baseBonus + (this.player.abyssCombo > 1 ? 8 : 0)) * rewardMult);
           this.player.stardust += bonus;
-          // Cliff executions reward a clutch Heal Orb + chance for Loot near the player!
           if (this.player.hp < this.player.maxHp * 0.88) {
             this.spawnPickup('heal', this.player.x + (e.x - this.player.x) * 0.25, this.player.z + (e.z - this.player.z) * 0.25, 14);
           }
@@ -2463,6 +3343,9 @@ export class AuroraWorld {
             const loot = rollLootItem(this.rng, e.stageIndex, 'enemy', this.difficulty, {
               uid: this.nextDropUid(),
               trackedWeaponId: this.trackedWeaponId,
+              chapter: this.chapter,
+              depthTier: this.depthTier,
+              isElite: e.isElite,
             });
             this.spawnLootPickup(loot, this.player.x + (e.x - this.player.x) * 0.22, this.player.z + (e.z - this.player.z) * 0.22);
           }
@@ -2479,7 +3362,10 @@ export class AuroraWorld {
         continue;
       }
 
-      if (e.y > 0 || e.vy > 0) {
+      if (e.kind === 'boss' && e.bossId === 'gale_manta' && e.bossAirborne && e.stunTimer <= 0) {
+        e.y += (1.15 - e.y) * Math.min(1, 7.0 * dt);
+        e.vy = 0;
+      } else if (e.y > 0 || e.vy > 0) {
         e.vy -= 26 * dt;
         e.y += e.vy * dt;
         if (e.y <= 0) {
@@ -2528,11 +3414,16 @@ export class AuroraWorld {
       }
 
       const speed = Math.hypot(e.vx, e.vz);
-      if (speed > 0.25 && e.y <= 0.1) e.walkCycle += dt * speed * 1.4;
+      if (speed > 0.25 && e.y <= 0.15) e.walkCycle += dt * speed * 1.4;
 
       if (e.kind === 'boss') continue;
 
-      // Domino bowling impact (knocking a Bomber into other enemies detonates it!)
+      if (this.map.mirrorPanels.length > 0) {
+        const mpRes = this.resolveMirrorPanelCollision(e.x, e.z, e.radius);
+        e.x = mpRes.x;
+        e.z = mpRes.z;
+      }
+
       if (speed > 9.0) {
         for (let j = 0; j < this.enemies.length; j++) {
           if (i === j) continue;
@@ -2543,7 +3434,6 @@ export class AuroraWorld {
           const minD = e.radius + other.radius;
           if (dx * dx + dz * dz < minD * minD) {
             if (e.kind === 'bomber' && e.stunTimer > 0) {
-              // Living bowling bomb!
               e.alive = false;
               this.player.kills++;
               this.player.stardust += 18;
@@ -2565,7 +3455,6 @@ export class AuroraWorld {
       }
       if (!e.alive) continue;
 
-      // Prop collisions & high-impact Wall Slam
       for (let j = 0; j < this.props.length; j++) {
         const prop = this.props[j]!;
         if (!prop.alive) continue;
@@ -2637,7 +3526,6 @@ export class AuroraWorld {
 
       if (!e.alive) continue;
 
-      // Universal Archipelago Abyss Drop (outer rim, bridge sides, AND central holes on Island 2 & 3!)
       const cliffSdf = getArchipelagoSDF(this.map, e.x, e.z, this.unlockedStage);
       if (cliffSdf < -0.28) {
         e.falling = true;
@@ -2723,7 +3611,6 @@ export class AuroraWorld {
     }
   }
 
-  /** NEW Enemy — Volatile Kiln Bomber: rushes player -> arms 0.55s fuse -> explodes! Or slash into allies! */
   private updateBomberBehavior(e: EnemyState, dt: number, distP: number, dirPx: number, dirPz: number): void {
     e.facingX = dirPx;
     e.facingZ = dirPz;
@@ -2754,7 +3641,6 @@ export class AuroraWorld {
     }
   }
 
-  /** NEW Enemy — Void Rail Sniper: projects crimson tracking laser (0.85s) -> locks (0.22s) -> piercing bolt! */
   private updateSniperBehavior(
     e: EnemyState,
     index: number,
@@ -2770,7 +3656,6 @@ export class AuroraWorld {
       e.vx *= Math.pow(0.02, dt);
       e.vz *= Math.pow(0.02, dt);
       e.telegraphTimer -= dt;
-      // Track player until final 0.24s lock phase (fair sideways dodge telegraph!)
       if (e.telegraphTimer > 0.24) {
         e.sniperAimX = dirPx;
         e.sniperAimZ = dirPz;
@@ -2809,7 +3694,6 @@ export class AuroraWorld {
       return;
     }
 
-    // Keep long sniper distance (11–14m)
     e.facingX = dirPx;
     e.facingZ = dirPz;
     let sx = 0;
@@ -2911,34 +3795,217 @@ export class AuroraWorld {
     }
   }
 
-  /** Grand Citadel Boss: 4 terrifying patterns + Phase 2 summons & dual-ring storm */
+  private getBossPatternCycle(bossId: BossId, phase2: boolean): BossTelegraphKind[] {
+    if (bossId === 'bronze_colossus') {
+      return phase2
+        ? ['shield_charge', 'golden', 'slam', 'fan']
+        : ['shield_charge', 'golden', 'slam'];
+    }
+    if (bossId === 'glaze_toad') {
+      return phase2
+        ? ['mortar_lob', 'inhale', 'golden', 'slam']
+        : ['mortar_lob', 'inhale', 'golden'];
+    }
+    if (bossId === 'gale_manta') {
+      return phase2
+        ? ['glide_sweep', 'golden', 'fan', 'ring_storm']
+        : ['fan', 'golden', 'glide_sweep'];
+    }
+    if (bossId === 'mirror_crane') {
+      return phase2
+        ? ['golden', 'fan', 'golden', 'ring_storm']
+        : ['golden', 'fan', 'slam'];
+    }
+    // celestial_kiln_lord
+    return phase2
+      ? ['judgment_sweep', 'golden', 'ring_storm', 'golden']
+      : ['fan', 'golden', 'slam'];
+  }
+
+  /** 5 Distinct Chapter Bosses with Signature Attacks & Counterplay Windows! */
   private updateBossBehavior(e: EnemyState, dt: number, distP: number, dirPx: number, dirPz: number): void {
     if (e.stunTimer > 0) {
       e.vx *= Math.pow(0.05, dt);
       e.vz *= Math.pow(0.05, dt);
+      e.chargeState = 'idle';
       e.bossTelegraphKind = 'none';
       return;
     }
 
     const dm = this.diffMult();
-    e.facingX = dirPx;
-    e.facingZ = dirPz;
+    const bId = e.bossId ?? 'bronze_colossus';
     const phase2 = e.bossPhase2Triggered;
-    const speed = phase2 ? 3.5 : 2.5;
-    const tvx = distP > 5.5 && e.telegraphTimer <= 0 ? dirPx * speed : 0;
-    const tvz = distP > 5.5 && e.telegraphTimer <= 0 ? dirPz * speed : 0;
-    e.vx += (tvx - e.vx) * Math.min(1, 3.8 * dt);
-    e.vz += (tvz - e.vz) * Math.min(1, 3.8 * dt);
+
+    // Active Shield Charge / Glide Sweep dash state
+    if (e.chargeState === 'dashing') {
+      e.chargeTimer -= dt;
+      // Smash destructible parapets / jars / braziers along Boss's charge lane!
+      for (let j = 0; j < this.props.length; j++) {
+        const pr = this.props[j]!;
+        if (!pr.alive || pr.stageIndex !== 4) continue;
+        const d = Math.hypot(pr.x - e.x, pr.z - e.z);
+        if (d <= e.radius + pr.radius + 0.55) {
+          if (pr.kind === 'pillar' && bId === 'bronze_colossus') {
+            this.damageProp(pr, 40, e.chargeDirX, e.chargeDirZ, 1.5);
+            e.chargeState = 'idle';
+            e.vx *= -0.25;
+            e.vz *= -0.25;
+            e.attackCooldown = 1.45 * dm.cd;
+            return;
+          }
+          this.damageProp(pr, 999, e.chargeDirX, e.chargeDirZ, 1.8);
+        }
+      }
+      if (distP < e.radius + 0.85 && this.player.invulnTimer <= 0) {
+        this.damagePlayer(Math.round(24 * dm.dmg));
+        this.player.vx += e.chargeDirX * 16;
+        this.player.vz += e.chargeDirZ * 16;
+        e.chargeState = 'idle';
+        e.attackCooldown = 1.4 * dm.cd;
+        return;
+      }
+      if (e.chargeTimer <= 0) {
+        e.chargeState = 'idle';
+        e.attackCooldown = 1.45 * dm.cd;
+      }
+      return;
+    }
+
+    // Glaze Toad active Inhale Suction pull on player!
+    if (bId === 'glaze_toad' && e.bossTelegraphKind === 'inhale' && e.telegraphTimer > 0) {
+      e.vx *= Math.pow(0.02, dt);
+      e.vz *= Math.pow(0.02, dt);
+      // Gently pull player toward Toad's maw if in front cone (dash escapes immediately)
+      if (this.player.dashTimer <= 0 && this.isPointInToadInhaleZone(e, this.player.x, this.player.z)) {
+        const pullPos = this.resolvePlayerPosition(
+          this.player.x - dirPx * 3.1 * dt,
+          this.player.z - dirPz * 3.1 * dt,
+        );
+        this.player.x = pullPos.x;
+        this.player.z = pullPos.z;
+      }
+    } else if (e.bossTelegraphKind !== 'shield_charge' && e.bossTelegraphKind !== 'glide_sweep') {
+      e.facingX = dirPx;
+      e.facingZ = dirPz;
+      const baseSpd = bId === 'gale_manta' ? 4.4 : bId === 'glaze_toad' ? 2.1 : 2.6;
+      const speed = phase2 ? baseSpd * 1.28 : baseSpd;
+      const stopDist = bId === 'mirror_crane' ? 8.5 : 5.5;
+      const tvx = distP > stopDist && e.telegraphTimer <= 0 ? dirPx * speed : 0;
+      const tvz = distP > stopDist && e.telegraphTimer <= 0 ? dirPz * speed : 0;
+      e.vx += (tvx - e.vx) * Math.min(1, 3.8 * dt);
+      e.vz += (tvz - e.vz) * Math.min(1, 3.8 * dt);
+    }
 
     e.attackCooldown -= dt;
     if (e.telegraphTimer > 0) {
+      if (e.bossTelegraphKind === 'judgment_sweep') {
+        // Slowly sweep facing toward player during judgment laser windup
+        e.facingX += (dirPx - e.facingX) * Math.min(1, 2.5 * dt);
+        e.facingZ += (dirPz - e.facingZ) * Math.min(1, 2.5 * dt);
+        const fl = Math.hypot(e.facingX, e.facingZ) || 1;
+        e.facingX /= fl;
+        e.facingZ /= fl;
+      }
       e.telegraphTimer -= dt;
       if (e.telegraphTimer <= 0) {
         const kind = e.bossTelegraphKind;
         e.bossTelegraphKind = 'none';
-        const baseA = Math.atan2(dirPz, dirPx);
+        const baseA = Math.atan2(e.facingZ, e.facingX);
 
-        if (kind === 'fan') {
+        if (kind === 'shield_charge' || kind === 'glide_sweep') {
+          e.chargeState = 'dashing';
+          e.chargeTimer = kind === 'glide_sweep' ? 0.62 : 0.56;
+          const spd = kind === 'glide_sweep' ? 21.0 : 18.5;
+          e.vx = e.chargeDirX * spd;
+          e.vz = e.chargeDirZ * spd;
+          return;
+        }
+
+        if (kind === 'mortar_lob') {
+          const lobCount = phase2 ? 3 : 2;
+          for (let k = 0; k < lobCount; k++) {
+            const offA = (k / lobCount) * Math.PI * 2 + this.simTime;
+            const spread = k === 0 ? 0 : 3.2;
+            const tx = this.player.x + Math.cos(offA) * spread;
+            const tz = this.player.z + Math.sin(offA) * spread;
+            const flight = 0.78;
+            const vy = (0.25 - 1.4 + 0.5 * 19.5 * flight * flight) / flight;
+            this.projectiles.push({
+              id: this.nextEntityId++,
+              kind: 'grenade',
+              x: e.x,
+              y: 1.4,
+              z: e.z,
+              vx: (tx - e.x) / flight,
+              vy,
+              vz: (tz - e.z) / flight,
+              radius: 0.38,
+              damage: 22,
+              knockback: 14,
+              life: 0,
+              maxLife: flight + 0.05,
+              alive: true,
+              bouncesLeft: 0,
+              piercesLeft: 0,
+              procCoeff: 0,
+              lastHitId: -1,
+              isEnemyMortar: true,
+              targetX: tx,
+              targetZ: tz,
+            });
+          }
+        } else if (kind === 'inhale') {
+          // End of inhale without swallowing fire: spit molten fan + golden parry orb!
+          for (let k = -2; k <= 2; k++) {
+            const a = baseA + k * 0.2;
+            const isGold = k === 0;
+            this.projectiles.push({
+              id: this.nextEntityId++,
+              kind: isGold ? 'enemy_parryable' : 'enemy_orb',
+              x: e.x + Math.cos(a) * 2.2,
+              y: 1.1,
+              z: e.z + Math.sin(a) * 2.2,
+              vx: Math.cos(a) * (isGold ? 11.5 : 13.0),
+              vy: 0,
+              vz: Math.sin(a) * (isGold ? 11.5 : 13.0),
+              radius: isGold ? 0.54 : 0.34,
+              damage: Math.round((isGold ? 24 : 17) * dm.dmg),
+              knockback: 8,
+              life: 0,
+              maxLife: 2.9,
+              alive: true,
+              bouncesLeft: 0,
+              piercesLeft: 0,
+              procCoeff: 0,
+              lastHitId: -1,
+            });
+          }
+        } else if (kind === 'judgment_sweep') {
+          for (const side of [-0.36, 0, 0.36]) {
+            const a = baseA + side;
+            const isGold = side === 0;
+            this.projectiles.push({
+              id: this.nextEntityId++,
+              kind: isGold ? 'enemy_parryable' : 'enemy_sniper',
+              x: e.x + Math.cos(a) * 2.0,
+              y: 1.15,
+              z: e.z + Math.sin(a) * 2.0,
+              vx: Math.cos(a) * (isGold ? 12.0 : 30.0),
+              vy: 0,
+              vz: Math.sin(a) * (isGold ? 12.0 : 30.0),
+              radius: isGold ? 0.54 : 0.32,
+              damage: Math.round(22 * dm.dmg),
+              knockback: 9,
+              life: 0,
+              maxLife: isGold ? 3.0 : 1.5,
+              alive: true,
+              bouncesLeft: 0,
+              piercesLeft: 0,
+              procCoeff: 0,
+              lastHitId: -1,
+            });
+          }
+        } else if (kind === 'fan') {
           const half = phase2 ? 5 : 4;
           for (let k = -half; k <= half; k++) {
             const a = baseA + k * 0.16;
@@ -3029,7 +4096,6 @@ export class AuroraWorld {
             });
           }
         } else if (kind === 'ring_storm') {
-          // Phase 2 dual-ring expanding storm (fast inner ring + slower offset outer ring!)
           for (let layer = 0; layer < 2; layer++) {
             const count = 12;
             const spd = layer === 0 ? 13.5 : 9.2;
@@ -3060,16 +4126,34 @@ export class AuroraWorld {
         }
       }
     } else if (e.attackCooldown <= 0) {
-      const cycle: BossTelegraphKind[] = phase2
-        ? ['fan', 'golden', 'slam', 'ring_storm']
-        : ['fan', 'golden', 'slam'];
+      const cycle = this.getBossPatternCycle(bId, phase2);
       const pat = cycle[e.bossPatternIndex % cycle.length]!;
       e.bossPatternIndex++;
-      const nextKind: BossTelegraphKind = distP < 4.8 && pat !== 'golden' ? 'slam' : pat;
+      const nextKind: BossTelegraphKind =
+        distP < 4.6 && pat !== 'golden' && pat !== 'inhale' && pat !== 'shield_charge' ? 'slam' : pat;
       e.bossTelegraphKind = nextKind;
-      e.telegraphDuration = nextKind === 'slam' ? 0.78 : nextKind === 'golden' ? 0.62 : 0.52;
+      e.facingX = dirPx;
+      e.facingZ = dirPz;
+      if (nextKind === 'shield_charge' || nextKind === 'glide_sweep') {
+        e.chargeDirX = dirPx;
+        e.chargeDirZ = dirPz;
+        e.vx *= 0.1;
+        e.vz *= 0.1;
+      }
+      e.telegraphDuration =
+        nextKind === 'inhale'
+          ? 1.75
+          : nextKind === 'judgment_sweep'
+            ? 0.92
+            : nextKind === 'slam'
+              ? 0.78
+              : nextKind === 'shield_charge' || nextKind === 'glide_sweep'
+                ? 0.68
+                : nextKind === 'golden'
+                  ? 0.62
+                  : 0.54;
       e.telegraphTimer = e.telegraphDuration;
-      e.attackCooldown = (phase2 ? 1.55 : 2.05) * dm.cd;
+      e.attackCooldown = (phase2 ? 1.55 : 2.0) * dm.cd;
       this.pendingEvents.push({ type: 'boss_telegraph', kind: nextKind, x: e.x, z: e.z });
     }
   }
@@ -3146,7 +4230,7 @@ export class AuroraWorld {
     let aliveInStage = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i]!;
-      if (e.alive && e.stageIndex === this.stageIndex) aliveInStage++;
+      if (e.alive && e.stageIndex === this.stageIndex && !e.isAlarmRaider) aliveInStage++;
     }
     if (aliveInStage > 0) return;
 
@@ -3156,7 +4240,6 @@ export class AuroraWorld {
       if (this.waveDelayTimer === dt) {
         this.bannerText = '增援来袭';
         this.bannerTimer = 1.4;
-        // Island 2 & Island 3 drop a glowing Star Reliquary Chest after Wave 1 (5 total upgrades per run!)
         if (zone.stageIndex === 2 || zone.stageIndex === 3) {
           const chestPos = this.findSafeSpawnInZone(zone, 3.0);
           this.spawnPickup('chest', chestPos.x, chestPos.z, 1);
@@ -3171,29 +4254,42 @@ export class AuroraWorld {
       }
     } else {
       zone.cleared = true;
-      // Clear lingering enemy bullets immediately so cleared island feels 100% safe!
       for (let pi = this.projectiles.length - 1; pi >= 0; pi--) {
         const pr = this.projectiles[pi]!;
-        if (pr.kind === 'enemy_orb' || pr.kind === 'enemy_parryable' || pr.kind === 'enemy_sniper') {
+        if (pr.kind === 'enemy_orb' || pr.kind === 'enemy_parryable' || pr.kind === 'enemy_sniper' || pr.isEnemyMortar) {
           this.projectiles.splice(pi, 1);
         }
       }
-      // Activate this Island's Emerald Extraction Portal so player can choose: Extract Safely OR Push Deeper!
-      if (!zone.portal.active) {
+
+      // Stage 1 NEVER activates an extraction portal; Stages 2 & 3 activate 12s Holdout Beacon; Stage 4 activates Dual Portals!
+      if (zone.portal.enabled && !zone.portal.active) {
         zone.portal.active = true;
+        if (zone.descentPortal && zone.descentPortal.enabled) {
+          zone.descentPortal.active = true;
+        }
         this.pendingEvents.push({
           type: 'portal_activated',
           stageIndex: zone.stageIndex,
           x: zone.portal.x,
           z: zone.portal.z,
+          hasDescentPortal: Boolean(zone.descentPortal?.active),
         });
       }
+
       if (this.stageIndex >= TOTAL_STAGES) {
+        if (!this.chapterClearedThisRun) {
+          this.chapterClearedThisRun = true;
+          this.pendingEvents.push({
+            type: 'chapter_boss_cleared',
+            chapter: this.chapter,
+            depthTier: this.depthTier,
+          });
+        }
         if (this.waveDelayTimer >= 0.45) {
           this.waveDelayTimer = 0;
           this.phase = 'bridge_open';
-          this.bannerText = '巨像陨落！拾取传世金装 → 踩撤离门带回';
-          this.bannerTimer = 5.0;
+          this.bannerText = `${getChapterInfo(this.chapter).bossName}陨落！左绿门稳妥归仓 · 右红门深潜 D${this.depthTier + 1}`;
+          this.bannerTimer = 5.5;
         }
       } else if (this.waveDelayTimer >= 0.65) {
         this.waveDelayTimer = 0;
@@ -3217,8 +4313,6 @@ export class AuroraWorld {
 
     const picked: UpgradeChoiceView[] = [];
 
-    // Slot 1: In-run Weapon Overclock (T1->T2->T3). When player brings a permanent vault loadout,
-    // ONLY offer evolutions for carried loadout weapons (no jarring unequipped T1 "new gun" popups!).
     const weaponCandidates = UPGRADE_CATALOG.filter((def) => {
       if (!def.weaponId || excludeIds.has(def.id)) return false;
       const unlocked = this.player.unlockedWeapons.includes(def.weaponId);
@@ -3227,7 +4321,6 @@ export class AuroraWorld {
     });
 
     if (weaponCandidates.length > 0) {
-      // Favor unlocking a new weapon early OR evolving currently equipped weapon!
       const weights = weaponCandidates.map((def) => {
         const wId = def.weaponId!;
         const unlocked = this.player.unlockedWeapons.includes(wId);
@@ -3259,7 +4352,6 @@ export class AuroraWorld {
       });
     }
 
-    // Slots 2 & 3: Build Archetype Cards (with resonance bias!)
     const pickedIds = new Set<UpgradeId>(picked.map((p) => p.def.id));
     const buildCandidates = UPGRADE_CATALOG.filter(
       (def) => !def.weaponId && this.getUpgradeLevel(def.id) < 2 && !excludeIds.has(def.id) && !pickedIds.has(def.id),
@@ -3339,20 +4431,23 @@ export class AuroraWorld {
   private spawnZoneWave(zone: IslandZone, waveInStage: number): void {
     const dm = this.diffMult();
     if (zone.stageIndex === TOTAL_STAGES) {
-      // Grand Boss Citadel Encounter!
-      const bossMaxHp = Math.round(1100 * dm.hp);
+      const chInfo = getChapterInfo(this.chapter);
+      const bossId = chInfo.bossId;
+      const bossMaxHp = Math.round(1080 * dm.hp);
+      const ballastMax = Math.round(bossMaxHp * 0.22);
       this.enemies.push({
         id: this.nextEntityId++,
         stageIndex: 4,
         kind: 'boss',
+        bossId,
         isElite: true,
         x: zone.cx,
-        y: 0,
-        z: zone.cz - 4.0,
+        y: bossId === 'gale_manta' ? 1.15 : 0,
+        z: zone.cz - 3.2,
         vx: 0,
         vy: 0,
         vz: 0,
-        radius: 1.95,
+        radius: bossId === 'glaze_toad' ? 2.15 : 1.95,
         hp: bossMaxHp,
         maxHp: bossMaxHp,
         facingX: 0,
@@ -3372,6 +4467,13 @@ export class AuroraWorld {
         bossTelegraphKind: 'none',
         bossStaggerHits: 0,
         bossPhase2Triggered: false,
+        bossShieldIntact: bossId === 'bronze_colossus',
+        bossAirborne: bossId === 'gale_manta',
+        bossBallastHp: bossId === 'gale_manta' ? ballastMax : undefined,
+        bossBallastMaxHp: bossId === 'gale_manta' ? ballastMax : undefined,
+        bossMirrorLocks: bossId === 'mirror_crane' ? 2 : undefined,
+        bossMaxMirrorLocks: bossId === 'mirror_crane' ? 2 : undefined,
+        bossBeamTiltedTimer: bossId === 'celestial_kiln_lord' ? 0 : undefined,
         hitFlash: 0,
         hitDirX: 0,
         hitDirZ: 1,
@@ -3386,16 +4488,15 @@ export class AuroraWorld {
         alive: true,
         walkCycle: 0,
       });
-      this.spawnOneEnemy('roller', zone.cx - 7.5, zone.cz + 2.5, 4, false, 0.72, 0);
-      this.spawnOneEnemy('roller', zone.cx + 7.5, zone.cz + 2.5, 4, false, 0.72, 1);
-      this.spawnOneEnemy('sniper', zone.cx - 11.5, zone.cz - 9.0, 4, false, 0.82, 2);
-      if (this.difficulty === 'abyss') {
-        this.spawnOneEnemy('sentinel', zone.cx + 11.0, zone.cz - 7.0, 4, true, 0.9, 3);
+      this.spawnOneEnemy('roller', zone.cx - 7.5, zone.cz + 3.5, 4, false, 0.72, 0);
+      this.spawnOneEnemy('roller', zone.cx + 7.5, zone.cz + 3.5, 4, false, 0.72, 1);
+      this.spawnOneEnemy('sentinel', zone.cx - 11.5, zone.cz - 7.5, 4, false, 0.82, 2);
+      if (this.difficulty === 'abyss' || this.depthTier >= 2) {
+        this.spawnOneEnemy('sentinel', zone.cx + 11.5, zone.cz - 7.5, 4, true, 0.9, 3);
       }
       return;
     }
 
-    // Island 1 Wave 1: Fair, readable 4-enemy opener on Standard (breathing room to orient!), snappy on Hardcore/Abyss!
     if (zone.stageIndex === 1 && waveInStage === 1) {
       const isStd = this.difficulty === 'standard';
       const delay = isStd ? 0.95 : 0.3;
@@ -3441,6 +4542,7 @@ export class AuroraWorld {
     isElite: boolean,
     spawnDelay = 0.72,
     staggerIdx = 0,
+    isAlarmRaider = false,
   ): void {
     const dm = this.diffMult();
     const stageScale = 1 + (stageIndex - 1) * 0.24;
@@ -3463,6 +4565,7 @@ export class AuroraWorld {
       stageIndex,
       kind,
       isElite,
+      isAlarmRaider,
       x,
       y: 0,
       z,
@@ -3506,9 +4609,13 @@ export class AuroraWorld {
   }
 }
 
+type ArchBalancePlate = ArchipelagoMap['balancePlates'][number];
+
 function wrapAngle(a: number): number {
   let r = a % (Math.PI * 2);
   if (r > Math.PI) r -= Math.PI * 2;
   if (r < -Math.PI) r += Math.PI * 2;
   return r;
 }
+
+void (null as unknown as WindLanePhase);

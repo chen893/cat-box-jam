@@ -23,9 +23,13 @@ import {
   octagonRadiusAt,
   SeededRng,
   type ArchipelagoMap,
+  type ChapterId,
   type CraterMark,
+  type ExtractionPortalSpec,
+  type GlazeFusePulse,
   type IslandTheme,
   type IslandZone,
+  type WindLaneState,
 } from '@aurora-voxel/core';
 import { createSoftGlowTexture } from './sky.ts';
 import { createStylizedVoxelMaterial, VoxelGridBuilder } from './voxel-baker.ts';
@@ -40,6 +44,9 @@ export interface ArchipelagoScene {
     extractingStage: number,
     extractionProgress: number,
     focusZ?: number,
+    descentProgress?: number,
+    glazePulses?: readonly GlazeFusePulse[],
+    windStates?: readonly WindLaneState[],
   ): void;
   dispose(): void;
 }
@@ -54,6 +61,7 @@ interface BridgeBarrierVisual {
 
 interface ExtractionPortalVisual {
   stageIndex: number;
+  kind: 'extract' | 'descent';
   outerRing: Mesh;
   outerMat: MeshBasicMaterial;
   innerDisc: Mesh;
@@ -81,7 +89,7 @@ export function createArchipelagoScene(
 
   // Shared themed terrace material builder (real PCFSoftShadowMap receiver + baked lantern pools + astrolabe mosaic!)
   const makeTerraceMaterial = (zone: IslandZone): MeshLambertMaterial => {
-    const pal = getThemePalette(zone.theme);
+    const pal = getThemePalette(zone.theme, map.chapter);
     const lanternVecs: Vector4[] = [];
     for (let i = 0; i < 4; i++) {
       const l = zone.lights[i];
@@ -94,7 +102,7 @@ export function createArchipelagoScene(
     const medallionCz = zone.stageIndex === 1 ? 3.8 : zone.cz;
 
     const mat = new MeshLambertMaterial({ color: 0xffffff });
-    mat.customProgramCacheKey = () => `aurora-arch-terrace-v3-${zone.stageIndex}-${zone.theme}`;
+    mat.customProgramCacheKey = () => `aurora-arch-terrace-v4-${map.chapter}-${zone.stageIndex}-${zone.theme}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = timeUniform;
       shader.uniforms.uCraters = { value: craterUniforms };
@@ -346,7 +354,7 @@ export function createArchipelagoScene(
     const zGrp = new Group();
     group.add(zGrp);
     zoneVisualGroups.push({ cz: zone.cz, grp: zGrp });
-    const pal = getThemePalette(zone.theme);
+    const pal = getThemePalette(zone.theme, map.chapter);
     const topMat = makeTerraceMaterial(zone);
 
     if (zone.shape === 'twin_fortress') {
@@ -758,9 +766,26 @@ export function createArchipelagoScene(
     });
   }
 
-  // === 2b. Build ALL 4 Sculpted 3D Extraction Portals (Batched Static Pedestals + Dynamic Energy Rings!) ===
+  // === 2b. Build Sculpted 3D Extraction & Abyss-Descent Portals (Stage 1 has NO portal; Stage 4 has Left Green + Right Red!) ===
   const portalVisuals: ExtractionPortalVisual[] = [];
-  const portalObelisks: Array<{ x: number; z: number; ry: number }> = [];
+  const portalObelisks: Array<{ x: number; z: number; ry: number; c: number }> = [];
+  const portalEntries: Array<{
+    zoneIdx: number;
+    stageIndex: number;
+    kind: 'extract' | 'descent';
+    spec: ExtractionPortalSpec;
+  }> = [];
+
+  for (let zi = 0; zi < map.zones.length; zi++) {
+    const zone = map.zones[zi]!;
+    if (zone.portal.enabled) {
+      portalEntries.push({ zoneIdx: zi, stageIndex: zone.stageIndex, kind: 'extract', spec: zone.portal });
+    }
+    if (zone.descentPortal && zone.descentPortal.enabled) {
+      portalEntries.push({ zoneIdx: zi, stageIndex: zone.stageIndex, kind: 'descent', spec: zone.descentPortal });
+    }
+  }
+
   const portalBaseGeo = bakePortalPedestalGeometry();
   const portalOuterGeo = new RingGeometry(1.72, 2.02, 36).rotateX(-Math.PI / 2);
   const portalInnerGeo = new CircleGeometry(1.7, 28).rotateX(-Math.PI / 2);
@@ -772,43 +797,46 @@ export function createArchipelagoScene(
   const occVoxelMat = createStylizedVoxelMaterial({ occlusionTarget: heroOccPos });
   disposables.push(voxelMat, occVoxelMat);
 
-  // Batch all 4 Extraction Portal Pedestals into ONE InstancedMesh (saves 11 draw calls!)
-  const portalBaseInst = new InstancedMesh(portalBaseGeo, voxelMat, map.zones.length);
+  // Batch all enabled Portal Pedestals into ONE InstancedMesh
+  const portalBaseInst = new InstancedMesh(portalBaseGeo, voxelMat, Math.max(1, portalEntries.length));
   portalBaseInst.frustumCulled = false;
   portalBaseInst.receiveShadow = true;
-  for (let zi = 0; zi < map.zones.length; zi++) {
-    const zone = map.zones[zi]!;
-    const pt = zone.portal;
+  for (let pi = 0; pi < portalEntries.length; pi++) {
+    const entry = portalEntries[pi]!;
+    const pt = entry.spec;
+    const isDescent = entry.kind === 'descent';
     dummy.position.set(pt.x, -0.02, pt.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.setScalar(1.0);
     dummy.updateMatrix();
-    portalBaseInst.setMatrixAt(zi, dummy.matrix);
+    portalBaseInst.setMatrixAt(pi, dummy.matrix);
+    portalBaseInst.setColorAt(pi, tmpColor.setHex(isDescent ? 0xff7088 : 0xffffff));
 
-    // 4 Sculpted Voxel Forged-Copper Obelisks spaced comfortably outside the extraction pad rim!
+    // 4 Sculpted Voxel Obelisks flanking each portal pad rim
     for (let k = 0; k < 4; k++) {
       const a = (k / 4) * Math.PI * 2 + Math.PI * 0.25;
       portalObelisks.push({
         x: pt.x + Math.cos(a) * (pt.radius + 0.64),
         z: pt.z + Math.sin(a) * (pt.radius + 0.64),
         ry: -a + Math.PI * 0.5,
+        c: isDescent ? 0xff5474 : 0xffffff,
       });
     }
 
     const outerMat = new MeshBasicMaterial({
-      color: 0x3df5b0,
+      color: isDescent ? 0xff3b6b : 0x3df5b0,
       transparent: true,
       opacity: 0.28,
       side: DoubleSide,
       depthWrite: false,
     });
-    const pGrp = zoneVisualGroups[zi]!.grp;
+    const pGrp = zoneVisualGroups[entry.zoneIdx]!.grp;
     const outerRing = new Mesh(portalOuterGeo, outerMat);
     outerRing.position.set(pt.x, 0.13, pt.z);
     pGrp.add(outerRing);
 
     const innerMat = new MeshBasicMaterial({
-      color: 0x2ceaa3,
+      color: isDescent ? 0xff4d6d : 0x2ceaa3,
       transparent: true,
       opacity: 0.1,
       side: DoubleSide,
@@ -817,10 +845,11 @@ export function createArchipelagoScene(
     });
     const innerDisc = new Mesh(portalInnerGeo, innerMat);
     innerDisc.position.set(pt.x, 0.11, pt.z);
+    innerDisc.visible = false;
     pGrp.add(innerDisc);
 
     const progressMat = new MeshBasicMaterial({
-      color: 0xffe066,
+      color: isDescent ? 0xff8c38 : 0xffe066,
       transparent: true,
       opacity: 0.0,
       side: DoubleSide,
@@ -839,7 +868,7 @@ export function createArchipelagoScene(
       blending: AdditiveBlending,
       uniforms: {
         uTime: timeUniform,
-        uColor: { value: new Color(zone.stageIndex === 4 ? 0xffe066 : 0x3df5b0) },
+        uColor: { value: new Color(isDescent ? 0xff3b6b : 0x3df5b0) },
         uIntensity: { value: 0.42 },
       },
       vertexShader: `
@@ -871,7 +900,8 @@ export function createArchipelagoScene(
 
     disposables.push(outerMat, innerMat, progressMat, beamMat);
     portalVisuals.push({
-      stageIndex: zone.stageIndex,
+      stageIndex: entry.stageIndex,
+      kind: entry.kind,
       outerRing,
       outerMat,
       innerDisc,
@@ -882,9 +912,110 @@ export function createArchipelagoScene(
       beamMat,
     });
   }
+  portalBaseInst.count = portalEntries.length;
+  portalBaseInst.visible = portalEntries.length > 0;
   portalBaseInst.instanceMatrix.needsUpdate = true;
+  if (portalBaseInst.instanceColor) portalBaseInst.instanceColor.needsUpdate = true;
   group.add(portalBaseInst);
   disposables.push(portalBaseInst);
+
+  // === 2c. Batched Chapter-Specific Arena Hazards (At most 1-2 InstancedMeshes for the active chapter!) ===
+  // Ch 2: Glaze Fuse Channels + Live Traveling Fire Pulses
+  const fuseSegments: Array<{ x: number; z: number; ry: number; scZ: number }> = [];
+  let fuseChannelInst: InstancedMesh | null = null;
+  let fusePulseInst: InstancedMesh | null = null;
+  if (map.glazeFuses.length > 0) {
+    for (let i = 0; i < map.glazeFuses.length; i++) {
+      const link = map.glazeFuses[i]!;
+      const dx = link.x2 - link.x1;
+      const dz = link.z2 - link.z1;
+      const dist = Math.hypot(dx, dz);
+      const count = Math.max(2, Math.round(dist / 1.15));
+      const ry = Math.atan2(dx, dz);
+      const stepLen = dist / count;
+      for (let s = 0; s < count; s++) {
+        const t = (s + 0.5) / count;
+        fuseSegments.push({
+          x: link.x1 + dx * t,
+          z: link.z1 + dz * t,
+          ry,
+          scZ: stepLen / 1.15,
+        });
+      }
+    }
+    const fuseSegGeo = bakeGlazeChannelSegmentGeometry();
+    fuseChannelInst = new InstancedMesh(fuseSegGeo, voxelMat, Math.max(1, fuseSegments.length));
+    fuseChannelInst.frustumCulled = false;
+    group.add(fuseChannelInst);
+
+    const fusePulseGeo = bakeGlazePulseOrbGeometry();
+    fusePulseInst = new InstancedMesh(fusePulseGeo, voxelMat, 16);
+    fusePulseInst.frustumCulled = false;
+    fusePulseInst.count = 0;
+    fusePulseInst.visible = false;
+    group.add(fusePulseInst);
+    disposables.push(fuseSegGeo, fuseChannelInst, fusePulseGeo, fusePulseInst);
+  }
+
+  // Ch 3: Wind Lane Directional Vane Chevrons
+  let windChevronInst: InstancedMesh | null = null;
+  const chevronsPerLane = 6;
+  if (map.windLanes.length > 0) {
+    const windChevGeo = bakeWindChevronGeometry();
+    windChevronInst = new InstancedMesh(
+      windChevGeo,
+      voxelMat,
+      Math.max(1, map.windLanes.length * chevronsPerLane),
+    );
+    windChevronInst.frustumCulled = false;
+    group.add(windChevronInst);
+    disposables.push(windChevGeo, windChevronInst);
+  }
+
+  // Ch 4: Angled Prism Mirror Panels
+  let mirrorPanelInst: InstancedMesh | null = null;
+  if (map.mirrorPanels.length > 0) {
+    const mirrorGeo = bakeMirrorPanelGeometry();
+    mirrorPanelInst = new InstancedMesh(mirrorGeo, voxelMat, Math.max(1, map.mirrorPanels.length));
+    mirrorPanelInst.frustumCulled = false;
+    mirrorPanelInst.castShadow = true;
+    mirrorPanelInst.receiveShadow = true;
+    for (let i = 0; i < map.mirrorPanels.length; i++) {
+      const mp = map.mirrorPanels[i]!;
+      dummy.position.set(mp.x, 0, mp.z);
+      dummy.rotation.set(0, Math.atan2(mp.normalX, mp.normalZ), 0);
+      dummy.scale.set(mp.halfWidth / 1.75, 1.0, 1.0);
+      dummy.updateMatrix();
+      mirrorPanelInst.setMatrixAt(i, dummy.matrix);
+    }
+    mirrorPanelInst.count = map.mirrorPanels.length;
+    mirrorPanelInst.instanceMatrix.needsUpdate = true;
+    group.add(mirrorPanelInst);
+    disposables.push(mirrorGeo, mirrorPanelInst);
+  }
+
+  // Ch 5: Celestial Balance Counterweight Plates
+  let balancePlateInst: InstancedMesh | null = null;
+  if (map.balancePlates.length > 0) {
+    const plateGeo = bakeBalancePlateGeometry();
+    balancePlateInst = new InstancedMesh(plateGeo, voxelMat, Math.max(1, map.balancePlates.length));
+    balancePlateInst.frustumCulled = false;
+    balancePlateInst.receiveShadow = true;
+    for (let i = 0; i < map.balancePlates.length; i++) {
+      const bp = map.balancePlates[i]!;
+      dummy.position.set(bp.x, 0, bp.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(bp.radius / 2.45);
+      dummy.updateMatrix();
+      balancePlateInst.setMatrixAt(i, dummy.matrix);
+      balancePlateInst.setColorAt(i, tmpColor.setHex(0xffffff));
+    }
+    balancePlateInst.count = map.balancePlates.length;
+    balancePlateInst.instanceMatrix.needsUpdate = true;
+    if (balancePlateInst.instanceColor) balancePlateInst.instanceColor.needsUpdate = true;
+    group.add(balancePlateInst);
+    disposables.push(plateGeo, balancePlateInst);
+  }
 
   // === 3. Unified Batched Cliffs, Bonsai, Crystals, Lanterns & Gate Pylons ===
   const unitBox = new BoxGeometry(1, 1, 1);
@@ -908,47 +1039,166 @@ export function createArchipelagoScene(
   group.add(cliffInst);
   disposables.push(unitBox, cliffMat, cliffInst);
 
+  const bakeMergedVoxelPlacements = (
+    items: ReadonlyArray<{ geo: BufferGeometry; x: number; y: number; z: number; ry: number; sc: number; tint?: number }>,
+  ): BufferGeometry | null => {
+    if (items.length === 0) return null;
+    let totalV = 0;
+    let totalI = 0;
+    for (let i = 0; i < items.length; i++) {
+      const g = items[i]!.geo;
+      totalV += g.getAttribute('position').count;
+      totalI += g.getIndex()!.count;
+    }
+    const pos = new Float32Array(totalV * 3);
+    const norm = new Float32Array(totalV * 3);
+    const col = new Float32Array(totalV * 3);
+    const uv = new Float32Array(totalV * 2);
+    const ao = new Float32Array(totalV);
+    const em = new Float32Array(totalV);
+    const idx = totalV > 65535 ? new Uint32Array(totalI) : new Uint16Array(totalI);
+    let vOff = 0;
+    let iOff = 0;
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!;
+      const g = it.geo;
+      const pa = g.getAttribute('position') as BufferAttribute;
+      const na = g.getAttribute('normal') as BufferAttribute;
+      const ca = g.getAttribute('color') as BufferAttribute;
+      const ua = g.getAttribute('uv') as BufferAttribute;
+      const aa = g.getAttribute('aAo') as BufferAttribute;
+      const ea = g.getAttribute('aEmissive') as BufferAttribute;
+      const ia = g.getIndex()!;
+      const cosR = Math.cos(it.ry);
+      const sinR = Math.sin(it.ry);
+      tmpColor.setHex(it.tint ?? 0xffffff);
+      const tr = tmpColor.r;
+      const tg = tmpColor.g;
+      const tb = tmpColor.b;
+      const pArr = pa.array as Float32Array;
+      const nArr = na.array as Float32Array;
+      const cArr = ca.array as Float32Array;
+      for (let v = 0; v < pa.count; v++) {
+        const vx = pArr[v * 3]! * it.sc;
+        const vy = pArr[v * 3 + 1]! * it.sc;
+        const vz = pArr[v * 3 + 2]! * it.sc;
+        const dv = (vOff + v) * 3;
+        pos[dv] = it.x + vx * cosR + vz * sinR;
+        pos[dv + 1] = it.y + vy;
+        pos[dv + 2] = it.z - vx * sinR + vz * cosR;
+        const nx = nArr[v * 3]!;
+        const ny = nArr[v * 3 + 1]!;
+        const nz = nArr[v * 3 + 2]!;
+        norm[dv] = nx * cosR + nz * sinR;
+        norm[dv + 1] = ny;
+        norm[dv + 2] = -nx * sinR + nz * cosR;
+        col[dv] = cArr[v * 3]! * tr;
+        col[dv + 1] = cArr[v * 3 + 1]! * tg;
+        col[dv + 2] = cArr[v * 3 + 2]! * tb;
+      }
+      uv.set(ua.array as Float32Array, vOff * 2);
+      ao.set(aa.array as Float32Array, vOff);
+      em.set(ea.array as Float32Array, vOff);
+      const iArr = ia.array as Uint16Array | Uint32Array;
+      for (let k = 0; k < ia.count; k++) {
+        idx[iOff + k] = iArr[k]! + vOff;
+      }
+      vOff += pa.count;
+      iOff += ia.count;
+    }
+    const merged = new BufferGeometry();
+    merged.setAttribute('position', new BufferAttribute(pos, 3));
+    merged.setAttribute('normal', new BufferAttribute(norm, 3));
+    merged.setAttribute('color', new BufferAttribute(col, 3));
+    merged.setAttribute('uv', new BufferAttribute(uv, 2));
+    merged.setAttribute('aAo', new BufferAttribute(ao, 1));
+    merged.setAttribute('aEmissive', new BufferAttribute(em, 1));
+    merged.setIndex(new BufferAttribute(idx, 1));
+    return merged;
+  };
+
+  const nearestZoneIndex = (z: number): number => {
+    let best = 0;
+    let bestDist = Infinity;
+    for (let zi = 0; zi < zoneVisualGroups.length; zi++) {
+      const d = Math.abs(zoneVisualGroups[zi]!.cz - z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = zi;
+      }
+    }
+    return best;
+  };
+
   const cypressGeo = bakeGoldenCypressGeometry();
-  const cypressInst = new InstancedMesh(cypressGeo, occVoxelMat, Math.max(1, allCypress.length));
-  cypressInst.frustumCulled = false;
-  cypressInst.castShadow = false;
-  cypressInst.receiveShadow = true;
+  const crystalGeo = bakeAuroraCrystalGeometry();
+  const lanternGeo = bakeCopperLanternGeometry();
+  const obeliskGeo = bakePortalObeliskGeometry();
+  const pylonGeo = bakeBridgeGatePylonGeometry();
+
+  // Group static foliage (occVoxelMat) & static metalwork/obelisks/pylons/portalBases (voxelMat) per zone -> 2 Meshes/zone total!
+  const zoneOccBuckets: Array<Array<{ geo: BufferGeometry; x: number; y: number; z: number; ry: number; sc: number; tint?: number }>> =
+    zoneVisualGroups.map(() => []);
+  const zoneTrimBuckets: Array<Array<{ geo: BufferGeometry; x: number; y: number; z: number; ry: number; sc: number; tint?: number }>> =
+    zoneVisualGroups.map(() => []);
+
   for (let i = 0; i < allCypress.length; i++) {
     const b = allCypress[i]!;
-    dummy.position.set(b.x, 0, b.z);
-    dummy.rotation.set(0, b.ry, 0);
-    dummy.scale.setScalar(b.sc);
-    dummy.updateMatrix();
-    cypressInst.setMatrixAt(i, dummy.matrix);
+    zoneOccBuckets[nearestZoneIndex(b.z)]!.push({ geo: cypressGeo, x: b.x, y: 0, z: b.z, ry: b.ry, sc: b.sc });
   }
-  cypressInst.count = allCypress.length;
-  cypressInst.instanceMatrix.needsUpdate = true;
-  group.add(cypressInst);
-  disposables.push(cypressGeo, cypressInst);
-
-  const crystalGeo = bakeAuroraCrystalGeometry();
-  const crystalInst = new InstancedMesh(crystalGeo, occVoxelMat, Math.max(1, allCrystals.length));
-  crystalInst.frustumCulled = false;
-  crystalInst.castShadow = false;
-  crystalInst.receiveShadow = true;
   for (let i = 0; i < allCrystals.length; i++) {
     const b = allCrystals[i]!;
-    dummy.position.set(b.x, 0, b.z);
-    dummy.rotation.set(0, b.ry, 0);
-    dummy.scale.setScalar(b.sc);
-    dummy.updateMatrix();
-    crystalInst.setMatrixAt(i, dummy.matrix);
+    zoneOccBuckets[nearestZoneIndex(b.z)]!.push({ geo: crystalGeo, x: b.x, y: 0, z: b.z, ry: b.ry, sc: b.sc });
   }
-  crystalInst.count = allCrystals.length;
-  crystalInst.instanceMatrix.needsUpdate = true;
-  group.add(crystalInst);
-  disposables.push(crystalGeo, crystalInst);
+  for (let i = 0; i < allLanterns.length; i++) {
+    const l = allLanterns[i]!;
+    zoneTrimBuckets[nearestZoneIndex(l.z)]!.push({ geo: lanternGeo, x: l.x, y: 0, z: l.z, ry: i * 0.78, sc: 1 });
+  }
+  for (let i = 0; i < portalObelisks.length; i++) {
+    const ob = portalObelisks[i]!;
+    zoneTrimBuckets[nearestZoneIndex(ob.z)]!.push({ geo: obeliskGeo, x: ob.x, y: 0, z: ob.z, ry: ob.ry, sc: 1, tint: ob.c });
+  }
+  for (let i = 0; i < bridgePylons.length; i++) {
+    const py = bridgePylons[i]!;
+    zoneTrimBuckets[nearestZoneIndex(py.z)]!.push({ geo: pylonGeo, x: py.x, y: 0, z: py.z, ry: py.ry, sc: 1 });
+  }
+  for (let pi = 0; pi < portalEntries.length; pi++) {
+    const entry = portalEntries[pi]!;
+    const pt = entry.spec;
+    zoneTrimBuckets[entry.zoneIdx]!.push({
+      geo: portalBaseGeo,
+      x: pt.x,
+      y: -0.02,
+      z: pt.z,
+      ry: 0,
+      sc: 1,
+      tint: entry.kind === 'descent' ? 0xff7088 : 0xffffff,
+    });
+  }
+  // Hide standalone portalBaseInst since all portal pedestals are now merged into their zone trim mesh (0 extra DC!)
+  group.remove(portalBaseInst);
 
-  // Batch ALL 16 Lanterns + 16 Lantern Glow Halos into TWO InstancedMeshes (saves 15 draw calls!)
-  const lanternGeo = bakeCopperLanternGeometry();
-  const lanternInst = new InstancedMesh(lanternGeo, voxelMat, Math.max(1, allLanterns.length));
-  lanternInst.frustumCulled = false;
-  lanternInst.castShadow = false;
+  for (let zi = 0; zi < zoneVisualGroups.length; zi++) {
+    const occMerged = bakeMergedVoxelPlacements(zoneOccBuckets[zi]!);
+    if (occMerged) {
+      const m = new Mesh(occMerged, occVoxelMat);
+      m.receiveShadow = true;
+      zoneVisualGroups[zi]!.grp.add(m);
+      disposables.push(occMerged);
+    }
+    const trimMerged = bakeMergedVoxelPlacements(zoneTrimBuckets[zi]!);
+    if (trimMerged) {
+      const m = new Mesh(trimMerged, voxelMat);
+      m.receiveShadow = true;
+      zoneVisualGroups[zi]!.grp.add(m);
+      disposables.push(trimMerged);
+    }
+  }
+  cypressGeo.dispose();
+  crystalGeo.dispose();
+  lanternGeo.dispose();
+  obeliskGeo.dispose();
+  pylonGeo.dispose();
 
   const glowTex = createSoftGlowTexture();
   const lanternGlowGeo = new PlaneGeometry(2.1, 2.1);
@@ -963,77 +1213,19 @@ export function createArchipelagoScene(
   });
   const lanternGlowInst = new InstancedMesh(lanternGlowGeo, lanternGlowMat, Math.max(1, allLanterns.length));
   lanternGlowInst.frustumCulled = false;
-
-  for (let i = 0; i < allLanterns.length; i++) {
-    const l = allLanterns[i]!;
-    dummy.position.set(l.x, 0, l.z);
-    dummy.rotation.set(0, i * 0.78, 0);
-    dummy.scale.setScalar(1);
-    dummy.updateMatrix();
-    lanternInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(l.x, 1.82, l.z);
-    dummy.rotation.set(-0.68, 0, 0);
-    dummy.scale.setScalar(1.0);
-    dummy.updateMatrix();
-    lanternGlowInst.setMatrixAt(i, dummy.matrix);
-    lanternGlowInst.setColorAt(i, tmpColor.setHex(l.color));
-  }
-  lanternInst.count = allLanterns.length;
-  lanternInst.instanceMatrix.needsUpdate = true;
-  lanternGlowInst.count = allLanterns.length;
-  lanternGlowInst.instanceMatrix.needsUpdate = true;
-  if (lanternGlowInst.instanceColor) lanternGlowInst.instanceColor.needsUpdate = true;
-  group.add(lanternInst, lanternGlowInst);
-  disposables.push(lanternGeo, lanternInst, glowTex, lanternGlowGeo, lanternGlowMat, lanternGlowInst);
-
-  // Sculpted Voxel Forged-Copper Portal Obelisks + Bridge Gate Pylons
-  const obeliskGeo = bakePortalObeliskGeometry();
-  const obeliskInst = new InstancedMesh(obeliskGeo, voxelMat, Math.max(1, portalObelisks.length));
-  obeliskInst.frustumCulled = false;
-  obeliskInst.castShadow = false;
-  obeliskInst.receiveShadow = true;
-  for (let i = 0; i < portalObelisks.length; i++) {
-    const ob = portalObelisks[i]!;
-    dummy.position.set(ob.x, 0, ob.z);
-    dummy.rotation.set(0, ob.ry, 0);
-    dummy.scale.setScalar(1.0);
-    dummy.updateMatrix();
-    obeliskInst.setMatrixAt(i, dummy.matrix);
-  }
-  obeliskInst.count = portalObelisks.length;
-  obeliskInst.instanceMatrix.needsUpdate = true;
-  group.add(obeliskInst);
-  disposables.push(obeliskGeo, obeliskInst);
-
-  const pylonGeo = bakeBridgeGatePylonGeometry();
-  const pylonInst = new InstancedMesh(pylonGeo, voxelMat, Math.max(1, bridgePylons.length));
-  pylonInst.frustumCulled = false;
-  pylonInst.castShadow = false;
-  pylonInst.receiveShadow = true;
-  for (let i = 0; i < bridgePylons.length; i++) {
-    const py = bridgePylons[i]!;
-    dummy.position.set(py.x, 0, py.z);
-    dummy.rotation.set(0, py.ry, 0);
-    dummy.scale.setScalar(1.0);
-    dummy.updateMatrix();
-    pylonInst.setMatrixAt(i, dummy.matrix);
-  }
-  pylonInst.count = bridgePylons.length;
-  pylonInst.instanceMatrix.needsUpdate = true;
-  group.add(pylonInst);
-  disposables.push(pylonGeo, pylonInst);
+  group.add(lanternGlowInst);
+  disposables.push(glowTex, lanternGlowGeo, lanternGlowMat, lanternGlowInst);
 
   let lastWindowZ = 1e9;
   const syncFocusWindow = (focusZ: number): void => {
-    if (Math.abs(focusZ - lastWindowZ) < 4.0) return;
+    if (Math.abs(focusZ - lastWindowZ) < 2.5) return;
     lastWindowZ = focusZ;
-    const inZ = (z: number, pad = 0): boolean => z >= focusZ - 38 - pad && z <= focusZ + 24 + pad;
+    const inZ = (z: number, pad = 0): boolean => z >= focusZ - 26 - pad && z <= focusZ + 14 + pad;
     for (let i = 0; i < zoneVisualGroups.length; i++) {
-      zoneVisualGroups[i]!.grp.visible = inZ(zoneVisualGroups[i]!.cz, 18);
+      zoneVisualGroups[i]!.grp.visible = inZ(zoneVisualGroups[i]!.cz, 13);
     }
     for (let i = 0; i < bridgeVisualGroups.length; i++) {
-      bridgeVisualGroups[i]!.grp.visible = inZ(bridgeVisualGroups[i]!.mz, 12);
+      bridgeVisualGroups[i]!.grp.visible = inZ(bridgeVisualGroups[i]!.mz, 9);
     }
 
     let cCnt = 0;
@@ -1053,44 +1245,10 @@ export function createArchipelagoScene(
     cliffInst.instanceMatrix.needsUpdate = true;
     if (cliffInst.instanceColor) cliffInst.instanceColor.needsUpdate = true;
 
-    let tCnt = 0;
-    for (let i = 0; i < allCypress.length; i++) {
-      const b = allCypress[i]!;
-      if (!inZ(b.z, 4)) continue;
-      dummy.position.set(b.x, 0, b.z);
-      dummy.rotation.set(0, b.ry, 0);
-      dummy.scale.setScalar(b.sc);
-      dummy.updateMatrix();
-      cypressInst.setMatrixAt(tCnt++, dummy.matrix);
-    }
-    cypressInst.count = tCnt;
-    cypressInst.visible = tCnt > 0;
-    if (tCnt > 0) cypressInst.instanceMatrix.needsUpdate = true;
-
-    let crCnt = 0;
-    for (let i = 0; i < allCrystals.length; i++) {
-      const b = allCrystals[i]!;
-      if (!inZ(b.z, 4)) continue;
-      dummy.position.set(b.x, 0, b.z);
-      dummy.rotation.set(0, b.ry, 0);
-      dummy.scale.setScalar(b.sc);
-      dummy.updateMatrix();
-      crystalInst.setMatrixAt(crCnt++, dummy.matrix);
-    }
-    crystalInst.count = crCnt;
-    crystalInst.visible = crCnt > 0;
-    if (crCnt > 0) crystalInst.instanceMatrix.needsUpdate = true;
-
     let lCnt = 0;
     for (let i = 0; i < allLanterns.length; i++) {
       const l = allLanterns[i]!;
       if (!inZ(l.z, 4)) continue;
-      dummy.position.set(l.x, 0, l.z);
-      dummy.rotation.set(0, i * 0.78, 0);
-      dummy.scale.setScalar(1);
-      dummy.updateMatrix();
-      lanternInst.setMatrixAt(lCnt, dummy.matrix);
-
       dummy.position.set(l.x, 1.82, l.z);
       dummy.rotation.set(-0.68, 0, 0);
       dummy.scale.setScalar(1.0);
@@ -1099,43 +1257,28 @@ export function createArchipelagoScene(
       lanternGlowInst.setColorAt(lCnt, tmpColor.setHex(l.color));
       lCnt++;
     }
-    lanternInst.count = lCnt;
-    lanternInst.visible = lCnt > 0;
     lanternGlowInst.count = lCnt;
     lanternGlowInst.visible = lCnt > 0;
     if (lCnt > 0) {
-      lanternInst.instanceMatrix.needsUpdate = true;
       lanternGlowInst.instanceMatrix.needsUpdate = true;
       if (lanternGlowInst.instanceColor) lanternGlowInst.instanceColor.needsUpdate = true;
     }
 
-    let oCnt = 0;
-    for (let i = 0; i < portalObelisks.length; i++) {
-      const ob = portalObelisks[i]!;
-      if (!inZ(ob.z, 4)) continue;
-      dummy.position.set(ob.x, 0, ob.z);
-      dummy.rotation.set(0, ob.ry, 0);
-      dummy.scale.setScalar(1.0);
-      dummy.updateMatrix();
-      obeliskInst.setMatrixAt(oCnt++, dummy.matrix);
+    if (fuseChannelInst) {
+      let fCnt = 0;
+      for (let i = 0; i < fuseSegments.length; i++) {
+        const fs = fuseSegments[i]!;
+        if (!inZ(fs.z, 6)) continue;
+        dummy.position.set(fs.x, 0.01, fs.z);
+        dummy.rotation.set(0, fs.ry, 0);
+        dummy.scale.set(1.0, 1.0, fs.scZ);
+        dummy.updateMatrix();
+        fuseChannelInst.setMatrixAt(fCnt++, dummy.matrix);
+      }
+      fuseChannelInst.count = fCnt;
+      fuseChannelInst.visible = fCnt > 0;
+      if (fCnt > 0) fuseChannelInst.instanceMatrix.needsUpdate = true;
     }
-    obeliskInst.count = oCnt;
-    obeliskInst.visible = oCnt > 0;
-    if (oCnt > 0) obeliskInst.instanceMatrix.needsUpdate = true;
-
-    let pCnt = 0;
-    for (let i = 0; i < bridgePylons.length; i++) {
-      const py = bridgePylons[i]!;
-      if (!inZ(py.z, 4)) continue;
-      dummy.position.set(py.x, 0, py.z);
-      dummy.rotation.set(0, py.ry, 0);
-      dummy.scale.setScalar(1.0);
-      dummy.updateMatrix();
-      pylonInst.setMatrixAt(pCnt++, dummy.matrix);
-    }
-    pylonInst.count = pCnt;
-    pylonInst.visible = pCnt > 0;
-    if (pCnt > 0) pylonInst.instanceMatrix.needsUpdate = true;
   };
   syncFocusWindow(0);
 
@@ -1149,6 +1292,9 @@ export function createArchipelagoScene(
       extractingStage: number,
       extractionProgress: number,
       focusZ = 0,
+      descentProgress = 0,
+      glazePulses = [],
+      windStates = [],
     ) {
       syncFocusWindow(focusZ);
       timeUniform.value = time;
@@ -1171,38 +1317,146 @@ export function createArchipelagoScene(
       for (let i = 0; i < portalVisuals.length; i++) {
         const pv = portalVisuals[i]!;
         const zone = liveMap.zones[pv.stageIndex - 1];
-        const active = Boolean(zone?.portal.active);
-        const channeling = active && extractingStage === pv.stageIndex && extractionProgress > 0.01;
-        const isBossPortal = pv.stageIndex === 4;
+        const isDescent = pv.kind === 'descent';
+        const spec = isDescent ? zone?.descentPortal : zone?.portal;
+        const active = Boolean(spec?.active && spec?.enabled);
+        const prog = isDescent
+          ? descentProgress
+          : extractingStage === pv.stageIndex
+            ? extractionProgress
+            : 0;
+        const channeling = active && prog > 0.01;
 
-        pv.outerRing.rotation.y = time * (channeling ? 3.8 : active ? 1.5 : 0.35);
-        pv.outerMat.color.setHex(channeling ? 0xffe066 : isBossPortal && active ? 0xffd866 : 0x3df5b0);
-        pv.outerMat.opacity = active ? 0.78 + Math.sin(time * 5.5) * 0.16 : 0.24;
+        pv.outerRing.visible = active;
+        if (active) {
+          pv.outerRing.rotation.y = time * (channeling ? 4.0 : 1.6);
+          if (isDescent) {
+            pv.outerMat.color.setHex(channeling ? 0xff9b38 : 0xff3b6b);
+          } else {
+            pv.outerMat.color.setHex(channeling ? 0xffe066 : pv.stageIndex === 4 ? 0x42ffc0 : 0x3df5b0);
+          }
+          pv.outerMat.opacity = 0.8 + Math.sin(time * 5.5) * 0.16;
+        }
         pv.innerDisc.visible = active;
         if (active) {
-          pv.innerMat.opacity = 0.28 + Math.sin(time * 4.5) * 0.08;
+          pv.innerMat.opacity = 0.28 + Math.sin(time * 4.8) * 0.09;
         }
 
         pv.beamMesh.visible = active;
         if (active) {
-          pv.beamMesh.rotation.y = time * (channeling ? 2.4 : 0.85);
-          const sc = channeling ? 1.0 + extractionProgress * 0.24 : 1.0;
+          pv.beamMesh.rotation.y = time * (channeling ? 2.5 : 0.9) * (isDescent ? -1 : 1);
+          const sc = channeling ? 1.0 + prog * 0.26 : 1.0;
           pv.beamMesh.scale.set(sc, 1, sc);
           (pv.beamMat.uniforms.uColor!.value as Color).setHex(
-            channeling ? 0xffe066 : isBossPortal ? 0xffd866 : 0x3df5b0,
+            isDescent
+              ? channeling
+                ? 0xff9436
+                : 0xff3b6b
+              : channeling
+                ? 0xffe066
+                : 0x3df5b0,
           );
           pv.beamMat.uniforms.uIntensity!.value = channeling
-            ? 0.58 + extractionProgress * 0.32
-            : 0.38 + Math.sin(time * 4.0) * 0.06;
+            ? 0.62 + prog * 0.34
+            : 0.4 + Math.sin(time * 4.0) * 0.07;
         }
 
         pv.progressRing.visible = channeling;
         if (channeling) {
-          const progScale = 0.3 + extractionProgress * 0.92;
+          const progScale = 0.3 + prog * 0.92;
           pv.progressRing.scale.set(progScale, 1, progScale);
-          pv.progressMat.opacity = 0.88;
+          pv.progressMat.opacity = 0.9;
         }
       }
+
+      // Ch 2: Animate live molten-glaze fuse pulses racing along channels!
+      if (fusePulseInst) {
+        const pCount = Math.min(16, glazePulses.length);
+        fusePulseInst.count = pCount;
+        fusePulseInst.visible = pCount > 0;
+        for (let i = 0; i < pCount; i++) {
+          const gp = glazePulses[i]!;
+          const t = Math.max(0, Math.min(1, 1 - gp.timer / Math.max(0.01, gp.duration)));
+          const px = gp.fromX + (gp.toX - gp.fromX) * t;
+          const pz = gp.fromZ + (gp.toZ - gp.fromZ) * t;
+          const pulseScale = 0.95 + Math.sin(time * 24 + i) * 0.22;
+          dummy.position.set(px, 0.12, pz);
+          dummy.rotation.set(0, Math.atan2(gp.toX - gp.fromX, gp.toZ - gp.fromZ), 0);
+          dummy.scale.setScalar(pulseScale);
+          dummy.updateMatrix();
+          fusePulseInst.setMatrixAt(i, dummy.matrix);
+        }
+        if (pCount > 0) fusePulseInst.instanceMatrix.needsUpdate = true;
+      }
+
+      // Ch 3: Animate wind-lane directional chevrons (calm -> 1.4s warning -> 2.4s active gale)
+      if (windChevronInst) {
+        let wIdx = 0;
+        const inZ = (z: number): boolean => z >= focusZ - 42 && z <= focusZ + 28;
+        for (let li = 0; li < windStates.length; li++) {
+          const ws = windStates[li]!;
+          const sp = ws.spec;
+          if (!inZ(sp.cz)) continue;
+          const ry = Math.atan2(sp.dirX, sp.dirZ);
+          const perpX = -sp.dirZ;
+          const perpZ = sp.dirX;
+          const speed = ws.phase === 'active' ? 9.5 : ws.phase === 'warning' ? 5.2 : 1.1;
+          const baseScale = ws.phase === 'active' ? 1.28 : ws.phase === 'warning' ? 1.06 : 0.62;
+          const colHex =
+            ws.phase === 'active'
+              ? 0xb8fff5
+              : ws.phase === 'warning'
+                ? Math.sin(time * 18) > 0
+                  ? 0xffd257
+                  : 0x6bf7ff
+                : 0x45a8a2;
+          for (let c = 0; c < chevronsPerLane; c++) {
+            const row = c < 3 ? -0.46 : 0.46;
+            const colSlot = (c % 3) / 3;
+            const travel = ((colSlot + time * (speed / Math.max(4, sp.halfLength * 2))) % 1) * 2 - 1;
+            const wx = sp.cx + sp.dirX * (travel * (sp.halfLength - 1.2)) + perpX * (row * sp.halfWidth);
+            const wz = sp.cz + sp.dirZ * (travel * (sp.halfLength - 1.2)) + perpZ * (row * sp.halfWidth);
+            dummy.position.set(wx, 0.06, wz);
+            dummy.rotation.set(0, ry, 0);
+            dummy.scale.setScalar(baseScale);
+            dummy.updateMatrix();
+            windChevronInst.setMatrixAt(wIdx, dummy.matrix);
+            windChevronInst.setColorAt(wIdx, tmpColor.setHex(colHex));
+            wIdx++;
+          }
+        }
+        windChevronInst.count = wIdx;
+        windChevronInst.visible = wIdx > 0;
+        if (wIdx > 0) {
+          windChevronInst.instanceMatrix.needsUpdate = true;
+          if (windChevronInst.instanceColor) windChevronInst.instanceColor.needsUpdate = true;
+        }
+      }
+
+      // Ch 5: Sync Celestial Balance Counterweight Plates (physical depression + golden charge glow)
+      if (balancePlateInst && liveMap.balancePlates.length > 0) {
+        for (let i = 0; i < liveMap.balancePlates.length; i++) {
+          const bp = liveMap.balancePlates[i]!;
+          const depressY = -0.095 * bp.charge;
+          dummy.position.set(bp.x, depressY, bp.z);
+          dummy.rotation.set(0, bp.charge * 0.25, 0);
+          dummy.scale.setScalar((bp.radius / 2.45) * (1 + bp.charge * 0.04));
+          dummy.updateMatrix();
+          balancePlateInst.setMatrixAt(i, dummy.matrix);
+          const hex =
+            bp.cooldown > 0
+              ? 0x76829e
+              : bp.charge > 0.15
+                ? Math.sin(time * 16) > 0
+                  ? 0xfff099
+                  : 0xffae42
+                : 0xffffff;
+          balancePlateInst.setColorAt(i, tmpColor.setHex(hex));
+        }
+        balancePlateInst.instanceMatrix.needsUpdate = true;
+        if (balancePlateInst.instanceColor) balancePlateInst.instanceColor.needsUpdate = true;
+      }
+
       lanternGlowMat.opacity = 0.44 + Math.sin(time * 3.1) * 0.06;
     },
     dispose() {
@@ -1213,7 +1467,10 @@ export function createArchipelagoScene(
   };
 }
 
-function getThemePalette(theme: IslandTheme): {
+function getThemePalette(
+  theme: IslandTheme,
+  chapter: ChapterId = 1,
+): {
   stoneA: number;
   stoneB: number;
   metal: number;
@@ -1221,6 +1478,31 @@ function getThemePalette(theme: IslandTheme): {
   rim: number;
   moss: number;
 } {
+  if (chapter === 2) {
+    // Ch 2: 熔釉双炉 — Dark Obsidian-Basalt Glaze Slabs & Molten Gold-Lava Seams
+    return theme === 'boss_sanctum'
+      ? { stoneA: 0x453238, stoneB: 0x2c1e24, metal: 0xff9a38, center: 0x211318, rim: 0x7a4232, moss: 0xc94e22 }
+      : { stoneA: 0x5c4648, stoneB: 0x3f2e32, metal: 0xf5842e, center: 0x2d1d22, rim: 0x8c523a, moss: 0xb84820 };
+  }
+  if (chapter === 3) {
+    // Ch 3: 裂风星环 — Wind-Eroded Celestial White-Jade & Celadon Marble
+    return theme === 'boss_sanctum'
+      ? { stoneA: 0xc8e2df, stoneB: 0x98bebe, metal: 0x4df5dc, center: 0x355c66, rim: 0x9ec8c8, moss: 0x2ab8a8 }
+      : { stoneA: 0xdeeeeb, stoneB: 0xb4d2cf, metal: 0x42e8d4, center: 0x426b75, rim: 0xb8dad6, moss: 0x359e96 };
+  }
+  if (chapter === 4) {
+    // Ch 4: 镜潮窑海 — Prism Violet-Silver Slate & Crystalline Mirror Quartz
+    return theme === 'boss_sanctum'
+      ? { stoneA: 0x78729e, stoneB: 0x524c78, metal: 0xd99eff, center: 0x2c2548, rim: 0x8e84b8, moss: 0x7856b8 }
+      : { stoneA: 0xb4b6d8, stoneB: 0x8688b2, metal: 0xc88cff, center: 0x3e3b68, rim: 0x9ea0c8, moss: 0x6b58a8 };
+  }
+  if (chapter === 5) {
+    // Ch 5: 天衡神枢 — Imperial Gilded Basalt & Sacred Celestial Gold
+    return theme === 'boss_sanctum'
+      ? { stoneA: 0x3f384a, stoneB: 0x282332, metal: 0xffcf4d, center: 0x1c1726, rim: 0x9c7834, moss: 0x9c3b2e }
+      : { stoneA: 0x544b5e, stoneB: 0x383142, metal: 0xf5be42, center: 0x251f30, rim: 0xab8438, moss: 0x8a5e28 };
+  }
+  // Ch 1: 赤铜前哨 — Warm Sunset Copper Sandstone & Verdigris Jade
   if (theme === 'kiln_bombs') {
     return {
       stoneA: 0xd6b092,
@@ -1259,6 +1541,67 @@ function getThemePalette(theme: IslandTheme): {
     rim: 0xcbc2ae,
     moss: 0x4d7c5a,
   };
+}
+
+function bakeGlazeChannelSegmentGeometry(): BufferGeometry {
+  const b = new VoxelGridBuilder(6, 2, 10);
+  // Dark obsidian curb rails + glowing molten magma-glaze groove
+  b.box(0, 0, 0, 1, 1, 9, 0x261c24);
+  b.box(4, 0, 0, 5, 1, 9, 0x261c24);
+  b.box(1, 0, 0, 4, 0, 9, 0xff7b26, 0.92);
+  b.box(2, 0, 1, 3, 1, 8, 0xffd257, 1.0);
+  return b.bake(0.115);
+}
+
+function bakeGlazePulseOrbGeometry(): BufferGeometry {
+  const b = new VoxelGridBuilder(8, 6, 8);
+  b.ellipsoid(3.5, 2.5, 3.5, 3.2, 2.0, 3.4, 0xff6b1a, 0.95);
+  b.ellipsoid(3.5, 3.2, 3.5, 2.0, 1.4, 2.2, 0xfff08a, 1.0);
+  return b.bake(0.13);
+}
+
+function bakeWindChevronGeometry(): BufferGeometry {
+  const b = new VoxelGridBuilder(12, 2, 12);
+  // Crisp V-shaped directional wind-vane arrow pointing toward +Z
+  for (let i = 0; i < 6; i++) {
+    b.box(5 - i, 0, 8 - i, 6 - i, 1, 10 - i, 0x6bf7e8, 0.92);
+    b.box(5 + i, 0, 8 - i, 6 + i, 1, 10 - i, 0x6bf7e8, 0.92);
+  }
+  b.box(5, 0, 9, 6, 1, 11, 0xe8fffb, 1.0);
+  return b.bake(0.12);
+}
+
+function bakeMirrorPanelGeometry(): BufferGeometry {
+  // Spans ~3.5m along X (28 * 0.125), ~2.25m tall (18 * 0.125), ~0.75m deep along Z (6 * 0.125)
+  const b = new VoxelGridBuilder(28, 18, 6);
+  // Heavy stepped star-slate plinth
+  b.box(0, 0, 0, 27, 2, 5, 0x252844);
+  b.box(1, 3, 1, 26, 4, 4, 0x3b3f68);
+  // Ornate violet-gold side pillars & top prism arch
+  b.box(1, 4, 1, 3, 16, 4, 0xc996ff, 0.35);
+  b.box(24, 4, 1, 26, 16, 4, 0xc996ff, 0.35);
+  b.box(1, 15, 1, 26, 16, 4, 0xe6b85c, 0.3);
+  b.box(11, 16, 1, 16, 17, 4, 0x9ef7ff, 0.9);
+  // High-gloss crystalline reflective mirror core (+Z and -Z faces)
+  b.box(4, 4, 2, 23, 14, 3, 0x8ae8ff, 0.88);
+  for (let d = 0; d < 9; d++) {
+    b.box(6 + d, 5 + d, 1, 8 + d, 6 + d, 4, 0xf2fbff, 1.0);
+  }
+  return b.bake(0.125);
+}
+
+function bakeBalancePlateGeometry(): BufferGeometry {
+  // ~4.9m diameter octagonal counterweight anvil pad (22 * 0.225)
+  const b = new VoxelGridBuilder(22, 3, 22);
+  b.cylinderY(10.5, 10.5, 10.2, 0, 0, 0x242034);
+  b.cylinderY(10.5, 10.5, 9.4, 1, 1, 0xd99b38);
+  b.cylinderY(10.5, 10.5, 7.8, 1, 1, 0x332c48);
+  b.cylinderY(10.5, 10.5, 5.2, 1, 2, 0xf5c857, 0.65);
+  b.cylinderY(10.5, 10.5, 2.8, 2, 2, 0xfff0a6, 0.95);
+  // Cross scale-beam inlays
+  b.box(10, 2, 2, 11, 2, 19, 0xffd866, 0.8);
+  b.box(2, 2, 10, 19, 2, 11, 0xffd866, 0.8);
+  return b.bake(0.225);
 }
 
 function bakePortalPedestalGeometry(): BufferGeometry {

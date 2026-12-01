@@ -321,4 +321,61 @@ describe('AuroraSession Shared Dual-Platform State Machine & Persistence Guardra
     expect(a.viewModel).toEqual(b.viewModel);
     expect(a.rawSaved).toBe(b.rawSaved);
   });
+
+  it('rejects locked chapter selection and permanently preserves earned Chapter Seal even when dying in D2 Abyss Descent', () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new AuroraSession({ storage });
+
+    // Starter vault only has Chapter 1 unlocked -> selecting Chapter 2..5 is rejected!
+    expect(session.getCampViewModel().unlockedChapter).toBe(1);
+    expect(session.getCampViewModel().chapters.length).toBe(5);
+    expect(session.dispatch({ type: 'select_chapter', chapter: 2 }).ok).toBe(false);
+    expect(session.getSelectedChapter()).toBe(1);
+
+    // Start Chapter 1 raid -> defeat Island 4 Boss -> enter Red Portal into D2 -> die in D2!
+    const { runId, world } = session.dispatch({ type: 'start_raid', seedOffset: 77 }).raidOutcome!;
+    expect(world.chapter).toBe(1);
+
+    // Loot 1 Epic weapon (Safe Box) + 1 Rare weapon (at-risk Backpack)
+    world.player.safeBox.push(makeWeaponGear('railgun', 'epic', `r${runId}_safe`));
+    world.player.backpack.push(makeWeaponGear('shotgun', 'rare', `r${runId}_risk`));
+
+    // Enter Island 4 and defeat Boss
+    world.unlockedStage = 4;
+    const z4 = world.map.zones[3]!;
+    world.player.x = z4.cx;
+    world.player.z = z4.cz + 8;
+    world.step(1 / 60, IDLE_INPUT);
+    for (const e of world.enemies) e.alive = false;
+    for (let i = 0; i < 110; i++) world.step(1 / 60, IDLE_INPUT);
+    if (world.phase === 'choosing_upgrade') world.pickUpgrade(0);
+    expect(world.chapterClearedThisRun).toBe(true);
+
+    // Step into Red Abyss Portal into D2, then suffer defeat in D2!
+    expect(world.descendToNextDepth()).toBe(true);
+    expect(world.depthTier).toBe(2);
+    world.phase = 'defeat';
+    world.player.hp = 0;
+
+    const defeatSettlement = world.getRaidSettlement();
+    expect(defeatSettlement.extracted).toBe(false);
+    expect(defeatSettlement.clearedChapter).toBe(1);
+
+    const commitRes = session.commitRaidSettlement(runId, defeatSettlement);
+    expect(commitRes.committed).toBe(true);
+
+    // Reload from persisted storage -> Safe Box item is kept, Backpack item is lost, AND Chapter 2 is UNLOCKED!
+    const reloaded = new AuroraSession({ storage });
+    const vm = reloaded.getCampViewModel();
+    expect(vm.clearedChapters).toEqual([1]);
+    expect(vm.unlockedChapter).toBe(2);
+    expect(reloaded.getVault().items.some((it) => it.uid === `r${runId}_safe`)).toBe(true);
+    expect(reloaded.getVault().items.some((it) => it.uid === `r${runId}_risk`)).toBe(false);
+
+    // Selecting Chapter 2 now succeeds and spawns Chapter 2 (熔釉双炉 / glaze_toad)!
+    expect(reloaded.dispatch({ type: 'select_chapter', chapter: 2 }).ok).toBe(true);
+    const r2 = reloaded.dispatch({ type: 'start_raid', seedOffset: 5 }).raidOutcome!;
+    expect(r2.world.chapter).toBe(2);
+    expect(r2.world.map.glazeFuses.length).toBeGreaterThan(0);
+  });
 });

@@ -25,6 +25,7 @@ export {
   parseStrictVaultV2,
   type AuroraSessionOptions,
   type CampViewModel,
+  type ChapterOptionView,
   type CodexItemView,
   type CommitSettlementOutcome,
   type MergeAllOutcome,

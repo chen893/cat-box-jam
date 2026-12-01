@@ -1,5 +1,6 @@
 import type { SeededRng } from './prng.ts';
 import type {
+  ChapterId,
   CoreRelicKind,
   DifficultyId,
   GearItem,
@@ -95,7 +96,7 @@ export const DIFFICULTY_INFO: Record<DifficultyId, DifficultyInfo> = {
     multLabel: '1.0×',
     rewardMult: 1.0,
     recommendedPower: 280,
-    dropSummary: '稳出绿/蓝 · 深岛偶出紫金',
+    dropSummary: '稳出绿/蓝 · 深岛出史诗紫装',
     affixSummary: '标准敌群 · 适合发育摸金',
   },
   hardcore: {
@@ -104,7 +105,7 @@ export const DIFFICULTY_INFO: Record<DifficultyId, DifficultyInfo> = {
     multLabel: '1.5×',
     rewardMult: 1.5,
     recommendedPower: 420,
-    dropSummary: '高爆蓝/紫 · 巨像高概率金装',
+    dropSummary: '高爆蓝/紫 · 首领稳出紫装',
     affixSummary: '星尘×1.5 · 精英护卫增援',
   },
   abyss: {
@@ -113,7 +114,7 @@ export const DIFFICULTY_INFO: Record<DifficultyId, DifficultyInfo> = {
     multLabel: '2.2×',
     rewardMult: 2.2,
     recommendedPower: 580,
-    dropSummary: '满地紫金 · 传世大金高爆',
+    dropSummary: '高爆史诗紫胚 · 3紫合1铸金装',
     affixSummary: '星尘×2.2 · 狂暴弹幕+双倍护卫',
   },
 };
@@ -287,73 +288,80 @@ export function getMergeKey(item: GearItem): string | null {
   return null;
 }
 
-/** Roll rarity by Island danger level (1..4), source (mob/crate/boss), and difficulty */
+/**
+ * Roll rarity by Island danger level (1..4), source (mob/crate/boss), difficulty, chapter (1..5), and depthTier.
+ * HARD ECONOMY GUARDRAIL: Direct drops are strictly capped at `epic` (0% `legendary`).
+ * `legendary` gear can ONLY be forged via 3-to-1 merge of 3 identical `epic` items!
+ */
 export function rollLootRarity(
   rng: SeededRng,
   stageIndex: number,
   source: 'enemy' | 'crate' | 'boss',
   difficulty: DifficultyId,
+  chapter: ChapterId = 1,
+  depthTier = 1,
 ): LootRarity {
-  const diffBoost = difficulty === 'abyss' ? 0.22 : difficulty === 'hardcore' ? 0.11 : 0;
-  const r = Math.min(0.9999, rng.next() + diffBoost);
+  const diffBoost = difficulty === 'abyss' ? 0.16 : difficulty === 'hardcore' ? 0.08 : 0;
+  const chapterBoost = Math.max(0, chapter - 1) * 0.045;
+  const depthBoost = Math.max(0, depthTier - 1) * 0.09;
+  const r = Math.min(0.9999, rng.next() + diffBoost + chapterBoost + depthBoost);
 
   if (source === 'boss') {
-    if (r > 0.82) return 'legendary';
-    if (r > 0.34) return 'epic';
+    if (r > 0.36) return 'epic';
     return 'rare';
   }
 
   if (source === 'crate') {
     if (stageIndex >= 4) {
-      if (r > 0.84) return 'legendary';
-      if (r > 0.38) return 'epic';
+      if (r > 0.42) return 'epic';
       return 'rare';
     }
     if (stageIndex === 3) {
-      if (r > 0.94) return 'legendary';
-      if (r > 0.58) return 'epic';
+      if (r > 0.6) return 'epic';
       if (r > 0.16) return 'rare';
       return 'uncommon';
     }
     if (stageIndex === 2) {
-      if (r > 0.9) return 'epic';
-      if (r > 0.46) return 'rare';
+      if (r > 0.86) return 'epic';
+      if (r > 0.44) return 'rare';
       if (r > 0.1) return 'uncommon';
       return 'common';
     }
-    // Island 1 crate: clean Common/Uncommon starter loot with exciting 10% Rare jackpot!
-    if (r > 0.9) return 'rare';
-    if (r > 0.34) return 'uncommon';
+    // Island 1 crate: clean Common/Uncommon starter loot with Rare/Epic upside in higher chapters/depths
+    if (r > 0.96) return 'epic';
+    if (r > 0.86) return 'rare';
+    if (r > 0.32) return 'uncommon';
     return 'common';
   }
 
   // Regular / Elite enemy drops
   if (stageIndex >= 4) {
-    if (r > 0.93) return 'legendary';
     if (r > 0.62) return 'epic';
     if (r > 0.24) return 'rare';
     return 'uncommon';
   }
   if (stageIndex === 3) {
-    if (r > 0.97) return 'legendary';
-    if (r > 0.76) return 'epic';
-    if (r > 0.36) return 'rare';
+    if (r > 0.74) return 'epic';
+    if (r > 0.34) return 'rare';
     return 'uncommon';
   }
   if (stageIndex === 2) {
-    if (r > 0.94) return 'epic';
-    if (r > 0.58) return 'rare';
+    if (r > 0.9) return 'epic';
+    if (r > 0.56) return 'rare';
     if (r > 0.2) return 'uncommon';
     return 'common';
   }
-  if (r > 0.93) return 'rare';
-  if (r > 0.5) return 'uncommon';
+  if (r > 0.9) return 'rare';
+  if (r > 0.48) return 'uncommon';
   return 'common';
 }
 
 export interface RollLootOptions {
   uid: string;
   trackedWeaponId?: WeaponId | null;
+  chapter?: ChapterId;
+  depthTier?: number;
+  isElite?: boolean;
 }
 
 export function rollLootItem(
@@ -363,22 +371,26 @@ export function rollLootItem(
   difficulty: DifficultyId,
   options: RollLootOptions,
 ): GearItem {
-  const rarity = rollLootRarity(rng, stageIndex, source, difficulty);
+  const chapter = options.chapter ?? 1;
+  const depthTier = options.depthTier ?? 1;
+  const eliteDepthOffset = options.isElite && depthTier >= 2 ? 1 : 0;
+  const rarity = rollLootRarity(rng, stageIndex, source, difficulty, chapter, depthTier + eliteDepthOffset);
   const rollType = rng.next();
+  const valuableThreshold = depthTier >= 2 && (source === 'boss' || options.isElite) ? 0.44 : 0.36;
 
-  // High-value extraction valuables (~36% of drops), weapons (~42%), core relics (~22%)
-  if (rollType < 0.36) {
+  // High-value extraction valuables (~36-44% of drops), weapons (~42%), core relics (~22%)
+  if (rollType < valuableThreshold) {
     const valKind: ValuableKind =
-      rarity === 'legendary'
-        ? 'celestial_seal'
-        : rarity === 'epic'
-          ? 'kiln_heart'
-          : rarity === 'rare'
-            ? 'astrolabe'
-            : 'shard';
+      rarity === 'epic'
+        ? depthTier >= 2 && rng.next() < 0.35
+          ? 'celestial_seal'
+          : 'kiln_heart'
+        : rarity === 'rare'
+          ? 'astrolabe'
+          : 'shard';
     return makeValuableGear(valKind, rarity, options.uid);
   }
-  if (rollType < 0.78) {
+  if (rollType < Math.min(0.84, valuableThreshold + 0.42)) {
     const weapons: WeaponId[] = ['pistol', 'shotgun', 'railgun'];
     const tracked = options.trackedWeaponId ?? null;
     if (tracked && weapons.includes(tracked)) {
@@ -425,6 +437,7 @@ export function createStarterVault(): VaultState {
     equippedCoreUid: starterCore.uid,
     trackedWeaponId: null,
     unlockedChapter: 1,
+    selectedChapter: 1,
     clearedChapters: [],
     committedRunIds: [],
     consumedAdKeys: [],

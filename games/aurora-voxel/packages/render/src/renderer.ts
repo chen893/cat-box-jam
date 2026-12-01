@@ -2,7 +2,6 @@ import {
   ACESFilmicToneMapping,
   AdditiveBlending,
   BoxGeometry,
-  type BufferGeometry,
   CircleGeometry,
   Color,
   CylinderGeometry,
@@ -14,9 +13,7 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
-  NormalBlending,
   Object3D,
-  PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
   RingGeometry,
@@ -27,12 +24,15 @@ import {
   WebGLRenderer,
 } from 'three';
 import {
+  ABYSS_DESCENT_DURATION,
+  BOSS_EXTRACT_DURATION,
+  HOLDOUT_EXTRACTION_DURATION,
   RARITY_META,
   type AuroraWorld,
   type AutoTargetInfo,
+  type BossId,
   type EnemyKind,
   type PickupKind,
-  type ProjectileKind,
   type PropKind,
   type SimEvent,
   type WeaponId,
@@ -100,21 +100,16 @@ interface PropWobbleState {
 const MAX_ENEMIES_PER_KIND = 20;
 const MAX_PROPS_PER_KIND = 64;
 const MAX_PROJ_PER_KIND = 72;
-const ENEMY_KINDS: readonly EnemyKind[] = ['roller', 'prism', 'sentinel', 'sniper', 'bomber', 'boss'];
+const REGULAR_ENEMY_KINDS: readonly Exclude<EnemyKind, 'boss'>[] = [
+  'roller',
+  'prism',
+  'sentinel',
+  'sniper',
+  'bomber',
+];
 const PROP_KINDS: readonly PropKind[] = ['jar', 'pillar', 'parapet', 'brazier'];
 const PICKUP_KINDS: readonly PickupKind[] = ['stardust', 'heal', 'chest', 'loot'];
 const WEAPON_IDS: readonly WeaponId[] = ['pistol', 'shotgun', 'railgun'];
-const PROJ_KINDS: readonly ProjectileKind[] = [
-  'player_spark',
-  'player_overcharge',
-  'player_rail',
-  'player_missile',
-  'enemy_orb',
-  'enemy_parryable',
-  'enemy_sniper',
-  'reflected_siege',
-  'grenade',
-];
 
 export class AuroraRenderer {
   private readonly host: RenderHost;
@@ -131,32 +126,35 @@ export class AuroraRenderer {
 
   // Batched InstancedMeshes for Props across ALL 4 islands
   private readonly propInst: Record<PropKind, InstancedMesh>;
-  private readonly propShadowInst: InstancedMesh;
   private readonly propWobbles = new Map<number, PropWobbleState>();
 
-  // Batched InstancedMeshes for all 6 Enemy kinds
-  private readonly enemyInst: Record<EnemyKind, InstancedMesh>;
-  private readonly enemyShadowInst: InstancedMesh;
-  private readonly enemyTelegraphInst: InstancedMesh;
-  private readonly enemyHpBgInst: InstancedMesh;
-  private readonly enemyHpFillInst: InstancedMesh;
+  // Unified Ground Contact Shadow & Ground Tactical Ring Batches (saves 7+ Draw Calls per frame!)
+  private readonly groundShadowInst: InstancedMesh;
+  private readonly groundRingInst: InstancedMesh;
 
-  // Batched InstancedMeshes for all 9 Projectile kinds
-  private readonly projInst: Record<ProjectileKind, InstancedMesh>;
-  private readonly projShadowInst: InstancedMesh;
-  private readonly projParryRingInst: InstancedMesh;
+  // Batched InstancedMeshes for all regular Enemy kinds + Dedicated Multi-Part Micro-Voxel Boss Rig!
+  private readonly enemyInst: Record<Exclude<EnemyKind, 'boss'>, InstancedMesh>;
+  private readonly bossVisualGroup: Group;
+  private readonly bossBodyMesh: Mesh;
+  private readonly bossSubMesh: Mesh;
+  private readonly bossVoxelMat: ReturnType<typeof createStylizedVoxelMaterial>;
+  private currentBossId: BossId = 'bronze_colossus';
+  private windParticleTimer = 0;
+  private inhaleParticleTimer = 0;
+  private readonly enemyHpBarInst: InstancedMesh;
+
+  // Batched InstancedMeshes for Projectiles (Box bolts + Sphere orbs + 2 Voxel specials = max 4 DC!)
+  private readonly boltProjInst: InstancedMesh;
+  private readonly orbProjInst: InstancedMesh;
+  private readonly missileProjInst: InstancedMesh;
+  private readonly parryOrbProjInst: InstancedMesh;
 
   // Batched Sculpted Voxel Floor Pickups (Stardust Crystal, Emerald Heal Vial, Ornate Star Chest, Rarity Loot!)
   private readonly pickupInst: Record<PickupKind, InstancedMesh>;
-  private readonly pickupRingInst: InstancedMesh;
   private readonly lootBeamInst: InstancedMesh;
   private readonly heroOccPos = new Vector3(0, 0, 999);
 
-  // Grenade landing blast ring, Hero Parry/Overdrive aura ring & Sovereign Boss Astrolabe Halo!
-  private readonly grenadeRing: Mesh;
-  private readonly grenadeRingMat: MeshBasicMaterial;
-  private readonly heroAuraRing: Mesh;
-  private readonly heroAuraMat: MeshBasicMaterial;
+  // Sovereign Boss Astrolabe Halo!
   private readonly bossHaloGroup: Group;
   private readonly bossHaloOuter: Mesh;
   private readonly bossHaloInner: Mesh;
@@ -207,8 +205,7 @@ export class AuroraRenderer {
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.shadowMap.enabled = false;
 
     this.scene = new Scene();
     this.scene.background = new Color(0x0b1020);
@@ -222,7 +219,7 @@ export class AuroraRenderer {
 
     this.keyLight = new DirectionalLight(0xfff1d6, 1.38);
     this.keyLight.position.set(-16, 28, 15);
-    this.keyLight.castShadow = true;
+    this.keyLight.castShadow = false;
     const shadowRes = host.getWidth() < 900 ? 512 : 1024;
     this.keyLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.keyLight.shadow.camera.left = -26;
@@ -240,7 +237,8 @@ export class AuroraRenderer {
     rimLight.position.set(20, 14, -22);
     this.scene.add(rimLight);
 
-    this.sky = createSkyBackdrop(world.getActiveZone().theme);
+    this.sky = createSkyBackdrop(world.getActiveZone().theme, world.chapter);
+    (this.scene.background as Color).setHex(this.sky.getFogColor());
     this.scene.add(this.sky.group);
 
     this.archipelago = createArchipelagoScene(world.map, this.heroOccPos);
@@ -262,7 +260,7 @@ export class AuroraRenderer {
     const makePropInst = (kind: PropKind): InstancedMesh => {
       const mat = kind === 'pillar' ? occVoxelMat : sharedVoxelMat;
       const inst = new InstancedMesh(lib.props[kind], mat, MAX_PROPS_PER_KIND);
-      inst.castShadow = kind === 'pillar';
+      inst.castShadow = false;
       inst.receiveShadow = true;
       inst.frustumCulled = false;
       inst.count = 0;
@@ -278,25 +276,40 @@ export class AuroraRenderer {
       brazier: makePropInst('brazier'),
     };
 
-    const totalPropSlots = MAX_PROPS_PER_KIND * 3;
-    this.propShadowInst = new InstancedMesh(
-      new PlaneGeometry(1.6, 1.6).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.52 }),
-      totalPropSlots,
+    const totalShadowSlots = 480;
+    this.groundShadowInst = new InstancedMesh(
+      new PlaneGeometry(1.5, 1.5).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.56 }),
+      totalShadowSlots,
     );
-    this.propShadowInst.frustumCulled = false;
-    this.propShadowInst.count = 0;
-    this.propShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.propShadowInst);
+    this.groundShadowInst.frustumCulled = false;
+    this.groundShadowInst.count = 0;
+    this.groundShadowInst.visible = false;
+    this.groundShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.groundShadowInst);
 
-    // 2. Batched Enemies (6 kinds! Towering Boss & Sentinels cast directional shadows; all 6 cast soft contact shadows)
-    const makeEnemyInst = (kind: EnemyKind): InstancedMesh => {
-      const inst = new InstancedMesh(
-        lib.enemies[kind],
-        sharedVoxelMat,
-        kind === 'boss' ? 2 : MAX_ENEMIES_PER_KIND,
-      );
-      inst.castShadow = kind === 'boss' || kind === 'sentinel';
+    this.groundRingInst = new InstancedMesh(
+      new RingGeometry(0.84, 1.0, 28).rotateX(-Math.PI / 2),
+      new MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.78,
+        side: DoubleSide,
+        blending: AdditiveBlending,
+        depthWrite: false,
+      }),
+      192,
+    );
+    this.groundRingInst.frustumCulled = false;
+    this.groundRingInst.count = 0;
+    this.groundRingInst.visible = false;
+    this.groundRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.groundRingInst);
+
+    // 2. Batched Regular Enemies + Dedicated Multi-Part Micro-Voxel Boss Rig (5 distinct Boss silhouettes!)
+    const makeEnemyInst = (kind: Exclude<EnemyKind, 'boss'>): InstancedMesh => {
+      const inst = new InstancedMesh(lib.enemies[kind], sharedVoxelMat, MAX_ENEMIES_PER_KIND);
+      inst.castShadow = false;
       inst.receiveShadow = true;
       inst.frustumCulled = false;
       inst.count = 0;
@@ -311,119 +324,68 @@ export class AuroraRenderer {
       sentinel: makeEnemyInst('sentinel'),
       sniper: makeEnemyInst('sniper'),
       bomber: makeEnemyInst('bomber'),
-      boss: makeEnemyInst('boss'),
     };
+
+    this.bossVoxelMat = createStylizedVoxelMaterial({ withFlashUniform: true });
+    this.bossVisualGroup = new Group();
+    this.bossVisualGroup.visible = false;
+    this.bossBodyMesh = new Mesh(lib.bossBodies.bronze_colossus, this.bossVoxelMat);
+    this.bossBodyMesh.castShadow = true;
+    this.bossBodyMesh.receiveShadow = true;
+    this.bossSubMesh = new Mesh(lib.bossSubParts.bronze_colossus, this.bossVoxelMat);
+    this.bossSubMesh.castShadow = true;
+    this.bossSubMesh.receiveShadow = true;
+    this.bossVisualGroup.add(this.bossBodyMesh, this.bossSubMesh);
+    this.scene.add(this.bossVisualGroup);
 
     const totalEnemySlots = MAX_ENEMIES_PER_KIND * 5 + 2;
-    this.enemyShadowInst = new InstancedMesh(
-      new PlaneGeometry(1.4, 1.4).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({ map: this.shadowTex, transparent: true, depthWrite: false, opacity: 0.6 }),
-      totalEnemySlots,
-    );
-    this.enemyShadowInst.frustumCulled = false;
-    this.enemyShadowInst.count = 0;
-    this.enemyShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.enemyShadowInst);
-
-    this.enemyTelegraphInst = new InstancedMesh(
-      new RingGeometry(0.89, 1.0, 28).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.72,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      }),
-      MAX_ENEMIES_PER_KIND * 2,
-    );
-    this.enemyTelegraphInst.frustumCulled = false;
-    this.enemyTelegraphInst.count = 0;
-    this.enemyTelegraphInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.enemyTelegraphInst);
-
-    this.enemyHpBgInst = new InstancedMesh(
+    this.enemyHpBarInst = new InstancedMesh(
       new PlaneGeometry(1.0, 0.13),
-      new MeshBasicMaterial({ color: 0x0b1020, side: DoubleSide }),
-      totalEnemySlots,
-    );
-    this.enemyHpBgInst.frustumCulled = false;
-    this.enemyHpBgInst.count = 0;
-    this.enemyHpBgInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.enemyHpBgInst);
-
-    this.enemyHpFillInst = new InstancedMesh(
-      new PlaneGeometry(0.92, 0.075),
       new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide }),
-      totalEnemySlots,
+      totalEnemySlots * 2,
     );
-    this.enemyHpFillInst.frustumCulled = false;
-    this.enemyHpFillInst.count = 0;
-    this.enemyHpFillInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.enemyHpFillInst);
+    this.enemyHpBarInst.frustumCulled = false;
+    this.enemyHpBarInst.count = 0;
+    this.enemyHpBarInst.visible = false;
+    this.enemyHpBarInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.enemyHpBarInst);
 
-    // 3. Batched Projectiles (9 kinds!)
-    const makeProjInst = (
-      geo: BoxGeometry | SphereGeometry | BufferGeometry,
-      colorHex: number,
-      useVoxelMat = false,
-      additive = false,
-    ): InstancedMesh => {
-      const mat = useVoxelMat
-        ? sharedVoxelMat
-        : new MeshBasicMaterial({
-            color: colorHex,
-            transparent: additive,
-            opacity: additive ? 0.92 : 1.0,
-            blending: additive ? AdditiveBlending : NormalBlending,
-          });
-      const inst = new InstancedMesh(geo, mat, MAX_PROJ_PER_KIND);
-      inst.frustumCulled = false;
-      inst.count = 0;
-      inst.instanceMatrix.setUsage(DynamicDrawUsage);
-      this.scene.add(inst);
-      return inst;
-    };
-
-    this.projInst = {
-      player_spark: makeProjInst(new BoxGeometry(0.16, 0.16, 1.45), 0x6df7f0),
-      player_overcharge: makeProjInst(new BoxGeometry(0.24, 0.24, 1.9), 0xffe066),
-      player_rail: makeProjInst(new BoxGeometry(0.22, 0.22, 3.6), 0x9ffffc),
-      player_missile: makeProjInst(lib.missile, 0xffffff, true),
-      enemy_orb: makeProjInst(new SphereGeometry(0.29, 10, 10), 0xff3e6c),
-      enemy_parryable: makeProjInst(lib.parryOrb, 0xffe066, true),
-      enemy_sniper: makeProjInst(new BoxGeometry(0.18, 0.18, 3.2), 0xff2a5f),
-      reflected_siege: makeProjInst(new SphereGeometry(0.62, 12, 12), 0x4df0e6),
-      grenade: makeProjInst(new SphereGeometry(0.32, 10, 10), 0xf5b952),
-    };
-
-    this.projShadowInst = new InstancedMesh(
-      new CircleGeometry(0.38, 10).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({ color: 0x0b1020, transparent: true, opacity: 0.4, depthWrite: false }),
+    // 3. Batched Projectiles (Unified Box Bolts + Unified Sphere Orbs + 2 Voxel Specials = max 4 DC!)
+    this.boltProjInst = new InstancedMesh(
+      new BoxGeometry(1, 1, 1),
+      new MeshBasicMaterial({ color: 0xffffff }),
       MAX_PROJ_PER_KIND * 3,
     );
-    this.projShadowInst.frustumCulled = false;
-    this.projShadowInst.count = 0;
-    this.projShadowInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.projShadowInst);
+    this.boltProjInst.frustumCulled = false;
+    this.boltProjInst.count = 0;
+    this.boltProjInst.visible = false;
+    this.boltProjInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.boltProjInst);
 
-    this.projParryRingInst = new InstancedMesh(
-      new RingGeometry(0.58, 0.78, 28).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.84,
-        side: DoubleSide,
-        blending: AdditiveBlending,
-        depthWrite: false,
-      }),
-      MAX_PROJ_PER_KIND,
+    this.orbProjInst = new InstancedMesh(
+      new SphereGeometry(1, 10, 10),
+      new MeshBasicMaterial({ color: 0xffffff }),
+      MAX_PROJ_PER_KIND * 2,
     );
-    this.projParryRingInst.frustumCulled = false;
-    this.projParryRingInst.count = 0;
-    this.projParryRingInst.visible = false;
-    this.projParryRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.projParryRingInst);
+    this.orbProjInst.frustumCulled = false;
+    this.orbProjInst.count = 0;
+    this.orbProjInst.visible = false;
+    this.orbProjInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.orbProjInst);
+
+    this.missileProjInst = new InstancedMesh(lib.missile, sharedVoxelMat, MAX_PROJ_PER_KIND);
+    this.missileProjInst.frustumCulled = false;
+    this.missileProjInst.count = 0;
+    this.missileProjInst.visible = false;
+    this.missileProjInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.missileProjInst);
+
+    this.parryOrbProjInst = new InstancedMesh(lib.parryOrb, sharedVoxelMat, MAX_PROJ_PER_KIND);
+    this.parryOrbProjInst.frustumCulled = false;
+    this.parryOrbProjInst.count = 0;
+    this.parryOrbProjInst.visible = false;
+    this.parryOrbProjInst.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.scene.add(this.parryOrbProjInst);
 
     this.targetReticleMat = new MeshBasicMaterial({
       color: 0x4df0e6,
@@ -457,23 +419,6 @@ export class AuroraRenderer {
       loot: makePickupInst('loot'),
     };
 
-    this.pickupRingInst = new InstancedMesh(
-      new RingGeometry(0.56, 0.70, 24).rotateX(-Math.PI / 2),
-      new MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.64,
-        side: DoubleSide,
-        depthWrite: false,
-      }),
-      48,
-    );
-    this.pickupRingInst.frustumCulled = false;
-    this.pickupRingInst.count = 0;
-    this.pickupRingInst.visible = false;
-    this.pickupRingInst.instanceMatrix.setUsage(DynamicDrawUsage);
-    this.scene.add(this.pickupRingInst);
-
     // Batched Vertical Rarity Loot & Star-Chest Beacons!
     this.lootBeamInst = new InstancedMesh(
       new CylinderGeometry(0.16, 0.44, 5.4, 10, 1, true),
@@ -492,33 +437,6 @@ export class AuroraRenderer {
     this.lootBeamInst.visible = false;
     this.lootBeamInst.instanceMatrix.setUsage(DynamicDrawUsage);
     this.scene.add(this.lootBeamInst);
-
-    // 5. Grenade Landing Blast Ring & Hero Parry/Overdrive Aura
-    this.grenadeRingMat = new MeshBasicMaterial({
-      color: 0xf5b952,
-      transparent: true,
-      opacity: 0.72,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    this.grenadeRing = new Mesh(new RingGeometry(0.88, 1.0, 28).rotateX(-Math.PI / 2), this.grenadeRingMat);
-    this.grenadeRing.position.y = 0.07;
-    this.grenadeRing.visible = false;
-    this.scene.add(this.grenadeRing);
-
-    this.heroAuraMat = new MeshBasicMaterial({
-      color: 0x4df0e6,
-      transparent: true,
-      opacity: 0.62,
-      side: DoubleSide,
-      blending: AdditiveBlending,
-      depthWrite: false,
-    });
-    this.heroAuraRing = new Mesh(new RingGeometry(1.22, 1.36, 32).rotateX(-Math.PI / 2), this.heroAuraMat);
-    this.heroAuraRing.position.y = 0.09;
-    this.heroAuraRing.visible = false;
-    this.scene.add(this.heroAuraRing);
 
     // 5b. Sovereign Boss Imperial Ground Aura & Crown Astrolabe Halo (smooth 36-seg rings — zero shoulder clipping!)
     this.bossHaloGroup = new Group();
@@ -599,7 +517,8 @@ export class AuroraRenderer {
     this.archipelago = createArchipelagoScene(world.map, this.heroOccPos);
     this.scene.add(this.archipelago.group);
 
-    this.sky.setTheme(world.getActiveZone().theme);
+    this.sky.setTheme(world.getActiveZone().theme, world.chapter);
+    (this.scene.background as Color).setHex(this.sky.getFogColor());
     this.fx.setMap(world.map, world.unlockedStage);
 
     this.syncPropWobbleMap(world);
@@ -611,6 +530,8 @@ export class AuroraRenderer {
     this.gunRecoil = 0;
     this.dashGhostTimer = 0;
     this.playerVisual.bodyMat.userData.uFlash.value = 0;
+    this.bossVoxelMat.userData.uFlash.value = 0;
+    this.bossVisualGroup.visible = false;
     this.bossHaloGroup.visible = false;
   }
 
@@ -717,7 +638,7 @@ export class AuroraRenderer {
       if (ev.type === 'depth_descended') {
         this.rebuildWorld(world);
       } else if (ev.type === 'zone_entered') {
-        this.sky.setTheme(ev.theme);
+        this.sky.setTheme(ev.theme, world.chapter);
       } else if (ev.type === 'bridge_unlocked') {
         this.fx.setUnlockedStage(world.unlockedStage);
         this.fx.spawnParryStarburst(ev.x, 1.3, ev.z, 0x4df0e6);
@@ -834,6 +755,25 @@ export class AuroraRenderer {
         this.fx.spawnParryStarburst(ev.x, 1.4, ev.z, 0xffe066);
         this.fx.spawnShockRing(ev.x, 0.2, ev.z, 0xffe066, 6.2, 0.36);
         this.addTrauma(0.32, 0, 0.06);
+      } else if (ev.type === 'fuse_ignited') {
+        this.fx.spawnDirectionalSparks(ev.x1, 0.36, ev.z1, ev.x2 - ev.x1, ev.z2 - ev.z1, 0xff9436, 9, 0.65);
+        this.fx.spawnShockRing(ev.x1, 0.16, ev.z1, 0xffae38, 2.2, 0.24);
+      } else if (ev.type === 'mirror_reflected') {
+        this.fx.spawnRailBeam(ev.x, 0.88, ev.z, ev.x + ev.dirX * 15.5, 0.88, ev.z + ev.dirZ * 15.5);
+        this.fx.spawnParryStarburst(ev.x, 0.88, ev.z, 0xc985ff);
+      } else if (ev.type === 'balance_plate_triggered') {
+        this.fx.spawnShockRing(ev.x, 0.18, ev.z, 0xffe066, 3.8, 0.32);
+        this.fx.spawnShockRing(ev.targetX, 0.22, ev.targetZ, 0xff6b4a, 6.2, 0.4);
+        this.fx.spawnDirectionalSparks(ev.targetX, 0.7, ev.targetZ, 1, 0, 0xffe066, 16, 3.14);
+        this.addTrauma(0.34, 0, 0.08);
+      } else if (ev.type === 'wind_gust_warn') {
+        this.fx.spawnShockRing(ev.x, 0.18, ev.z, 0x5ef7e2, 3.4, 0.32);
+      } else if (ev.type === 'extraction_alarm_started') {
+        this.fx.spawnShockRing(ev.x, 0.22, ev.z, 0xffe066, 5.6, 0.42);
+        this.addTrauma(0.24, 0, 0);
+      } else if (ev.type === 'chapter_boss_cleared') {
+        this.fx.spawnParryStarburst(world.player.x, 1.35, world.player.z, 0xffe066);
+        this.fx.spawnShockRing(world.player.x, 0.22, world.player.z, 0x3df5b0, 6.8, 0.48);
       }
     }
   }
@@ -857,28 +797,61 @@ export class AuroraRenderer {
     const hitstopped = world.isHitstopped();
     const fxDt = hitstopped ? dt * 0.12 : dt;
 
+    const extDuration =
+      world.extractingPortalStage === 4 ? BOSS_EXTRACT_DURATION : HOLDOUT_EXTRACTION_DURATION;
+    const extProgress =
+      world.extractingPortalStage > 0 ? Math.min(1, world.extractionTimer / extDuration) : 0;
+    const descProgress = Math.min(1, world.descentTimer / ABYSS_DESCENT_DURATION);
+    const windStates =
+      world.chapter === 3 ? world.map.windLanes.map((sp) => world.getWindLaneState(sp)) : [];
+
     this.archipelago.update(
       t,
       world.unlockedStage,
       world.craters,
       world.map,
       world.extractingPortalStage,
-      Math.min(1, world.extractionTimer / 3.0),
+      extProgress,
       p.z,
+      descProgress,
+      world.glazePulses,
+      windStates,
     );
+    (this.scene.background as Color).lerp(this.tmpCol.setHex(this.sky.getFogColor()), 0.08);
     this.fx.setUnlockedStage(world.unlockedStage);
     this.fx.syncBlackHoles(world.blackHoles, t);
     this.fx.syncSniperLasers(world.enemies, t);
+    if (!isTitlePreview && windStates.length > 0) {
+      this.windParticleTimer -= fxDt;
+      if (this.windParticleTimer <= 0) {
+        this.windParticleTimer = 0.065;
+        for (let wi = 0; wi < windStates.length; wi++) {
+          const ws = windStates[wi]!;
+          if (ws.phase === 'calm') continue;
+          const sp = ws.spec;
+          if (Math.abs(sp.cz - p.z) > 36) continue;
+          const perpX = -sp.dirZ;
+          const perpZ = sp.dirX;
+          const count = ws.phase === 'active' ? 3 : 1;
+          for (let k = 0; k < count; k++) {
+            const laneOff = (((Math.sin(t * 17.3 + k * 2.4 + wi) * 0.5 + 0.5) * 2) - 1) * sp.halfWidth * 0.88;
+            const sx = sp.cx - sp.dirX * sp.halfLength * 0.85 + perpX * laneOff;
+            const sz = sp.cz - sp.dirZ * sp.halfLength * 0.85 + perpZ * laneOff;
+            this.fx.spawnWindStream(
+              sx,
+              0.42 + (k % 2) * 0.35,
+              sz,
+              sp.dirX * (ws.phase === 'active' ? 18 : 9.5),
+              sp.dirZ * (ws.phase === 'active' ? 18 : 9.5),
+              ws.phase === 'active' ? 0xbafff5 : 0xffd257,
+            );
+          }
+        }
+      }
+    }
     this.fx.update(fxDt, p.x, p.z);
 
-    if (autoTarget && viewMode === 'combat' && (world.phase === 'combat' || world.phase === 'bridge_open')) {
-      this.targetReticle.visible = true;
-      this.targetReticle.position.set(autoTarget.x, 0.08, autoTarget.z);
-      this.targetReticle.rotation.y = t * 2.8;
-      this.targetReticleMat.color.setHex(autoTarget.kind === 'brazier' ? 0xffae34 : 0x4df0e6);
-    } else {
-      this.targetReticle.visible = false;
-    }
+    this.targetReticle.visible = false;
 
     // 1. Player Visual + 3D Showcase Turntable
     this.playerVisual.root.position.set(p.x, p.y, p.z);
@@ -893,7 +866,7 @@ export class AuroraRenderer {
       : Math.abs(Math.sin(p.walkCycle)) * 0.11;
 
     this.armoryTurntable.visible = isTitlePreview;
-    this.playerVisual.shadow.visible = isTitlePreview;
+    this.playerVisual.shadow.visible = false;
     if (isTitlePreview) {
       this.armoryTurntable.position.set(p.x, 0, p.z);
       this.armoryTurntableRing.rotation.y = t * (isArmoryShowcase ? 0.9 : 0.45);
@@ -915,7 +888,7 @@ export class AuroraRenderer {
     }
     const wpnScale = (wpnTier >= 3 ? 1.24 : wpnTier === 2 ? 1.15 : 1.08) * (isArmoryShowcase ? 1.12 : 1.0);
     this.playerVisual.gunPivot.scale.setScalar(wpnScale);
-    const showGem = wpnTier >= 2 || wpnRarity !== 'common';
+    const showGem = isTitlePreview && (wpnTier >= 2 || wpnRarity !== 'common');
     if (showGem) {
       this.playerVisual.gunTierGem.visible = true;
       this.playerVisual.gunTierGem.rotation.set(t * 2.4, t * 4.2, 0);
@@ -944,10 +917,12 @@ export class AuroraRenderer {
 
     if (isTitlePreview) {
       // Showcase pose: strap crystal blade diagonally across hero's back so the equipped firearm owns the spotlight!
+      this.playerVisual.swordPivot.visible = true;
       this.playerVisual.swordPivot.position.set(0.24, 1.18, -0.32);
       this.playerVisual.swordPivot.rotation.set(-0.92, 0.22, -0.78);
       this.playerVisual.swordPivot.scale.setScalar(0.76);
     } else if (p.slashAnimTimer > 0) {
+      this.playerVisual.swordPivot.visible = true;
       this.playerVisual.swordPivot.position.set(0.56, 0.72, 0.08);
       const dur = p.slashHeavy ? 0.24 : 0.2;
       const prog = Math.min(1, 1 - p.slashAnimTimer / dur);
@@ -955,9 +930,7 @@ export class AuroraRenderer {
       this.playerVisual.swordPivot.rotation.set(0, -2.1 + ease * 4.0, 0);
       this.playerVisual.swordPivot.scale.setScalar(p.slashHeavy ? 1.48 : 1.24);
     } else {
-      this.playerVisual.swordPivot.position.set(0.56, 0.72, 0.08);
-      this.playerVisual.swordPivot.rotation.set(0, 0.28 + Math.sin(t * 3.2) * 0.08, 0);
-      this.playerVisual.swordPivot.scale.setScalar(1.0);
+      this.playerVisual.swordPivot.visible = false;
     }
 
     // Manual Drag Previews (Attack aim laser OR Dash-Slash cone!)
@@ -996,29 +969,57 @@ export class AuroraRenderer {
       this.playerVisual.bridgeCompass.visible = false;
     }
 
+    let groundShadowCount = 0;
+    let groundRingCount = 0;
+
+    if (
+      autoTarget &&
+      viewMode === 'combat' &&
+      (world.phase === 'combat' || world.phase === 'bridge_open') &&
+      groundRingCount < 192
+    ) {
+      this.dummy.position.set(autoTarget.x, 0.08, autoTarget.z);
+      this.dummy.rotation.set(0, t * 2.8, 0);
+      this.dummy.scale.setScalar(0.92);
+      this.dummy.updateMatrix();
+      this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+      this.groundRingInst.setColorAt(
+        groundRingCount,
+        this.tmpCol.setHex(autoTarget.kind === 'brazier' ? 0xffae34 : 0x4df0e6),
+      );
+      groundRingCount++;
+    }
+
+    if (p.y >= -0.2 && groundShadowCount < 480) {
+      this.dummy.position.set(p.x, 0.024, p.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(1.12, 1, 1.12);
+      this.dummy.updateMatrix();
+      this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
+    }
+
     if (p.parryWindowTimer > 0) {
-      this.heroAuraRing.visible = true;
-      this.heroAuraRing.position.set(p.x, 0.1, p.z);
-      this.heroAuraRing.rotation.y = t * 10;
-      this.heroAuraRing.scale.setScalar(1.85);
-      this.heroAuraMat.color.setHex(0x4df0e6);
-      this.heroAuraMat.opacity = 0.82;
+      this.dummy.position.set(p.x, 0.1, p.z);
+      this.dummy.rotation.set(0, t * 10, 0);
+      this.dummy.scale.setScalar(2.45);
+      this.dummy.updateMatrix();
+      this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+      this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0x4df0e6));
+      groundRingCount++;
     } else if (p.overdriveTimer > 0) {
-      this.heroAuraRing.visible = true;
-      this.heroAuraRing.position.set(p.x, 0.09, p.z);
-      this.heroAuraRing.rotation.y = t * 6.5;
-      this.heroAuraRing.scale.setScalar(1.3 + Math.sin(t * 18) * 0.12);
-      this.heroAuraMat.color.setHex(0xffe066);
-      this.heroAuraMat.opacity = 0.72;
-    } else {
-      this.heroAuraRing.visible = false;
+      this.dummy.position.set(p.x, 0.09, p.z);
+      this.dummy.rotation.set(0, t * 6.5, 0);
+      this.dummy.scale.setScalar(1.75 + Math.sin(t * 18) * 0.14);
+      this.dummy.updateMatrix();
+      this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+      this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0xffe066));
+      groundRingCount++;
     }
 
     // 2. Batched Props (frustum-windowed around active island + neighbor island so zero off-screen waste!)
     const propCounts: Record<PropKind, number> = { jar: 0, pillar: 0, parapet: 0, brazier: 0 };
-    let propShadowCount = 0;
 
-    const inFrustumZ = (z: number): boolean => z >= p.z - 40 && z <= p.z + 24;
+    const inFrustumZ = (z: number): boolean => z >= p.z - 34 && z <= p.z + 20;
     for (let i = 0; i < world.props.length; i++) {
       const prop = world.props[i]!;
       if (!prop.alive) continue;
@@ -1061,13 +1062,13 @@ export class AuroraRenderer {
       else this.tmpCol.setRGB(1, 1, 1);
       this.propInst[kind].setColorAt(idx, this.tmpCol);
 
-      if (propShadowCount < MAX_PROPS_PER_KIND * 3) {
-        const shScale = kind === 'pillar' ? 1.18 : kind === 'parapet' ? 1.12 : 0.92;
+      if (groundShadowCount < 480) {
+        const shScale = kind === 'pillar' ? 1.24 : kind === 'parapet' ? 1.16 : 0.96;
         this.dummy.position.set(prop.x, 0.02, prop.z);
         this.dummy.rotation.set(0, 0, 0);
         this.dummy.scale.set(shScale, 1, shScale);
         this.dummy.updateMatrix();
-        this.propShadowInst.setMatrixAt(propShadowCount++, this.dummy.matrix);
+        this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
       }
     }
 
@@ -1081,38 +1082,26 @@ export class AuroraRenderer {
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       }
     }
-    this.propShadowInst.count = propShadowCount;
-    this.propShadowInst.visible = propShadowCount > 0;
-    if (propShadowCount > 0) this.propShadowInst.instanceMatrix.needsUpdate = true;
 
-    // 3. Batched Enemies (6 kinds!)
-    const enemyCounts: Record<EnemyKind, number> = {
+    // 3. Batched Regular Enemies + Multi-Part 5-Boss Rig!
+    const enemyCounts: Record<Exclude<EnemyKind, 'boss'>, number> = {
       roller: 0,
       prism: 0,
       sentinel: 0,
       sniper: 0,
       bomber: 0,
-      boss: 0,
     };
-    let shadowCount = 0;
-    let telegraphCount = 0;
-    let hpCount = 0;
+    let hpInstCount = 0;
     let bossSlamActive = false;
-    let liveBossVis: { x: number; y: number; z: number; phase2: boolean; stunned: boolean } | null = null;
+    let bossConeActive = false;
+    let liveBossVis: { x: number; y: number; z: number; phase2: boolean; stunned: boolean; bossId: BossId } | null = null;
+    const lib = getBakedModelLibrary();
 
     for (let i = 0; i < world.enemies.length; i++) {
       if (isTitlePreview) break; // Clean diorama title stage: never freeze purple spawn rings over props!
       const e = world.enemies[i]!;
       if (!e.alive) continue;
       if (!inFrustumZ(e.z) && e.kind !== 'boss') continue;
-      if (e.kind === 'boss') {
-        liveBossVis = { x: e.x, y: e.y, z: e.z, phase2: e.bossPhase2Triggered, stunned: e.stunTimer > 0 };
-      }
-      const kind = e.kind;
-      const maxForKind = kind === 'boss' ? 2 : MAX_ENEMIES_PER_KIND;
-      const idx = enemyCounts[kind];
-      if (idx >= maxForKind) continue;
-      enemyCounts[kind]++;
 
       let jx = 0;
       let jz = 0;
@@ -1122,8 +1111,171 @@ export class AuroraRenderer {
         jz = e.hitDirX * j;
       }
 
-      const bob = e.falling || e.y > 0.05 || e.spawnTimer > 0 ? 0 : Math.abs(Math.sin(e.walkCycle)) * (kind === 'boss' ? 0.16 : 0.1);
-      const baseScale = kind === 'boss' ? 1.12 : e.isElite ? 1.3 : 1.0;
+      if (e.kind === 'boss') {
+        const bId: BossId = e.bossId ?? 'bronze_colossus';
+        liveBossVis = {
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          phase2: e.bossPhase2Triggered,
+          stunned: e.stunTimer > 0,
+          bossId: bId,
+        };
+        if (this.currentBossId !== bId) {
+          this.currentBossId = bId;
+          this.bossBodyMesh.geometry = lib.bossBodies[bId];
+          this.bossSubMesh.geometry = lib.bossSubParts[bId];
+        }
+
+        const hoverY =
+          bId === 'gale_manta' && e.bossAirborne && e.stunTimer <= 0
+            ? 1.12 + Math.sin(t * 3.2) * 0.18
+            : 0;
+        const bob =
+          e.falling || e.y > 0.05 || e.spawnTimer > 0 || hoverY > 0
+            ? hoverY
+            : Math.abs(Math.sin(e.walkCycle)) * 0.15;
+        const spawnProg =
+          e.spawnTimer > 0 ? Math.max(0.15, 1 - e.spawnTimer / Math.max(0.05, e.spawnDuration)) : 1.0;
+
+        this.bossVisualGroup.visible = true;
+        this.bossVisualGroup.position.set(e.x + jx, e.y + bob, e.z + jz);
+        this.bossVisualGroup.rotation.set(0, Math.atan2(e.facingX, e.facingZ), 0);
+        this.bossVisualGroup.scale.setScalar(1.12 * spawnProg);
+        this.bossVoxelMat.userData.uFlash.value = e.hitFlash > 0 ? 0.92 : e.stunTimer > 0 && Math.sin(t * 18) > 0 ? 0.25 : 0;
+
+        // Reset defaults before applying Boss-specific body & sub-part choreography
+        this.bossBodyMesh.position.set(0, 0, 0);
+        this.bossBodyMesh.rotation.set(0, 0, 0);
+        this.bossBodyMesh.scale.set(1, 1, 1);
+        this.bossSubMesh.position.set(0, 0, 0);
+        this.bossSubMesh.rotation.set(0, 0, 0);
+        this.bossSubMesh.scale.set(1, 1, 1);
+
+        if (bId === 'bronze_colossus') {
+          if (e.stunTimer > 0) {
+            this.bossBodyMesh.rotation.x = 0.28;
+            this.bossBodyMesh.scale.set(1.06, 0.82, 1.06);
+          }
+          this.bossSubMesh.visible = Boolean(e.bossShieldIntact);
+          const lunge = e.chargeState === 'dashing' || e.bossTelegraphKind === 'shield_charge' ? 0.34 : 0;
+          this.bossSubMesh.position.set(0, 0.58, 1.38 + lunge);
+        } else if (bId === 'glaze_toad') {
+          if (e.stunTimer > 0) {
+            // Swallowed fire -> Belly-up backfire stun!
+            this.bossBodyMesh.position.y = 2.05 + Math.sin(t * 16) * 0.08;
+            this.bossBodyMesh.rotation.z = Math.PI + Math.sin(t * 14) * 0.08;
+            this.bossSubMesh.visible = false;
+          } else {
+            this.bossSubMesh.visible = true;
+            const inhaling = e.bossTelegraphKind === 'inhale' && e.telegraphTimer > 0;
+            const sacScale = inhaling ? 1.24 + Math.sin(t * 22) * 0.28 : 0.86 + Math.sin(t * 4) * 0.06;
+            this.bossSubMesh.position.set(0, 0.42, 1.52);
+            this.bossSubMesh.scale.setScalar(sacScale);
+          }
+        } else if (bId === 'gale_manta') {
+          if (e.bossAirborne && e.stunTimer <= 0) {
+            this.bossBodyMesh.rotation.z = Math.sin(t * 2.8) * 0.16;
+            this.bossSubMesh.visible = true;
+            const balRatio = (e.bossBallastHp ?? 1) / Math.max(1, e.bossBallastMaxHp ?? 1);
+            this.bossSubMesh.position.set(0, 0.22, 0.04);
+            this.bossSubMesh.scale.setScalar(0.75 + balRatio * 0.35);
+          } else {
+            this.bossBodyMesh.rotation.set(0.18, 0, 0.24);
+            this.bossSubMesh.visible = false;
+          }
+        } else if (bId === 'mirror_crane') {
+          if (e.stunTimer > 0) {
+            this.bossBodyMesh.rotation.x = 0.28;
+            this.bossBodyMesh.scale.set(1.08, 0.76, 1.08);
+          }
+          const locks = e.bossMirrorLocks ?? 0;
+          this.bossSubMesh.visible = locks > 0;
+          if (locks > 0) {
+            this.bossSubMesh.position.set(0, 1.15, 0);
+            this.bossSubMesh.rotation.y = t * (2.4 + (3 - locks) * 0.8);
+            this.bossSubMesh.scale.setScalar(0.84 + locks * 0.08);
+          }
+        } else if (bId === 'celestial_kiln_lord') {
+          this.bossSubMesh.visible = true;
+          const tilted = (e.bossBeamTiltedTimer ?? 0) > 0 || e.stunTimer > 0;
+          this.bossSubMesh.position.set(0, tilted ? 1.28 : 1.92, 0.06);
+          this.bossSubMesh.rotation.z = tilted ? 0.42 : Math.sin(t * 1.6) * 0.07;
+          if (e.stunTimer > 0) {
+            this.bossBodyMesh.scale.set(1.05, 0.86, 1.05);
+          }
+        }
+
+        // Boss ground shadow & telegraphs
+        if (groundShadowCount < 480) {
+          const shScale = 3.2 * Math.max(0.45, 1 - (e.y + hoverY) * 0.14);
+          this.dummy.position.set(e.x, 0.025, e.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.set(shScale, 1, shScale);
+          this.dummy.updateMatrix();
+          this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
+        }
+
+        if (e.telegraphTimer > 0) {
+          const prog = 1 - e.telegraphTimer / Math.max(0.01, e.telegraphDuration);
+          if (e.bossTelegraphKind === 'slam' || e.bossTelegraphKind === 'mortar_lob') {
+            bossSlamActive = true;
+            const tx = e.bossTelegraphKind === 'mortar_lob' ? p.x : e.x;
+            const tz = e.bossTelegraphKind === 'mortar_lob' ? p.z : e.z;
+            const rad = e.bossTelegraphKind === 'mortar_lob' ? 4.2 : 6.2;
+            this.fx.syncBossSlamWarning(tx, tz, rad, prog, true);
+          } else if (e.bossTelegraphKind === 'inhale') {
+            bossConeActive = true;
+            const faceAng = Math.atan2(e.facingX, e.facingZ);
+            this.fx.syncBossConeWarning(e.x, e.z, e.facingX, e.facingZ, 0.62, 11.5, 0xff842b, prog, true);
+            this.inhaleParticleTimer -= fxDt;
+            if (this.inhaleParticleTimer <= 0) {
+              this.inhaleParticleTimer = 0.045;
+              for (let k = 0; k < 2; k++) {
+                const spread = (Math.sin(t * 23 + k * 3.1) * 0.85) * 0.58;
+                const dist = 5.5 + ((k + prog * 3) % 1) * 5.5;
+                const sx = e.x + Math.sin(faceAng + spread) * dist;
+                const sz = e.z + Math.cos(faceAng + spread) * dist;
+                this.fx.spawnWindStream(
+                  sx,
+                  0.65,
+                  sz,
+                  (e.x - sx) * 2.4,
+                  (e.z - sz) * 2.4,
+                  0xffb84d,
+                );
+              }
+            }
+          } else if (
+            e.bossTelegraphKind === 'shield_charge' ||
+            e.bossTelegraphKind === 'glide_sweep' ||
+            e.bossTelegraphKind === 'judgment_sweep'
+          ) {
+            bossConeActive = true;
+            const halfArc = e.bossTelegraphKind === 'judgment_sweep' ? 0.72 : 0.24;
+            const col = e.bossTelegraphKind === 'glide_sweep' ? 0x5ef7e2 : 0xff3e6c;
+            this.fx.syncBossConeWarning(e.x, e.z, e.facingX, e.facingZ, halfArc, 13.5, col, prog, true);
+          } else if (groundRingCount < 192) {
+            const ringScale = 2.8 * (1.0 + Math.sin(t * 28) * 0.16);
+            this.dummy.position.set(e.x, 0.08, e.z);
+            this.dummy.rotation.set(0, 0, 0);
+            this.dummy.scale.setScalar(ringScale);
+            this.dummy.updateMatrix();
+            this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+            this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0xff3e6c));
+            groundRingCount++;
+          }
+        }
+        continue;
+      }
+
+      const kind = e.kind;
+      const idx = enemyCounts[kind];
+      if (idx >= MAX_ENEMIES_PER_KIND) continue;
+      enemyCounts[kind]++;
+
+      const bob = e.falling || e.y > 0.05 || e.spawnTimer > 0 ? 0 : Math.abs(Math.sin(e.walkCycle)) * 0.1;
+      const baseScale = e.isElite ? 1.3 : 1.0;
       const spawnProg = e.spawnTimer > 0 ? Math.max(0.12, 1 - e.spawnTimer / Math.max(0.05, e.spawnDuration)) : 1.0;
       this.dummy.position.set(e.x + jx, e.y + bob, e.z + jz);
 
@@ -1138,13 +1290,12 @@ export class AuroraRenderer {
         this.dummy.scale.set(baseScale * spawnProg, baseScale * (0.25 + spawnProg * 0.75), baseScale * spawnProg);
       } else {
         const airTilt = e.y > 0.05 ? Math.min(0.45, e.y * 0.25) : 0;
-        const stunnedKneel = kind === 'boss' && e.stunTimer > 0;
         const windupCrouch = e.chargeState === 'windup';
         const bomberSwell = kind === 'bomber' && e.bomberFuse > 0 ? 1 + (1 - e.bomberFuse / 0.56) * 0.38 : 1.0;
         const sx = baseScale * bomberSwell * (e.hitFlash > 0 ? 1.14 : windupCrouch ? 1.18 : 1.0);
-        const sy = baseScale * bomberSwell * (stunnedKneel ? 0.8 : windupCrouch ? 0.78 : e.hitFlash > 0 ? 0.88 : 1.0);
+        const sy = baseScale * bomberSwell * (windupCrouch ? 0.78 : e.hitFlash > 0 ? 0.88 : 1.0);
         const sz = baseScale * bomberSwell * (e.hitFlash > 0 ? 1.14 : windupCrouch ? 1.18 : 1.0);
-        this.dummy.rotation.set(stunnedKneel ? 0.22 : -airTilt, Math.atan2(e.facingX, e.facingZ), 0);
+        this.dummy.rotation.set(-airTilt, Math.atan2(e.facingX, e.facingZ), 0);
         this.dummy.scale.set(sx, sy, sz);
       }
       this.dummy.updateMatrix();
@@ -1154,11 +1305,6 @@ export class AuroraRenderer {
         this.tmpCol.setRGB(1.4, 2.2, 2.6);
       } else if (e.hitFlash > 0) {
         this.tmpCol.setRGB(3.0, 2.95, 2.8);
-      } else if (kind === 'boss' && e.stunTimer > 0) {
-        const pulse = 1.1 + Math.sin(t * 18) * 0.35;
-        this.tmpCol.setRGB(1.4 * pulse, 1.3 * pulse, 0.7);
-      } else if (kind === 'boss' && e.bossPhase2Triggered) {
-        this.tmpCol.setRGB(1.4, 0.8, 0.8);
       } else if (kind === 'bomber' && e.bomberFuse > 0) {
         const fl = Math.sin(t * 48) > 0 ? 2.8 : 1.4;
         this.tmpCol.setRGB(fl, fl * 0.75, 0.45);
@@ -1173,50 +1319,40 @@ export class AuroraRenderer {
       this.enemyInst[kind].setColorAt(idx, this.tmpCol);
 
       if (!e.falling) {
-        const shScale =
-          (kind === 'boss' ? 3.4 : e.isElite ? 1.65 : kind === 'sentinel' ? 1.35 : 1.0) *
-          Math.max(0.35, 1 - e.y * 0.18);
-        this.dummy.position.set(e.x, 0.025, e.z);
-        this.dummy.rotation.set(0, 0, 0);
-        this.dummy.scale.set(shScale, 1, shScale);
-        this.dummy.updateMatrix();
-        this.enemyShadowInst.setMatrixAt(shadowCount++, this.dummy.matrix);
+        if (groundShadowCount < 480) {
+          const shScale =
+            (e.isElite ? 1.55 : kind === 'sentinel' ? 1.28 : 0.94) * Math.max(0.35, 1 - e.y * 0.18);
+          this.dummy.position.set(e.x, 0.025, e.z);
+          this.dummy.rotation.set(0, 0, 0);
+          this.dummy.scale.set(shScale, 1, shScale);
+          this.dummy.updateMatrix();
+          this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
+        }
 
-        if (e.spawnTimer > 0 && telegraphCount < MAX_ENEMIES_PER_KIND * 2) {
-          // Crisp summoning rune circle warning before enemy materializes!
+        if (e.spawnTimer > 0 && groundRingCount < 192) {
           const prog = 1 - e.spawnTimer / Math.max(0.05, e.spawnDuration);
-          const ringScale = (kind === 'boss' ? 3.2 : 1.45) * (1.35 - prog * 0.45);
+          const ringScale = 1.45 * (1.35 - prog * 0.45);
           this.dummy.position.set(e.x, 0.08, e.z);
           this.dummy.rotation.set(0, t * 4, 0);
           this.dummy.scale.setScalar(ringScale);
           this.dummy.updateMatrix();
-          this.enemyTelegraphInst.setMatrixAt(telegraphCount, this.dummy.matrix);
-          this.enemyTelegraphInst.setColorAt(telegraphCount, this.tmpCol.setHex(0xb68aff));
-          telegraphCount++;
-        } else if (kind === 'boss' && e.bossTelegraphKind === 'slam' && e.telegraphTimer > 0) {
-          bossSlamActive = true;
-          const prog = 1 - e.telegraphTimer / Math.max(0.01, e.telegraphDuration);
-          this.fx.syncBossSlamWarning(e.x, e.z, 6.2, prog, true);
-        } else if (e.telegraphTimer > 0 && kind !== 'sniper' && telegraphCount < MAX_ENEMIES_PER_KIND * 2) {
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(0xb68aff));
+          groundRingCount++;
+        } else if (e.telegraphTimer > 0 && kind !== 'sniper' && groundRingCount < 192) {
           const ringScale =
-            (kind === 'boss' ? 2.8 : kind === 'bomber' ? 3.2 : e.isElite ? 1.45 : 1.05) *
-            (1.0 + Math.sin(t * 28) * 0.16);
+            (kind === 'bomber' ? 3.2 : e.isElite ? 1.45 : 1.05) * (1.0 + Math.sin(t * 28) * 0.16);
           this.dummy.position.set(e.x, 0.08, e.z);
           this.dummy.rotation.set(0, 0, 0);
           this.dummy.scale.setScalar(ringScale);
           this.dummy.updateMatrix();
-          this.enemyTelegraphInst.setMatrixAt(telegraphCount, this.dummy.matrix);
-          const teleCol =
-            e.chargeState === 'windup' ||
-            kind === 'bomber' ||
-            (kind === 'boss' && (e.bossTelegraphKind === 'fan' || e.bossTelegraphKind === 'ring_storm'))
-              ? 0xff3e6c
-              : 0xffe066;
-          this.enemyTelegraphInst.setColorAt(telegraphCount, this.tmpCol.setHex(teleCol));
-          telegraphCount++;
+          this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+          const teleCol = e.chargeState === 'windup' || kind === 'bomber' ? 0xff3e6c : 0xffe066;
+          this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(teleCol));
+          groundRingCount++;
         }
 
-        if (kind !== 'boss' && e.hp < e.maxHp) {
+        if (e.hp < e.maxHp && hpInstCount + 1 < (MAX_ENEMIES_PER_KIND * 5 + 2) * 2) {
           const barY = e.y + (e.isElite ? 2.5 : kind === 'sniper' ? 2.3 : kind === 'sentinel' ? 2.15 : 1.55);
           const ratio = Math.max(0.03, e.hp / e.maxHp);
           const barW = e.isElite ? 1.5 : kind === 'sentinel' ? 1.25 : 0.95;
@@ -1224,19 +1360,20 @@ export class AuroraRenderer {
           this.dummy.rotation.set(-0.82, 0, 0);
           this.dummy.scale.set(barW, 1, 1);
           this.dummy.updateMatrix();
-          this.enemyHpBgInst.setMatrixAt(hpCount, this.dummy.matrix);
+          this.enemyHpBarInst.setMatrixAt(hpInstCount, this.dummy.matrix);
+          this.enemyHpBarInst.setColorAt(hpInstCount, this.tmpCol.setHex(0x0b1020));
+          hpInstCount++;
 
-          // Left-aligned fill offset so HP drains cleanly right-to-left instead of shrinking from both sides!
           const leftShift = -barW * 0.92 * (1 - ratio) * 0.5;
-          this.dummy.position.set(e.x + leftShift, barY + 0.01, e.z + 0.01);
-          this.dummy.scale.set(barW * ratio, 1, 1);
+          this.dummy.position.set(e.x + leftShift, barY + 0.01, e.z + 0.012);
+          this.dummy.scale.set(barW * 0.92 * ratio, 0.58, 1);
           this.dummy.updateMatrix();
-          this.enemyHpFillInst.setMatrixAt(hpCount, this.dummy.matrix);
-          this.enemyHpFillInst.setColorAt(
-            hpCount,
+          this.enemyHpBarInst.setMatrixAt(hpInstCount, this.dummy.matrix);
+          this.enemyHpBarInst.setColorAt(
+            hpInstCount,
             this.tmpCol.setHex(kind === 'sentinel' ? 0xf5c676 : kind === 'sniper' ? 0xb68aff : 0xff3e6c),
           );
-          hpCount++;
+          hpInstCount++;
         }
       }
     }
@@ -1244,23 +1381,42 @@ export class AuroraRenderer {
     if (!bossSlamActive) {
       this.fx.syncBossSlamWarning(0, 0, 6.2, 0, false);
     }
-
-    if (liveBossVis) {
-      this.bossHaloGroup.visible = true;
-      this.bossHaloGroup.position.set(liveBossVis.x, liveBossVis.y, liveBossVis.z);
-      const spin = liveBossVis.phase2 ? 2.6 : 1.1;
-      this.bossHaloOuter.rotation.y = t * spin;
-      this.bossHaloInner.rotation.y = -t * spin * 1.45;
-      this.bossHaloOuterMat.color.setHex(
-        liveBossVis.stunned ? 0x4df0e6 : liveBossVis.phase2 ? 0xff3e6c : 0xf5c676,
-      );
-      this.bossHaloInnerMat.color.setHex(liveBossVis.phase2 ? 0xffe066 : 0xff3e6c);
-    } else {
-      this.bossHaloGroup.visible = false;
+    if (!bossConeActive) {
+      this.fx.syncBossConeWarning(0, 0, 1, 0, 0.5, 10, 0xff842b, 0, false);
     }
 
-    for (let i = 0; i < ENEMY_KINDS.length; i++) {
-      const kind = ENEMY_KINDS[i]!;
+    this.bossHaloGroup.visible = false;
+    if (liveBossVis) {
+      const spin = liveBossVis.phase2 ? 2.6 : 1.1;
+      if (groundRingCount + 1 < 192) {
+        this.dummy.position.set(liveBossVis.x, liveBossVis.y + 0.14, liveBossVis.z);
+        this.dummy.rotation.set(0, t * spin, 0);
+        this.dummy.scale.setScalar(2.74);
+        this.dummy.updateMatrix();
+        this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+        this.groundRingInst.setColorAt(
+          groundRingCount,
+          this.tmpCol.setHex(liveBossVis.stunned ? 0x4df0e6 : liveBossVis.phase2 ? 0xff3e6c : 0xf5c676),
+        );
+        groundRingCount++;
+
+        this.dummy.position.set(liveBossVis.x, liveBossVis.y + 4.15, liveBossVis.z);
+        this.dummy.rotation.set(0.18, -t * spin * 1.45, 0);
+        this.dummy.scale.setScalar(1.62);
+        this.dummy.updateMatrix();
+        this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+        this.groundRingInst.setColorAt(
+          groundRingCount,
+          this.tmpCol.setHex(liveBossVis.phase2 ? 0xffe066 : 0xff3e6c),
+        );
+        groundRingCount++;
+      }
+    } else {
+      this.bossVisualGroup.visible = false;
+    }
+
+    for (let i = 0; i < REGULAR_ENEMY_KINDS.length; i++) {
+      const kind = REGULAR_ENEMY_KINDS[i]!;
       const inst = this.enemyInst[kind];
       inst.count = enemyCounts[kind];
       inst.visible = enemyCounts[kind] > 0;
@@ -1269,39 +1425,18 @@ export class AuroraRenderer {
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       }
     }
-    this.enemyShadowInst.count = shadowCount;
-    this.enemyShadowInst.visible = shadowCount > 0;
-    if (shadowCount > 0) this.enemyShadowInst.instanceMatrix.needsUpdate = true;
-    this.enemyTelegraphInst.count = telegraphCount;
-    this.enemyTelegraphInst.visible = telegraphCount > 0;
-    if (telegraphCount > 0) {
-      this.enemyTelegraphInst.instanceMatrix.needsUpdate = true;
-      if (this.enemyTelegraphInst.instanceColor) this.enemyTelegraphInst.instanceColor.needsUpdate = true;
-    }
-    this.enemyHpBgInst.count = hpCount;
-    this.enemyHpBgInst.visible = hpCount > 0;
-    if (hpCount > 0) this.enemyHpBgInst.instanceMatrix.needsUpdate = true;
-    this.enemyHpFillInst.count = hpCount;
-    this.enemyHpFillInst.visible = hpCount > 0;
-    if (hpCount > 0) {
-      this.enemyHpFillInst.instanceMatrix.needsUpdate = true;
-      if (this.enemyHpFillInst.instanceColor) this.enemyHpFillInst.instanceColor.needsUpdate = true;
+    this.enemyHpBarInst.count = hpInstCount;
+    this.enemyHpBarInst.visible = hpInstCount > 0;
+    if (hpInstCount > 0) {
+      this.enemyHpBarInst.instanceMatrix.needsUpdate = true;
+      if (this.enemyHpBarInst.instanceColor) this.enemyHpBarInst.instanceColor.needsUpdate = true;
     }
 
-    // 4. Batched Projectiles (9 kinds!)
-    const projCounts: Record<ProjectileKind, number> = {
-      player_spark: 0,
-      player_overcharge: 0,
-      player_rail: 0,
-      player_missile: 0,
-      enemy_orb: 0,
-      enemy_parryable: 0,
-      enemy_sniper: 0,
-      reflected_siege: 0,
-      grenade: 0,
-    };
-    let projShadowCount = 0;
-    let parryRingCount = 0;
+    // 4. Batched Projectiles (Unified Box Bolts + Unified Sphere Orbs + 2 Voxel Specials = max 4 DC!)
+    let boltCount = 0;
+    let orbCount = 0;
+    let missileCount = 0;
+    let parryOrbCount = 0;
     let activeGrenadeX = 0;
     let activeGrenadeZ = 0;
     let hasActiveGrenade = false;
@@ -1317,86 +1452,119 @@ export class AuroraRenderer {
         activeGrenadeX = proj.targetX;
         activeGrenadeZ = proj.targetZ;
       }
-      const idx = projCounts[kind];
-      if (idx >= MAX_PROJ_PER_KIND) continue;
-      projCounts[kind]++;
 
       this.dummy.position.set(proj.x, proj.y, proj.z);
       if (
         kind === 'player_spark' ||
         kind === 'player_overcharge' ||
         kind === 'player_rail' ||
-        kind === 'player_missile' ||
         kind === 'enemy_sniper'
       ) {
-        this.dummy.rotation.set(0, Math.atan2(proj.vx, proj.vz), 0);
-      } else {
+        if (boltCount < MAX_PROJ_PER_KIND * 3) {
+          this.dummy.rotation.set(0, Math.atan2(proj.vx, proj.vz), 0);
+          if (kind === 'player_spark') {
+            this.dummy.scale.set(0.16, 0.16, 1.45);
+            this.tmpCol.setHex(0x6df7f0);
+          } else if (kind === 'player_overcharge') {
+            this.dummy.scale.set(0.24, 0.24, 1.9);
+            this.tmpCol.setHex(0xffe066);
+          } else if (kind === 'player_rail') {
+            this.dummy.scale.set(0.22, 0.22, 3.6);
+            this.tmpCol.setHex(0x9ffffc);
+          } else {
+            this.dummy.scale.set(0.18, 0.18, 3.2);
+            this.tmpCol.setHex(0xff2a5f);
+          }
+          this.dummy.updateMatrix();
+          this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
+          this.boltProjInst.setColorAt(boltCount, this.tmpCol);
+          boltCount++;
+        }
+      } else if (kind === 'player_missile') {
+        if (missileCount < MAX_PROJ_PER_KIND) {
+          this.dummy.rotation.set(0, Math.atan2(proj.vx, proj.vz), 0);
+          this.dummy.scale.setScalar(1.0);
+          this.dummy.updateMatrix();
+          this.missileProjInst.setMatrixAt(missileCount++, this.dummy.matrix);
+        }
+      } else if (kind === 'enemy_parryable') {
+        if (parryOrbCount < MAX_PROJ_PER_KIND) {
+          this.dummy.rotation.set(t * 4, t * 7.5 + proj.id, 0);
+          this.dummy.scale.setScalar(1.0 + Math.sin(t * 22) * 0.12);
+          this.dummy.updateMatrix();
+          this.parryOrbProjInst.setMatrixAt(parryOrbCount++, this.dummy.matrix);
+        }
+      } else if (boltCount < MAX_PROJ_PER_KIND * 3) {
         this.dummy.rotation.set(t * 4, t * 7.5 + proj.id, 0);
+        const rad = kind === 'reflected_siege' ? 0.92 : kind === 'grenade' ? 0.48 : 0.44;
+        const col = kind === 'reflected_siege' ? 0x4df0e6 : kind === 'grenade' ? 0xf5b952 : 0xff3e6c;
+        this.dummy.scale.setScalar(rad);
+        this.dummy.updateMatrix();
+        this.boltProjInst.setMatrixAt(boltCount, this.dummy.matrix);
+        this.boltProjInst.setColorAt(boltCount, this.tmpCol.setHex(col));
+        boltCount++;
       }
-      const sc = kind === 'enemy_parryable' ? 1.0 + Math.sin(t * 22) * 0.12 : 1.0;
-      this.dummy.scale.setScalar(sc);
-      this.dummy.updateMatrix();
-      this.projInst[kind].setMatrixAt(idx, this.dummy.matrix);
 
-      if (projShadowCount < MAX_PROJ_PER_KIND * 3) {
-        const shS = Math.max(0.45, proj.radius * 2.2);
+      if (groundShadowCount < 480) {
+        const shS = Math.max(0.32, proj.radius * 1.15);
         this.dummy.position.set(proj.x, 0.04, proj.z);
         this.dummy.rotation.set(0, 0, 0);
         this.dummy.scale.set(shS, 1, shS);
         this.dummy.updateMatrix();
-        this.projShadowInst.setMatrixAt(projShadowCount++, this.dummy.matrix);
+        this.groundShadowInst.setMatrixAt(groundShadowCount++, this.dummy.matrix);
       }
 
-      if ((kind === 'enemy_parryable' || kind === 'reflected_siege') && parryRingCount < MAX_PROJ_PER_KIND) {
-        const rS = (kind === 'reflected_siege' ? 1.3 : 1.05) + Math.sin(t * 20) * 0.08;
+      if ((kind === 'enemy_parryable' || kind === 'reflected_siege') && groundRingCount < 192) {
+        const rS = (kind === 'reflected_siege' ? 1.05 : 0.85) + Math.sin(t * 20) * 0.08;
         this.dummy.position.set(proj.x, 0.08, proj.z);
         this.dummy.rotation.set(0, t * 4, 0);
         this.dummy.scale.setScalar(rS);
         this.dummy.updateMatrix();
-        this.projParryRingInst.setMatrixAt(parryRingCount, this.dummy.matrix);
+        this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
         const colHex = kind === 'reflected_siege' ? 0x4df0e6 : 0xffc94d;
-        this.projParryRingInst.setColorAt(parryRingCount, this.tmpCol.setHex(colHex));
-        parryRingCount++;
+        this.groundRingInst.setColorAt(groundRingCount, this.tmpCol.setHex(colHex));
+        groundRingCount++;
       }
     }
 
-    for (let i = 0; i < PROJ_KINDS.length; i++) {
-      const kind = PROJ_KINDS[i]!;
-      const inst = this.projInst[kind];
-      inst.count = projCounts[kind];
-      inst.visible = projCounts[kind] > 0;
-      if (projCounts[kind] > 0) inst.instanceMatrix.needsUpdate = true;
+    this.boltProjInst.count = boltCount;
+    this.boltProjInst.visible = boltCount > 0;
+    if (boltCount > 0) {
+      this.boltProjInst.instanceMatrix.needsUpdate = true;
+      if (this.boltProjInst.instanceColor) this.boltProjInst.instanceColor.needsUpdate = true;
     }
-    this.projShadowInst.count = projShadowCount;
-    this.projShadowInst.visible = projShadowCount > 0;
-    if (projShadowCount > 0) this.projShadowInst.instanceMatrix.needsUpdate = true;
-    this.projParryRingInst.count = parryRingCount;
-    this.projParryRingInst.visible = parryRingCount > 0;
-    if (parryRingCount > 0) {
-      this.projParryRingInst.instanceMatrix.needsUpdate = true;
-      if (this.projParryRingInst.instanceColor) this.projParryRingInst.instanceColor.needsUpdate = true;
+    this.orbProjInst.count = orbCount;
+    this.orbProjInst.visible = orbCount > 0;
+    if (orbCount > 0) {
+      this.orbProjInst.instanceMatrix.needsUpdate = true;
+      if (this.orbProjInst.instanceColor) this.orbProjInst.instanceColor.needsUpdate = true;
     }
+    this.missileProjInst.count = missileCount;
+    this.missileProjInst.visible = missileCount > 0;
+    if (missileCount > 0) this.missileProjInst.instanceMatrix.needsUpdate = true;
+    this.parryOrbProjInst.count = parryOrbCount;
+    this.parryOrbProjInst.visible = parryOrbCount > 0;
+    if (parryOrbCount > 0) this.parryOrbProjInst.instanceMatrix.needsUpdate = true;
 
     // 4b. Grenade Ground Blast Ring (live drag preview OR flying grenade landing point!)
-    if (dragPreview?.kind === 'grenade') {
-      this.grenadeRing.visible = true;
-      this.grenadeRing.position.set(dragPreview.targetX, 0.08, dragPreview.targetZ);
-      const pulse = 4.45 + Math.sin(t * 16) * 0.16;
-      this.grenadeRing.scale.set(pulse, 1, pulse);
-      this.grenadeRingMat.color.setHex(world.hasUpgrade('black_hole_grenade') ? 0x9b5cff : 0xf5b952);
-    } else if (hasActiveGrenade) {
-      this.grenadeRing.visible = true;
-      this.grenadeRing.position.set(activeGrenadeX, 0.08, activeGrenadeZ);
-      const pulse = 4.35 + Math.sin(t * 22) * 0.18;
-      this.grenadeRing.scale.set(pulse, 1, pulse);
-      this.grenadeRingMat.color.setHex(world.hasUpgrade('black_hole_grenade') ? 0x9b5cff : 0xf5b952);
-    } else {
-      this.grenadeRing.visible = false;
+    if ((dragPreview?.kind === 'grenade' || hasActiveGrenade) && groundRingCount < 192) {
+      const gx = dragPreview?.kind === 'grenade' ? dragPreview.targetX : activeGrenadeX;
+      const gz = dragPreview?.kind === 'grenade' ? dragPreview.targetZ : activeGrenadeZ;
+      const pulse = 4.4 + Math.sin(t * 20) * 0.16;
+      this.dummy.position.set(gx, 0.08, gz);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.set(pulse, 1, pulse);
+      this.dummy.updateMatrix();
+      this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+      this.groundRingInst.setColorAt(
+        groundRingCount,
+        this.tmpCol.setHex(world.hasUpgrade('black_hole_grenade') ? 0x9b5cff : 0xf5b952),
+      );
+      groundRingCount++;
     }
 
     // 4c. Batched Sculpted Voxel Pickups (Stardust, Heal, Supply Chest + Rarity Loot Drops & Pillars!)
     const pickupCounts: Record<PickupKind, number> = { stardust: 0, heal: 0, chest: 0, loot: 0 };
-    let pickupRingCount = 0;
     let lootBeamCount = 0;
 
     for (let i = 0; i < world.pickups.length; i++) {
@@ -1459,18 +1627,18 @@ export class AuroraRenderer {
         lootBeamCount++;
       }
 
-      if ((isHeal || isChest || isLoot) && pickupRingCount < 48) {
-        const rs = (isChest ? 2.15 : isLoot ? 1.42 : 1.08) + Math.sin(t * 7 + item.id) * 0.1;
+      if ((isHeal || isChest || isLoot) && groundRingCount < 192) {
+        const rs = (isChest ? 1.52 : isLoot ? 1.0 : 0.76) + Math.sin(t * 7 + item.id) * 0.07;
         this.dummy.position.set(item.x, 0.06, item.z);
         this.dummy.rotation.set(0, t * 2.2, 0);
         this.dummy.scale.setScalar(rs);
         this.dummy.updateMatrix();
-        this.pickupRingInst.setMatrixAt(pickupRingCount, this.dummy.matrix);
-        this.pickupRingInst.setColorAt(
-          pickupRingCount,
+        this.groundRingInst.setMatrixAt(groundRingCount, this.dummy.matrix);
+        this.groundRingInst.setColorAt(
+          groundRingCount,
           this.tmpCol.setHex(isChest ? 0xffe066 : isLoot ? rarityInt : 0x3df5b0),
         );
-        pickupRingCount++;
+        groundRingCount++;
       }
     }
     for (let i = 0; i < PICKUP_KINDS.length; i++) {
@@ -1483,17 +1651,22 @@ export class AuroraRenderer {
         if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       }
     }
-    this.pickupRingInst.count = pickupRingCount;
-    this.pickupRingInst.visible = pickupRingCount > 0;
-    if (pickupRingCount > 0) {
-      this.pickupRingInst.instanceMatrix.needsUpdate = true;
-      if (this.pickupRingInst.instanceColor) this.pickupRingInst.instanceColor.needsUpdate = true;
-    }
     this.lootBeamInst.count = lootBeamCount;
     this.lootBeamInst.visible = lootBeamCount > 0;
     if (lootBeamCount > 0) {
       this.lootBeamInst.instanceMatrix.needsUpdate = true;
       if (this.lootBeamInst.instanceColor) this.lootBeamInst.instanceColor.needsUpdate = true;
+    }
+
+    this.groundShadowInst.count = groundShadowCount;
+    this.groundShadowInst.visible = groundShadowCount > 0;
+    if (groundShadowCount > 0) this.groundShadowInst.instanceMatrix.needsUpdate = true;
+
+    this.groundRingInst.count = groundRingCount;
+    this.groundRingInst.visible = groundRingCount > 0;
+    if (groundRingCount > 0) {
+      this.groundRingInst.instanceMatrix.needsUpdate = true;
+      if (this.groundRingInst.instanceColor) this.groundRingInst.instanceColor.needsUpdate = true;
     }
 
     // 5. Seamless 3-Mode Cinematic Camera: Lobby Hero Courtyard <-> 3D Armory Close-Up Turntable <-> 38deg Combat!
@@ -1630,48 +1803,33 @@ export class AuroraRenderer {
     this.archipelago.dispose();
     this.fx.dispose();
     for (const k of PROP_KINDS) this.propInst[k].dispose();
-    this.propShadowInst.geometry.dispose();
-    (this.propShadowInst.material as MeshBasicMaterial).dispose();
-    this.propShadowInst.dispose();
-    for (const k of ENEMY_KINDS) this.enemyInst[k].dispose();
-    this.enemyShadowInst.geometry.dispose();
-    (this.enemyShadowInst.material as MeshBasicMaterial).dispose();
-    this.enemyShadowInst.dispose();
-    this.enemyTelegraphInst.geometry.dispose();
-    (this.enemyTelegraphInst.material as MeshBasicMaterial).dispose();
-    this.enemyTelegraphInst.dispose();
-    this.enemyHpBgInst.geometry.dispose();
-    (this.enemyHpBgInst.material as MeshBasicMaterial).dispose();
-    this.enemyHpBgInst.dispose();
-    this.enemyHpFillInst.geometry.dispose();
-    (this.enemyHpFillInst.material as MeshBasicMaterial).dispose();
-    this.enemyHpFillInst.dispose();
-    for (const k of PROJ_KINDS) {
-      if (k !== 'player_missile' && k !== 'enemy_parryable') this.projInst[k].geometry.dispose();
-      if (k !== 'player_missile' && k !== 'enemy_parryable') (this.projInst[k].material as MeshBasicMaterial).dispose();
-      this.projInst[k].dispose();
-    }
-    this.projShadowInst.geometry.dispose();
-    (this.projShadowInst.material as MeshBasicMaterial).dispose();
-    this.projShadowInst.dispose();
-    this.projParryRingInst.geometry.dispose();
-    (this.projParryRingInst.material as MeshBasicMaterial).dispose();
-    this.projParryRingInst.dispose();
+    this.groundShadowInst.geometry.dispose();
+    (this.groundShadowInst.material as MeshBasicMaterial).dispose();
+    this.groundShadowInst.dispose();
+    this.groundRingInst.geometry.dispose();
+    (this.groundRingInst.material as MeshBasicMaterial).dispose();
+    this.groundRingInst.dispose();
+    for (const k of REGULAR_ENEMY_KINDS) this.enemyInst[k].dispose();
+    this.bossVoxelMat.dispose();
+    this.enemyHpBarInst.geometry.dispose();
+    (this.enemyHpBarInst.material as MeshBasicMaterial).dispose();
+    this.enemyHpBarInst.dispose();
+    this.boltProjInst.geometry.dispose();
+    (this.boltProjInst.material as MeshBasicMaterial).dispose();
+    this.boltProjInst.dispose();
+    this.orbProjInst.geometry.dispose();
+    (this.orbProjInst.material as MeshBasicMaterial).dispose();
+    this.orbProjInst.dispose();
+    this.missileProjInst.dispose();
+    this.parryOrbProjInst.dispose();
     this.targetReticle.geometry.dispose();
     this.targetReticleMat.dispose();
     for (const k of PICKUP_KINDS) {
       this.pickupInst[k].dispose();
     }
-    this.pickupRingInst.geometry.dispose();
-    (this.pickupRingInst.material as MeshBasicMaterial).dispose();
-    this.pickupRingInst.dispose();
     this.lootBeamInst.geometry.dispose();
     (this.lootBeamInst.material as MeshBasicMaterial).dispose();
     this.lootBeamInst.dispose();
-    this.grenadeRing.geometry.dispose();
-    this.grenadeRingMat.dispose();
-    this.heroAuraRing.geometry.dispose();
-    this.heroAuraMat.dispose();
     this.bossHaloOuter.geometry.dispose();
     this.bossHaloOuterMat.dispose();
     this.bossHaloInner.geometry.dispose();

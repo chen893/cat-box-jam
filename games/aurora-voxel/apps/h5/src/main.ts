@@ -2,13 +2,12 @@ import './style.css';
 import {
   AuroraWorld,
   describeCoreStats,
-  DIFFICULTY_INFO,
+  getChapterInfo,
   getZoneIndexAt,
   getZoneSDF,
   RARITY_META,
   WEAPON_GEAR_META,
   type AutoTargetInfo,
-  type DifficultyId,
   type GearItem,
   type HudViewModel,
   type InputState,
@@ -51,6 +50,7 @@ const minimapCtx = minimapCanvas.getContext('2d')!;
 const minimapPanel = document.getElementById('minimap-panel') as HTMLDivElement;
 const floatingLayer = document.getElementById('floating-text-layer') as HTMLDivElement;
 const portalWorldTag = document.getElementById('portal-world-tag') as HTMLDivElement;
+const descentWorldTag = document.getElementById('descent-world-tag') as HTMLDivElement;
 const gateWorldTag = document.getElementById('gate-world-tag') as HTMLDivElement;
 const damageVignette = document.getElementById('damage-vignette') as HTMLDivElement;
 
@@ -83,6 +83,7 @@ const titleStardustBank = document.getElementById('title-stardust-bank') as HTML
 const lobbyPowerVal = document.getElementById('lobby-power-val') as HTMLElement;
 const lobbyLoadoutSlots = document.getElementById('lobby-loadout-slots') as HTMLDivElement;
 const lobbySafeText = document.getElementById('lobby-safe-text') as HTMLSpanElement;
+const lobbyChapterRow = document.getElementById('lobby-chapter-row') as HTMLDivElement;
 const lobbyDiffDetail = document.getElementById('lobby-diff-detail') as HTMLDivElement;
 const lobbyStorageAlert = document.getElementById('lobby-storage-alert') as HTMLDivElement;
 
@@ -153,6 +154,7 @@ const bossBarWrap = document.getElementById('boss-bar-wrap') as HTMLDivElement;
 const bossNameEl = document.getElementById('boss-name') as HTMLSpanElement;
 const bossStatusEl = document.getElementById('boss-status') as HTMLSpanElement;
 const bossHpFill = document.getElementById('boss-hp-fill') as HTMLDivElement;
+const bossHintEl = document.getElementById('boss-hint') as HTMLDivElement;
 const zoneToast = document.getElementById('zone-toast') as HTMLDivElement;
 const lootToast = document.getElementById('loot-toast') as HTMLDivElement;
 const ftueBanner = document.getElementById('ftue-banner') as HTMLDivElement;
@@ -203,6 +205,7 @@ const cdTacticalTxt = document.getElementById('cd-tactical-txt') as HTMLSpanElem
 
 // Upgrade Modal DOM
 const upgradeModal = document.getElementById('upgrade-modal') as HTMLDivElement;
+const upgradeModalHead = document.getElementById('upgrade-modal-head') as HTMLDivElement;
 const upgradeCardsEl = document.getElementById('upgrade-cards') as HTMLDivElement;
 const upgradeAdSlot = document.getElementById('upgrade-ad-slot') as HTMLDivElement;
 const btnReroll = document.getElementById('btn-reroll') as HTMLButtonElement;
@@ -358,14 +361,8 @@ const session = new AuroraSession({
   adAdapter: inlineRewardedAdAdapter,
 });
 
-document.querySelectorAll<HTMLButtonElement>('.diff-opt').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const diff = ((btn.dataset.diff as DifficultyId) || 'standard');
-    session.dispatch({ type: 'select_difficulty', difficulty: diff });
-    document.querySelectorAll('.diff-opt').forEach((b) => b.classList.toggle('active', b === btn));
-    renderLobby();
-  });
-});
+let lockedChapterNotice: string | null = null;
+let lockedNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 
 const audioBackend = new WebAudioBackend();
 const sound = new SoundEngine(audioBackend);
@@ -533,9 +530,60 @@ function renderLobby(): void {
   lobbyPowerVal.textContent = String(camp.powerScore);
   lobbySafeText.textContent = `星穹保险箱 ${camp.safeBoxSlots}/${camp.safeBoxMaxSlots}格 · 阵亡100%保底最高价战利品`;
 
-  const dInfo = camp.difficultyInfo;
-  lobbyDiffDetail.classList.toggle('warn', camp.underPowered);
-  lobbyDiffDetail.textContent = `${camp.underPowered ? '⚠ ' : ''}推荐战力 ${dInfo.recommendedPower}+ · 收益 ${dInfo.multLabel} · ${dInfo.dropSummary}`;
+  // 5-Chapter Star-Realm Selector (①赤铜 .. ⑤天衡 with seal badges, highest-unlocked highlight & lock hints!)
+  lobbyChapterRow.innerHTML = '';
+  for (const ch of camp.chapters) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className =
+      `seg-btn chapter-opt` +
+      `${ch.selected ? ' active' : ''}` +
+      `${ch.isHighestUnlocked ? ' highest-unlocked' : ''}` +
+      `${ch.cleared ? ' cleared' : ''}` +
+      `${ch.unlocked ? '' : ' locked'}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', ch.selected ? 'true' : 'false');
+    const subTag = !ch.unlocked
+      ? '🔒未启'
+      : ch.cleared
+        ? `✦印·${ch.multLabel}`
+        : ch.multLabel;
+    btn.innerHTML = `<span>${ch.shortTab}</span><small>${subTag}</small>`;
+    btn.addEventListener('click', () => {
+      sound.unlock();
+      if (!ch.unlocked) {
+        sound.play('ceramic_break_0', performance.now(), 0.45, 0.85, 30, 0);
+        lockedChapterNotice = `🔒 击败第 ${ch.id - 1} 章第 4 岛 Boss 解锁（当前最高第 ${camp.unlockedChapter} 章）`;
+        if (lockedNoticeTimer) clearTimeout(lockedNoticeTimer);
+        lockedNoticeTimer = setTimeout(() => {
+          lockedChapterNotice = null;
+          renderLobby();
+        }, 3000);
+        renderLobby();
+        return;
+      }
+      lockedChapterNotice = null;
+      if (lockedNoticeTimer) clearTimeout(lockedNoticeTimer);
+      const res = session.dispatch({ type: 'select_chapter', chapter: ch.id });
+      if (res.ok) {
+        sound.play('upgrade_pick', performance.now(), 0.8, 1.12, 40, 0);
+        if (!started) {
+          resetToCampScene();
+        }
+      }
+      renderLobby();
+    });
+    lobbyChapterRow.appendChild(btn);
+  }
+
+  const cInfo = camp.selectedChapterInfo;
+  if (lockedChapterNotice) {
+    lobbyDiffDetail.classList.add('warn');
+    lobbyDiffDetail.textContent = lockedChapterNotice;
+  } else {
+    lobbyDiffDetail.classList.toggle('warn', camp.underPowered);
+    lobbyDiffDetail.textContent = `${camp.underPowered ? '⚠ ' : ''}${cInfo.name}（${cInfo.multLabel}）· 推荐战力 ${cInfo.recommendedPower}+ · 首领「${cInfo.bossName}」`;
+  }
 
   armoryRedDot.classList.toggle('hidden', camp.armoryAlertCount === 0);
   if (camp.armoryAlertCount > 0) armoryRedDot.textContent = String(camp.armoryAlertCount);
@@ -746,6 +794,7 @@ function openArmoryModal(): void {
   summaryModal.classList.add('hidden');
   floatingLayer.innerHTML = '';
   portalWorldTag.classList.add('hidden');
+  descentWorldTag.classList.add('hidden');
   gateWorldTag.classList.add('hidden');
   resetToCampScene();
   renderer.resetArmoryYaw();
@@ -985,6 +1034,7 @@ function updatePortalWorldTag(): void {
   portalTagNearTopCenter = false;
   if (!started || raidBagOpen || armoryOpen || (world.phase !== 'combat' && world.phase !== 'bridge_open')) {
     portalWorldTag.classList.add('hidden');
+    descentWorldTag.classList.add('hidden');
     gateWorldTag.classList.add('hidden');
     return;
   }
@@ -1005,25 +1055,58 @@ function updatePortalWorldTag(): void {
     gateWorldTag.classList.add('hidden');
   }
 
-  const portal = world.getActiveZone().portal;
-  const channeling = world.extractingPortalStage === portal.stageIndex && world.extractionTimer > 0.02;
-  // Hide world tag while channeling (single clean top extract-banner, zero duplicate countdowns!)
-  if (!portal.active || channeling) {
+  const activeZone = world.getActiveZone();
+  const portal = activeZone.portal;
+  const inCircleChanneling =
+    world.extractingPortalStage === portal.stageIndex && vm.extractionInCircle && world.extractionTimer > 0.02;
+
+  // Green Extraction Portal World Tag (Stage 1 disabled; Stage 2/3 12s holdout; Stage 4 2.2s safe extract)
+  if (!portal.enabled || !portal.active || inCircleChanneling) {
     portalWorldTag.classList.add('hidden');
-    return;
+  } else {
+    const scr = renderer.projectToScreen(portal.x, 1.05, portal.z);
+    const inBounds =
+      scr.visible && scr.x > 44 && scr.x < window.innerWidth - 44 && scr.y > -24 && scr.y < window.innerHeight - 30;
+    if (!inBounds) {
+      portalWorldTag.classList.add('hidden');
+    } else {
+      const clampedY = Math.max(76, Math.min(window.innerHeight - 40, scr.y));
+      portalWorldTag.classList.remove('hidden');
+      const holdoutPaused = portal.stageIndex < 4 && world.extractionTimer > 0.05;
+      portalWorldTag.classList.toggle('channeling', holdoutPaused);
+      portalWorldTag.textContent =
+        portal.stageIndex === 4
+          ? '🟢 归航绿门 · 100%安全归仓'
+          : holdoutPaused
+            ? `警报守点撤离 · 速回圈内 ${vm.extractionSecondsLeft.toFixed(1)}s`
+            : '绿光撤离信标 · 入圈坚守12秒';
+      portalWorldTag.style.left = `${Math.max(108, Math.min(window.innerWidth - 108, scr.x))}px`;
+      portalWorldTag.style.top = `${clampedY}px`;
+      portalTagNearTopCenter = clampedY < 120 && Math.abs(scr.x - window.innerWidth * 0.5) < 190;
+    }
   }
-  const scr = renderer.projectToScreen(portal.x, 2.35, portal.z);
-  const inBounds = scr.visible && scr.x > 40 && scr.x < window.innerWidth - 40 && scr.y > 46 && scr.y < window.innerHeight - 40;
-  if (!inBounds) {
-    portalWorldTag.classList.add('hidden');
-    return;
+
+  // Stage 4 Right Red Abyss-Descent Portal World Tag
+  const descentPortal = activeZone.descentPortal;
+  if (!descentPortal || !descentPortal.enabled || !descentPortal.active || vm.descending) {
+    descentWorldTag.classList.add('hidden');
+  } else {
+    const dScr = renderer.projectToScreen(descentPortal.x, 1.05, descentPortal.z);
+    const dInBounds =
+      dScr.visible && dScr.x > 44 && dScr.x < window.innerWidth - 44 && dScr.y > -24 && dScr.y < window.innerHeight - 30;
+    if (!dInBounds) {
+      descentWorldTag.classList.add('hidden');
+    } else {
+      const clampedDY = Math.max(76, Math.min(window.innerHeight - 40, dScr.y));
+      descentWorldTag.classList.remove('hidden');
+      descentWorldTag.textContent = `🔴 深潜 D${vm.depthTier + 1} · 携技再战/高爆紫装`;
+      descentWorldTag.style.left = `${Math.max(108, Math.min(window.innerWidth - 108, dScr.x))}px`;
+      descentWorldTag.style.top = `${clampedDY}px`;
+      if (clampedDY < 120 && Math.abs(dScr.x - window.innerWidth * 0.5) < 190) {
+        portalTagNearTopCenter = true;
+      }
+    }
   }
-  portalWorldTag.classList.remove('hidden');
-  portalWorldTag.classList.remove('channeling');
-  portalWorldTag.textContent = '绿光撤离点 · 站3秒带回';
-  portalWorldTag.style.left = `${scr.x}px`;
-  portalWorldTag.style.top = `${scr.y}px`;
-  portalTagNearTopCenter = scr.y < 120 && Math.abs(scr.x - window.innerWidth * 0.5) < 190;
 }
 
 function updateEdgeIndicators(): void {
@@ -1045,12 +1128,20 @@ function updateEdgeIndicators(): void {
   const targets: Array<{ wx: number; wz: number; cls: string; prio: number }> = [];
 
   const activeZone = world.getActiveZone();
-  if (activeZone.portal.active) {
+  if (activeZone.portal.enabled && activeZone.portal.active) {
     targets.push({
       wx: activeZone.portal.x,
       wz: activeZone.portal.z,
       cls: 'portal',
       prio: 0,
+    });
+  }
+  if (activeZone.descentPortal && activeZone.descentPortal.enabled && activeZone.descentPortal.active) {
+    targets.push({
+      wx: activeZone.descentPortal.x,
+      wz: activeZone.descentPortal.z,
+      cls: 'descent',
+      prio: 0.4,
     });
   }
 
@@ -1285,18 +1376,35 @@ function drawMinimap(): void {
       ctx.stroke();
     }
 
-    // Extraction Portal Diamond Marker
-    const px = toX(z.portal.x);
-    const py = toY(z.portal.z);
-    const pr = z.portal.active ? 5.2 : 2.8;
-    ctx.fillStyle = z.portal.active ? '#3df5b0' : 'rgba(61, 245, 176, 0.34)';
-    ctx.beginPath();
-    ctx.moveTo(px, py - pr);
-    ctx.lineTo(px + pr, py);
-    ctx.lineTo(px, py + pr);
-    ctx.lineTo(px - pr, py);
-    ctx.closePath();
-    ctx.fill();
+    // Extraction Portal Diamond Marker (skipped on Stage 1 where portal is disabled!)
+    if (z.portal.enabled) {
+      const px = toX(z.portal.x);
+      const py = toY(z.portal.z);
+      const pr = z.portal.active ? 5.2 : 2.8;
+      ctx.fillStyle = z.portal.active ? '#3df5b0' : 'rgba(61, 245, 176, 0.34)';
+      ctx.beginPath();
+      ctx.moveTo(px, py - pr);
+      ctx.lineTo(px + pr, py);
+      ctx.lineTo(px, py + pr);
+      ctx.lineTo(px - pr, py);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Stage 4 Red Abyss-Descent Portal Diamond Marker
+    if (z.descentPortal && z.descentPortal.enabled) {
+      const dxp = toX(z.descentPortal.x);
+      const dyp = toY(z.descentPortal.z);
+      const dr = z.descentPortal.active ? 5.2 : 2.8;
+      ctx.fillStyle = z.descentPortal.active ? '#ff4571' : 'rgba(255, 69, 113, 0.36)';
+      ctx.beginPath();
+      ctx.moveTo(dxp, dyp - dr);
+      ctx.lineTo(dxp + dr, dyp);
+      ctx.lineTo(dxp, dyp + dr);
+      ctx.lineTo(dxp - dr, dyp);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
   // Unopened Supply Chests (gold dots)
@@ -1432,6 +1540,7 @@ function clearTransientHudDom(): void {
   floatingLayer.innerHTML = '';
   lootToast.classList.add('hidden');
   portalWorldTag.classList.add('hidden');
+  descentWorldTag.classList.add('hidden');
   gateWorldTag.classList.add('hidden');
   ftueBanner.classList.add('hidden');
   btnDash.classList.remove('parry-alert');
@@ -1987,7 +2096,32 @@ function handleEventsAudioAndPopups(events: readonly SimEvent[], nowMs: number):
       spawnFloatingText(ev.x, 1.8, ev.z, '石桥解封', 'parry');
     } else if (ev.type === 'portal_activated') {
       sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
-      spawnFloatingText(ev.x, 2.0, ev.z, '撤离门开启!', 'heal');
+      spawnFloatingText(ev.x, 2.0, ev.z, ev.stageIndex === 4 ? '双门开启!' : '撤离信标开启!', 'heal');
+    } else if (ev.type === 'extraction_alarm_started') {
+      sound.playHighlight('boss_slam', nowMs, panOf(ev.x));
+      spawnFloatingText(ev.x, 2.1, ev.z, '警报兽潮 · 坚守12秒!', 'slam');
+    } else if (ev.type === 'chapter_boss_cleared') {
+      session.dispatch({ type: 'unlock_next_chapter', clearedChapter: ev.chapter });
+      audioBackend.playStudioFanfare(0.76);
+      const nextCh = Math.min(5, ev.chapter + 1);
+      const sealTxt = ev.chapter < 5 ? `章印授勋 · 解锁第${nextCh}章!` : '天衡神枢 · 五章圆满!';
+      spawnFloatingText(world.player.x, 2.25, world.player.z, sealTxt, 'parry');
+      renderLobby();
+    } else if (ev.type === 'depth_descended') {
+      sound.play('portal_warp', nowMs, 1.0, 0.86, 60, 0);
+      clearTransientHudDom();
+      spawnFloatingText(world.player.x, 2.0, world.player.z, `深潜 D${ev.depthTier}!`, 'crit');
+      updateHud();
+    } else if (ev.type === 'fuse_ignited') {
+      sound.play('pistol_overcharge', nowMs, 0.65, 0.92, 45, panOf(ev.x1));
+    } else if (ev.type === 'mirror_reflected') {
+      sound.playHighlight('parry_chime', nowMs, panOf(ev.x));
+      spawnFloatingText(ev.x, 1.5, ev.z, '折射!', 'parry');
+    } else if (ev.type === 'balance_plate_triggered') {
+      sound.playHighlight('boss_slam', nowMs, panOf(ev.x));
+      spawnFloatingText(ev.x, 1.6, ev.z, '天衡倾覆!', 'slam');
+    } else if (ev.type === 'wind_gust_warn') {
+      sound.play('dash_whoosh', nowMs, 0.55, 0.72, 60, panOf(ev.x));
     } else if (ev.type === 'loot_dropped') {
       if (ev.item.rarity === 'epic' || ev.item.rarity === 'legendary') {
         if (ev.item.rarity === 'legendary') audioBackend.playStudioFanfare(0.68);
@@ -2091,26 +2225,33 @@ function openSummaryModal(extracted: boolean): void {
     renderLobby();
   }
 
+  const chInfo = getChapterInfo(vm.chapter);
   summaryCard.classList.toggle('victory-theme', extracted);
   summaryCard.classList.toggle('defeat-theme', !extracted);
   summaryEmblem.innerHTML = extracted ? STUDIO_ICONS.victoryCrest : STUDIO_ICONS.defeatCrest;
-  summarySub.textContent = `${vm.stageTitle} · ${DIFFICULTY_INFO[vm.difficulty].label} ${DIFFICULTY_INFO[vm.difficulty].multLabel}`;
+  summarySub.textContent = `${vm.chapterName}${vm.depthTier > 1 ? ` · D${vm.depthTier}` : ''} · ${vm.stageTitle}（${chInfo.multLabel}）`;
   summaryTitle.textContent = extracted
     ? s.keptItems.length >= 4
       ? '满载撤离成功'
       : '安全撤离成功'
-    : '行动受挫 · 保底撤回';
-  btnPlayAgain.textContent = `再次出征 · ${DIFFICULTY_INFO[vm.difficulty].multLabel}`;
+    : s.clearedChapter
+      ? '深潜受挫 · 章印与保险箱已保'
+      : '行动受挫 · 保底撤回';
+  btnPlayAgain.textContent = `再次出征 · ${chInfo.shortTab}`;
 
   const totalDustShown = s.keptStardust + lastCodexBonus;
   sumDust.textContent = `+${totalDustShown}`;
   if (extracted) {
     sumDustSub.textContent =
       lastCodexBonus > 0
-        ? `含撤离+${s.extractionBonusStardust} / 图鉴+${lastCodexBonus}`
+        ? `撤离+${s.extractionBonusStardust} · 图鉴+${lastCodexBonus}`
         : `含安全撤离奖 +${s.extractionBonusStardust}`;
   } else {
-    sumDustSub.textContent = s.keptStardust > 0 ? '阵亡保底 35%' : '未击敌无星尘';
+    sumDustSub.textContent = s.clearedChapter
+      ? '新章印已永久保留 · 星尘保底35%'
+      : s.keptStardust > 0
+        ? '阵亡保底 35%'
+        : '未击敌无星尘';
   }
   sumKeptVal.textContent = `✦${s.keptValue}`;
   sumParry.textContent = String(vm.kills);
@@ -2162,6 +2303,12 @@ function syncUpgradeModal(vm: HudViewModel): void {
     return;
   }
   upgradeModal.classList.remove('hidden');
+  upgradeModalHead.innerHTML =
+    vm.stageIndex === 1
+      ? '<span>✦</span>星穹赐福 · 前哨已清场，石桥已解封<span>✦</span>'
+      : vm.stageIndex >= 4
+        ? '<span>✦</span>星穹赐福 · 首领伏诛，双门已开启<span>✦</span>'
+        : '<span>✦</span>星穹赐福 · 本岛清场，撤离信标与石桥开启<span>✦</span>';
   const altarTargetId = `altar_${world.upgradeOfferSeq}`;
   const canAdReroll =
     vm.rerollsRemaining <= 0 &&
@@ -2217,14 +2364,17 @@ function updateHud(): void {
   if (world.player.shotCounter > 0) ftueHasFired = true;
   stickHint.classList.toggle('hidden', inputMode === 'kbm' || stickHintDismissed);
 
-  hudStage.textContent = `${vm.stageIndex}/${vm.totalStages}`;
+  hudStage.textContent =
+    vm.depthTier > 1
+      ? `${vm.chapterName} · D${vm.depthTier} · ${vm.stageIndex}/${vm.totalStages}`
+      : `${vm.chapterName} · ${vm.stageIndex}/${vm.totalStages}`;
   hudStardust.textContent = String(vm.stardust);
   hudSafeCount.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}`;
   hudSafeVal.textContent = `✦${vm.safeBoxValue}`;
   hudBagVal.textContent = String(vm.atRiskBagValue);
   btnRaidBag.classList.toggle('has-risk', vm.atRiskBagValue > 0);
 
-  // Live Stage Objective Pill (eliminates "why is the bridge locked?" & cross-bridge stale "safe" banner!)
+  // Live Stage Objective Pill
   const rawOnBridge = getZoneIndexAt(world.map, world.player.x, world.player.z) === 0;
   const activeBridge = rawOnBridge
     ? world.map.bridges.find(
@@ -2240,9 +2390,14 @@ function updateHud(): void {
     hudObjective.textContent =
       vm.enemiesRemaining > 0 ? `石桥遭遇战 · 剩 ${vm.enemiesRemaining} 敌` : '跨桥推进 · 前往下一浮岛';
   } else if (isCleared) {
-    hudObjective.textContent = vm.stageIndex >= 4 ? '已清场 · 踩绿光撤离' : '已清场 · 绿光撤离 / 过桥';
+    hudObjective.textContent =
+      vm.stageIndex === 1
+        ? '前哨清场 · 搜宝箱过石桥'
+        : vm.stageIndex >= 4
+          ? `双门抉择 · 绿门归仓 / 红门D${vm.depthTier + 1}`
+          : '已清场 · 12s守撤 / 过石桥';
   } else if (vm.bossMaxHp > 0) {
-    hudObjective.textContent = `关底首领 · 剩 ${vm.enemiesRemaining} 敌`;
+    hudObjective.textContent = `关底首领「${vm.bossName}」 · 剩 ${vm.enemiesRemaining} 敌`;
   } else {
     hudObjective.textContent = `${vm.stageTitle} · 波次 ${vm.waveInStage}/${vm.totalWavesInStage} · 剩 ${vm.enemiesRemaining} 敌`;
   }
@@ -2266,10 +2421,25 @@ function updateHud(): void {
     comboChip.textContent = `×${vm.combo}`;
   }
 
-  // Emerald Extraction Channeling Progress Banner
-  extractBanner.classList.toggle('hidden', !vm.extracting);
-  if (vm.extracting) {
-    extractTxt.textContent = `翡翠撤离充能 · ${vm.extractionSecondsLeft.toFixed(1)}s`;
+  // Holdout Extraction (12.0s) / Boss Safe Extract (2.2s) / Red Abyss Descent (2.5s) Progress Banner
+  const showChannelBanner = vm.extracting || vm.descending;
+  extractBanner.classList.toggle('hidden', !showChannelBanner);
+  extractBanner.classList.toggle('danger-descent', vm.descending);
+  extractBanner.classList.toggle(
+    'holdout-outside',
+    !vm.descending && vm.extracting && vm.extractionHoldoutMode && !vm.extractionInCircle,
+  );
+  if (vm.descending) {
+    extractTxt.textContent = `🔴 深潜 D${vm.depthTier + 1} 充能 · ${vm.descentSecondsLeft.toFixed(1)}s（离圈即停·亡丢包）`;
+    extractFill.style.width = `${Math.round(vm.descentProgress * 100)}%`;
+  } else if (vm.extracting) {
+    if (vm.extractionHoldoutMode) {
+      extractTxt.textContent = vm.extractionInCircle
+        ? `警报守点撤离 · 坚守信标 ${vm.extractionSecondsLeft.toFixed(1)}s`
+        : `⚠ 偏离信标回退中 · 速回圈内 ${vm.extractionSecondsLeft.toFixed(1)}s`;
+    } else {
+      extractTxt.textContent = `🟢 安全归航充能 · ${vm.extractionSecondsLeft.toFixed(1)}s`;
+    }
     extractFill.style.width = `${Math.round(vm.extractionProgress * 100)}%`;
   }
 
@@ -2320,16 +2490,18 @@ function updateHud(): void {
   hudRoot.classList.toggle('has-boss', hasBoss);
 
   const showToast =
-    vm.extracting || hasBoss || portalTagNearTopCenter
+    vm.extracting || vm.descending || hasBoss || portalTagNearTopCenter
       ? ''
       : onBridge
         ? vm.enemiesRemaining > 0
           ? '桥面伏兵来袭！迎战或冲向对岸'
           : '已离开安全区 · 跨桥进入下一浮岛'
         : vm.bridgeOpen
-          ? vm.stageIndex >= 4
-            ? '巨像倒下！捡满战利品踩绿光撤离'
-            : '本岛已安全！踩绿光撤离，或过桥挑战下岛'
+          ? vm.stageIndex === 1
+            ? '前哨已清场！搜刮宝箱后踏上石桥前往第 2 岛'
+            : vm.stageIndex >= 4
+              ? `首领伏诛！左绿门100%安全归仓 · 右红门深潜 D${vm.depthTier + 1}`
+              : '本岛已安全！入绿圈坚守12秒撤离，或过桥挑战下岛'
           : vm.bannerText
             ? vm.bannerText
             : '';
@@ -2339,8 +2511,9 @@ function updateHud(): void {
   if (hasBoss) {
     bossBarWrap.classList.remove('hidden');
     bossBarWrap.classList.toggle('stunned', vm.bossStunned);
-    bossNameEl.textContent = vm.bossPhase2 ? '赤铜巨像 · 狂暴' : '赤铜巨像';
-    bossStatusEl.textContent = vm.bossStunned ? '破防 1.5×' : `冲斩弹反 ${vm.bossStaggerHits}/2`;
+    bossNameEl.textContent = vm.bossPhase2 ? `${vm.bossName} · 狂暴` : vm.bossName;
+    bossStatusEl.textContent = vm.bossStatusText;
+    bossHintEl.textContent = vm.bossHint;
     bossHpFill.style.width = `${(vm.bossHp / vm.bossMaxHp) * 100}%`;
   } else {
     bossBarWrap.classList.add('hidden');
@@ -2356,7 +2529,7 @@ function updateHud(): void {
   if (showFtue) {
     let tip = '';
     if (vm.phase === 'bridge_open') {
-      tip = '指引 3/3：清敌完成！踩绿光撤离门带回战利品，或过桥博 2 号岛高价货';
+      tip = '指引 3/3：前哨已清！搜刮宝箱后沿发光石桥前往第 2 岛（第2岛起开放撤离）';
     } else if (!ftueHasMoved || !ftueHasFired) {
       tip =
         inputMode === 'touch'

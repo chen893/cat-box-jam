@@ -1,9 +1,38 @@
 export type WeaponId = 'pistol' | 'shotgun' | 'railgun';
 export type DifficultyId = 'standard' | 'hardcore' | 'abyss';
+export type ChapterId = 1 | 2 | 3 | 4 | 5;
+export type BossId =
+  | 'bronze_colossus'
+  | 'glaze_toad'
+  | 'gale_manta'
+  | 'mirror_crane'
+  | 'celestial_kiln_lord';
+export type ChapterHazardKind =
+  | 'breakable_parapet'
+  | 'glaze_fuse'
+  | 'wind_lane'
+  | 'mirror_panel'
+  | 'balance_plate';
 export type LootRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 export type GearCategory = 'weapon' | 'core' | 'valuable';
 export type CoreRelicKind = 'aegis' | 'thruster' | 'prism';
 export type ValuableKind = 'shard' | 'astrolabe' | 'kiln_heart' | 'celestial_seal';
+
+export interface ChapterInfo {
+  id: ChapterId;
+  shortTab: string;
+  name: string;
+  subtitle: string;
+  hazardKind: ChapterHazardKind;
+  hazardLabel: string;
+  bossId: BossId;
+  bossName: string;
+  bossCounterHint: string;
+  recommendedPower: number;
+  rewardMult: number;
+  multLabel: string;
+  zoneTitles: [string, string, string, string];
+}
 
 export interface GearItem {
   uid: string;
@@ -29,6 +58,7 @@ export interface VaultState {
   equippedCoreUid: string | null;
   trackedWeaponId: WeaponId | null;
   unlockedChapter: number;
+  selectedChapter: number;
   clearedChapters: number[];
   committedRunIds: number[];
   consumedAdKeys: string[];
@@ -56,6 +86,7 @@ export interface RaidSettlement {
   extractionBonusStardust: number;
   keptValue: number;
   lostValue: number;
+  clearedChapter?: ChapterId | null;
 }
 
 export interface ExtractionPortalSpec {
@@ -64,6 +95,74 @@ export interface ExtractionPortalSpec {
   z: number;
   radius: number;
   active: boolean;
+  enabled: boolean;
+}
+
+export interface GlazeFuseLink {
+  id: number;
+  stageIndex: number;
+  propIdA: number;
+  propIdB: number;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+}
+
+export interface GlazeFusePulse {
+  id: number;
+  linkId: number;
+  stageIndex: number;
+  fromX: number;
+  fromZ: number;
+  toX: number;
+  toZ: number;
+  targetPropId: number;
+  timer: number;
+  duration: number;
+}
+
+export interface WindLaneSpec {
+  id: number;
+  stageIndex: number;
+  cx: number;
+  cz: number;
+  dirX: number;
+  dirZ: number;
+  halfLength: number;
+  halfWidth: number;
+  phaseOffset: number;
+}
+
+export type WindLanePhase = 'calm' | 'warning' | 'active';
+
+export interface WindLaneState {
+  spec: WindLaneSpec;
+  phase: WindLanePhase;
+  phaseProgress: number;
+}
+
+export interface MirrorPanelSpec {
+  id: number;
+  stageIndex: number;
+  x: number;
+  z: number;
+  normalX: number;
+  normalZ: number;
+  halfWidth: number;
+  thickness: number;
+}
+
+export interface BalancePlateSpec {
+  id: number;
+  pairId: number;
+  stageIndex: number;
+  side: 'left' | 'right';
+  x: number;
+  z: number;
+  radius: number;
+  charge: number;
+  cooldown: number;
 }
 
 export interface InputState {
@@ -104,6 +203,7 @@ export interface PropEntity {
   hitDirX: number;
   hitDirZ: number;
   damageStage: 0 | 1 | 2;
+  respawnTimer?: number;
 }
 
 export interface BonsaiSpot {
@@ -170,8 +270,12 @@ export interface IslandZone {
   pool: MirrorPoolSpec | null;
   lights: BrazierLightSpot[];
   bonsais: BonsaiSpot[];
-  /** Island extraction beacon (activates once island enemies are cleared!) */
+  /** Island green extraction beacon (disabled on Stage 1; 12s holdout on Stage 2/3; 2.2s safe extract on Stage 4) */
   portal: ExtractionPortalSpec;
+  /** Stage 4 Red Abyss Descent portal (2.5s channel to descend into Depth +1) */
+  descentPortal: ExtractionPortalSpec | null;
+  /** Anti-farming lock: guarantees Stage 2/3 holdout alarm spawns at most ONE raider wave per island */
+  alarmWaveSpawned: boolean;
   cleared: boolean;
   activated: boolean;
 }
@@ -194,8 +298,13 @@ export interface BridgeSpan {
 export interface ArchipelagoMap {
   seed: number;
   depthTier: number;
+  chapter: ChapterId;
   zones: IslandZone[];
   bridges: BridgeSpan[];
+  glazeFuses: GlazeFuseLink[];
+  windLanes: WindLaneSpec[];
+  mirrorPanels: MirrorPanelSpec[];
+  balancePlates: BalancePlateSpec[];
 }
 
 export type UpgradeArchetype = 'barrage' | 'storm' | 'blade' | 'weapon';
@@ -350,13 +459,25 @@ export interface PickupEntity {
 
 export type EnemyKind = 'roller' | 'prism' | 'sentinel' | 'sniper' | 'bomber' | 'boss';
 
-export type BossTelegraphKind = 'none' | 'fan' | 'golden' | 'slam' | 'ring_storm';
+export type BossTelegraphKind =
+  | 'none'
+  | 'fan'
+  | 'golden'
+  | 'slam'
+  | 'ring_storm'
+  | 'shield_charge'
+  | 'inhale'
+  | 'mortar_lob'
+  | 'glide_sweep'
+  | 'judgment_sweep';
 
 export interface EnemyState {
   id: number;
   stageIndex: number;
   kind: EnemyKind;
+  bossId?: BossId;
   isElite: boolean;
+  isAlarmRaider?: boolean;
   x: number;
   y: number;
   z: number;
@@ -385,6 +506,17 @@ export interface EnemyState {
   bossTelegraphKind: BossTelegraphKind;
   bossStaggerHits: number;
   bossPhase2Triggered: boolean;
+  /** Boss 1 (Bronze Colossus): front tower shield active until shattered by parry */
+  bossShieldIntact?: boolean;
+  /** Boss 3 (Gale Manta): airborne hover state & twin wing ballast crystal stability */
+  bossAirborne?: boolean;
+  bossBallastHp?: number;
+  bossBallastMaxHp?: number;
+  /** Boss 4 (Mirror Crane): orbiting mirror-wing shield locks */
+  bossMirrorLocks?: number;
+  bossMaxMirrorLocks?: number;
+  /** Boss 5 (Celestial Kiln Lord): tilted balance beam timer exposing low furnace core */
+  bossBeamTiltedTimer?: number;
   hitFlash: number;
   hitDirX: number;
   hitDirZ: number;
@@ -430,6 +562,10 @@ export interface ProjectileState {
   piercesLeft: number;
   procCoeff: number;
   lastHitId: number;
+  mirrorBouncesLeft?: number;
+  lastMirrorId?: number;
+  mirrorBoosted?: boolean;
+  isEnemyMortar?: boolean;
   targetX?: number;
   targetZ?: number;
 }
@@ -438,10 +574,14 @@ export type RunPhase = 'combat' | 'choosing_upgrade' | 'bridge_open' | 'extracte
 
 export type SimEvent =
   | { type: 'shot'; x: number; y: number; z: number; dirX: number; dirZ: number; overcharge: boolean; weapon: WeaponId }
-  | { type: 'rail_beam'; x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }
+  | { type: 'rail_beam'; x1: number; y1: number; z1: number; x2: number; y2: number; z2: number; colorHex?: number }
   | { type: 'dash_start'; x: number; z: number; dirX: number; dirZ: number }
   | { type: 'slash'; x: number; z: number; angle: number; heavy: boolean; range: number }
   | { type: 'lightning_arc'; x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }
+  | { type: 'fuse_ignited'; x1: number; z1: number; x2: number; z2: number }
+  | { type: 'mirror_reflected'; x: number; z: number; dirX: number; dirZ: number }
+  | { type: 'balance_plate_triggered'; x: number; z: number; targetX: number; targetZ: number }
+  | { type: 'wind_gust_warn'; laneId: number; x: number; z: number; dirX: number; dirZ: number }
   | { type: 'prop_hit'; propId: number; kind: PropKind; x: number; z: number; dirX: number; dirZ: number; stage: 0 | 1 | 2 }
   | {
       type: 'prop_shattered';
@@ -485,7 +625,8 @@ export type SimEvent =
   | { type: 'boss_telegraph'; kind: BossTelegraphKind; x: number; z: number }
   | { type: 'boss_slam'; x: number; z: number; radius: number }
   | { type: 'boss_phase2'; x: number; z: number }
-  | { type: 'boss_stunned'; x: number; y: number; z: number }
+  | { type: 'boss_stunned'; x: number; y: number; z: number; reason?: string }
+  | { type: 'chapter_boss_cleared'; chapter: ChapterId; depthTier: number }
   | { type: 'bridge_unlocked'; bridgeId: number; x: number; z: number; toStage: number }
   | { type: 'zone_entered'; stageIndex: number; theme: IslandTheme }
   | { type: 'player_damaged'; amount: number; shielded: boolean }
@@ -499,7 +640,8 @@ export type SimEvent =
   | { type: 'weapon_evolved'; weapon: WeaponId; tier: 1 | 2 | 3; isUnlock: boolean }
   | { type: 'loot_dropped'; item: GearItem; x: number; z: number }
   | { type: 'loot_collected'; item: GearItem; inSafeBox: boolean; bouncedFromSafe?: GearItem; x: number; z: number }
-  | { type: 'portal_activated'; stageIndex: number; x: number; z: number }
+  | { type: 'portal_activated'; stageIndex: number; x: number; z: number; hasDescentPortal?: boolean }
+  | { type: 'extraction_alarm_started'; stageIndex: number; x: number; z: number }
   | { type: 'extraction_complete'; stageIndex: number; keptCount: number; totalValue: number }
   | { type: 'emergency_revive_used'; x: number; z: number }
   | { type: 'depth_descended'; depthTier: number }
@@ -507,6 +649,8 @@ export type SimEvent =
 
 export interface HudViewModel {
   phase: RunPhase;
+  chapter: ChapterId;
+  chapterName: string;
   depthTier: number;
   difficulty: DifficultyId;
   weapon: WeaponId;
@@ -542,9 +686,12 @@ export interface HudViewModel {
   combo: number;
   overdriveRatio: number;
   overdriveActive: boolean;
+  bossId: BossId | null;
   bossHp: number;
   bossMaxHp: number;
   bossName: string;
+  bossHint: string;
+  bossStatusText: string;
   bossStunned: boolean;
   bossPhase2: boolean;
   bossStaggerHits: number;
@@ -565,6 +712,12 @@ export interface HudViewModel {
   extracting: boolean;
   extractionProgress: number;
   extractionSecondsLeft: number;
+  extractionHoldoutMode: boolean;
+  extractionInCircle: boolean;
+  descending: boolean;
+  descentProgress: number;
+  descentSecondsLeft: number;
+  descentPortalActive: boolean;
   activePortalStage: number;
   emergencyReviveAvailable: boolean;
 }

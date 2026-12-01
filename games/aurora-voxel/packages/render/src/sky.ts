@@ -23,12 +23,13 @@ import {
   SphereGeometry,
   UnsignedByteType,
 } from 'three';
-import type { IslandTheme } from '@aurora-voxel/core';
+import type { ChapterId, IslandTheme } from '@aurora-voxel/core';
 
 export interface SkyBackdrop {
   group: Group;
   update(time: number, focusX: number, focusZ: number): void;
-  setTheme(theme: IslandTheme): void;
+  setTheme(theme: IslandTheme, chapter?: ChapterId): void;
+  getFogColor(): number;
   dispose(): void;
 }
 
@@ -110,43 +111,135 @@ export function createContactShadowTexture(): DataTexture {
   return tex;
 }
 
-function getAuroraColors(theme: IslandTheme): { primary: number; secondary: number; mist: number; ring: number } {
-  if (theme === 'kiln_bombs') {
-    return { primary: 0xff8c42, secondary: 0xd93b6a, mist: 0x5c2820, ring: 0xf5a63d };
+interface SkyPalette {
+  deep: number;
+  mid: number;
+  horizon: number;
+  primary: number;
+  secondary: number;
+  mist: number;
+  ring: number;
+  fog: number;
+}
+
+function getChapterSkyPalette(theme: IslandTheme, chapter: ChapterId = 1): SkyPalette {
+  let base: SkyPalette;
+  if (chapter === 2) {
+    // Ch 2: 熔釉双炉 — Molten Gold & Dark Volcanic Crimson Furnace Sea
+    base = {
+      deep: 0x16070d,
+      mid: 0x2f1019,
+      horizon: 0x5d2118,
+      primary: 0xff842b,
+      secondary: 0xffcf52,
+      mist: 0x571a14,
+      ring: 0xff9638,
+      fog: 0x220c13,
+    };
+  } else if (chapter === 3) {
+    // Ch 3: 裂风星环 — High-Altitude Emerald-Cyan Stratosphere & Wind Aurora
+    base = {
+      deep: 0x051828,
+      mid: 0x0d314d,
+      horizon: 0x185875,
+      primary: 0x3ef7d8,
+      secondary: 0x5cb8ff,
+      mist: 0x144b61,
+      ring: 0x5ef7e2,
+      fog: 0x0b263c,
+    };
+  } else if (chapter === 4) {
+    // Ch 4: 镜潮窑海 — Star-Vortex Violet-Silver Prism Dreamscape
+    base = {
+      deep: 0x0d0924,
+      mid: 0x201547,
+      horizon: 0x3d266e,
+      primary: 0xc985ff,
+      secondary: 0x7eeaff,
+      mist: 0x311d59,
+      ring: 0xdfb8ff,
+      fog: 0x181036,
+    };
+  } else if (chapter === 5) {
+    // Ch 5: 天衡神枢 — Gilded Deep-Space Imperial Obsidian-Gold Cosmos
+    base = {
+      deep: 0x090814,
+      mid: 0x1e162b,
+      horizon: 0x473219,
+      primary: 0xffd257,
+      secondary: 0xff6b4a,
+      mist: 0x3f2a14,
+      ring: 0xffe27a,
+      fog: 0x16121f,
+    };
+  } else {
+    // Ch 1: 赤铜前哨 — Warm Sunset Copper Dusk & Jade Kiln Fire
+    base = {
+      deep: 0x081024,
+      mid: 0x152546,
+      horizon: 0x38283e,
+      primary: 0x2ceaa3,
+      secondary: 0xff984f,
+      mist: 0x2e2844,
+      ring: 0xf5c676,
+      fog: 0x0d1b3a,
+    };
   }
-  if (theme === 'cliff_gauntlet') {
-    return { primary: 0x4df0e6, secondary: 0x4b7bff, mist: 0x163d6b, ring: 0x4df0e6 };
-  }
+
   if (theme === 'boss_sanctum') {
-    return { primary: 0xff3e6c, secondary: 0xf5b952, mist: 0x581832, ring: 0xff6b6b };
+    return {
+      ...base,
+      secondary: chapter === 3 ? 0xffbe55 : chapter === 4 ? 0xff6be8 : 0xff4668,
+      ring: chapter === 5 ? 0xffe885 : 0xff8266,
+    };
   }
-  return { primary: 0x2ceaa3, secondary: 0x6b6eff, mist: 0x184668, ring: 0xf5c676 };
+  return base;
 }
 
 /**
  * Cosmic Star-Kiln Abyss Dome + Nebula Galaxy + Isometric-Framed Aurora Curtains + Sunken Astrolabe Rings + Star-Birds.
- * Tuned specifically for the 38deg downward isometric camera so the void around & beneath every floating island
- * reads as a rich, atmospheric celestial abyss while preserving high foreground combat contrast!
+ * Supports 5 distinct Star-Realm Chapters (Ch 1..5) with smooth real-time theme transitions.
  */
-export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBackdrop {
+export function createSkyBackdrop(
+  initialTheme: IslandTheme = 'outpost',
+  initialChapter: ChapterId = 1,
+): SkyBackdrop {
   const group = new Group();
   group.name = 'celestial-kiln-sky';
 
-  const initCols = getAuroraColors(initialTheme);
+  let currentChapter: ChapterId = initialChapter;
+  const initCols = getChapterSkyPalette(initialTheme, initialChapter);
+  let currentFogHex = initCols.fog;
+
+  const uSkyDeep = { value: new Color(initCols.deep) };
+  const uSkyMid = { value: new Color(initCols.mid) };
+  const uSkyHorizon = { value: new Color(initCols.horizon) };
   const uAuroraA = { value: new Color(initCols.primary) };
   const uAuroraB = { value: new Color(initCols.secondary) };
   const uMist = { value: new Color(initCols.mist) };
+
+  const targetDeep = new Color(initCols.deep);
+  const targetMid = new Color(initCols.mid);
+  const targetHorizon = new Color(initCols.horizon);
   const targetA = new Color(initCols.primary);
   const targetB = new Color(initCols.secondary);
   const targetMist = new Color(initCols.mist);
   const targetRing = new Color(initCols.ring);
 
-  // 1. Deep Cosmic Nebula & Aurora Abyss Dome (renders across BOTH lower abyss & upper horizon!)
+  // 1. Deep Cosmic Nebula & Aurora Abyss Dome
   const skyGeo = new SphereGeometry(195, 28, 20);
   const skyMat = new ShaderMaterial({
     side: BackSide,
     depthWrite: false,
-    uniforms: { uTime: { value: 0 }, uAuroraA, uAuroraB, uMist },
+    uniforms: {
+      uTime: { value: 0 },
+      uSkyDeep,
+      uSkyMid,
+      uSkyHorizon,
+      uAuroraA,
+      uAuroraB,
+      uMist,
+    },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
       void main() {
@@ -157,6 +250,9 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
     fragmentShader: /* glsl */ `
       precision highp float;
       uniform float uTime;
+      uniform vec3 uSkyDeep;
+      uniform vec3 uSkyMid;
+      uniform vec3 uSkyHorizon;
       uniform vec3 uAuroraA;
       uniform vec3 uAuroraB;
       uniform vec3 uMist;
@@ -177,11 +273,8 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
 
       void main() {
         float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 deepAbyss = vec3(0.028, 0.046, 0.108);
-        vec3 midAbyss = vec3(0.056, 0.098, 0.205);
-        vec3 horizon = vec3(0.088, 0.145, 0.275);
-        vec3 col = mix(deepAbyss, midAbyss, smoothstep(0.06, 0.34, h));
-        col = mix(col, horizon, smoothstep(0.32, 0.58, h) * smoothstep(0.92, 0.52, h));
+        vec3 col = mix(uSkyDeep, uSkyMid, smoothstep(0.06, 0.34, h));
+        col = mix(col, uSkyHorizon, smoothstep(0.32, 0.58, h) * smoothstep(0.92, 0.52, h));
 
         // Swirling Milky-Way Nebula Wisp across the abyssal void (visible at -38deg isometric pitch!)
         vec2 nebUv = vDir.xz / (abs(vDir.y) + 0.62);
@@ -190,7 +283,7 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
         float neb = smoothstep(0.36, 0.86, n1 * 0.65 + n2 * 0.35);
         float galaxyDiag = exp(-pow((vDir.x * 0.68 + vDir.y * 0.55 + vDir.z * 0.25 + 0.18) * 2.3, 2.0));
         vec3 nebCol = mix(uAuroraB, uAuroraA, smoothstep(0.25, 0.75, n2));
-        col += nebCol * (neb * 0.11 + galaxyDiag * 0.10);
+        col += nebCol * (neb * 0.12 + galaxyDiag * 0.11);
 
         // Vertical shimmering aurora borealis curtains framing the northern abyss horizon
         float az = atan(vDir.x, -vDir.z);
@@ -198,8 +291,16 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
         float fineFold = sin(az * 22.0 - uTime * 0.65) * 0.5 + 0.5;
         float vBand = smoothstep(0.14, 0.38, h) * smoothstep(0.72, 0.42, h);
         float northMask = smoothstep(-0.2, 0.65, -vDir.z);
-        col += mix(uAuroraA, uAuroraB, fineFold * 0.45) * pow(ribWave, 1.6) * (0.65 + 0.35 * fineFold) * vBand * northMask * 0.24;
-        col += uMist * smoothstep(0.45, 0.05, h) * 0.34;
+        col += mix(uAuroraA, uAuroraB, fineFold * 0.45) * pow(ribWave, 1.6) * (0.65 + 0.35 * fineFold) * vBand * northMask * 0.25;
+        // Subtle sunken abyssal astrolabe rings folded directly into sky shader (saves 1 Draw Call!)
+        if (vDir.y < -0.05) {
+          vec2 groundXZ = vDir.xz * (-28.0 / min(-0.08, vDir.y));
+          float gr = length(groundXZ);
+          float r1 = smoothstep(0.45, 0.08, abs(gr - 25.8));
+          float r2 = smoothstep(0.40, 0.08, abs(gr - 34.2));
+          col += uAuroraA * (r1 + r2 * 0.7) * 0.16 * smoothstep(-0.05, -0.25, vDir.y);
+        }
+        col += uMist * smoothstep(0.45, 0.05, h) * 0.36;
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -208,7 +309,7 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
   const skyDome = new Mesh(skyGeo, skyMat);
   group.add(skyDome);
 
-  // 2. Crisp Multi-Depth Starfield & Drifting Kiln Stardust (covers lower isometric frustum!)
+  // 2. Crisp Multi-Depth Starfield & Drifting Kiln Stardust
   const starCount = 560;
   const starPos = new Float32Array(starCount * 3);
   const starCol = new Float32Array(starCount * 3);
@@ -220,7 +321,6 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
   for (let i = 0; i < starCount; i++) {
     const theta = nextRand() * Math.PI * 2;
     if (i < 96) {
-      // Near-island drifting golden/jade starlight motes in the abyss around cliff edges!
       const r = 23 + nextRand() * 26;
       starPos[i * 3] = Math.cos(theta) * r;
       starPos[i * 3 + 1] = -14 + nextRand() * 17;
@@ -230,8 +330,7 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
       starCol[i * 3 + 1] = warm ? 0.86 : 0.98;
       starCol[i * 3 + 2] = warm ? 0.48 : 0.92;
     } else {
-      // Deep celestial star dome biased into the downward isometric view hemisphere
-      const u = nextRand() * 1.55 - 0.88; // [-0.88, +0.67]
+      const u = nextRand() * 1.55 - 0.88;
       const clampedU = Math.max(-0.95, Math.min(0.95, u));
       const sinP = Math.sqrt(1 - clampedU * clampedU);
       const r = 95 + nextRand() * 55;
@@ -329,7 +428,7 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
   const astroRingMat = new MeshBasicMaterial({
     color: initCols.ring,
     transparent: true,
-    opacity: 0.2,
+    opacity: 0.22,
     side: DoubleSide,
     blending: AdditiveBlending,
     depthWrite: false,
@@ -354,6 +453,7 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
   astroRingGeo1.dispose();
   astroRingGeo2.dispose();
   const astroRings = new Mesh(astroRingsGeo, astroRingMat);
+  astroRings.visible = false;
   group.add(astroRings);
 
   // 5. Flock of origami star-birds circling smoothly
@@ -385,8 +485,18 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
 
   return {
     group,
-    setTheme(theme: IslandTheme) {
-      const c = getAuroraColors(theme);
+    getFogColor() {
+      return currentFogHex;
+    },
+    setTheme(theme: IslandTheme, chapter?: ChapterId) {
+      if (chapter !== undefined) {
+        currentChapter = chapter;
+      }
+      const c = getChapterSkyPalette(theme, currentChapter);
+      currentFogHex = c.fog;
+      targetDeep.setHex(c.deep);
+      targetMid.setHex(c.mid);
+      targetHorizon.setHex(c.horizon);
       targetA.setHex(c.primary);
       targetB.setHex(c.secondary);
       targetMist.setHex(c.mist);
@@ -394,10 +504,13 @@ export function createSkyBackdrop(initialTheme: IslandTheme = 'outpost'): SkyBac
     },
     update(time: number, focusX: number, focusZ: number) {
       group.position.set(focusX, 0, focusZ);
-      uAuroraA.value.lerp(targetA, 0.04);
-      uAuroraB.value.lerp(targetB, 0.04);
-      uMist.value.lerp(targetMist, 0.04);
-      astroRingMat.color.lerp(targetRing, 0.04);
+      uSkyDeep.value.lerp(targetDeep, 0.05);
+      uSkyMid.value.lerp(targetMid, 0.05);
+      uSkyHorizon.value.lerp(targetHorizon, 0.05);
+      uAuroraA.value.lerp(targetA, 0.05);
+      uAuroraB.value.lerp(targetB, 0.05);
+      uMist.value.lerp(targetMist, 0.05);
+      astroRingMat.color.lerp(targetRing, 0.05);
 
       skyMat.uniforms.uTime!.value = time;
       curtainMat.uniforms.uTime!.value = time;

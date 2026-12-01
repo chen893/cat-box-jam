@@ -1,16 +1,19 @@
 import {
   allocateVaultItemUid,
   AuroraWorld,
+  CHAPTER_IDS,
+  clampChapterId,
   computeLoadoutPreviewStats,
   CORE_RELIC_META,
   countMergeableGroups,
   createStarterVault,
   DIFFICULTY_INFO,
   equipBestInVault,
+  getChapterInfo,
   getLoadoutPowerScore,
   mergeAllInVault,
   RARITY_META,
-   RARITY_ORDER,
+  RARITY_ORDER,
   recordDiscoveredValuables,
   resolvePlayerLoadout,
   rollLootItem,
@@ -20,6 +23,8 @@ import {
   sortVaultItems,
   VALUABLE_META,
   WEAPON_GEAR_META,
+  type ChapterId,
+  type ChapterInfo,
   type CoreRelicKind,
   type DifficultyId,
   type DifficultyInfo,
@@ -80,6 +85,26 @@ export interface CodexItemView {
   placeholderItem: GearItem;
 }
 
+export interface ChapterOptionView {
+  id: ChapterId;
+  shortTab: string;
+  name: string;
+  subtitle: string;
+  hazardKind: ChapterInfo['hazardKind'];
+  hazardLabel: string;
+  bossId: ChapterInfo['bossId'];
+  bossName: string;
+  bossCounterHint: string;
+  recommendedPower: number;
+  rewardMult: number;
+  multLabel: string;
+  unlocked: boolean;
+  isHighestUnlocked: boolean;
+  cleared: boolean;
+  selected: boolean;
+  unlockHint: string;
+}
+
 export interface CampViewModel {
   stardustBank: number;
   powerScore: number;
@@ -92,7 +117,9 @@ export interface CampViewModel {
   selectedDifficulty: DifficultyId;
   difficultyInfo: DifficultyInfo;
   underPowered: boolean;
-  selectedChapter: number;
+  selectedChapter: ChapterId;
+  selectedChapterInfo: ChapterInfo;
+  chapters: readonly ChapterOptionView[];
   unlockedChapter: number;
   clearedChapters: readonly number[];
   trackedWeaponId: WeaponId | null;
@@ -214,6 +241,7 @@ function cloneGearItem(item: GearItem): GearItem {
 }
 
 export function cloneVaultState(v: VaultState): VaultState {
+  const clampedSelected = Math.max(1, Math.min(v.unlockedChapter, v.selectedChapter ?? 1));
   return {
     version: 2,
     nextItemSeq: v.nextItemSeq,
@@ -226,6 +254,7 @@ export function cloneVaultState(v: VaultState): VaultState {
     equippedCoreUid: v.equippedCoreUid,
     trackedWeaponId: v.trackedWeaponId,
     unlockedChapter: v.unlockedChapter,
+    selectedChapter: clampedSelected,
     clearedChapters: [...v.clearedChapters],
     committedRunIds: [...v.committedRunIds],
     consumedAdKeys: [...v.consumedAdKeys],
@@ -362,6 +391,15 @@ export function parseStrictVaultV2(rawJson: string): VaultState {
   if (!isFiniteNonNegInt(obj.unlockedChapter) || obj.unlockedChapter < 1 || obj.unlockedChapter > MAX_CHAPTER_COUNT) {
     throw new Error('Invalid unlockedChapter');
   }
+  let selectedChapter = 1;
+  if (obj.selectedChapter !== undefined) {
+    if (!isFiniteNonNegInt(obj.selectedChapter) || obj.selectedChapter < 1 || obj.selectedChapter > MAX_CHAPTER_COUNT) {
+      throw new Error('Invalid selectedChapter');
+    }
+    selectedChapter = Math.max(1, Math.min(obj.unlockedChapter, obj.selectedChapter));
+  } else {
+    selectedChapter = Math.max(1, Math.min(obj.unlockedChapter, 1));
+  }
   if (!Array.isArray(obj.clearedChapters) || !Array.isArray(obj.committedRunIds) || !Array.isArray(obj.consumedAdKeys)) {
     throw new Error('Invalid ledger arrays');
   }
@@ -412,6 +450,7 @@ export function parseStrictVaultV2(rawJson: string): VaultState {
     equippedCoreUid: typeof obj.equippedCoreUid === 'string' ? obj.equippedCoreUid : null,
     trackedWeaponId,
     unlockedChapter: obj.unlockedChapter,
+    selectedChapter,
     clearedChapters,
     committedRunIds,
     consumedAdKeys,
@@ -474,7 +513,10 @@ export class AuroraSession {
       sortVaultItems(this.vault);
     }
 
-    this.selectedChapter = Math.max(1, Math.min(this.vault.unlockedChapter, 1));
+    this.selectedChapter = clampChapterId(
+      Math.max(1, Math.min(this.vault.unlockedChapter, this.vault.selectedChapter || 1)),
+    );
+    this.vault.selectedChapter = this.selectedChapter;
     for (let i = 0; i < this.vault.consumedAdKeys.length; i++) {
       this.consumedAdTargets.add(this.vault.consumedAdKeys[i]!);
     }
@@ -546,6 +588,7 @@ export class AuroraSession {
       loadout.primary.weaponId ?? 'pistol',
       loadout,
       1,
+      clampChapterId(this.selectedChapter),
     );
   }
 
@@ -572,9 +615,22 @@ export class AuroraSession {
       }
 
       case 'select_chapter': {
-        const clamped = Math.max(1, Math.min(this.vault.unlockedChapter, Math.floor(command.chapter)));
-        this.selectedChapter = clamped;
-        return { ok: true, persisted: false };
+        const requested = Math.floor(command.chapter);
+        if (
+          !Number.isFinite(requested) ||
+          requested < 1 ||
+          requested > MAX_CHAPTER_COUNT ||
+          requested > this.vault.unlockedChapter
+        ) {
+          return { ok: false, persisted: false };
+        }
+        const nextCh = clampChapterId(requested);
+        if (this.selectedChapter === nextCh && this.vault.selectedChapter === nextCh) {
+          return { ok: true, persisted: false };
+        }
+        this.selectedChapter = nextCh;
+        this.vault.selectedChapter = nextCh;
+        return { ok: true, persisted: this.persist() };
       }
 
       case 'set_tracked_weapon': {
@@ -769,6 +825,7 @@ export class AuroraSession {
           loadout.primary.weaponId ?? 'pistol',
           loadout,
           runId,
+          clampChapterId(this.selectedChapter),
         );
         this.activeRunId = runId;
         this.activeWorld = world;
@@ -830,6 +887,23 @@ export class AuroraSession {
       this.vault.extractions += 1;
     }
     this.vault.totalLootValue += Math.max(0, Math.round(settlement.keptValue));
+
+    if (
+      typeof settlement.clearedChapter === 'number' &&
+      Number.isFinite(settlement.clearedChapter) &&
+      settlement.clearedChapter >= 1 &&
+      settlement.clearedChapter <= MAX_CHAPTER_COUNT
+    ) {
+      const ch = Math.floor(settlement.clearedChapter);
+      if (this.vault.clearedChapters.indexOf(ch) < 0) {
+        this.vault.clearedChapters.push(ch);
+        this.vault.clearedChapters.sort((a, b) => a - b);
+      }
+      const nextUnlocked = Math.min(MAX_CHAPTER_COUNT, ch + 1);
+      if (nextUnlocked > this.vault.unlockedChapter) {
+        this.vault.unlockedChapter = nextUnlocked;
+      }
+    }
 
     const existingUids = new Set<string>(this.vault.items.map((it) => it.uid));
     for (let i = 0; i < settlement.keptItems.length; i++) {
@@ -986,14 +1060,20 @@ export class AuroraSession {
         ? `下步目标：星尘已够！前往「工坊与保险箱」扩容第 ${this.vault.safeBoxSlots + 1} 格保险箱`
         : `下步目标：再攒 ✦${need} 扩容第 ${this.vault.safeBoxSlots + 1} 格保险箱（阵亡保底更稳）`;
     }
-    if (power < DIFFICULTY_INFO.hardcore.recommendedPower) {
-      return `下步目标：战力达到 ${DIFFICULTY_INFO.hardcore.recommendedPower}（当前 ${power}），挑战「高危深潜 1.5×」`;
+    if (this.vault.unlockedChapter < MAX_CHAPTER_COUNT) {
+      const curChInfo = getChapterInfo(this.vault.unlockedChapter);
+      if (power < curChInfo.recommendedPower) {
+        return `下步目标：战力提升至 ${curChInfo.recommendedPower}（当前 ${power}），稳推「${curChInfo.name}」第 4 岛 ${curChInfo.bossName}`;
+      }
+      const nextChInfo = getChapterInfo(this.vault.unlockedChapter + 1);
+      return `下步目标：讨伐第 ${curChInfo.id} 章第 4 岛「${curChInfo.bossName}」，授印解锁「${nextChInfo.name}（${nextChInfo.multLabel}）」！`;
     }
-    if (power < DIFFICULTY_INFO.abyss.recommendedPower) {
-      return `下步目标：战力达到 ${DIFFICULTY_INFO.abyss.recommendedPower}（当前 ${power}），冲击「绝命金库 2.2×」`;
+    const topChInfo = getChapterInfo(MAX_CHAPTER_COUNT);
+    if (power < topChInfo.recommendedPower) {
+      return `下步目标：战力冲刺 ${topChInfo.recommendedPower}（当前 ${power}），决战第 5 章「${topChInfo.bossName}」`;
     }
     void loadout;
-    return `下步目标：点亮全部古董图鉴（${this.vault.discoveredValuables.length}/${CODEX_ORDER.length}）并冲刺绝命四岛传世装！`;
+    return `下步目标：点亮全部古董图鉴（${this.vault.discoveredValuables.length}/${CODEX_ORDER.length}）并深潜 D2+ 合成传世金装！`;
   }
 
   getCampViewModel(): CampViewModel {
@@ -1002,7 +1082,40 @@ export class AuroraSession {
     const powerScore = getLoadoutPowerScore(loadout);
     const previewStats = computeLoadoutPreviewStats(this.vault);
     const difficultyInfo = DIFFICULTY_INFO[this.selectedDifficulty];
-    const underPowered = powerScore < difficultyInfo.recommendedPower;
+    const selectedChId = clampChapterId(
+      Math.max(1, Math.min(this.vault.unlockedChapter, this.selectedChapter)),
+    );
+    const selectedChapterInfo = getChapterInfo(selectedChId);
+    const requiredPower = Math.max(selectedChapterInfo.recommendedPower, difficultyInfo.recommendedPower);
+    const underPowered = powerScore < requiredPower;
+
+    const clearedSet = new Set<number>(this.vault.clearedChapters);
+    const chapters: ChapterOptionView[] = CHAPTER_IDS.map((chId) => {
+      const info = getChapterInfo(chId);
+      const unlocked = chId <= this.vault.unlockedChapter;
+      const prevInfo = chId > 1 ? getChapterInfo(chId - 1) : info;
+      return {
+        id: chId,
+        shortTab: info.shortTab,
+        name: info.name,
+        subtitle: info.subtitle,
+        hazardKind: info.hazardKind,
+        hazardLabel: info.hazardLabel,
+        bossId: info.bossId,
+        bossName: info.bossName,
+        bossCounterHint: info.bossCounterHint,
+        recommendedPower: info.recommendedPower,
+        rewardMult: info.rewardMult,
+        multLabel: info.multLabel,
+        unlocked,
+        isHighestUnlocked: chId === this.vault.unlockedChapter,
+        cleared: clearedSet.has(chId),
+        selected: chId === selectedChId,
+        unlockHint: unlocked
+          ? `${info.subtitle} · 首领「${info.bossName}」`
+          : `🔒 击败第 ${chId - 1} 章第 4 岛 Boss「${prevInfo.bossName}」解锁`,
+      };
+    });
 
     const safeBoxUpgradeCost =
       this.vault.safeBoxSlots >= 3 ? null : (SAFEBOX_UPGRADE_COSTS[this.vault.safeBoxSlots - 1] ?? 950);
@@ -1088,7 +1201,9 @@ export class AuroraSession {
       selectedDifficulty: this.selectedDifficulty,
       difficultyInfo,
       underPowered,
-      selectedChapter: this.selectedChapter,
+      selectedChapter: selectedChId,
+      selectedChapterInfo,
+      chapters,
       unlockedChapter: this.vault.unlockedChapter,
       clearedChapters: [...this.vault.clearedChapters],
       trackedWeaponId: this.vault.trackedWeaponId,

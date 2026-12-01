@@ -1,34 +1,48 @@
+import { clampChapterId, getChapterInfo } from './chapters.ts';
 import { SeededRng } from './prng.ts';
 import type {
   ArchipelagoMap,
+  BalancePlateSpec,
   BridgeSpan,
+  ChapterId,
+  GlazeFuseLink,
   IslandZone,
+  MirrorPanelSpec,
   MirrorPoolSpec,
   PropEntity,
+  WindLaneSpec,
 } from './types.ts';
+
+function getChapterLanternColors(chapter: ChapterId): [number, number, number, number] {
+  if (chapter === 2) return [0xff6a26, 0xff4f1f, 0xff9b38, 0xff3b2f];
+  if (chapter === 3) return [0x4df0e6, 0x3df5b0, 0x64f5ff, 0x38bdf8];
+  if (chapter === 4) return [0xc278ff, 0x9b5cff, 0x8be9fd, 0xd896ff];
+  if (chapter === 5) return [0xffd866, 0xffae34, 0xffe694, 0xff5a6e];
+  return [0xf5b952, 0xff7b42, 0x4df0e6, 0xff5a6e];
+}
 
 /**
  * Generates ONE spacious, continuous 4-Island + 3-Walkable-Bridge 3D Floating Archipelago
- * sized generously (~1.45x larger) for close-up mobile action camera framing!
- *  1. Outpost Octagon (R=19m at 0, 0)
- *     --[Narrow Stone Bridge 1, 20m]-->
- *  2. Twin-Courtyard Kiln Fortress (46m × 32m rect at 48, -32 with central abyss chasm!)
- *     --[Winding Causeway Bridge 2, 24m]-->
- *  3. Hollow Ring Island (R=26m at 14, -84 with giant R=10.2m central abyss pit!)
- *     --[Grand Boss Ascent Bridge 3, 24m]-->
- *  4. Grand Boss Citadel (R=29m at 14, -156)
+ * tailored deterministically to `chapter` (1..5) and `depthTier` (1, 2, 3...):
+ *  - Stage 1: No extraction portal (guides player across Bridge 1 after clearing)
+ *  - Stage 2 & 3: 12.0s Holdout Extraction Beacon
+ *  - Stage 4: Boss Sanctum with separated Green Safe-Extract Portal (left) & Red Abyss-Descent Portal (right, 12.4m apart >= 7m)
  */
 export function generateArchipelago(
   seed: number,
   depthTier = 1,
+  rawChapter: number = 1,
 ): { map: ArchipelagoMap; props: PropEntity[] } {
-  const rng = new SeededRng(seed + depthTier * 104729);
+  const chapter = clampChapterId(rawChapter);
+  const chInfo = getChapterInfo(chapter);
+  const lCols = getChapterLanternColors(chapter);
+  const rng = new SeededRng((seed + depthTier * 104729 + chapter * 7919) >>> 0);
 
   const z1: IslandZone = {
     stageIndex: 1,
     theme: 'outpost',
     shape: 'octagon',
-    title: '启明前哨',
+    title: chInfo.zoneTitles[0],
     cx: 0,
     cz: 0,
     radius: 19.0,
@@ -37,20 +51,22 @@ export function generateArchipelago(
     holeRadius: 0,
     holeHalfW: 0,
     holeHalfD: 0,
-    pool: { x: -8.2, z: -2.2, halfW: 3.1, halfD: 3.8, rotation: 0 },
+    pool: chapter === 2 ? null : { x: -8.2, z: -2.2, halfW: 3.1, halfD: 3.8, rotation: 0 },
     lights: [
-      { x: -5.4, z: -7.5, color: 0xf5b952, radius: 7.5, intensity: 0.72 },
-      { x: 6.6, z: -6.2, color: 0xf5b952, radius: 7.5, intensity: 0.72 },
-      { x: 6.6, z: 7.2, color: 0xf5b952, radius: 7.0, intensity: 0.65 },
-      { x: -5.6, z: 7.4, color: 0xf5b952, radius: 7.0, intensity: 0.65 },
+      { x: -5.4, z: -7.5, color: lCols[0], radius: 7.5, intensity: 0.72 },
+      { x: 6.6, z: -6.2, color: lCols[0], radius: 7.5, intensity: 0.72 },
+      { x: 6.6, z: 7.2, color: lCols[0], radius: 7.0, intensity: 0.65 },
+      { x: -5.6, z: 7.4, color: lCols[0], radius: 7.0, intensity: 0.65 },
     ],
     bonsais: [
-      { x: -13.6, z: -8.6, kind: 'golden_cypress', scale: 1.2, rotationY: 0.4 },
+      { x: -13.6, z: -8.6, kind: chapter >= 3 ? 'aurora_crystal' : 'golden_cypress', scale: 1.2, rotationY: 0.4 },
       { x: -3.2, z: -14.2, kind: 'aurora_crystal', scale: 1.15, rotationY: 1.1 },
       { x: -13.0, z: 8.2, kind: 'aurora_crystal', scale: 1.1, rotationY: 2.5 },
-      { x: 9.5, z: 12.2, kind: 'golden_cypress', scale: 1.1, rotationY: 0.3 },
+      { x: 9.5, z: 12.2, kind: chapter === 4 ? 'aurora_crystal' : 'golden_cypress', scale: 1.1, rotationY: 0.3 },
     ],
-    portal: { stageIndex: 1, x: -10.8, z: 4.8, radius: 2.35, active: false },
+    portal: { stageIndex: 1, x: -10.8, z: 4.8, radius: 2.35, active: false, enabled: false },
+    descentPortal: null,
+    alarmWaveSpawned: false,
     cleared: false,
     activated: true,
   };
@@ -59,7 +75,7 @@ export function generateArchipelago(
     stageIndex: 2,
     theme: 'kiln_bombs',
     shape: 'twin_fortress',
-    title: '熔釉双桥堡',
+    title: chInfo.zoneTitles[1],
     cx: 48,
     cz: -32,
     radius: 24.0,
@@ -70,17 +86,19 @@ export function generateArchipelago(
     holeHalfD: 6.0,
     pool: null,
     lights: [
-      { x: 48 - 14.5, z: -32 - 9.5, color: 0xff7b42, radius: 8.0, intensity: 0.78 },
-      { x: 48 + 14.5, z: -32 - 9.5, color: 0xff7b42, radius: 8.0, intensity: 0.78 },
-      { x: 48 + 14.5, z: -32 + 9.5, color: 0xff7b42, radius: 8.0, intensity: 0.78 },
-      { x: 48 - 14.5, z: -32 + 9.5, color: 0xff7b42, radius: 8.0, intensity: 0.78 },
+      { x: 48 - 14.5, z: -32 - 9.5, color: lCols[1], radius: 8.0, intensity: 0.78 },
+      { x: 48 + 14.5, z: -32 - 9.5, color: lCols[1], radius: 8.0, intensity: 0.78 },
+      { x: 48 + 14.5, z: -32 + 9.5, color: lCols[1], radius: 8.0, intensity: 0.78 },
+      { x: 48 - 14.5, z: -32 + 9.5, color: lCols[1], radius: 8.0, intensity: 0.78 },
     ],
     bonsais: [
       { x: 48 + 19.0, z: -32 - 12.2, kind: 'golden_cypress', scale: 1.25, rotationY: 0.7 },
       { x: 48 + 19.0, z: -32 + 12.2, kind: 'aurora_crystal', scale: 1.2, rotationY: 1.8 },
       { x: 48 - 19.0, z: -32 - 12.2, kind: 'golden_cypress', scale: 1.15, rotationY: 2.6 },
     ],
-    portal: { stageIndex: 2, x: 48 + 16.5, z: -32 + 1.0, radius: 2.35, active: false },
+    portal: { stageIndex: 2, x: 48 + 16.5, z: -32 + 1.0, radius: 2.35, active: false, enabled: true },
+    descentPortal: null,
+    alarmWaveSpawned: false,
     cleared: false,
     activated: false,
   };
@@ -89,7 +107,7 @@ export function generateArchipelago(
     stageIndex: 3,
     theme: 'cliff_gauntlet',
     shape: 'ring',
-    title: '裂隙星环',
+    title: chInfo.zoneTitles[2],
     cx: 14,
     cz: -84,
     radius: 26.0,
@@ -100,26 +118,30 @@ export function generateArchipelago(
     holeHalfD: 0,
     pool: null,
     lights: [
-      { x: 14 - 17.5, z: -84, color: 0x4df0e6, radius: 8.5, intensity: 0.75 },
-      { x: 14 + 17.5, z: -84, color: 0x4df0e6, radius: 8.5, intensity: 0.75 },
-      { x: 14, z: -84 - 17.5, color: 0x4df0e6, radius: 8.5, intensity: 0.75 },
-      { x: 14, z: -84 + 17.5, color: 0x4df0e6, radius: 8.5, intensity: 0.75 },
+      { x: 14 - 17.5, z: -84, color: lCols[2], radius: 8.5, intensity: 0.75 },
+      { x: 14 + 17.5, z: -84, color: lCols[2], radius: 8.5, intensity: 0.75 },
+      { x: 14, z: -84 - 17.5, color: lCols[2], radius: 8.5, intensity: 0.75 },
+      { x: 14, z: -84 + 17.5, color: lCols[2], radius: 8.5, intensity: 0.75 },
     ],
     bonsais: [
       { x: 14 - 20.5, z: -84 - 10.5, kind: 'aurora_crystal', scale: 1.3, rotationY: 0.5 },
       { x: 14 + 20.5, z: -84 - 10.5, kind: 'aurora_crystal', scale: 1.3, rotationY: 2.1 },
       { x: 14 - 20.5, z: -84 + 10.5, kind: 'golden_cypress', scale: 1.15, rotationY: 1.2 },
     ],
-    portal: { stageIndex: 3, x: 14 - 17.8, z: -84 + 1.0, radius: 2.35, active: false },
+    portal: { stageIndex: 3, x: 14 - 17.8, z: -84 + 1.0, radius: 2.35, active: false, enabled: true },
+    descentPortal: null,
+    alarmWaveSpawned: false,
     cleared: false,
     activated: false,
   };
 
+  // Stage 4 Grand Boss Citadel:
+  // Left Green Safe-Extract Portal at x=7.8, Right Red Abyss-Descent Portal at x=20.2 (12.4m separation >= 7m!)
   const z4: IslandZone = {
     stageIndex: 4,
     theme: 'boss_sanctum',
     shape: 'citadel',
-    title: '赤铜巨坛',
+    title: chInfo.zoneTitles[3],
     cx: 14,
     cz: -156,
     radius: 29.0,
@@ -128,12 +150,12 @@ export function generateArchipelago(
     holeRadius: 0,
     holeHalfW: 0,
     holeHalfD: 0,
-    pool: { x: 14 - 16.8, z: -156 - 7.5, halfW: 3.4, halfD: 4.0, rotation: 0 },
+    pool: chapter === 2 ? null : { x: 14 - 17.5, z: -156 - 6.0, halfW: 3.2, halfD: 3.8, rotation: 0 },
     lights: [
-      { x: 14 - 15.5, z: -156 - 14.5, color: 0xff5a6e, radius: 9.2, intensity: 0.85 },
-      { x: 14 + 15.5, z: -156 - 14.5, color: 0xff5a6e, radius: 9.2, intensity: 0.85 },
-      { x: 14 + 15.5, z: -156 + 14.5, color: 0xff5a6e, radius: 9.2, intensity: 0.85 },
-      { x: 14 - 15.5, z: -156 + 14.5, color: 0xff5a6e, radius: 9.2, intensity: 0.85 },
+      { x: 14 - 15.5, z: -156 - 14.5, color: lCols[3], radius: 9.2, intensity: 0.85 },
+      { x: 14 + 15.5, z: -156 - 14.5, color: lCols[3], radius: 9.2, intensity: 0.85 },
+      { x: 14 + 15.5, z: -156 + 14.5, color: lCols[3], radius: 9.2, intensity: 0.85 },
+      { x: 14 - 15.5, z: -156 + 14.5, color: lCols[3], radius: 9.2, intensity: 0.85 },
     ],
     bonsais: [
       { x: 14 - 22.5, z: -156 - 12.8, kind: 'aurora_crystal', scale: 1.4, rotationY: 0.4 },
@@ -141,7 +163,9 @@ export function generateArchipelago(
       { x: 14 - 22.5, z: -156 + 12.8, kind: 'golden_cypress', scale: 1.3, rotationY: 1.5 },
       { x: 14 + 22.5, z: -156 + 12.8, kind: 'golden_cypress', scale: 1.3, rotationY: 2.8 },
     ],
-    portal: { stageIndex: 4, x: 14, z: -156 - 19.5, radius: 2.65, active: false },
+    portal: { stageIndex: 4, x: 14 - 6.2, z: -156 - 10.5, radius: 2.45, active: false, enabled: true },
+    descentPortal: { stageIndex: 4, x: 14 + 6.2, z: -156 - 10.5, radius: 2.45, active: false, enabled: true },
+    alarmWaveSpawned: false,
     cleared: false,
     activated: false,
   };
@@ -175,19 +199,64 @@ export function generateArchipelago(
   };
 
   const bridges: BridgeSpan[] = [
-    // Bridge 1: Island 1 NE rim -> Island 2 SW corner (generous width for crisp movement)
     makeBridge(1, 1, 2, 12.0, -11.5, 29.0, -23.5, 2.95),
-    // Bridge 2: Island 2 NW edge -> Island 3 SE rim
     makeBridge(2, 2, 3, 38.5, -45.5, 24.5, -62.5, 3.05),
-    // Bridge 3: Island 3 North rim -> Island 4 South grand entrance
     makeBridge(3, 3, 4, 14.0, -108.0, 14.0, -130.0, 3.4),
   ];
+
+  // Chapter-specific static arena mechanisms
+  const glazeFuses: GlazeFuseLink[] = [];
+  const windLanes: WindLaneSpec[] = [];
+  const mirrorPanels: MirrorPanelSpec[] = [];
+  const balancePlates: BalancePlateSpec[] = [];
+
+  if (chapter === 3) {
+    windLanes.push(
+      { id: 1, stageIndex: 1, cx: 0, cz: -2.2, dirX: 1, dirZ: 0, halfLength: 15.5, halfWidth: 4.2, phaseOffset: 0.0 },
+      { id: 2, stageIndex: 2, cx: z2.cx, cz: z2.cz - 10.2, dirX: 1, dirZ: 0, halfLength: 19.5, halfWidth: 3.8, phaseOffset: 0.8 },
+      { id: 3, stageIndex: 2, cx: z2.cx, cz: z2.cz + 10.2, dirX: -1, dirZ: 0, halfLength: 19.5, halfWidth: 3.8, phaseOffset: 3.8 },
+      { id: 4, stageIndex: 3, cx: z3.cx, cz: z3.cz - 16.5, dirX: -1, dirZ: 0, halfLength: 18.0, halfWidth: 4.0, phaseOffset: 1.2 },
+      { id: 5, stageIndex: 3, cx: z3.cx, cz: z3.cz + 16.5, dirX: 1, dirZ: 0, halfLength: 18.0, halfWidth: 4.0, phaseOffset: 4.6 },
+      { id: 6, stageIndex: 4, cx: z4.cx, cz: z4.cz - 4.8, dirX: 1, dirZ: 0, halfLength: 23.0, halfWidth: 4.4, phaseOffset: 0.5 },
+      { id: 7, stageIndex: 4, cx: z4.cx, cz: z4.cz + 6.4, dirX: -1, dirZ: 0, halfLength: 23.0, halfWidth: 4.4, phaseOffset: 4.2 },
+    );
+  } else if (chapter === 4) {
+    const d45 = Math.SQRT1_2;
+    mirrorPanels.push(
+      { id: 1, stageIndex: 1, x: -5.2, z: -6.8, normalX: d45, normalZ: d45, halfWidth: 1.8, thickness: 0.36 },
+      { id: 2, stageIndex: 1, x: 7.4, z: -5.8, normalX: -d45, normalZ: d45, halfWidth: 1.8, thickness: 0.36 },
+      { id: 3, stageIndex: 2, x: z2.cx - 11.5, z: z2.cz - 8.8, normalX: d45, normalZ: d45, halfWidth: 1.9, thickness: 0.36 },
+      { id: 4, stageIndex: 2, x: z2.cx + 11.5, z: z2.cz - 8.8, normalX: -d45, normalZ: d45, halfWidth: 1.9, thickness: 0.36 },
+      { id: 5, stageIndex: 3, x: z3.cx - 14.8, z: z3.cz - 8.5, normalX: d45, normalZ: d45, halfWidth: 1.9, thickness: 0.36 },
+      { id: 6, stageIndex: 3, x: z3.cx + 14.8, z: z3.cz - 8.5, normalX: -d45, normalZ: d45, halfWidth: 1.9, thickness: 0.36 },
+      { id: 7, stageIndex: 4, x: z4.cx - 10.6, z: z4.cz - 6.8, normalX: d45, normalZ: d45, halfWidth: 2.1, thickness: 0.38 },
+      { id: 8, stageIndex: 4, x: z4.cx + 10.6, z: z4.cz - 6.8, normalX: -d45, normalZ: d45, halfWidth: 2.1, thickness: 0.38 },
+      { id: 9, stageIndex: 4, x: z4.cx - 10.6, z: z4.cz + 6.8, normalX: d45, normalZ: -d45, halfWidth: 2.1, thickness: 0.38 },
+      { id: 10, stageIndex: 4, x: z4.cx + 10.6, z: z4.cz + 6.8, normalX: -d45, normalZ: -d45, halfWidth: 2.1, thickness: 0.38 },
+    );
+  } else if (chapter === 5) {
+    balancePlates.push(
+      { id: 1, pairId: 1, stageIndex: 1, side: 'left', x: -7.6, z: -1.8, radius: 2.45, charge: 0, cooldown: 0 },
+      { id: 2, pairId: 1, stageIndex: 1, side: 'right', x: 7.6, z: -1.8, radius: 2.45, charge: 0, cooldown: 0 },
+      { id: 3, pairId: 2, stageIndex: 2, side: 'left', x: z2.cx - 13.8, z: z2.cz, radius: 2.55, charge: 0, cooldown: 0 },
+      { id: 4, pairId: 2, stageIndex: 2, side: 'right', x: z2.cx + 13.8, z: z2.cz, radius: 2.55, charge: 0, cooldown: 0 },
+      { id: 5, pairId: 3, stageIndex: 3, side: 'left', x: z3.cx - 16.2, z: z3.cz, radius: 2.55, charge: 0, cooldown: 0 },
+      { id: 6, pairId: 3, stageIndex: 3, side: 'right', x: z3.cx + 16.2, z: z3.cz, radius: 2.55, charge: 0, cooldown: 0 },
+      { id: 7, pairId: 4, stageIndex: 4, side: 'left', x: z4.cx - 10.8, z: z4.cz + 1.5, radius: 2.85, charge: 0, cooldown: 0 },
+      { id: 8, pairId: 4, stageIndex: 4, side: 'right', x: z4.cx + 10.8, z: z4.cz + 1.5, radius: 2.85, charge: 0, cooldown: 0 },
+    );
+  }
 
   const map: ArchipelagoMap = {
     seed,
     depthTier,
+    chapter,
     zones: [z1, z2, z3, z4],
     bridges,
+    glazeFuses,
+    windLanes,
+    mirrorPanels,
+    balancePlates,
   };
 
   const props: PropEntity[] = [];
@@ -200,33 +269,50 @@ export function generateArchipelago(
     x: number,
     z: number,
     rotY?: number,
-  ): boolean => {
+  ): PropEntity | null => {
     const isPillar = kind === 'pillar';
     const isBrazier = kind === 'brazier';
     const isParapet = kind === 'parapet';
     const radius = isParapet ? 0.84 : isPillar ? 0.86 : isBrazier ? 0.62 : 0.68;
 
     const sdf = getArchipelagoSDF(map, x, z, 4);
-    if (!isParapet && sdf < 1.55) return false;
-    if (isParapet && (sdf < 0.25 || sdf > 2.1)) return false;
+    if (!isParapet && sdf < 1.55) return null;
+    if (isParapet && (sdf < 0.25 || sdf > 2.35)) return null;
 
     const zone = map.zones[stageIndex - 1]!;
-    if (zone.pool && isInsidePool(x, z, zone.pool, 1.0)) return false;
-    if (Math.hypot(x - zone.portal.x, z - zone.portal.z) < zone.portal.radius + 1.8) return false;
-    if (stageIndex === 1 && Math.hypot(x - 0, z - 4.5) < 3.2) return false;
+    if (zone.pool && isInsidePool(x, z, zone.pool, 1.0)) return null;
+    if (zone.portal.enabled && Math.hypot(x - zone.portal.x, z - zone.portal.z) < zone.portal.radius + 1.8) {
+      return null;
+    }
+    if (zone.descentPortal && Math.hypot(x - zone.descentPortal.x, z - zone.descentPortal.z) < zone.descentPortal.radius + 1.8) {
+      return null;
+    }
+    if (stageIndex === 1 && Math.hypot(x - 0, z - 4.5) < 3.2) return null;
     for (const b of bridges) {
       if (Math.hypot(x - b.x1, z - b.z1) < 4.2 || Math.hypot(x - b.x2, z - b.z2) < 4.2) {
-        return false;
+        return null;
       }
     }
-    if (isNearAny(x, z, zone.bonsais, 2.5)) return false;
+    if (isNearAny(x, z, zone.bonsais, 2.5)) return null;
+    for (let i = 0; i < mirrorPanels.length; i++) {
+      const mp = mirrorPanels[i]!;
+      if (mp.stageIndex === stageIndex && Math.hypot(x - mp.x, z - mp.z) < mp.halfWidth + radius + 1.1) {
+        return null;
+      }
+    }
+    for (let i = 0; i < balancePlates.length; i++) {
+      const bp = balancePlates[i]!;
+      if (bp.stageIndex === stageIndex && Math.hypot(x - bp.x, z - bp.z) < bp.radius + radius + 0.65) {
+        return null;
+      }
+    }
     for (let i = 0; i < placed.length; i++) {
       const o = placed[i]!;
-      if (Math.hypot(x - o.x, z - o.z) < radius + o.r + 0.7) return false;
+      if (Math.hypot(x - o.x, z - o.z) < radius + o.r + 0.7) return null;
     }
 
     placed.push({ x, z, r: radius });
-    props.push({
+    const ent: PropEntity = {
       id: nextId++,
       stageIndex,
       kind,
@@ -242,8 +328,9 @@ export function generateArchipelago(
       hitDirX: 0,
       hitDirZ: 1,
       damageStage: 0,
-    });
-    return true;
+    };
+    props.push(ent);
+    return ent;
   };
 
   // --- Island 1 (Outpost Octagon, R=19m) ---
@@ -261,6 +348,12 @@ export function generateArchipelago(
   tryPlaceProp(1, 'pillar', -5.5, 6.2);
   tryPlaceProp(1, 'brazier', -3.2, 6.0);
   tryPlaceProp(1, 'brazier', 1.2, -9.0);
+  if (chapter === 2) {
+    // Extra paired braziers on Island 1 so Glaze Fuses sparkle right from the first courtyard!
+    tryPlaceProp(1, 'brazier', -6.8, -1.2);
+    tryPlaceProp(1, 'brazier', 6.8, -1.2);
+    tryPlaceProp(1, 'brazier', 2.2, 1.5);
+  }
   for (let i = 0; i < 7; i++) {
     const a = rng.range(0, Math.PI * 2);
     const r = rng.range(5.5, 13.5);
@@ -282,6 +375,11 @@ export function generateArchipelago(
     ['brazier', z2.cx + 15.8, z2.cz - 7.0],
   ];
   for (const [k, x, z] of kilnFixed) tryPlaceProp(2, k, x, z);
+  if (chapter === 2) {
+    tryPlaceProp(2, 'brazier', z2.cx - 15.8, z2.cz + 7.0);
+    tryPlaceProp(2, 'brazier', z2.cx - 7.5, z2.cz - 10.8);
+    tryPlaceProp(2, 'brazier', z2.cx + 7.5, z2.cz + 10.8);
+  }
   for (let i = 0; i < 10; i++) {
     tryPlaceProp(2, 'jar', z2.cx + rng.range(-18.5, 18.5), z2.cz + rng.range(-12.0, 12.0));
   }
@@ -292,6 +390,12 @@ export function generateArchipelago(
     const r = 18.0;
     tryPlaceProp(3, i % 2 === 0 ? 'pillar' : 'brazier', z3.cx + Math.cos(a) * r, z3.cz + Math.sin(a) * r);
   }
+  if (chapter === 2) {
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.54;
+      tryPlaceProp(3, 'brazier', z3.cx + Math.cos(a) * 14.5, z3.cz + Math.sin(a) * 14.5);
+    }
+  }
   for (let i = 0; i < 8; i++) {
     const a = rng.range(0, Math.PI * 2);
     const r = rng.range(13.5, 22.0);
@@ -299,17 +403,50 @@ export function generateArchipelago(
   }
 
   // --- Island 4 (Grand Boss Citadel, R=29m) ---
+  if (chapter === 1) {
+    // Chapter 1 Bronze Colossus Arena: tactical breakable parapets around rim & inner shield-charge lanes!
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      if (angleDiff(a, Math.PI * 0.5) < 0.35 || angleDiff(a, -Math.PI * 0.5) < 0.45) continue;
+      const r = octagonRadiusAt(z4.radius, a) - 0.95;
+      tryPlaceProp(4, 'parapet', z4.cx + Math.cos(a) * r, z4.cz + Math.sin(a) * r, -a + Math.PI * 0.5);
+    }
+  }
+
+  if (chapter === 2) {
+    // Chapter 2 Glaze Toad Arena: twin furnace chains of braziers flanking the Toad's inhale cone!
+    const toadBraziers: Array<[number, number]> = [
+      [z4.cx - 8.5, z4.cz - 4.0],
+      [z4.cx - 9.2, z4.cz + 4.2],
+      [z4.cx - 4.5, z4.cz + 9.8],
+      [z4.cx + 4.5, z4.cz + 9.8],
+      [z4.cx + 9.2, z4.cz + 4.2],
+      [z4.cx + 8.5, z4.cz - 4.0],
+    ];
+    for (let i = 0; i < toadBraziers.length; i++) {
+      tryPlaceProp(4, 'brazier', toadBraziers[i]![0], toadBraziers[i]![1]);
+    }
+  }
+
+  if (chapter === 5) {
+    // Flanking kiln braziers beside each Balance Plate so tipping the scale triggers fiery eruptions!
+    tryPlaceProp(4, 'brazier', z4.cx - 10.8, z4.cz - 3.2);
+    tryPlaceProp(4, 'brazier', z4.cx + 10.8, z4.cz - 3.2);
+    tryPlaceProp(4, 'brazier', z4.cx - 10.8, z4.cz + 6.2);
+    tryPlaceProp(4, 'brazier', z4.cx + 10.8, z4.cz + 6.2);
+  }
+
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-    const pr = 14.5;
+    const pr = 15.2;
     tryPlaceProp(4, 'pillar', z4.cx + Math.cos(a) * pr, z4.cz + Math.sin(a) * pr);
-    const br = 19.5;
+    const br = 20.2;
     tryPlaceProp(4, 'brazier', z4.cx + Math.cos(a + 0.26) * br, z4.cz + Math.sin(a + 0.26) * br);
   }
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2;
-    if (angleDiff(a, Math.PI * 0.5) < 0.35) continue;
-    const r = 22.5;
+    if (angleDiff(a, Math.PI * 0.5) < 0.35 || angleDiff(a, -Math.PI * 0.5) < 0.42) continue;
+    const r = 22.8;
     tryPlaceProp(4, 'jar', z4.cx + Math.cos(a) * r, z4.cz + Math.sin(a) * r);
   }
 
@@ -323,6 +460,50 @@ export function generateArchipelago(
     const px = -dz / len;
     const pz = dx / len;
     tryPlaceProp(b.fromStage, 'brazier', mx + px * (b.halfWidth - 1.0), mz + pz * (b.halfWidth - 1.0));
+  }
+
+  // Chapter 2 ("熔釉双炉"): build glowing Glaze Fuse channels linking neighboring braziers on each island!
+  if (chapter === 2) {
+    let nextFuseId = 1;
+    for (let st = 1; st <= 4; st++) {
+      const zone = map.zones[st - 1]!;
+      const stageBraziers = props.filter(
+        (pr) => pr.stageIndex === st && pr.kind === 'brazier' && getZoneSDF(zone, pr.x, pr.z) > 1.0,
+      );
+      const degree = new Map<number, number>();
+      const candidates: Array<{ a: PropEntity; b: PropEntity; dist: number }> = [];
+      for (let i = 0; i < stageBraziers.length; i++) {
+        for (let j = i + 1; j < stageBraziers.length; j++) {
+          const a = stageBraziers[i]!;
+          const b = stageBraziers[j]!;
+          const dist = Math.hypot(b.x - a.x, b.z - a.z);
+          if (dist < 4.0 || dist > 16.5) continue;
+          const mx = (a.x + b.x) * 0.5;
+          const mz = (a.z + b.z) * 0.5;
+          if (getZoneSDF(zone, mx, mz) < 1.1) continue;
+          candidates.push({ a, b, dist });
+        }
+      }
+      candidates.sort((u, v) => u.dist - v.dist);
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i]!;
+        const da = degree.get(c.a.id) ?? 0;
+        const db = degree.get(c.b.id) ?? 0;
+        if (da >= 2 || db >= 2) continue;
+        degree.set(c.a.id, da + 1);
+        degree.set(c.b.id, db + 1);
+        glazeFuses.push({
+          id: nextFuseId++,
+          stageIndex: st,
+          propIdA: c.a.id,
+          propIdB: c.b.id,
+          x1: c.a.x,
+          z1: c.a.z,
+          x2: c.b.x,
+          z2: c.b.z,
+        });
+      }
+    }
   }
 
   return { map, props };
@@ -381,7 +562,6 @@ export function getBridgeSDF(bridge: BridgeSpan, x: number, z: number, unlockedS
 
   const maxAlong = unlockedStage >= bridge.toStage ? len + 3.4 : len * 0.22;
   const dAlong = Math.min(along + 3.4, maxAlong - along);
-  // Subtle funnel flare at bridge mouths so diagonal walking onto/off bridges never snags!
   const endProximity = Math.max(0, 1 - Math.min(Math.max(0, along), Math.max(0, len - along)) / 3.2);
   const effectiveHalfW = bridge.halfWidth + endProximity * 0.75;
   const dAcross = effectiveHalfW - Math.abs(across);
