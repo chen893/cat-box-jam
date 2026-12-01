@@ -96,7 +96,6 @@
           <button id="btn-raid-bag" class="bag-chip" type="button" aria-label="战利品背包">
             <span id="ico-hud-safe" class="inline-ico"></span>
             <span id="hud-safe-count" class="bag-safe-num">0/1</span>
-            <span id="hud-safe-val" class="bag-safe-val">✦0</span>
             <span class="bag-sep"></span>
             <span id="ico-hud-bag" class="inline-ico"></span>
             <strong id="hud-bag-val" class="bag-risk-val">0</strong>
@@ -116,7 +115,7 @@
       <!-- Bottom-Left: Open Floating Move Stick -->
       <div id="stick-left-zone" class="stick-zone">
         <div id="stick-hint" class="stick-hint">
-          <div class="stick-hint-ring"></div>
+          <div class="stick-hint-ring"><div class="stick-hint-dot"></div></div>
         </div>
         <div id="stick-left-base" class="stick-base">
           <div id="stick-left-knob" class="stick-knob"></div>
@@ -150,6 +149,7 @@
         <button id="btn-fire" class="arc-primary fire" type="button" aria-label="射击瞄准">
           <span id="fire-wpn-svg" class="fire-ico-wrap"></span>
           <span id="fire-tier-badge" class="tier-badge">双铳</span>
+          <kbd class="key-badge">左键</kbd>
           <div id="fire-drag-knob" class="fire-drag-knob"></div>
         </button>
       </div>
@@ -166,9 +166,9 @@
           <span><b>空格</b> 冲斩</span>
           <span><b>E / Q</b> 雷 / 换枪</span>
         </div>
-        <div class="modal-cta-row">
+        <div class="modal-cta-row pause-cta-row">
           <button id="btn-pause-mute" class="btn-ghost icon-text-btn" type="button" aria-label="音效"></button>
-          <button id="btn-pause-return" class="btn-ghost" type="button">返回营地</button>
+          <button id="btn-pause-return" class="btn-danger-ghost" type="button">返回营地</button>
           <button id="btn-resume-raid" class="btn-primary" type="button">继续战斗</button>
         </div>
       </div>
@@ -283,8 +283,8 @@
         <div id="reveal-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="modal-cta-row">
           <button id="btn-reveal-double" class="btn-ghost hidden" type="button">双倍领取</button>
-          <button id="btn-reveal-equip" class="btn-ghost hidden" type="button">立即装备</button>
           <button id="btn-reveal-close" class="btn-primary" type="button">收入仓库</button>
+          <button id="btn-reveal-equip" class="btn-ghost hidden" type="button">立即装备</button>
         </div>
       </div>
     </div>
@@ -356,12 +356,8 @@
           </div>
         </div>
 
-        <!-- Tab 2: Workshop Relics + Safe-Box + Quiet Bounty Strip -->
+        <!-- Tab 2: Workshop Relics + Safe-Box -->
         <div id="armory-pane-workshop" class="armory-pane hidden">
-          <div id="workshop-bounty-strip" class="workshop-bounty-strip hidden">
-            <span id="workshop-bounty-text" class="wb-text"></span>
-            <button id="btn-workshop-claim-bounty" class="mini-btn gold hidden" type="button">领取</button>
-          </div>
           <div class="safebox-upgrade-card">
             <div class="safebox-up-left">
               <span id="ico-armory-safebox" class="safebox-up-ico"></span>

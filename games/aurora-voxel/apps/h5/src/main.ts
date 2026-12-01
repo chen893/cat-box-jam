@@ -129,9 +129,6 @@ const armoryStorageAlert = document.getElementById('armory-storage-alert') as HT
 const armoryCombatStats = document.getElementById('armory-combat-stats') as HTMLSpanElement;
 const armoryEquippedSlots = document.getElementById('armory-equipped-slots') as HTMLDivElement;
 const btnEquipBest = document.getElementById('btn-equip-best') as HTMLButtonElement;
-const workshopBountyStrip = document.getElementById('workshop-bounty-strip') as HTMLDivElement;
-const workshopBountyText = document.getElementById('workshop-bounty-text') as HTMLSpanElement;
-const btnWorkshopClaimBounty = document.getElementById('btn-workshop-claim-bounty') as HTMLButtonElement;
 const armoryMetaGrid = document.getElementById('armory-meta-grid') as HTMLDivElement;
 const safeboxTitle = document.getElementById('safebox-title') as HTMLElement;
 const btnArmorySafeboxUp = document.getElementById('btn-armory-safebox-up') as HTMLButtonElement;
@@ -142,7 +139,6 @@ const tabCodexWeapons = document.getElementById('tab-codex-weapons') as HTMLButt
 const armoryCodexGrid = document.getElementById('armory-codex-grid') as HTMLDivElement;
 const armoryCodexWeaponsGrid = document.getElementById('armory-codex-weapons-grid') as HTMLDivElement;
 const codexProgress = document.getElementById('codex-progress') as HTMLElement;
-const armoryDrawerFoot = document.getElementById('armory-drawer-foot') as HTMLDivElement;
 const btnMergeAll = document.getElementById('btn-merge-all') as HTMLButtonElement;
 const btnSellValuables = document.getElementById('btn-sell-valuables') as HTMLButtonElement;
 const btnBuyCrate = document.getElementById('btn-buy-crate') as HTMLButtonElement;
@@ -187,7 +183,6 @@ const lootToast = document.getElementById('loot-toast') as HTMLDivElement;
 
 const btnRaidBag = document.getElementById('btn-raid-bag') as HTMLButtonElement;
 const hudSafeCount = document.getElementById('hud-safe-count') as HTMLSpanElement;
-const hudSafeVal = document.getElementById('hud-safe-val') as HTMLSpanElement;
 const hudBagVal = document.getElementById('hud-bag-val') as HTMLElement;
 const hudStardust = document.getElementById('hud-stardust') as HTMLElement;
 const statStardustBox = document.getElementById('stat-stardust-box') as HTMLDivElement;
@@ -507,10 +502,17 @@ function triggerVignette(kind: 'hit' | 'shield' | 'overdrive'): void {
   );
 }
 
+function cleanCoreStatText(raw: string): string {
+  return raw
+    .replace(/冲CD/g, '冲斩冷却')
+    .replace(/速\+/g, '移速+')
+    .replace(/伤\+/g, '伤害+');
+}
+
 function getGearTraitHint(item: GearItem): string {
   if (item.category === 'weapon' && item.weaponId) return WEAPON_GEAR_META[item.weaponId].statHint;
-  if (item.category === 'core' && item.coreKind) return describeCoreStats(item.coreKind, item.rarity);
-  return `估值 ✦${item.value}`;
+  if (item.category === 'core' && item.coreKind) return cleanCoreStatText(describeCoreStats(item.coreKind, item.rarity));
+  return `估值 ${item.value}`;
 }
 
 // === Lobby & Armory Rendering (100% driven by @aurora-voxel/session CampViewModel) ===
@@ -829,7 +831,6 @@ function handleClaimBounty(): void {
 }
 
 btnClaimBounty.addEventListener('click', handleClaimBounty);
-btnWorkshopClaimBounty.addEventListener('click', handleClaimBounty);
 btnLobbySafe.addEventListener('click', () => {
   openArmoryModal(null);
   setArmoryTab('workshop');
@@ -861,7 +862,7 @@ function formatShortCodexSource(chapter: number, sourceKind: string, fallback: s
 
 function formatCompactCoreStat(item: GearItem): string {
   if (item.category !== 'core' || !item.coreKind) return '';
-  return describeCoreStats(item.coreKind, item.rarity).replace(/CD/g, '');
+  return cleanCoreStatText(describeCoreStats(item.coreKind, item.rarity));
 }
 
 function findBestOwnedWeaponInVault(weaponId: WeaponId): GearItem | null {
@@ -963,21 +964,23 @@ function renderArmoryInspector(): void {
     armoryActiveWpnName.textContent = wMeta.name;
     armoryInspectRarity.className = `inspect-rarity-badge${owned ? ` rarity-text-${owned.rarity}` : ''}`;
     armoryInspectRarity.textContent = owned ? RARITY_META[owned.rarity].label : '未拥有';
-    armoryInspectStatus.className = 'inspect-status-pill is-codex';
-    armoryInspectStatus.textContent = '图鉴';
+    armoryInspectStatus.className = 'inspect-status-pill hidden';
+    armoryInspectStatus.textContent = '';
     syncInspectWishBtn(wId, camp.trackedWeaponId);
-    armoryActiveWpnSpec.textContent = `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.statHint}`;
+    armoryActiveWpnSpec.textContent = owned
+      ? `战力 ${owned.power} · ${wMeta.rangeLabel} · ${wMeta.rateLabel}`
+      : `${wMeta.rangeLabel} · ${wMeta.rateLabel} · ${wMeta.statHint}`;
 
     const epicUnlocked = ownedRarity === 'epic' || ownedRarity === 'legendary';
     const legUnlocked = ownedRarity === 'legendary';
     armoryWpnTraits.classList.remove('hidden');
     armoryWpnTraits.innerHTML = `
       <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${epicUnlocked ? '✓紫' : '🔒紫'}</span>
+        <span class="trait-tier">${epicUnlocked ? '✓' : ICONS.lock}紫</span>
         <span class="trait-desc">${wMeta.epicTrait}</span>
       </div>
       <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${legUnlocked ? '✓金' : '🔒金'}</span>
+        <span class="trait-tier">${legUnlocked ? '✓' : ICONS.lock}金</span>
         <span class="trait-desc">${wMeta.legendaryTrait}</span>
       </div>
     `;
@@ -1020,11 +1023,11 @@ function renderArmoryInspector(): void {
     armoryWpnTraits.classList.remove('hidden');
     armoryWpnTraits.innerHTML = `
       <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${epicUnlocked ? '✓紫' : '🔒紫'}</span>
+        <span class="trait-tier">${epicUnlocked ? '✓' : ICONS.lock}紫</span>
         <span class="trait-desc">${wMeta.epicTrait}</span>
       </div>
       <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${legUnlocked ? '✓金' : '🔒金'}</span>
+        <span class="trait-tier">${legUnlocked ? '✓' : ICONS.lock}金</span>
         <span class="trait-desc">${wMeta.legendaryTrait}</span>
       </div>
     `;
@@ -1099,25 +1102,11 @@ function renderArmoryModal(): void {
   armoryBankVal.textContent = String(camp.stardustBank);
   armoryPowerVal.textContent = String(camp.powerScore);
   armoryVaultCount.textContent = String(camp.unequippedItems.length);
-  armoryDrawerFoot.classList.toggle('hidden', armoryUi.activeTab === 'codex');
 
   const statParts = [`血 ${previewStats.maxHp}`, `盾 ${previewStats.startShield}`];
   if (previewStats.damageMult > 1.005) statParts.push(`伤 ×${previewStats.damageMult.toFixed(2)}`);
   if (previewStats.moveSpeedMult > 1.005) statParts.push(`速 ×${previewStats.moveSpeedMult.toFixed(2)}`);
   armoryCombatStats.textContent = statParts.join(' · ');
-
-  const bounty = camp.bounty;
-  workshopBountyStrip.classList.toggle('hidden', bounty.allCompleted);
-  if (!bounty.allCompleted) {
-    const gearSuffix = bounty.rewardGearPreview ? ` +${bounty.rewardGearPreview}` : '';
-    workshopBountyStrip.classList.toggle('can-claim', bounty.canClaim);
-    workshopBountyText.innerHTML =
-      `<span class="wb-tag">悬赏 ${bounty.stepNumber}</span>` +
-      `<span class="wb-title">${bounty.title}</span>` +
-      `<span class="wb-prog">${bounty.progressCurrent}/${bounty.progressTarget}</span>` +
-      `<span class="wb-rew">✦${bounty.rewardStardust}${gearSuffix}</span>`;
-    btnWorkshopClaimBounty.classList.toggle('hidden', !bounty.canClaim);
-  }
 
   renderArmoryInspector();
 
@@ -1492,13 +1481,15 @@ btnBuyCrate.addEventListener('click', () => {
   renderArmoryModal();
   renderLobby();
 
+  const slotKindLabel =
+    rolled.category === 'weapon' ? '武器' : rolled.category === 'core' ? '圣物核心' : '古董藏品';
   openRewardReveal(
-    '星穹补给箱开启',
+    `星穹补给箱 · ${slotKindLabel}`,
     `获得 [${rm.label}] ${rolled.name}`,
     [rolled],
     outcome.powerDelta > 0
-      ? `比当前槽位高 +${outcome.powerDelta} 战力（总战力 ${outcome.prevPower} → ${outcome.prevPower + outcome.powerDelta}）`
-      : '已收录至永久仓库，凑齐 3 件同款同品质可三合一升阶！',
+      ? `比当前槽位高 +${outcome.powerDelta} 战力（${outcome.prevPower} → ${outcome.prevPower + outcome.powerDelta}）`
+      : '已收入永久仓库，集齐 3 件同款可三合一升阶',
     rolled.category !== 'valuable' ? rolled : null,
   );
 });
@@ -1509,12 +1500,8 @@ function renderRaidBagDrawer(): void {
   bagSafeCap.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}  ✦${vm.safeBoxValue}`;
   bagPackCap.textContent = `${vm.backpack.length}/${vm.backpackMaxSlots}  ✦${vm.atRiskBagValue}`;
 
-  const renderList = (container: HTMLElement, list: GearItem[], isSafe: boolean): void => {
+  const renderList = (container: HTMLElement, list: GearItem[], isSafe: boolean, maxSlots: number): void => {
     container.innerHTML = '';
-    if (list.length === 0) {
-      container.innerHTML = `<div class="empty-slot-hint">${isSafe ? '暂未锁定战利品' : '暂无战利品'}</div>`;
-      return;
-    }
     for (const item of list) {
       const pinned = world.player.pinnedSafeUids.includes(item.uid);
       const isActiveWpn = item.category === 'weapon' && item.weaponId === world.player.weapon;
@@ -1556,9 +1543,16 @@ function renderRaidBagDrawer(): void {
       });
       container.appendChild(card);
     }
+    const emptyCount = Math.max(0, maxSlots - list.length);
+    for (let i = 0; i < emptyCount; i++) {
+      const slot = document.createElement('div');
+      slot.className = `empty-gear-slot${isSafe ? ' safe' : ''}`;
+      slot.innerHTML = `<span>${isSafe ? '空锁槽' : '空位'}</span>`;
+      container.appendChild(slot);
+    }
   };
-  renderList(raidSafeGrid, vm.safeBox, true);
-  renderList(raidPackGrid, vm.backpack, false);
+  renderList(raidSafeGrid, vm.safeBox, true, vm.safeBoxSlots);
+  renderList(raidPackGrid, vm.backpack, false, vm.backpackMaxSlots);
 }
 
 btnRaidBag.addEventListener('click', () => {
@@ -1567,7 +1561,10 @@ btnRaidBag.addEventListener('click', () => {
   if (!summaryModal.classList.contains('hidden')) return;
   raidBagOpen = !raidBagOpen;
   raidBagModal.classList.toggle('hidden', !raidBagOpen);
-  if (raidBagOpen) renderRaidBagDrawer();
+  if (raidBagOpen) {
+    zoneToast.classList.add('hidden');
+    renderRaidBagDrawer();
+  }
 });
 
 btnCloseRaidBag.addEventListener('click', () => {
@@ -3211,8 +3208,8 @@ function openSummaryModal(extracted: boolean): void {
     const hasRiskLoot = s.lostItems.length > 0;
     btnEmergencyRevive.className = hasRiskLoot ? 'btn-emerald' : 'btn-ghost';
     btnEmergencyRevive.textContent = hasRiskLoot
-      ? `原地复活 保✦${s.lostValue}`
-      : '原地复活';
+      ? `激励复活 · 保✦${s.lostValue}`
+      : '激励复活 · 1次';
   }
 
   summaryModal.classList.remove('hidden');
@@ -3308,7 +3305,6 @@ function updateHud(): void {
       : `${chShort} ${vm.stageIndex}/${vm.totalStages}`;
   hudStardust.textContent = String(vm.stardust);
   hudSafeCount.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}`;
-  hudSafeVal.textContent = `✦${vm.safeBoxValue}`;
   hudBagVal.textContent = String(vm.atRiskBagValue);
   btnRaidBag.classList.toggle('has-risk', vm.atRiskBagValue > 0);
 
@@ -3331,7 +3327,7 @@ function updateHud(): void {
   const hpPct = (vm.hp / Math.max(1, vm.maxHp)) * 100;
   barHp.style.width = `${hpPct}%`;
   barHpGhost.style.width = `${hpPct}%`;
-  txtHp.textContent = String(vm.hp);
+  txtHp.textContent = `${vm.hp}/${vm.maxHp}`;
   vitalChip.classList.toggle('low-hp', hpPct > 0 && hpPct <= 28);
 
   rowShield.classList.toggle('hidden', vm.shield <= 0);
@@ -3440,7 +3436,7 @@ function updateHud(): void {
   );
 
   const showToast =
-    vm.extracting || vm.descending || hasBoss || portalTagNearTopCenter
+    vm.extracting || vm.descending || hasBoss || portalTagNearTopCenter || raidBagOpen || paused
       ? ''
       : vm.isOnSideVault
         ? vm.enemiesRemaining > 0

@@ -37,6 +37,10 @@ export const ICONS = {
   pause: s(
     `<rect x="5.5" y="4.5" width="4.5" height="15" rx="1.6" fill="currentColor"/><rect x="14" y="4.5" width="4.5" height="15" rx="1.6" fill="currentColor"/>`,
   ),
+  lock: s(
+    `<rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="currentColor"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>`,
+    'ico ico-lock',
+  ),
 } as const;
 
 const gearImg = (src: `./icons/${string}.png`, cls = 'gear-art-img'): string =>

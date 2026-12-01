@@ -20,8 +20,8 @@
 
   /* Text */
   --ink: #f3f5f9;
-  --ink-2: #a8b2c4;
-  --ink-3: #6c7688;
+  --ink-2: #b4bed0;
+  --ink-3: #838fa5;
 
   /* Semantic Accents */
   --gold: #f2be49;
@@ -92,7 +92,7 @@ button {
 
 button:disabled {
   cursor: default;
-  opacity: 0.45;
+  opacity: 0.6;
 }
 
 button:focus-visible {
@@ -122,6 +122,15 @@ button:focus-visible {
   height: 16px;
   display: block;
   flex-shrink: 0;
+}
+
+.ico-lock {
+  width: 11px;
+  height: 11px;
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 2px;
+  opacity: 0.85;
 }
 
 .gear-art-img,
@@ -232,6 +241,40 @@ button:focus-visible {
   transform: scale(0.97);
 }
 
+.btn-danger-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 15px;
+  border-radius: var(--rad-md);
+  background: rgba(240, 84, 84, 0.1);
+  border: 1px solid rgba(240, 84, 84, 0.36);
+  color: #ff9c9c;
+  font-weight: 600;
+  font-size: 13px;
+  transition: transform 0.12s var(--ease), background 0.12s var(--ease), border-color 0.12s var(--ease);
+}
+
+.btn-danger-ghost:hover:not(:disabled) {
+  background: rgba(240, 84, 84, 0.18);
+  border-color: rgba(240, 84, 84, 0.55);
+}
+
+.btn-danger-ghost:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pause-cta-row {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+.pause-cta-row #btn-pause-mute {
+  margin-right: auto;
+}
+
 .btn-ghost.jade {
   border-color: rgba(56, 217, 169, 0.35);
   color: var(--emerald);
@@ -257,8 +300,8 @@ button:focus-visible {
   height: 34px;
   border-radius: var(--rad-md);
   background: var(--bg-hud);
-  border: 1px solid var(--bd-med);
-  color: var(--ink-2);
+  border: 1px solid var(--bd-strong);
+  color: var(--ink);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1109,9 +1152,10 @@ button:focus-visible {
   font-size: 11px;
   font-weight: 800;
   color: var(--ink);
-  min-width: 24px;
+  min-width: 46px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .od-row {
@@ -1122,9 +1166,9 @@ button:focus-visible {
 
 .od-track {
   width: 78px;
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.1);
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
 }
 
@@ -1432,15 +1476,26 @@ button:focus-visible {
   left: calc(36px + var(--safe-l));
   bottom: calc(34px + var(--safe-b));
   pointer-events: none;
-  opacity: 0.42;
+  opacity: 0.58;
 }
 
 .stick-hint-ring {
-  width: 64px;
-  height: 64px;
+  width: 66px;
+  height: 66px;
   border-radius: 50%;
-  border: 1.5px dashed rgba(255, 255, 255, 0.55);
+  border: 1.5px dashed rgba(255, 255, 255, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   animation: hintPulse 2.4s ease-in-out infinite;
+}
+
+.stick-hint-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(243, 245, 249, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.6);
 }
 
 @keyframes hintPulse {
@@ -1671,11 +1726,25 @@ button:focus-visible {
    Unified Dark Charcoal Modals (Pause, Raid Bag, Upgrade, Settlement, Reveal)
    ========================================================================== */
 
+.arc-skill.slash .key-badge {
+  top: auto;
+  bottom: -5px;
+  right: auto;
+  left: -4px;
+}
+
+.arc-primary .key-badge {
+  top: -4px;
+  right: -4px;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 30;
-  background: rgba(8, 10, 14, 0.72);
+  background: rgba(8, 10, 14, 0.78);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1684,6 +1753,9 @@ button:focus-visible {
 
 #reward-reveal-modal {
   z-index: 40;
+  background: rgba(6, 8, 12, 0.88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .modal-card {
@@ -1903,6 +1975,24 @@ button:focus-visible {
   font-size: 11px;
   color: var(--ink-3);
   text-align: center;
+}
+
+.empty-gear-slot {
+  height: 74px;
+  border-radius: var(--rad-md);
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.empty-gear-slot.safe {
+  border-color: rgba(56, 217, 169, 0.32);
+  color: rgba(56, 217, 169, 0.72);
 }
 
 .trial-pill {
@@ -2251,7 +2341,25 @@ button:focus-visible {
 }
 
 .reveal-items .gear-card {
-  min-width: 110px;
+  min-width: 122px;
+  padding: 12px 10px;
+  box-shadow: 0 0 28px rgba(242, 190, 73, 0.14);
+}
+
+.reveal-items .gear-card.rarity-uncommon {
+  box-shadow: 0 0 28px rgba(71, 216, 122, 0.18);
+}
+
+.reveal-items .gear-card.rarity-rare {
+  box-shadow: 0 0 28px rgba(77, 175, 255, 0.2);
+}
+
+.reveal-items .gear-card.rarity-epic {
+  box-shadow: 0 0 30px rgba(191, 130, 255, 0.24);
+}
+
+.reveal-items .gear-card.rarity-legendary {
+  box-shadow: 0 0 34px rgba(245, 195, 75, 0.3);
 }
 
 .reveal-sub {
@@ -2849,6 +2957,9 @@ button:focus-visible {
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   align-content: start;
+  padding-bottom: 14px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent 100%);
 }
 
 .codex-card {
@@ -2944,8 +3055,8 @@ button:focus-visible {
   }
 
   .lobby-slot {
-    width: 56px;
-    height: 56px;
+    width: 60px;
+    height: 58px;
   }
 
   .lobby-slot-ico {
@@ -2965,6 +3076,7 @@ button:focus-visible {
 
   .btn-primary,
   .btn-ghost,
+  .btn-danger-ghost,
   .btn-emerald,
   .armory-entry-btn {
     height: 36px;
@@ -3003,22 +3115,44 @@ button:focus-visible {
 
 /* Desktop (1280x720+) generous scaling */
 @media (min-width: 1100px) and (min-height: 620px) {
+  .brand-title {
+    font-size: 24px;
+  }
+
   .lobby-deploy-dock {
-    width: 360px;
-    padding: 12px;
+    width: 388px;
+    padding: 14px;
+    gap: 10px;
   }
 
   .lobby-slot {
-    width: 68px;
-    height: 68px;
+    width: 76px;
+    height: 76px;
+    gap: 4px;
+  }
+
+  .lobby-slot-ico {
+    width: 36px;
+    height: 36px;
+  }
+
+  .lobby-slot-name {
+    font-size: 11px;
+    max-width: 68px;
   }
 
   .armory-stage {
-    grid-template-columns: 48% 52%;
+    grid-template-columns: 46% 54%;
+  }
+
+  .armory-drawer {
+    margin: 14px 16px 14px 0;
+    padding: 14px 16px;
   }
 
   .meta-grid {
     grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
   }
 }
 
