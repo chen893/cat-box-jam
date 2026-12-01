@@ -6,10 +6,10 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <title>星穹浮窑 · 浮岛搜打撤</title>
+    <title>星穹浮窑</title>
     <link
       rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,2 30,16 16,30 2,16' fill='%230b1020' stroke='%23f5c676' stroke-width='2.5'/%3E%3Cpolygon points='16,8 24,16 16,24 8,16' fill='%233df5b0'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpolygon points='16,2 30,16 16,30 2,16' fill='%2313161c' stroke='%23f2be49' stroke-width='2.5'/%3E%3Cpolygon points='16,8 24,16 16,24 8,16' fill='%2338d9a9'/%3E%3C/svg%3E"
     />
   </head>
   <body>
@@ -18,34 +18,35 @@
     <!-- 3D-to-2D Floating Damage / Parry / Loot Popups -->
     <div id="floating-text-layer" class="floating-layer"></div>
 
-    <!-- World-Space 3D-Projected Extraction Portal, Abyss Descent Portal, Dual-Bridge Route, Vault Seal & Lockpick Callouts -->
-    <div id="portal-world-tag" class="portal-world-tag hidden">撤离点</div>
-    <div id="descent-world-tag" class="portal-world-tag descent hidden">深潜门</div>
-    <div id="gate-world-tag" class="gate-world-tag hidden">石桥 剩 4 敌</div>
-    <div id="route-weapon-tag" class="route-world-tag weapon hidden">军械桥 武器箱</div>
-    <div id="route-treasure-tag" class="route-world-tag treasure hidden">秘窖桥 古董圣物</div>
-    <div id="vault-seal-tag" class="vault-world-tag hidden">击破锁柱 25s</div>
+    <!-- World-Space 3D-Projected Callouts -->
+    <div id="portal-world-tag" class="world-tag emerald hidden">撤离点</div>
+    <div id="descent-world-tag" class="world-tag danger hidden">深潜门</div>
+    <div id="gate-world-tag" class="world-tag hidden">石桥</div>
+    <div id="route-weapon-tag" class="world-tag weapon hidden">军械桥</div>
+    <div id="route-treasure-tag" class="world-tag treasure hidden">秘窖桥</div>
+    <div id="vault-seal-tag" class="world-tag danger hidden">锁柱 25s</div>
     <div id="chest-lock-tag" class="chest-lock-tag hidden">
-      <span id="chest-lock-txt">开启宝箱 1.2s</span>
+      <span id="chest-lock-txt">开启 1.2s</span>
       <div class="chest-lock-bar"><div id="chest-lock-fill" class="chest-lock-fill"></div></div>
     </div>
 
-    <!-- Screen-Edge Damage / Shield / Overdrive Vignette -->
+    <!-- Screen-Edge Feedback & Off-Screen Direction Arrows -->
     <div id="damage-vignette" class="damage-vignette"></div>
-
-    <!-- Pooled Off-Screen Directional Indicators (Emerald Extraction Portal / Bridge / Chest / Boss / Final Enemies) -->
     <div id="edge-indicators" class="edge-indicators"></div>
 
-    <!-- Ultra-Clean Commercial Landscape Mobile HUD -->
+    <!-- Minimal Dark Action Combat HUD -->
     <div id="hud-root" class="hud hidden">
-      <!-- Top-Left: Thick Tactile HP Bar + Overdrive + Shield + Objective + Owned Build Icons -->
+      <!-- Top-Left: Compact Vitals + Stage/Enemy Pill + Owned Icons -->
       <div class="hud-tl">
         <div class="tl-top-row">
           <div id="vital-chip" class="vital-chip">
-            <span id="hud-stage" class="stage-pill">1/4</span>
+            <div class="vital-meta">
+              <span id="hud-stage" class="stage-tag">赤铜 1/4</span>
+              <span id="hud-enemy-pill" class="enemy-tag">剩 4</span>
+            </div>
             <div class="bars-col">
               <div class="bar-line">
-                <span id="ico-heart" class="inline-ico hp"></span>
+                <span id="ico-heart" class="inline-ico"></span>
                 <div class="hp-track">
                   <div id="bar-hp-ghost" class="hp-ghost"></div>
                   <div id="bar-hp" class="hp-fill"></div>
@@ -53,12 +54,12 @@
                 <span id="txt-hp" class="slim-num">100</span>
               </div>
               <div id="row-shield" class="bar-line hidden">
-                <span id="ico-shield" class="inline-ico sh"></span>
+                <span id="ico-shield" class="inline-ico"></span>
                 <div class="slim-track"><div id="bar-sh" class="slim-fill sh"></div></div>
                 <span id="txt-sh" class="slim-num">0</span>
               </div>
               <div class="od-row" title="过载充能">
-                <span id="ico-bolt" class="inline-ico od"></span>
+                <span id="ico-bolt" class="inline-ico"></span>
                 <div class="od-track"><div id="bar-od" class="od-fill"></div></div>
               </div>
             </div>
@@ -66,17 +67,14 @@
           </div>
           <span id="combo-chip" class="combo-chip hidden">×2</span>
         </div>
-        <div class="tl-sub-row">
-          <div id="hud-objective" class="obj-chip">波次 1/2 · 剩 4 敌</div>
-          <div id="owned-icons" class="owned-icons"></div>
-        </div>
+        <div id="owned-icons" class="owned-icons"></div>
       </div>
 
-      <!-- Top-Center Dedicated Lower Lane (ZERO overlap with Top-Right HUD on 844x390!) -->
+      <!-- Top-Center: Channeling / Boss HP / Brief Zone Toast -->
       <div id="extract-banner" class="extract-banner hidden">
         <div class="extract-row">
-          <span id="ico-extract-portal" class="inline-ico emerald"></span>
-          <strong id="extract-txt">撤离传送充能中 · 3.0s</strong>
+          <span id="ico-extract-portal" class="inline-ico"></span>
+          <strong id="extract-txt">撤离充能 · 3.0s</strong>
         </div>
         <div class="extract-track"><div id="extract-fill" class="extract-fill"></div></div>
       </div>
@@ -87,53 +85,48 @@
           <span id="boss-status" class="boss-stagger">方盾完好</span>
         </div>
         <div class="slim-track boss-track"><div id="boss-hp-fill" class="slim-fill boss"></div></div>
-        <div id="boss-hint" class="boss-hint">弹反黄球破盾 · 绕背轰击炉心</div>
       </div>
+
       <div id="zone-toast" class="zone-toast hidden"></div>
       <div id="loot-toast" class="loot-toast hidden"></div>
-      <div id="ftue-banner" class="ftue-banner hidden"></div>
 
-      <!-- Top-Right: Split Safe vs At-Risk Raid Bag Capsule + Stardust + Compact Buttons + Collapsible Minimap -->
+      <!-- Top-Right: Raid Bag + Stardust + Map + Pause (Minimal 2 Utility Buttons) -->
       <div class="hud-tr">
         <div class="tr-row">
-          <button id="btn-raid-bag" class="bag-chip" type="button" aria-label="战利品背包与保险箱">
-            <span id="ico-hud-safe" class="inline-ico emerald"></span>
+          <button id="btn-raid-bag" class="bag-chip" type="button" aria-label="战利品背包">
+            <span id="ico-hud-safe" class="inline-ico"></span>
             <span id="hud-safe-count" class="bag-safe-num">0/1</span>
             <span id="hud-safe-val" class="bag-safe-val">✦0</span>
-            <span class="bag-sep">|</span>
-            <span id="ico-hud-bag" class="inline-ico gold"></span>
-            <span class="bag-risk-tag">险</span>
+            <span class="bag-sep"></span>
+            <span id="ico-hud-bag" class="inline-ico"></span>
             <strong id="hud-bag-val" class="bag-risk-val">0</strong>
           </button>
           <div id="stat-stardust-box" class="dust-chip">
-            <span id="ico-dust" class="inline-ico gold"></span>
+            <span id="ico-dust" class="inline-ico"></span>
             <strong id="hud-stardust">0</strong>
           </div>
-          <button id="btn-map" class="icon-circle" type="button" aria-label="星图"></button>
-          <button id="btn-mute" class="icon-circle" type="button" aria-label="音效"></button>
-          <button id="btn-pause" class="icon-circle" type="button" aria-label="暂停"></button>
-          <button id="btn-reset" class="icon-circle" type="button" aria-label="撤回基地"></button>
+          <button id="btn-map" class="icon-btn" type="button" aria-label="星图"></button>
+          <button id="btn-pause" class="icon-btn" type="button" aria-label="暂停"></button>
         </div>
         <div id="minimap-panel" class="minimap-panel hidden">
           <canvas id="minimap-canvas" width="208" height="236"></canvas>
         </div>
       </div>
 
-      <!-- Bottom-Left: Open Floating Move Stick Zone + Clear First-Run Breathing Hint -->
+      <!-- Bottom-Left: Open Floating Move Stick -->
       <div id="stick-left-zone" class="stick-zone">
         <div id="stick-hint" class="stick-hint">
           <div class="stick-hint-ring"></div>
-          <span>左屏拖动移动</span>
         </div>
         <div id="stick-left-base" class="stick-base">
           <div id="stick-left-knob" class="stick-knob"></div>
         </div>
       </div>
 
-      <!-- Bottom-Right: Labeled Dual-Mode Thumb Cluster (Tap Auto / Drag Manual Aim!) -->
+      <!-- Bottom-Right: Tactile Action Cluster -->
       <div class="thumb-arc">
         <button id="btn-weapon-cycle" class="arc-swap hidden" type="button" aria-label="切换武器">
-          <span id="swap-svg"></span>
+          <span id="swap-svg" class="btn-ico-wrap"></span>
           <small id="swap-label">换枪</small>
           <kbd class="key-badge">Q</kbd>
         </button>
@@ -162,72 +155,66 @@
       </div>
     </div>
 
-    <!-- In-Raid Pause Overlay (P key or Top-Right Pause button) -->
+    <!-- Pause Modal (Includes Audio Mute Toggle + Desktop Key Hints) -->
     <div id="pause-modal" class="modal-backdrop hidden">
-      <div class="modal-card ornate-frame pause-card">
-        <div class="modal-head">战术暂停</div>
+      <div class="modal-card pause-card">
+        <div class="modal-head">暂停</div>
         <div id="pause-synergies" class="modal-synergy-row hidden"></div>
         <div class="controls-cheat-sheet">
-          <span><b>移动</b> 左屏拖动 / WASD</span>
-          <span><b>射击</b> 按住右下键 / 左键</span>
-          <span><b>冲斩</b> 冲斩键 / 空格</span>
-          <span><b>战术</b> 星晶雷 E / 切枪 Q</span>
+          <span><b>WASD</b> 移动</span>
+          <span><b>左键</b> 射击</span>
+          <span><b>空格</b> 冲斩</span>
+          <span><b>E / Q</b> 雷 / 换枪</span>
         </div>
-        <div class="summary-cta-row">
-          <button id="btn-resume-raid" class="cta-btn" type="button">继续战斗</button>
-          <button id="btn-pause-return" class="cta-btn subtle" type="button">返回营地</button>
+        <div class="modal-cta-row">
+          <button id="btn-pause-mute" class="btn-ghost icon-text-btn" type="button" aria-label="音效"></button>
+          <button id="btn-pause-return" class="btn-ghost" type="button">返回营地</button>
+          <button id="btn-resume-raid" class="btn-primary" type="button">继续战斗</button>
         </div>
       </div>
     </div>
 
-    <!-- In-Raid Quick Bag & Safe-Box Drawer -->
+    <!-- In-Raid Bag & Safe-Box Modal -->
     <div id="raid-bag-modal" class="modal-backdrop hidden">
-      <div class="modal-card ornate-frame raid-bag-card">
+      <div class="modal-card raid-bag-card">
         <div class="drawer-head">
           <div class="drawer-title-group">
-            <span id="ico-drawer-safe" class="inline-ico emerald"></span>
+            <span id="ico-drawer-safe" class="inline-ico"></span>
             <h3>战利品背包</h3>
           </div>
-          <button id="btn-close-raid-bag" class="icon-circle small" type="button" aria-label="关闭"></button>
+          <button id="btn-close-raid-bag" class="icon-btn sm" type="button" aria-label="关闭"></button>
         </div>
 
         <div class="bag-section-label emerald">
-          <span>保险箱 <small class="bag-sub-note">阵亡保留</small></span>
+          <span>保险箱 · 阵亡保留</span>
           <strong id="bag-safe-cap">0/1</strong>
         </div>
         <div id="raid-safe-grid" class="loot-grid safe-row"></div>
 
         <div class="bag-section-label amber">
-          <span>普通背包 <small class="bag-sub-note">撤离带回</small></span>
+          <span>普通背包 · 撤离带回</span>
           <strong id="bag-pack-cap">0/6</strong>
         </div>
         <div id="raid-pack-grid" class="loot-grid pack-row"></div>
-
-        <p class="bag-tip">点击物品切换锁定，武器可局内试用</p>
       </div>
     </div>
 
-    <!-- Tactile Blessing 3-Choose-1 Upgrade Modal (Ornate Brass Astrolabe Frame!) -->
+    <!-- Blessing 3-Choose-1 Modal -->
     <div id="upgrade-modal" class="modal-backdrop hidden">
-      <div class="modal-card ornate-frame">
-        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
-        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+      <div class="modal-card upgrade-card">
         <div id="upgrade-modal-head" class="modal-head">选择赐福</div>
         <div id="upgrade-cards" class="upgrade-row"></div>
         <div id="upgrade-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="modal-actions">
-          <button id="btn-reroll" class="pill-btn jade" type="button"></button>
-          <button id="btn-shrine-heal" class="pill-btn hp" type="button"></button>
+          <button id="btn-reroll" class="btn-ghost jade" type="button"></button>
+          <button id="btn-shrine-heal" class="btn-ghost hp" type="button"></button>
         </div>
       </div>
     </div>
 
-    <!-- Extraction / Defeat Settlement Modal (Safe-Box Protected + Honest Emergency Airdrop Revive!) -->
+    <!-- Extraction / Defeat Settlement Modal -->
     <div id="summary-modal" class="modal-backdrop hidden">
-      <div id="summary-card" class="modal-card ornate-frame summary-card">
-        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
-        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
-
+      <div id="summary-card" class="modal-card summary-card">
         <div class="summary-header-bar">
           <div class="summary-hero">
             <div id="summary-emblem" class="summary-emblem"></div>
@@ -240,33 +227,32 @@
           <div class="summary-ledger">
             <div class="ledger-cell gold">
               <div class="ledger-val"><span id="sum-ico-dust"></span><strong id="sum-dust">+0</strong></div>
-              <span id="sum-dust-sub" class="ledger-lbl">带回星尘</span>
+              <span id="sum-dust-sub" class="ledger-lbl">星尘</span>
             </div>
             <div class="ledger-sep"></div>
-            <div class="ledger-cell jade">
+            <div class="ledger-cell emerald">
               <div class="ledger-val"><span id="sum-ico-abyss"></span><strong id="sum-kept-val">0</strong></div>
               <span class="ledger-lbl">入库估值</span>
             </div>
             <div class="ledger-sep"></div>
             <div class="ledger-cell amber">
               <div class="ledger-val"><span id="sum-ico-parry"></span><strong id="sum-parry">0</strong></div>
-              <span class="ledger-lbl">击败敌军</span>
+              <span class="ledger-lbl">击败</span>
             </div>
           </div>
         </div>
 
-        <!-- Kept Loot (Safe-Box + Extracted) vs Lost Backpack Preview -->
         <div class="settlement-loot-wrap">
           <div class="settlement-col kept">
             <div class="settle-col-head">
-              <span id="settle-kept-title">已安全入库</span>
+              <span id="settle-kept-title">已入库</span>
               <b id="settle-kept-count">0 件</b>
             </div>
             <div id="settle-kept-list" class="settle-chip-list"></div>
           </div>
           <div id="settle-lost-col" class="settlement-col lost hidden">
             <div class="settle-col-head">
-              <span>背包待救/失落</span>
+              <span>背包失落</span>
               <b id="settle-lost-count">0 件</b>
             </div>
             <div id="settle-lost-list" class="settle-chip-list"></div>
@@ -278,46 +264,40 @@
         <p id="revive-note" class="revive-note hidden"></p>
         <div id="summary-ad-slot" class="ad-inline-slot hidden"></div>
 
-        <div class="summary-cta-row">
-          <button id="btn-emergency-revive" class="cta-btn emerald hidden" type="button">
-            原地复活
-          </button>
-          <button id="btn-open-armory-from-sum" class="cta-btn cyan" type="button">返回仓库</button>
-          <button id="btn-play-again" class="cta-btn" type="button">再来一局</button>
+        <div class="modal-cta-row">
+          <button id="btn-emergency-revive" class="btn-emerald hidden" type="button">原地复活</button>
+          <button id="btn-open-armory-from-sum" class="btn-ghost" type="button">返回仓库</button>
+          <button id="btn-play-again" class="btn-primary" type="button">再来一局</button>
         </div>
       </div>
     </div>
 
-    <!-- Armory Reward Reveal Celebration Popover (Gacha / 3-to-1 Forge / Antique Sale Dopamine!) -->
-    <div id="reward-reveal-modal" class="modal-backdrop hidden" style="z-index: 40;">
-      <div class="modal-card ornate-frame reward-reveal-card">
-        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
-        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
+    <!-- Reward Reveal / Appraisal Modal -->
+    <div id="reward-reveal-modal" class="modal-backdrop hidden">
+      <div class="modal-card reward-reveal-card">
         <div id="reveal-kicker" class="reveal-kicker">补给箱开启</div>
         <h3 id="reveal-title" class="reveal-title">获得新装备</h3>
         <div id="reveal-items" class="reveal-items"></div>
         <p id="reveal-sub" class="reveal-sub"></p>
         <div id="reveal-ad-slot" class="ad-inline-slot hidden"></div>
-        <div class="summary-cta-row">
-          <button id="btn-reveal-double" class="cta-btn subtle hidden" type="button">双倍领取</button>
-          <button id="btn-reveal-equip" class="cta-btn subtle hidden" type="button">立即装备</button>
-          <button id="btn-reveal-close" class="cta-btn" type="button">收入仓库</button>
+        <div class="modal-cta-row">
+          <button id="btn-reveal-double" class="btn-ghost hidden" type="button">双倍领取</button>
+          <button id="btn-reveal-equip" class="btn-ghost hidden" type="button">立即装备</button>
+          <button id="btn-reveal-close" class="btn-primary" type="button">收入仓库</button>
         </div>
       </div>
     </div>
 
-    <!-- Seamless 3D Armory Showcase Stage -->
+    <!-- 3D Armory / Workshop / Codex Stage -->
     <div id="armory-modal" class="armory-stage hidden">
-      <!-- Left Interactive 360deg 3D Hero Drag Turntable Zone -->
+      <!-- Left 3D Turntable Showcase -->
       <div id="armory-turntable-zone" class="armory-turntable-zone">
         <div class="armory-stage-top">
           <button id="btn-close-armory" class="back-pill-btn" type="button">← 营地</button>
-          <div class="kiln-status-strip">
-            <div class="stat-pill power">
-              <span>战力</span><strong id="armory-power-val">309</strong>
-            </div>
-            <span class="kiln-status-sep" aria-hidden="true"></span>
-            <span class="wallet-pill"><span id="armory-ico-dust"></span><b id="armory-bank-val">120</b></span>
+          <div class="status-strip">
+            <div class="stat-item power"><span>战力</span><strong id="armory-power-val">309</strong></div>
+            <span class="strip-sep" aria-hidden="true"></span>
+            <div class="stat-item dust"><span id="armory-ico-dust" class="inline-ico"></span><b id="armory-bank-val">120</b></div>
           </div>
         </div>
 
@@ -326,17 +306,17 @@
             <div class="hero-wpn-head">
               <strong id="armory-active-wpn-name">星火双铳</strong>
               <span id="armory-inspect-rarity" class="inspect-rarity-badge">精良</span>
-              <span id="armory-inspect-status" class="inspect-status-pill">当前主手</span>
-              <span class="turntable-rotate-cue" aria-hidden="true">↔</span>
+              <span id="armory-inspect-status" class="inspect-status-pill">主手</span>
+              <button id="btn-inspect-wish" class="wish-toggle-btn hidden" type="button" title="提高该武器在局内与古董首通的掉落权重">☆ 许愿</button>
             </div>
-            <div id="armory-active-wpn-spec" class="inspect-spec-line">战力 124 · 中距 14m · 极快</div>
+            <div id="armory-active-wpn-spec" class="inspect-spec-line">战力 124 · 中距 · 极快</div>
             <div id="armory-wpn-traits" class="wpn-rarity-traits"></div>
             <div id="armory-inspect-actions" class="inspect-actions"></div>
           </div>
         </div>
       </div>
 
-      <!-- Right Solid Warm-Kiln Inspector Drawer -->
+      <!-- Right Dark Charcoal Drawer -->
       <div class="armory-drawer">
         <div class="armory-tab-bar">
           <div class="armory-seg-track">
@@ -352,56 +332,49 @@
           </div>
         </div>
 
-        <!-- Inline Storage Protection Alert (only shown on read-only lock or write quota failure) -->
         <div id="armory-storage-alert" class="storage-inline-alert hidden"></div>
 
-        <!-- Subtle Next Milestone Caption -->
-        <div id="armory-next-goal" class="next-goal-strip"></div>
-
-        <!-- Tab 1: Equipped 3D Loadout + Compact Wishlist Popover + Deduplicated Inventory + 3-to-1 Forge -->
+        <!-- Tab 1: Gear Loadout & Vault -->
         <div id="armory-pane-gear" class="armory-pane">
           <div class="armory-sub-head">
             <span>出征配装</span>
             <div class="armory-head-actions">
-              <span id="armory-combat-stats" class="combat-stat-strip">血 124 · 盾 14 · 伤 ×1.00 · 速 ×1.00</span>
-              <button id="btn-equip-best" class="mini-upgrade-btn" type="button">一键最强</button>
+              <span id="armory-combat-stats" class="combat-stat-strip">♥124 🛡14</span>
+              <button id="btn-equip-best" class="mini-btn" type="button">一键最强</button>
             </div>
           </div>
           <div id="armory-equipped-slots" class="equipped-slots"></div>
-          <div class="armory-sub-head armory-vault-head">
-            <div class="vault-head-left">
-              <span>仓库库存</span>
-              <span id="armory-vault-count" class="muted-cnt">0 件</span>
-            </div>
-            <div class="tracker-dropdown-wrap">
-              <button id="btn-tracker-toggle" class="tracker-toggle-btn" type="button" aria-expanded="false">掉落许愿：不限 ▾</button>
-              <div id="armory-tracker-popover" class="tracker-popover hidden" role="dialog" aria-label="掉落许愿"></div>
-            </div>
+          <div class="armory-sub-head">
+            <span>库存 <em id="armory-vault-count" class="muted-cnt">0</em></span>
           </div>
           <div id="armory-vault-grid" class="vault-grid"></div>
           <div class="armory-action-bar">
-            <button id="btn-merge-all" class="pill-btn gold" type="button">三合一</button>
-            <button id="btn-sell-valuables" class="pill-btn jade" type="button">卖古董</button>
-            <button id="btn-buy-crate" class="pill-btn violet" type="button">补给箱 ✦120</button>
+            <button id="btn-merge-all" class="action-pill gold" type="button">三合一</button>
+            <button id="btn-sell-valuables" class="action-pill emerald" type="button">卖古董</button>
+            <button id="btn-buy-crate" class="action-pill violet" type="button">补给箱 ✦120</button>
           </div>
         </div>
 
-        <!-- Tab 2: Star Workshop 5-Track Permanent Relics + 1->2->3 Safe-Box Upgrade -->
+        <!-- Tab 2: Workshop Relics + Safe-Box + Quiet Bounty Strip -->
         <div id="armory-pane-workshop" class="armory-pane hidden">
+          <div id="workshop-bounty-strip" class="workshop-bounty-strip hidden">
+            <span id="workshop-bounty-text" class="wb-text"></span>
+            <button id="btn-workshop-claim-bounty" class="mini-btn gold hidden" type="button">领取</button>
+          </div>
           <div class="safebox-upgrade-card">
             <div class="safebox-up-left">
               <span id="ico-armory-safebox" class="safebox-up-ico"></span>
               <div>
                 <strong id="safebox-title">保险箱 1/3 格</strong>
-                <small>阵亡自动锁保最高价战利品</small>
+                <small>阵亡保留最高价战利品</small>
               </div>
             </div>
-            <button id="btn-armory-safebox-up" class="pill-btn jade" type="button">扩容+1格 (✦380)</button>
+            <button id="btn-armory-safebox-up" class="action-pill emerald" type="button">扩容 (✦380)</button>
           </div>
           <div id="armory-meta-grid" class="meta-grid workshop-scroll"></div>
         </div>
 
-        <!-- Tab 3: Antique Collection & Weapons Codex (Permanent Mid-Term Chase!) -->
+        <!-- Tab 3: Codex (Antiques + Weapons) -->
         <div id="armory-pane-codex" class="armory-pane hidden">
           <div class="armory-sub-head codex-sub-head">
             <div class="codex-sub-tabs" role="tablist" aria-label="图鉴分类">
@@ -409,7 +382,7 @@
                 藏品 <span id="codex-progress">0/15</span>
               </button>
               <button id="tab-codex-weapons" class="codex-sub-tab" type="button" role="tab" aria-selected="false">
-                武器图鉴 <span>6</span>
+                武器 <span>6</span>
               </button>
             </div>
           </div>
@@ -418,7 +391,7 @@
         </div>
 
         <div id="armory-drawer-foot" class="armory-drawer-foot">
-          <button id="btn-deploy-from-armory" class="cta-btn armory-deploy-cta" type="button">
+          <button id="btn-deploy-from-armory" class="btn-primary armory-deploy-cta" type="button">
             <span>开始出征</span>
             <svg class="cta-arrow-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9M8.5 3.5L13 8l-4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
@@ -426,25 +399,25 @@
       </div>
     </div>
 
-    <!-- Landscape Commercial Extraction Base Lobby (Live 3D Floating Islands Behind!) -->
+    <!-- Minimal Dark Camp Lobby (3D Floating Island Front & Center) -->
     <div id="start-overlay" class="start-overlay">
       <div class="lobby-top-bar">
         <div class="lobby-brand">
           <div class="brand-crest" id="brand-crest"></div>
-          <div>
-            <h1 class="brand-title">星穹浮窑</h1>
-            <span class="lobby-subtitle hidden">3D 浮岛搜打撤 · 永久装备库</span>
-          </div>
+          <h1 class="brand-title">星穹浮窑</h1>
         </div>
-        <div class="lobby-top-stats kiln-status-strip">
-          <div class="stat-pill power">
-            <span>战力</span><strong id="lobby-power-val">309</strong>
-          </div>
-          <span class="kiln-status-sep" aria-hidden="true"></span>
-          <button id="btn-lobby-dust" class="dust-chip clickable" type="button" aria-label="打开仓库">
-            <span id="title-ico-dust" class="inline-ico gold"></span>
-            <span id="title-stardust-bank">120</span>
+        <div class="lobby-top-right">
+          <button id="btn-claim-bounty" class="bounty-ready-pill hidden" type="button">
+            <span id="lobby-bounty-text">悬赏可领</span>
           </button>
+          <div class="status-strip">
+            <div class="stat-item power"><span>战力</span><strong id="lobby-power-val">309</strong></div>
+            <span class="strip-sep" aria-hidden="true"></span>
+            <button id="btn-lobby-dust" class="stat-item dust clickable" type="button" aria-label="打开仓库">
+              <span id="title-ico-dust" class="inline-ico"></span>
+              <b id="title-stardust-bank">120</b>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -452,30 +425,27 @@
       <div id="lobby-bounty-toast" class="lobby-bounty-toast hidden"></div>
 
       <div class="lobby-bottom-bar">
-        <!-- Left: Clickable Equipped Loadout Square Tiles + Compact Safe Box Indicator -->
+        <!-- Left: Compact 3 Loadout Slots + Integrated Safe-Box Tile -->
         <div class="lobby-loadout-dock">
           <div id="lobby-loadout-slots" class="lobby-slot-row"></div>
-          <div class="lobby-safe-tag">
-            <span id="ico-lobby-safe" class="inline-ico emerald"></span>
-            <span id="lobby-safe-text">保险箱 1/3</span>
-          </div>
+          <button id="btn-lobby-safe" class="lobby-slot safe-slot" type="button" aria-label="保险箱扩容">
+            <span class="lobby-slot-tag emerald">保</span>
+            <span id="ico-lobby-safe" class="lobby-slot-ico"></span>
+            <span id="lobby-safe-text" class="lobby-slot-name">1/3</span>
+          </button>
         </div>
 
-        <!-- Right: Unified Solid Deploy Command Card -->
+        <!-- Right: Lean Deploy Dock (No Clutter) -->
         <div class="lobby-deploy-dock">
-          <div id="lobby-chapter-row" class="pick-row compact-diff chapter-picker" role="tablist" aria-label="五大星域章节"></div>
+          <div id="lobby-chapter-row" class="chapter-picker" role="tablist" aria-label="星域章节"></div>
           <div id="lobby-diff-detail" class="lobby-diff-detail"></div>
-          <div id="lobby-bounty-bar" class="lobby-bounty-bar" aria-live="polite">
-            <span id="lobby-bounty-text" class="bounty-bar-text"></span>
-            <button id="btn-claim-bounty" class="bounty-claim-btn hidden" type="button">领取</button>
-          </div>
           <div class="title-cta-row">
             <button id="btn-open-armory" class="armory-entry-btn" type="button">
-              <span id="ico-btn-armory" class="inline-ico gold"></span>
+              <span id="ico-btn-armory" class="inline-ico"></span>
               <span>仓库</span>
               <em id="armory-red-dot" class="red-dot hidden"></em>
             </button>
-            <button id="btn-start" class="cta-btn hero-cta" type="button">
+            <button id="btn-start" class="btn-primary hero-cta" type="button">
               <span>开始出征</span>
               <svg class="cta-arrow-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 8h9M8.5 3.5L13 8l-4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
