@@ -25,7 +25,7 @@ export const META_ITEMS: readonly WorkshopMetaDef[] = [
     iconKey: 'vital',
     maxLevel: 5,
     costs: [80, 140, 220, 340, 500],
-    describe: (l) => (l >= 5 ? '已满：气血 +100' : `当前 +${l * 20} → +${(l + 1) * 20} 血`),
+    describe: (l) => (l >= 5 ? '生命 +100 (满级)' : `生命 +${l * 20} → +${(l + 1) * 20}`),
   },
   {
     key: 'attackLevel',
@@ -33,7 +33,7 @@ export const META_ITEMS: readonly WorkshopMetaDef[] = [
     iconKey: 'aim',
     maxLevel: 5,
     costs: [100, 180, 280, 420, 620],
-    describe: (l) => (l >= 5 ? '已满：伤害 +30%' : `当前 +${l * 6}% → +${(l + 1) * 6}% 伤`),
+    describe: (l) => (l >= 5 ? '伤害 +30% (满级)' : `伤害 +${l * 6}% → +${(l + 1) * 6}%`),
   },
   {
     key: 'dashLevel',
@@ -41,7 +41,7 @@ export const META_ITEMS: readonly WorkshopMetaDef[] = [
     iconKey: 'dash',
     maxLevel: 2,
     costs: [180, 420],
-    describe: (l) => (l === 0 ? '解锁二段冲刺充能' : l === 1 ? '下级：冲刺冷却 -15%' : '已满：二段+冷却-15%'),
+    describe: (l) => (l === 0 ? '解锁 2 段冲刺' : l === 1 ? '冲刺冷却 -15%' : '2 段 + 冷却 -15%'),
   },
   {
     key: 'reviveLevel',
@@ -49,7 +49,7 @@ export const META_ITEMS: readonly WorkshopMetaDef[] = [
     iconKey: 'shield',
     maxLevel: 2,
     costs: [260, 580],
-    describe: (l) => (l === 0 ? '每局濒死触发1次免死' : l === 1 ? '下级：触发回62%血+满盾' : '已满：回62%血+满盾'),
+    describe: (l) => (l === 0 ? '每局触发 1 次免死' : l === 1 ? '免死回 62% 血与满盾' : '回 62% 血与满盾'),
   },
   {
     key: 'fortuneLevel',
@@ -57,6 +57,6 @@ export const META_ITEMS: readonly WorkshopMetaDef[] = [
     iconKey: 'stardust',
     maxLevel: 3,
     costs: [140, 280, 480],
-    describe: (l) => (l >= 3 ? '已满：星尘/古董 +30%' : `星尘/卖价 +${l * 10}%→+${(l + 1) * 10}%`),
+    describe: (l) => (l >= 3 ? '星尘收益 +30% (满级)' : `星尘收益 +${l * 10}% → +${(l + 1) * 10}%`),
   },
 ];

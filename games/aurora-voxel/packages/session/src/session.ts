@@ -1273,8 +1273,8 @@ export class AuroraSession {
       const cost = SAFEBOX_UPGRADE_COSTS[this.vault.safeBoxSlots - 1] ?? 950;
       const need = Math.max(0, cost - this.vault.stardustBank);
       return need === 0
-        ? `下步目标：星尘已够！前往「工坊与保险箱」扩容第 ${this.vault.safeBoxSlots + 1} 格保险箱`
-        : `下步目标：再攒 ✦${need} 扩容第 ${this.vault.safeBoxSlots + 1} 格保险箱（阵亡保底更稳）`;
+        ? `可扩容第 ${this.vault.safeBoxSlots + 1} 格保险箱`
+        : `差 ✦${need} 可扩容第 ${this.vault.safeBoxSlots + 1} 格保险箱`;
     }
     if (this.vault.unlockedChapter < MAX_CHAPTER_COUNT) {
       const curChInfo = getChapterInfo(this.vault.unlockedChapter);

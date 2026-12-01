@@ -456,7 +456,7 @@ function showLootToast(item: GearItem, inSafeBox: boolean, bouncedFromSafe?: Gea
   if (inSafeBox && bouncedFromSafe) {
     lootToast.textContent = `[${rm.label}] ${item.name} 锁入保险箱（${bouncedFromSafe.name} 移入普通背包）`;
   } else {
-    lootToast.textContent = `[${rm.label}] ${item.name} · ✦${item.value}${inSafeBox ? ' · 已入保险箱' : ' · 普通背包(在险)'}`;
+    lootToast.textContent = `${item.name}  ${inSafeBox ? '已入保险箱' : '已入背包'}`;
   }
   if (lootToastTimer) clearTimeout(lootToastTimer);
   lootToastTimer = setTimeout(() => lootToast.classList.add('hidden'), 2400);
@@ -465,10 +465,9 @@ function showLootToast(item: GearItem, inSafeBox: boolean, bouncedFromSafe?: Gea
 function showCombatChestBanner(items: readonly GearItem[]): void {
   if (items.length === 0) return;
   const top = items[0]!;
-  const rm = RARITY_META[top.rarity];
   const inSafe = world.player.safeBox.some((it) => it.uid === top.uid);
   lootToast.className = `loot-toast chest-combat-banner rarity-${top.rarity}`;
-  lootToast.textContent = `✦ 秘匣瞬鉴 [${rm.label}] ${top.name} · ✦${top.value}（${inSafe ? '已入保险箱' : '已入背包'}·战中免弹窗）`;
+  lootToast.textContent = `${top.name}  ${inSafe ? '已入保险箱' : '已入背包'}`;
   if (lootToastTimer) clearTimeout(lootToastTimer);
   lootToastTimer = setTimeout(() => lootToast.classList.add('hidden'), 2900);
 }
@@ -561,12 +560,10 @@ function renderRaidAppraisalModal(): void {
   const first = activeAppraisalItems[0];
   if (!first) return;
   revealKicker.textContent =
-    activeAppraisalVariant === 'side_vault'
-      ? '✦ 侧翼秘宝浮台 · 传世金匣鉴定 ✦'
-      : '✦ 星穹秘匣 · 战利品安全鉴定 ✦';
+    activeAppraisalVariant === 'side_vault' ? '秘宝金匣' : '星穹秘匣';
   revealTitle.textContent = activeAppraisalDoubled
-    ? `双倍鉴定完成 · 共获 ${activeAppraisalItems.length} 件秘宝！`
-    : `鉴定获得 [${RARITY_META[first.rarity].label}] ${first.name}`;
+    ? `获得 ${activeAppraisalItems.length} 件装备`
+    : `${first.name}`;
 
   let safeCount = 0;
   let hasWeapon = false;
@@ -576,38 +573,38 @@ function renderRaidAppraisalModal(): void {
       if (inSafe) safeCount++;
       if (item.category === 'weapon') hasWeapon = true;
       const storageTag = inSafe
-        ? `<span class="gear-eq-tag auto-safe">已入保险箱</span>`
-        : `<span class="gear-eq-tag risk-pack">入普通背包</span>`;
+        ? `<span class="gear-eq-tag auto-safe">保险箱</span>`
+        : `<span class="gear-eq-tag risk-pack">背包</span>`;
       return `
       <div class="gear-card rarity-${item.rarity}">
-        <span class="gear-badge">${RARITY_META[item.rarity].label}</span>
+        <span class="gear-badge">${RARITY_META[item.rarity].shortLabel}</span>
         ${storageTag}
         <span class="gear-ico">${getGearIcon(item)}</span>
         <span class="gear-name">${item.name}</span>
         <span class="gear-trait">${getGearTraitHint(item)}</span>
-        <span class="gear-sub">${item.category === 'valuable' ? `古董 ✦${item.value}` : `战力 ${item.power} · ✦${item.value}`}</span>
+        <span class="gear-sub">${item.category === 'valuable' ? `古董 ✦${item.value}` : `战力 ${item.power}`}</span>
       </div>`;
     })
     .join('');
 
   const safeNote =
     safeCount === activeAppraisalItems.length
-      ? '已自动锁入随身保险箱（阵亡100%保全）'
+      ? '已存入保险箱'
       : safeCount > 0
-        ? `${safeCount} 件锁入保险箱，其余存入普通背包（需绿门撤离带回）`
-        : '已存入普通背包（需抵达绿门撤离带回）';
-  revealSub.textContent = hasWeapon ? `${safeNote} · 可在右上背包点「试用枪」即刻换握` : safeNote;
+        ? `${safeCount} 件存入保险箱，其余存入背包`
+        : '已存入背包，撤离后带回';
+  revealSub.textContent = hasWeapon ? `${safeNote}，可在背包试用` : safeNote;
 
   const targetId = `chest_${activeAppraisalChestId}`;
   const canDouble = session.canOfferRewardedAd('double_chest_appraisal', world.runId, targetId);
   if (canDouble) {
     btnRevealDouble.classList.remove('hidden');
     btnRevealDouble.disabled = session.isAdInFlight();
-    btnRevealDouble.textContent = '✦ 激励双倍鉴定 · 再获1件同匣秘宝';
+    btnRevealDouble.textContent = '双倍领取';
   } else if (activeAppraisalDoubled) {
     btnRevealDouble.classList.remove('hidden');
     btnRevealDouble.disabled = true;
-    btnRevealDouble.textContent = '✓ 本局双倍鉴定已领';
+    btnRevealDouble.textContent = '已双倍领取';
   } else {
     btnRevealDouble.classList.add('hidden');
   }
@@ -857,14 +854,11 @@ const armoryUi: ArmoryUiState = {
   trackerPopoverOpen: false,
 };
 
-const CHAPTER_CIRCLED = ['①', '②', '③', '④', '⑤'] as const;
-
 function formatShortCodexSource(chapter: number, sourceKind: string, fallback: string): string {
-  const chTag = CHAPTER_CIRCLED[Math.max(0, Math.min(4, chapter - 1))] ?? `${chapter}`;
-  if (sourceKind === 'side_vault') return `${chTag}章 · 秘窖箱`;
-  if (sourceKind === 'boss') return `${chTag}章 · 首领`;
-  if (sourceKind === 'depth2') return `${chTag}章 · D2深潜`;
-  return fallback;
+  if (sourceKind === 'side_vault') return `第${chapter}章 秘窖箱`;
+  if (sourceKind === 'boss') return `第${chapter}章 首领`;
+  if (sourceKind === 'depth' || sourceKind === 'depth2') return `第${chapter}章 红门深层`;
+  return fallback.replace(/[①②③④⑤]/g, String(chapter)).replace(/·/g, ' ');
 }
 
 function formatCompactCoreStat(item: GearItem): string {
@@ -1542,13 +1536,13 @@ btnBuyCrate.addEventListener('click', () => {
 // === Raid Bag Quick Drawer (Separated Weapon Trial vs Safe-Box Lock!) ===
 function renderRaidBagDrawer(): void {
   const vm = world.getHudViewModel();
-  bagSafeCap.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots} · 保底 ✦${vm.safeBoxValue}`;
-  bagPackCap.textContent = `${vm.backpack.length}/${vm.backpackMaxSlots} · 在险 ✦${vm.atRiskBagValue}`;
+  bagSafeCap.textContent = `${vm.safeBox.length}/${vm.safeBoxSlots}  ✦${vm.safeBoxValue}`;
+  bagPackCap.textContent = `${vm.backpack.length}/${vm.backpackMaxSlots}  ✦${vm.atRiskBagValue}`;
 
   const renderList = (container: HTMLElement, list: GearItem[], isSafe: boolean): void => {
     container.innerHTML = '';
     if (list.length === 0) {
-      container.innerHTML = `<div class="empty-slot-hint">${isSafe ? '捡到高价值战利品会自动锁入保险箱' : '普通背包暂无战利品'}</div>`;
+      container.innerHTML = `<div class="empty-slot-hint">${isSafe ? '暂未锁定战利品' : '暂无战利品'}</div>`;
       return;
     }
     for (const item of list) {
@@ -3190,7 +3184,7 @@ function openSummaryModal(extracted: boolean): void {
     const embryoExtra =
       forgeEmbryos.length > 0 ? `，另获古董首归 <b>${forgeEmbryos.length} 件章节锻胚</b>` : '';
     summaryTutorialBonusEl.classList.remove('hidden');
-    summaryTutorialBonusEl.innerHTML = `✦ 首撤嘉奖：额外获赠 <b>${tutorialBonusItems.length} 把「精良·星火双铳」</b>${embryoExtra}！点下方「回仓库整备 → 三合一」立合成首把稀有蓝武！`;
+    summaryTutorialBonusEl.innerHTML = `首撤奖励：获赠 <b>${tutorialBonusItems.length} 把星火双铳</b>${embryoExtra}，可在仓库三合一升阶。`;
   } else if (forgeEmbryos.length > 0) {
     summaryTutorialBonusEl.classList.remove('hidden');
     summaryTutorialBonusEl.innerHTML = `✦ 古董首归入廊：点亮营地 3D 展台（+✦${lastCodexBonus} 星尘），额外铸赠 <b>${forgeEmbryos.length} 件章节锻胚</b> 入库！`;
@@ -3309,7 +3303,7 @@ function syncUpgradeModal(vm: HudViewModel): void {
     card.type = 'button';
     card.className = `up-card ${choice.def.accent}${isWeapon ? ' weapon-card' : ''}${synDef ? ' completes-synergy' : ''}`;
     const badgeTag = synDef
-      ? `<span class="up-syn-tag super">合体超武达成</span>`
+      ? `<span class="up-syn-tag super">超武成型</span>`
       : choice.recipeBadgeLabel
         ? `<span class="up-syn-tag">${choice.recipeBadgeLabel}</span>`
         : choice.isNewWeapon
@@ -3547,7 +3541,7 @@ function updateHud(): void {
     bossBarWrap.classList.toggle('stunned', vm.bossStunned);
     bossNameEl.textContent = vm.bossPhase2 ? `${vm.bossName} 狂暴` : vm.bossName;
     bossStatusEl.textContent = vm.bossStatusText;
-    bossHintEl.textContent = vm.bossHint;
+    bossHintEl.textContent = vm.bossHint.split('·')[0]?.trim() ?? vm.bossHint;
     bossHpFill.style.width = `${(vm.bossHp / vm.bossMaxHp) * 100}%`;
   } else {
     bossBarWrap.classList.add('hidden');
@@ -3555,6 +3549,7 @@ function updateHud(): void {
 
   // Non-blocking First-Run Live FTUE Guide (only on first run & Stage 1, auto-advances!)
   const showFtue =
+    !hasBoss &&
     session.getVault().runs === 0 &&
     vm.stageIndex === 1 &&
     (vm.phase === 'combat' || vm.phase === 'bridge_open') &&

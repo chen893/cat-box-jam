@@ -165,16 +165,13 @@
     <!-- In-Raid Pause Overlay (P key or Top-Right Pause button) -->
     <div id="pause-modal" class="modal-backdrop hidden">
       <div class="modal-card ornate-frame pause-card">
-        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
-        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
         <div class="modal-head">战术暂停</div>
-        <p class="bag-tip" style="margin:6px 0 10px;">战局已暂停（按 P 继续）</p>
         <div id="pause-synergies" class="modal-synergy-row hidden"></div>
         <div class="controls-cheat-sheet">
-          <span><b>移动</b>：左屏拖动 / WASD</span>
-          <span><b>射击</b>：按住或拖拽右下键 / 鼠标左键</span>
-          <span><b>冲斩弹反</b>：冲斩键 / 空格（可反弹金色巨弹回盾）</span>
-          <span><b>星晶雷 / 切枪 / 背包</b>：E / Q / B</span>
+          <span><b>移动</b> 左屏拖动 / WASD</span>
+          <span><b>射击</b> 按住右下键 / 左键</span>
+          <span><b>冲斩</b> 冲斩键 / 空格</span>
+          <span><b>战术</b> 星晶雷 E / 切枪 Q</span>
         </div>
         <div class="summary-cta-row">
           <button id="btn-resume-raid" class="cta-btn" type="button">继续战斗</button>
@@ -186,29 +183,27 @@
     <!-- In-Raid Quick Bag & Safe-Box Drawer -->
     <div id="raid-bag-modal" class="modal-backdrop hidden">
       <div class="modal-card ornate-frame raid-bag-card">
-        <i class="corner-orn tl"></i><i class="corner-orn tr"></i>
-        <i class="corner-orn bl"></i><i class="corner-orn br"></i>
         <div class="drawer-head">
           <div class="drawer-title-group">
             <span id="ico-drawer-safe" class="inline-ico emerald"></span>
-            <h3>战利品与星穹保险箱</h3>
+            <h3>战利品背包</h3>
           </div>
           <button id="btn-close-raid-bag" class="icon-circle small" type="button" aria-label="关闭"></button>
         </div>
 
         <div class="bag-section-label emerald">
-          <span>保险箱 · 阵亡100%保全（自动优先锁高价物）</span>
+          <span>保险箱 <small class="bag-sub-note">阵亡保留</small></span>
           <strong id="bag-safe-cap">0/1</strong>
         </div>
         <div id="raid-safe-grid" class="loot-grid safe-row"></div>
 
         <div class="bag-section-label amber">
-          <span>普通背包 · 阵亡掉落，需踩绿光撤离门带回</span>
+          <span>普通背包 <small class="bag-sub-note">撤离带回</small></span>
           <strong id="bag-pack-cap">0/6</strong>
         </div>
         <div id="raid-pack-grid" class="loot-grid pack-row"></div>
 
-        <p class="bag-tip">点卡片可手动锁定/解锁保险箱；点武器「试用」仅局内换枪，不改动保险箱保底！</p>
+        <p class="bag-tip">点击物品切换锁定，武器可局内试用</p>
       </div>
     </div>
 
@@ -304,8 +299,8 @@
         <p id="reveal-sub" class="reveal-sub"></p>
         <div id="reveal-ad-slot" class="ad-inline-slot hidden"></div>
         <div class="summary-cta-row">
-          <button id="btn-reveal-double" class="cta-btn emerald hidden" type="button">✦ 激励双倍鉴定 · 再获1件同匣秘宝</button>
-          <button id="btn-reveal-equip" class="cta-btn emerald hidden" type="button">立即装备</button>
+          <button id="btn-reveal-double" class="cta-btn subtle hidden" type="button">双倍领取</button>
+          <button id="btn-reveal-equip" class="cta-btn subtle hidden" type="button">立即装备</button>
           <button id="btn-reveal-close" class="cta-btn" type="button">收入仓库</button>
         </div>
       </div>
