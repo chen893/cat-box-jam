@@ -693,17 +693,22 @@ function renderLobby(): void {
   lobbyPowerVal.textContent = String(camp.powerScore);
   lobbySafeText.textContent = `保险箱 ${camp.safeBoxSlots}/${camp.safeBoxMaxSlots}`;
 
+  const LOCK_MINI_SVG =
+    '<svg class="ch-lock-svg" viewBox="0 0 14 14" fill="none" aria-hidden="true"><rect x="3" y="6.2" width="8" height="5.8" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M4.8 6.2V4.6a2.2 2.2 0 1 1 4.4 0v1.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+
   const bounty = camp.bounty;
   if (bounty.allCompleted) {
     lobbyBountyBar.classList.remove('can-claim');
     lobbyBountyBar.classList.add('all-done');
-    lobbyBountyText.textContent = `✦ 悬赏 ${bounty.totalSteps}/${bounty.totalSteps} 已达成`;
+    lobbyBountyText.innerHTML = `<span class="bounty-left"><span class="bounty-tag">悬赏</span><span class="bounty-title">全部 ${bounty.totalSteps} 阶已达成</span></span>`;
     btnClaimBounty.classList.add('hidden');
   } else {
-    const gearSuffix = bounty.rewardGearPreview ? `+${bounty.rewardGearPreview}` : '';
+    const gearSuffix = bounty.rewardGearPreview ? ` +${bounty.rewardGearPreview}` : '';
     lobbyBountyBar.classList.toggle('can-claim', bounty.canClaim);
     lobbyBountyBar.classList.remove('all-done');
-    lobbyBountyText.textContent = `悬赏 ${bounty.stepNumber}/${bounty.totalSteps} · ${bounty.title} (${bounty.progressCurrent}/${bounty.progressTarget}) · ✦${bounty.rewardStardust}${gearSuffix}`;
+    lobbyBountyText.innerHTML =
+      `<span class="bounty-left"><span class="bounty-tag">悬赏 ${bounty.stepNumber}</span><span class="bounty-title">${bounty.title}</span></span>` +
+      `<span class="bounty-right"><span class="bounty-prog">${bounty.progressCurrent}/${bounty.progressTarget}</span><span class="bounty-rew">✦${bounty.rewardStardust}${gearSuffix}</span></span>`;
     btnClaimBounty.classList.toggle('hidden', !bounty.canClaim);
   }
 
@@ -719,17 +724,18 @@ function renderLobby(): void {
       `${ch.unlocked ? '' : ' locked'}`;
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', ch.selected ? 'true' : 'false');
+    const cleanName = ch.shortTab.replace(/^[①②③④⑤]/, '');
     const subTag = !ch.unlocked
-      ? '🔒未启'
+      ? LOCK_MINI_SVG
       : ch.cleared
         ? `✦${ch.multLabel}`
         : ch.multLabel;
-    btn.innerHTML = `<span>${ch.shortTab}</span><small>${subTag}</small>`;
+    btn.innerHTML = `<span>${cleanName}</span><small>${subTag}</small>`;
     btn.addEventListener('click', () => {
       sound.unlock();
       if (!ch.unlocked) {
         sound.play('ceramic_break_0', performance.now(), 0.45, 0.85, 30, 0);
-        lockedChapterNotice = `🔒 击败第${ch.id - 1}章Boss解锁`;
+        lockedChapterNotice = `通关第 ${ch.id - 1} 章首领后解锁`;
         if (lockedNoticeTimer) clearTimeout(lockedNoticeTimer);
         lockedNoticeTimer = setTimeout(() => {
           lockedChapterNotice = null;
@@ -755,10 +761,12 @@ function renderLobby(): void {
   const cInfo = camp.selectedChapterInfo;
   if (lockedChapterNotice) {
     lobbyDiffDetail.classList.add('warn');
-    lobbyDiffDetail.textContent = lockedChapterNotice;
+    lobbyDiffDetail.innerHTML = `<span class="ld-warn-msg">${lockedChapterNotice}</span>`;
   } else {
     lobbyDiffDetail.classList.toggle('warn', camp.underPowered);
-    lobbyDiffDetail.textContent = `${camp.underPowered ? '⚠ ' : ''}战力 ${cInfo.recommendedPower}+ · ${cInfo.multLabel} · ${cInfo.bossName}`;
+    lobbyDiffDetail.innerHTML =
+      `<span class="ld-left"><span class="ld-k">首领</span><strong class="ld-v">${cInfo.bossName}</strong></span>` +
+      `<span class="ld-req${camp.underPowered ? ' warn' : ''}">建议战力 ${cInfo.recommendedPower}</span>`;
   }
 
   armoryRedDot.classList.toggle('hidden', camp.armoryAlertCount === 0);

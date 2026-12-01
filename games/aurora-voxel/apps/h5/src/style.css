@@ -3372,19 +3372,53 @@ body {
 }
 
 /* Lobby Chapter Stat & Sleek Divider Bounty Row (Inside Unified Deploy Card) */
+.ch-lock-svg {
+  width: 11px;
+  height: 11px;
+  display: inline-block;
+  vertical-align: -1px;
+  opacity: 0.72;
+}
 .lobby-diff-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 2px 2px 0;
   background: transparent;
   border: none;
   font-size: 11px;
   font-weight: 800;
   color: var(--kiln-ink-sub);
-  text-align: left;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
-.lobby-diff-detail.warn {
+.ld-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.ld-k {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: var(--kiln-ink-sub);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.ld-v {
+  color: var(--kiln-ink);
+  font-size: 11.5px;
+  font-weight: 900;
+}
+.ld-req {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--kiln-ink-sub);
+  font-variant-numeric: tabular-nums;
+}
+.ld-req.warn,
+.ld-warn-msg {
   color: #ffb86c;
 }
 
@@ -3393,25 +3427,64 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 5px 2px 2px;
+  padding: 6px 2px 2px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   background: transparent;
   min-height: 24px;
 }
-.lobby-bounty-bar.can-claim .bounty-bar-text {
+.lobby-bounty-bar.can-claim .bounty-title,
+.lobby-bounty-bar.can-claim .bounty-rew {
   color: var(--kiln-accent);
 }
-.lobby-bounty-bar.all-done .bounty-bar-text {
+.lobby-bounty-bar.all-done .bounty-title {
   color: var(--emerald);
 }
 .bounty-bar-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 10.5px;
   font-weight: 800;
   color: var(--kiln-ink);
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bounty-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.bounty-tag {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  font-weight: 900;
+  color: var(--kiln-accent);
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(246, 196, 69, 0.14);
+}
+.bounty-title {
+  color: var(--kiln-ink);
   overflow: hidden;
   text-overflow: ellipsis;
-  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bounty-right {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.bounty-prog {
+  color: var(--kiln-ink-sub);
+  font-size: 10px;
+}
+.bounty-rew {
+  color: var(--kiln-accent);
+  font-weight: 900;
 }
 .bounty-claim-btn {
   flex-shrink: 0;
