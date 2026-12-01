@@ -877,13 +877,13 @@ button:focus-visible {
 }
 
 .chapter-opt.locked {
-  opacity: 0.45;
+  opacity: 0.68;
 }
 
 .ch-lock-svg {
   width: 10px;
   height: 10px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 .lobby-diff-detail {
@@ -1563,7 +1563,6 @@ button:focus-visible {
 .arc-skill {
   width: 54px;
   height: 54px;
-  overflow: hidden;
 }
 
 .arc-skill.slash {
@@ -1609,12 +1608,18 @@ button:focus-visible {
 
 .key-badge {
   position: absolute;
-  top: 3px;
-  right: 4px;
-  font-size: 8px;
+  top: -4px;
+  right: -4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-panel);
+  border: 1px solid var(--bd-med);
+  font-size: 9px;
   font-weight: 800;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-family: inherit;
+  line-height: 1.2;
+  z-index: 3;
   display: none;
 }
 
@@ -1848,6 +1853,16 @@ button:focus-visible {
 .drawer-title-group h3 {
   font-size: 15px;
   font-weight: 800;
+}
+
+.bag-paused-tag {
+  padding: 2px 7px;
+  border-radius: var(--rad-pill);
+  background: rgba(56, 217, 169, 0.14);
+  border: 1px solid rgba(56, 217, 169, 0.35);
+  color: var(--emerald);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .bag-section-label {

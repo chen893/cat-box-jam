@@ -553,6 +553,8 @@ function openRewardReveal(
     .join('');
   btnRevealDouble.classList.add('hidden');
   btnRevealEquip.classList.toggle('hidden', !equipCandidate);
+  btnRevealEquip.className = equipCandidate ? 'btn-primary' : 'btn-ghost hidden';
+  btnRevealClose.className = equipCandidate ? 'btn-ghost' : 'btn-primary';
   btnRevealClose.textContent = closeLabel;
   rewardRevealModal.classList.remove('hidden');
 }
@@ -609,7 +611,8 @@ function renderRaidAppraisalModal(): void {
   } else {
     btnRevealDouble.classList.add('hidden');
   }
-  btnRevealEquip.classList.add('hidden');
+  btnRevealEquip.className = 'btn-ghost hidden';
+  btnRevealClose.className = 'btn-primary';
   btnRevealClose.textContent = '继续行动';
 }
 
@@ -970,11 +973,11 @@ function renderArmoryInspector(): void {
     armoryWpnTraits.classList.remove('hidden');
     armoryWpnTraits.innerHTML = `
       <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${epicUnlocked ? '✓紫' : '紫'}</span>
+        <span class="trait-tier">${epicUnlocked ? '✓紫' : '🔒紫'}</span>
         <span class="trait-desc">${wMeta.epicTrait}</span>
       </div>
       <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${legUnlocked ? '✓金' : '金'}</span>
+        <span class="trait-tier">${legUnlocked ? '✓金' : '🔒金'}</span>
         <span class="trait-desc">${wMeta.legendaryTrait}</span>
       </div>
     `;
@@ -1017,11 +1020,11 @@ function renderArmoryInspector(): void {
     armoryWpnTraits.classList.remove('hidden');
     armoryWpnTraits.innerHTML = `
       <div class="wpn-trait-line epic${epicUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${epicUnlocked ? '✓紫' : '紫'}</span>
+        <span class="trait-tier">${epicUnlocked ? '✓紫' : '🔒紫'}</span>
         <span class="trait-desc">${wMeta.epicTrait}</span>
       </div>
       <div class="wpn-trait-line legendary${legUnlocked ? ' unlocked' : ''}">
-        <span class="trait-tier">${legUnlocked ? '✓金' : '金'}</span>
+        <span class="trait-tier">${legUnlocked ? '✓金' : '🔒金'}</span>
         <span class="trait-desc">${wMeta.legendaryTrait}</span>
       </div>
     `;
@@ -2394,6 +2397,8 @@ function returnToBaseLobby(): void {
   paused = false;
   raidBagOpen = false;
   raidAppraisalOpen = false;
+  minimapVisible = false;
+  syncMinimapVisibility();
   armoryOpen = false;
   clearTransientHudDom();
   upgradeModal.classList.add('hidden');
@@ -2415,6 +2420,8 @@ function startNewRaid(): void {
   paused = false;
   raidBagOpen = false;
   raidAppraisalOpen = false;
+  minimapVisible = false;
+  syncMinimapVisibility();
   armoryOpen = false;
   parryTipShownThisRun = false;
   clearTransientHudDom();
@@ -3100,6 +3107,8 @@ function openSummaryModal(extracted: boolean): void {
   cancelActiveInlineAd();
   raidBagOpen = false;
   raidAppraisalOpen = false;
+  minimapVisible = false;
+  syncMinimapVisibility();
   raidBagModal.classList.add('hidden');
   rewardRevealModal.classList.add('hidden');
   upgradeModal.classList.add('hidden');
@@ -3506,7 +3515,7 @@ function tick(nowMs: number): void {
   let stepped = false;
   if (started && !paused && !raidBagOpen && !armoryOpen && !raidAppraisalOpen) {
     while (accumulator >= FIXED_DT) {
-      if (raidAppraisalOpen) {
+      if (raidAppraisalOpen || raidBagOpen || paused) {
         accumulator = 0;
         break;
       }
