@@ -129,6 +129,51 @@ export const SVG_ICONS = {
     <circle cx="12" cy="13" r="3.4" fill="#FFFDF8"/>
     <circle cx="17.2" cy="9.6" r="0.9" fill="#E06D1B" stroke="none"/>
   </svg>`,
+
+  undoStep: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M9 7H5v4"/>
+    <path d="M5 11a7.2 7.2 0 1 1 2.2 6.2"/>
+  </svg>`,
+
+  evacuateTray: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3.5" y="13.5" width="17" height="6" rx="2.4" fill="#F6E2C4"/>
+    <path d="M8.5 11V5.5M6.3 7.7L8.5 5.3l2.2 2.4" stroke="#E06D1B"/>
+    <path d="M15.5 11V5.5M13.3 7.7l2.2-2.4 2.2 2.4" stroke="#E06D1B"/>
+  </svg>`,
+
+  hintBulb: `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z" fill="#FFE49E"/>
+    <path d="M12 7v2.5M9.5 10l2.5 1.5L14.5 10" stroke="#C65A00"/>
+  </svg>`,
+
+  flameStreak: `<svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true">
+    <path d="M10.4 2.2c.6 2.8-1.6 4.4-1.6 6.2 0 1 .7 1.6 1.5 1.6 1.1 0 1.9-1 2.1-2.4 1.8 1.5 2.8 3.6 2.8 5.6a5.2 5.2 0 1 1-10.4 0c0-3.4 2.3-6.5 5.6-11z" fill="#FF8A2B" stroke="#9B3200" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M10 11.4c1.2 1 1.9 2.1 1.9 3.3a1.9 1.9 0 1 1-3.8 0c0-1.2.7-2.3 1.9-3.3z" fill="#FFF0A8"/>
+  </svg>`,
+
+  heartFilled: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+    <path d="M10 16.8l-1.1-1C4.6 12 2.2 9.8 2.2 6.9a4 4 0 0 1 4-4c1.5 0 2.9.8 3.8 2 .9-1.2 2.3-2 3.8-2a4 4 0 0 1 4 4c0 2.9-2.4 5.1-6.7 8.9l-1.1 1z" fill="#E85A6B" stroke="#7A2431" stroke-width="1.4" stroke-linejoin="round"/>
+  </svg>`,
+
+  heartEmpty: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true">
+    <path d="M10 16.8l-1.1-1C4.6 12 2.2 9.8 2.2 6.9a4 4 0 0 1 4-4c1.5 0 2.9.8 3.8 2 .9-1.2 2.3-2 3.8-2a4 4 0 0 1 4 4c0 2.9-2.4 5.1-6.7 8.9l-1.1 1z" fill="rgba(255,248,238,0.45)" stroke="#9B7E68" stroke-width="1.5" stroke-linejoin="round"/>
+  </svg>`,
+
+  calendarCheck: `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3.5" y="5" width="17" height="15.5" rx="3" fill="#FCE8CC"/>
+    <path d="M8 3.2v3.2M16 3.2v3.2M3.5 9.8h17"/>
+    <path d="M8.6 14.8l2.2 2.2 4.6-4.8" stroke="#2E7D32" stroke-width="2.2"/>
+  </svg>`,
+
+  videoMini: `<svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true">
+    <path d="M4.2 2.8a1 1 0 0 1 1.52-.85l7.2 4.5a1 1 0 0 1 0 1.7l-7.2 4.5a1 1 0 0 1-1.52-.85v-9z"/>
+  </svg>`,
+
+  stampSeal: `<svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="10" cy="10" r="7.2" fill="#FFF3DC"/>
+    <circle cx="10" cy="10" r="4.6" stroke="#C62828" stroke-dasharray="2 1.6"/>
+    <circle cx="10" cy="10" r="1.4" fill="#C62828" stroke="none"/>
+  </svg>`,
 } as const;
 
 export function getContainerSkinSvg(skin: ContainerSkinId): string {
@@ -164,6 +209,19 @@ export function getContainerSkinSvg(skin: ContainerSkinId): string {
         <path d="M7 11h18l1.5 16H5.5L7 11z" fill="#FFF8EE"/>
         <path d="M9.5 11V7.5a2.5 2.5 0 0 1 5 0V11M17.5 11V7.5a2.5 2.5 0 0 1 5 0V11" stroke="#E05A47"/>
         <rect x="6.5" y="17.5" width="19" height="4" fill="#E05A47" stroke="none"/>
+      </svg>`;
+    case 'felt_nest':
+      return `<svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#2B211B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 13c0-3 2-5.5 4.2-6.5l2.3 4.5h7l2.3-4.5C24 7.5 26 10 26 13v9.5a4.5 4.5 0 0 1-4.5 4.5h-11A4.5 4.5 0 0 1 6 22.5V13z" fill="#EAD7BE"/>
+        <path d="M9.5 21h13" stroke="#9B7550" stroke-dasharray="2.5 2.5"/>
+        <circle cx="10.2" cy="10.4" r="1.4" fill="#F2AFA7" stroke="none"/>
+        <circle cx="21.8" cy="10.4" r="1.4" fill="#F2AFA7" stroke="none"/>
+      </svg>`;
+    case 'lucky_pouch':
+      return `<svg viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="#2B211B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8.5 11h15l2 14.5a2.5 2.5 0 0 1-2.5 2.5H9a2.5 2.5 0 0 1-2.5-2.5L8.5 11z" fill="#D84A3A"/>
+        <path d="M10.5 11c0-3.2 2.2-5 5.5-5s5.5 1.8 5.5 5" stroke="#F5C451" stroke-width="2.2"/>
+        <circle cx="16" cy="19" r="3.4" fill="#F9D56E" stroke="#9E420F" stroke-width="1.4"/>
       </svg>`;
   }
 }

@@ -2095,3 +2095,578 @@ dialog::backdrop {
     padding: 6px 9px;
   }
 }
+
+/* =========================================================================
+   v3.0 商业化微信小游戏重构视觉层：
+   - 底部克制低对比 3 键道具轻胶囊（4/5 预警轻呼吸）
+   - 连胜火焰徽章与断连胜警告
+   - 撸猫室暖棕半透明顶栏底衬（修复雪球白猫反白）+ 3-5 爱心 + 横滚渐隐遮罩
+   - 结算面单防裁切弹性布局（P54 修复）+ 5 关进度礼盒条
+   - 7 日签到弹窗 & 档案永久印章换装 & 分享礼盒手动码折叠区
+   ========================================================================= */
+
+.hud-streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 7px 2px 5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff3dc 0%, #ffe0b5 100%);
+  border: 1px solid #e69138;
+  color: #a93c00;
+  font-size: 0.72rem;
+  font-weight: 900;
+  line-height: 1.1;
+  flex-shrink: 0;
+}
+
+.hud-confirm-toast.streak-warn {
+  background: rgba(158, 34, 24, 0.95);
+  color: #fff8ea;
+}
+
+/* 底部克制低对比 3 键主动道具胶囊（总高 ~40px，不抢棋盘视觉焦点） */
+.prop-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 2px 6px 2px;
+  flex-shrink: 0;
+  opacity: 0.86;
+  transition: opacity 180ms ease;
+}
+
+.prop-dock.warning-pulse {
+  opacity: 1;
+}
+
+.prop-pill-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  block-size: 38px;
+  min-block-size: 38px;
+  min-inline-size: 86px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1.25px solid rgba(176, 146, 108, 0.56);
+  background: rgba(255, 251, 244, 0.76);
+  color: #5b4532;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 1.5px 0 rgba(176, 146, 108, 0.34);
+  transition:
+    transform 90ms ease-out,
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+.prop-pill-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.97);
+}
+
+.prop-pill-btn:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.prop-dock.warning-pulse .prop-pill-btn:not(:disabled) {
+  border-color: rgba(224, 109, 27, 0.78);
+  background: rgba(255, 248, 234, 0.96);
+  color: #3a2414;
+  animation: prop-warning-breathe 1.6s ease-in-out infinite;
+}
+
+@keyframes prop-warning-breathe {
+  0%,
+  100% {
+    box-shadow: 0 1.5px 0 rgba(224, 109, 27, 0.32), 0 0 0 0 rgba(224, 109, 27, 0.14);
+  }
+  50% {
+    box-shadow: 0 1.5px 0 rgba(224, 109, 27, 0.44), 0 0 0 4px rgba(224, 109, 27, 0.16);
+  }
+}
+
+.prop-pill-label {
+  white-space: nowrap;
+  letter-spacing: 0.01em;
+}
+
+.prop-pill-badge {
+  position: absolute;
+  top: -5px;
+  right: -4px;
+  min-inline-size: 18px;
+  block-size: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #8f7760;
+  color: #fffdf8;
+  border: 1.5px solid #f7efe0;
+  font-size: 0.58rem;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  line-height: 1;
+}
+
+.prop-pill-badge.free {
+  background: #2e7d32;
+}
+
+.prop-pill-badge.ad {
+  background: #d86e1c;
+}
+
+.prop-pill-badge.empty {
+  background: #aba092;
+}
+
+@media (max-width: 360px) {
+  .prop-dock {
+    gap: 6px;
+  }
+
+  .prop-pill-btn {
+    min-inline-size: 76px;
+    padding: 0 9px;
+    font-size: 0.72rem;
+    block-size: 36px;
+    min-block-size: 36px;
+  }
+}
+
+/* 撸猫室顶栏暖棕半透明底衬（彻底解决白猫/雪球背景反白不可读） */
+.pet-heading-backdrop {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 7px 16px 8px;
+  border-radius: 18px;
+  background: rgba(52, 34, 22, 0.56);
+  border: 1px solid rgba(255, 244, 226, 0.24);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 16px rgba(34, 20, 10, 0.16);
+  max-inline-size: min(92vw, 356px);
+}
+
+.pet-heading-backdrop .pet-room-name {
+  color: #fffaf0;
+  text-shadow: 0 1px 4px rgba(34, 20, 10, 0.45);
+}
+
+.pet-heading-backdrop .pet-room-tagline {
+  color: rgba(255, 242, 222, 0.9);
+  text-shadow: 0 1px 3px rgba(34, 20, 10, 0.38);
+}
+
+.pet-heart-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 2px;
+  font-size: 0.69rem;
+  font-weight: 800;
+  color: #ffe8c8;
+}
+
+.pet-heart-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pet-heart-status-pill {
+  margin-left: 4px;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: rgba(255, 245, 226, 0.18);
+  border: 1px solid rgba(255, 232, 198, 0.34);
+  color: #fff5e2;
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.pet-heart-status-pill.maxed {
+  background: rgba(246, 192, 68, 0.28);
+  border-color: rgba(255, 217, 114, 0.72);
+  color: #ffe99d;
+}
+
+.pet-room-toast {
+  margin-top: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(43, 33, 27, 0.88);
+  color: #fff6e0;
+  font-size: 0.75rem;
+  font-weight: 800;
+  box-shadow: 0 4px 12px rgba(28, 18, 10, 0.24);
+}
+
+/* 撸猫底条左右渐隐遮罩（明确提示 15 只猫咪可横向滑动） */
+.pet-rail-fade-wrap {
+  position: relative;
+}
+
+.pet-rail-fade-wrap::before,
+.pet-rail-fade-wrap::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inline-size: 20px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.pet-rail-fade-wrap::before {
+  left: 0;
+  background: linear-gradient(90deg, rgba(249, 241, 227, 0.92) 0%, rgba(249, 241, 227, 0) 100%);
+}
+
+.pet-rail-fade-wrap::after {
+  right: 0;
+  background: linear-gradient(270deg, rgba(249, 241, 227, 0.92) 0%, rgba(249, 241, 227, 0) 100%);
+}
+
+/* 死局连胜警示条 & 断连胜二次确认按钮 */
+.deadend-streak-warning {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: stretch;
+  padding: 7px 11px;
+  border-radius: 11px;
+  background: linear-gradient(180deg, #fff1eb 0%, #ffe0d6 100%);
+  border: 1.5px solid #e06346;
+  color: #a62614;
+  font-size: 0.78rem;
+  font-weight: 900;
+}
+
+.btn-secondary.streak-armed {
+  border-color: #d32f2f;
+  background: linear-gradient(180deg, #ffebee 0%, #ffd6da 100%);
+  color: #b71c1c;
+  box-shadow: 0 2px 0 #b84b4b;
+}
+
+/* 结算弹窗多横幅防裁切重构（P54 修复）：无论顶栏叠几个解锁条，3:4 面单绝不裁切顶部 */
+.victory-card {
+  gap: 8px;
+  padding: 13px 14px;
+}
+
+.victory-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.victory-card .receipt-preview-frame {
+  flex: 0 1 auto;
+  min-block-size: 0;
+  padding: 6px;
+}
+
+.victory-card #receipt-poster-img {
+  block-size: auto;
+  max-block-size: min(44dvh, 330px);
+  inline-size: auto;
+  max-inline-size: 100%;
+  object-fit: contain;
+}
+
+/* 每 5 关驿站礼盒进度条 */
+.victory-chest-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fbf3e4 0%, #f4e5cc 100%);
+  border: 1.25px solid #d9be94;
+}
+
+.victory-chest-bar.claimed {
+  background: linear-gradient(180deg, #effaf0 0%, #e1f4e3 100%);
+  border-color: #79be7e;
+}
+
+.victory-chest-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #5e442c;
+}
+
+.victory-chest-reward {
+  color: #b54c09;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.victory-chest-bar.claimed .victory-chest-reward {
+  color: #1b5e20;
+}
+
+.victory-chest-pips {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.chest-pip {
+  block-size: 6px;
+  border-radius: 999px;
+  background: #dfd0b8;
+}
+
+.chest-pip.filled {
+  background: linear-gradient(90deg, #e8842a 0%, #f2a944 100%);
+}
+
+.victory-chest-bar.claimed .chest-pip.filled {
+  background: #43a047;
+}
+
+/* 选关卡片最佳步数 */
+.level-best-moves {
+  font-size: 0.58rem;
+  font-weight: 800;
+  color: #2e7d32;
+  line-height: 1;
+}
+
+/* 驿站档案 4 格统计 + 永久猫猫印章管理区 */
+.stats-grid-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.stats-grid-4 .stat-tile {
+  padding: 8px 4px;
+}
+
+.stats-grid-4 .stat-value {
+  font-size: 0.96rem;
+}
+
+.archive-stamp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 8px;
+  border-radius: 14px;
+  background: #f9f1e2;
+  border: 1.25px solid #dec9a8;
+}
+
+.archive-stamp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.archive-stamp-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.82rem;
+  font-weight: 900;
+  color: #3a2414;
+}
+
+.archive-stamp-hint {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #8b6a48;
+}
+
+.archive-stamp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  max-block-size: 168px;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.archive-stamp-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 6px 3px;
+  border-radius: 11px;
+  border: 1.5px solid #d8c4a5;
+  background: #fffdf8;
+  color: #3a2619;
+  font-size: 0.66rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.archive-stamp-btn.active {
+  border-color: #e06d1b;
+  background: #fff3e0;
+  box-shadow: 0 0 0 1.5px #e06d1b;
+}
+
+.archive-stamp-btn.maxed::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: #f2b705;
+  border: 1.2px solid #8a4b00;
+}
+
+.archive-stamp-btn img {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  display: block;
+}
+
+/* 分享礼盒手动单号折叠区 */
+.gifts-manual-foldout {
+  border-radius: 12px;
+  background: #f7eedc;
+  border: 1px dashed #cdb48d;
+  padding: 7px 10px;
+}
+
+.gifts-manual-foldout summary {
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #7b5d40;
+  cursor: pointer;
+  list-style: none;
+  text-align: center;
+}
+
+.gifts-manual-foldout summary::-webkit-details-marker {
+  display: none;
+}
+
+.gifts-manual-foldout[open] summary {
+  margin-bottom: 8px;
+}
+
+.gifts-manual-foldout .gifts-redeem-box {
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+/* 7 日驿站签到弹窗 */
+.checkin-card {
+  gap: 10px;
+}
+
+.checkin-sub-copy {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #7b6046;
+  line-height: 1.38;
+}
+
+.checkin-days-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.checkin-day-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 6px;
+  border-radius: 12px;
+  border: 1.5px solid #dac5a4;
+  background: linear-gradient(180deg, #fffefb 0%, #f7eee0 100%);
+  text-align: center;
+}
+
+.checkin-day-card.day-7 {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: space-between;
+  padding: 10px 14px;
+  text-align: left;
+  background: linear-gradient(135deg, #fff6ea 0%, #ffe6d2 100%);
+  border-color: #e49761;
+}
+
+.checkin-day-card.today {
+  border-color: #e06d1b;
+  background: linear-gradient(180deg, #fff8ec 0%, #ffe7c4 100%);
+  box-shadow: 0 2px 0 #c9681b;
+}
+
+.checkin-day-card.claimed {
+  border-color: #81c784;
+  background: linear-gradient(180deg, #f4fbf4 0%, #e5f5e7 100%);
+}
+
+.checkin-day-num {
+  font-size: 0.68rem;
+  font-weight: 900;
+  color: #8a6948;
+}
+
+.checkin-day-reward {
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #3a2414;
+}
+
+.checkin-day-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  color: #7c644e;
+}
+
+.checkin-day-card.claimed .checkin-day-status {
+  color: #2e7d32;
+}
+
+.checkin-day-card.today .checkin-day-status {
+  color: #c65300;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prop-dock.warning-pulse .prop-pill-btn:not(:disabled) {
+    animation: none;
+  }
+}

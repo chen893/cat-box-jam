@@ -183,7 +183,7 @@ function main(): void {
   console.log('-------------------------------------------------------------------------------------------');
 
   if (failedCount > 0) {
-    process.exit(1);
+    throw new Error(`关卡验关失败：共 ${failedCount} 关未达标`);
   }
 }
 

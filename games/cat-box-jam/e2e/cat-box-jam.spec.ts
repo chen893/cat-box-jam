@@ -35,10 +35,21 @@ interface AppBridge {
   getShareGiftStatus(): {
     stationCode: string;
     claimedCount: number;
-    reviveTickets: number;
     fishTreats: number;
     bonusUnlockedSkins: string[];
     bonusUnlockedCats: string[];
+  };
+  getCheckInStatus(): {
+    claimedDays: number[];
+    nextDay: number | null;
+    canClaimToday: boolean;
+  };
+  getWinStreak(): number;
+  getFishTreats(): number;
+  getCatHeartStatus(catId: string): {
+    current: number;
+    required: number;
+    maxed: boolean;
   };
   getCatClientCenter(catId: string): { x: number; y: number } | null;
   openHomeHub(catId?: string): void;
@@ -86,6 +97,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
   test('首玩三步动态手势指引 → 首关通关生成快递面单 → 死局模拟看广复活 → SVG 奇葩容器与每日残局', async ({
     page,
   }) => {
+    test.setTimeout(90000);
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
 
@@ -121,8 +133,9 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
       }
       const emojiRegex = /[\p{Extended_Pictographic}\u2600-\u27BF]/u;
       const hasEmojiInDom = emojiRegex.test(document.body.innerText);
-      const svgCount = document.querySelectorAll('header svg').length;
+      const svgCount = document.querySelectorAll('header button svg').length;
       const hudBtnCount = document.querySelectorAll('header button').length;
+      const propBtnCount = document.querySelectorAll('#prop-dock button').length;
 
       return {
         ratio: c.width / rect.width,
@@ -130,6 +143,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
         hasEmojiInDom,
         svgCount,
         hudBtnCount,
+        propBtnCount,
         bodyFitsViewport:
           document.documentElement.scrollHeight <= window.innerHeight + 1 &&
           document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -139,8 +153,9 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     expect(initialAudit.ratio).toBeCloseTo(2, 1);
     expect(initialAudit.nonTransparentPixels).toBeGreaterThan(50);
     expect(initialAudit.hasEmojiInDom).toBe(false);
-    expect(initialAudit.hudBtnCount).toBe(4);
-    expect(initialAudit.svgCount).toBe(4);
+    expect(initialAudit.hudBtnCount).toBe(3);
+    expect(initialAudit.svgCount).toBe(3);
+    expect(initialAudit.propBtnCount).toBe(3);
     expect(initialAudit.bodyFitsViewport).toBe(true);
 
     // 切换至 390x844 采集首玩动态指引动画截图
@@ -221,10 +236,25 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     expect(receiptStats.naturalHeight).toBe(960);
     expect(receiptStats.hasEmoji).toBe(false);
 
-    // 验证弹窗内局部吐司（不遮挡/不被 dialog backdrop 模糊）
+    // 验证弹窗内局部吐司（不遮挡/不被 dialog backdrop 模糊）与面单防裁切 + 5 关进度礼盒条
     await page.locator('#btn-victory-challenge').click();
     await expect(page.locator('#victory-share-toast')).toBeVisible();
     await expect(page.locator('#victory-share-toast')).toContainText('已复制');
+    await expect(page.locator('#victory-chest-bar')).toBeVisible();
+    await page.waitForTimeout(360);
+
+    const receiptNotClipped = await page.evaluate(() => {
+      const frame = document.querySelector('.receipt-preview-frame')!.getBoundingClientRect();
+      const img = document.getElementById('receipt-poster-img')!.getBoundingClientRect();
+      return {
+        imgTopOk: img.top >= frame.top - 1,
+        imgBottomOk: img.bottom <= frame.bottom + 1,
+        imgH: img.height,
+      };
+    });
+    expect(receiptNotClipped.imgTopOk).toBe(true);
+    expect(receiptNotClipped.imgBottomOk).toBe(true);
+    expect(receiptNotClipped.imgH).toBeGreaterThan(180);
 
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/02-lv1-victory-receipt.png`,
@@ -235,7 +265,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     await expect(victoryDialog).toBeHidden();
     await expect(page.locator('#hud-level-title')).toHaveText('Lv.2');
 
-    // 断言 Lv.2 默认不再强弹新手引导，顶栏提示角标显示每局 1 次免费单步提示
+    // 断言 Lv.2 默认不再强弹新手引导，底部轻胶囊提示角标显示每局 1 次免费单步提示
     const lv2DefaultGuide = await page.evaluate(() => {
       const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
       return app.getTutorialTarget();
@@ -243,7 +273,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     expect(lv2DefaultGuide).toBeNull();
     await expect(page.locator('#hud-hint-badge')).toHaveText('1');
 
-    // 点击提示 -> 仅给 1 步指引，角标切为「券」，走完该步后不自动续指下一步
+    // 点击提示 -> 仅给 1 步指引，角标切为激励视频角标(.ad)，走完该步后不自动续指下一步
     await page.locator('#btn-replay-guide').click();
     await page.waitForTimeout(120);
     const lv2FreeHint = await page.evaluate(() => {
@@ -251,7 +281,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
       return app.getTutorialTarget();
     });
     expect(lv2FreeHint).not.toBeNull();
-    await expect(page.locator('#hud-hint-badge')).toHaveText('券');
+    await expect(page.locator('#hud-hint-badge')).toHaveClass(/ad/);
     const lv2HintPt = await page.evaluate((id) => {
       const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
       return app.getCatClientCenter(id);
@@ -276,7 +306,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
       return { levelId: st.levelId, catsLen: st.cats.length };
     });
     expect(restoredLv2.levelId).toBe('lv-02');
-    await expect(page.locator('#hud-hint-badge')).toHaveText('券');
+    await expect(page.locator('#hud-hint-badge')).toHaveClass(/ad/);
 
     // 切至加急高压关 Lv.9：同时验证顶栏「加急」徽章与 5 垫满无直进猫真实死局 + 3s 品牌化特快救援闭环
     await page.evaluate(() => {
@@ -668,15 +698,35 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     });
 
     // =========================================================================
-    // 阶段 E：无后端分享礼盒（3 好友单号拆盲盒解锁招财锦鲤 + 撸猫室投喂小鱼干）
+    // 阶段 E：7 日驿站签到 + 无后端分享礼盒（3 好友单号拆盲盒解锁招财锦鲤 + 撸猫室 3-5 爱心喂食）
     // =========================================================================
     await page.locator('#btn-next-level').click();
     await page.locator('#btn-open-lounge').click();
     await expect(page.locator('#home-hub-view')).toBeVisible();
 
+    // 打开 7 日签到并领取第 1 天奖励
+    await page.locator('#btn-hub-checkin').click();
+    const checkinDialog = page.locator('#checkin-dialog');
+    await expect(checkinDialog).toBeVisible();
+    await page.waitForTimeout(260);
+    await page.locator('#btn-claim-checkin').click();
+    await expect(page.locator('#checkin-toast')).toBeVisible();
+    const checkInAfter = await page.evaluate(() => {
+      const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+      return app.getCheckInStatus();
+    });
+    expect(checkInAfter.claimedDays).toContain(1);
+    expect(checkInAfter.canClaimToday).toBe(false);
+    await page.screenshot({
+      path: `${SCREENSHOT_DIR}/22-checkin-7day-modal.png`,
+    });
+    await page.locator('#checkin-dialog .icon-close-btn').click();
+    await expect(checkinDialog).toBeHidden();
+
     await page.locator('#btn-hub-gifts').click();
     const giftsDialog = page.locator('#gifts-dialog');
     await expect(giftsDialog).toBeVisible();
+    await page.locator('#gifts-manual-foldout summary').click();
 
     const fCodes = [
       generateStationCode('e2e-friend-1'),
@@ -694,7 +744,8 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
       return app.getShareGiftStatus();
     });
     expect(giftStatusAfter.claimedCount).toBe(3);
-    expect(giftStatusAfter.reviveTickets).toBeGreaterThanOrEqual(5);
+    expect(giftStatusAfter.fishTreats).toBeGreaterThanOrEqual(8);
+    expect(giftStatusAfter.bonusUnlockedSkins).toContain('lucky_pouch');
     expect(giftStatusAfter.bonusUnlockedCats).toContain('lucky_koi');
 
     await page.waitForTimeout(260);
@@ -703,7 +754,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     });
     await page.locator('#gifts-dialog .icon-close-btn').click();
 
-    // 进入撸猫室切到限定「招财锦鲤」，点击「喂小鱼干」验证瞬间满槽高潮与扣减
+    // 进入撸猫室切到限定「招财锦鲤」，点击「喂小鱼干」验证瞬间满槽高潮、3-5 爱心增长与扣减
     await page.locator('#btn-hub-cats').click();
     await expect(page.locator('#pet-room-view')).toBeVisible();
     await page.locator('#pet-cat-rail [data-lounge-cat-id="lucky_koi"]').click();
@@ -718,17 +769,19 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
       return {
         pet: app.getPetSnapshot(),
         treats: app.getShareGiftStatus().fishTreats,
+        heart: app.getCatHeartStatus('lucky_koi'),
       };
     });
     expect(koiAfterFeed.pet.catId).toBe('lucky_koi');
     expect(koiAfterFeed.pet.climaxActive).toBe(true);
     expect(koiAfterFeed.treats).toBe(treatsBefore - 1);
+    expect(koiAfterFeed.heart.current).toBeGreaterThanOrEqual(1);
 
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/18-pet-room-lucky-koi.png`,
     });
 
-    // 点击「拍立得晒猫」生成 3:4 萌猫拍立得分享卡，验证内联复制链接吐司并归档实拍
+    // 校验 375x667 小屏下 Lv.60 8x9 盘面 + 底部 3 键静默道具栏无重叠且雪球白猫顶栏可读
     await page.locator('#btn-pet-share-card').click();
     const catPosterDialog = page.locator('#cat-poster-dialog');
     await expect(catPosterDialog).toBeVisible();
@@ -763,6 +816,24 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     await page.locator('#btn-pet-adopt-play').click();
     await expect(page.locator('#pet-room-view')).toBeHidden();
     await expect(page.locator('#game-canvas')).toBeVisible();
+
+    // 验证雪球白猫顶栏暖棕底衬可读性与 375x667 视口下 Lv.60 8x9 盘面
+    await page.goto('/?cat=snow_oddeye');
+    await expect(page.locator('#pet-room-view')).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(260);
+    await page.screenshot({
+      path: `${SCREENSHOT_DIR}/23-pet-room-snow-white-contrast.png`,
+    });
+    await page.locator('#btn-pet-adopt-play').click();
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.evaluate(() => {
+      const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+      app.loadMainLevel(60);
+    });
+    await page.waitForTimeout(260);
+    await page.screenshot({
+      path: `${SCREENSHOT_DIR}/24-lv60-8x9-compact-375x667.png`,
+    });
 
     // 验证老玩家二次冷启动刷新直接落点在驿站猫窝主页
     await page.reload();

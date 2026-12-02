@@ -48,37 +48,15 @@
           <div class="hud-level-readout" aria-live="polite">
             <span id="hud-mode-badge" class="mode-tag">主线</span>
             <strong id="hud-level-title">Lv.1</strong>
+            <span id="hud-streak-pill" class="hud-streak-pill" hidden>
+              <span id="hud-streak-icon" class="svg-slot" aria-hidden="true"></span>
+              <span id="hud-streak-count">2</span>
+            </span>
             <span id="hud-crux-badge" class="hud-crux-badge" hidden>加急</span>
           </div>
         </div>
 
         <div class="hud-actions" role="toolbar" aria-label="局内工具栏">
-          <button
-            type="button"
-            id="btn-replay-guide"
-            class="hud-icon-btn"
-            aria-label="提示下一步"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              width="20"
-              height="20"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.1"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path
-                d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.2h5c0-.9.4-1.7 1.1-2.2A6 6 0 0 0 12 3z"
-                fill="#FFE49E"
-              />
-              <path d="M12 7v2.5M9.5 10l2.5 1.5L14.5 10" stroke="#C65A00" />
-            </svg>
-            <span id="hud-hint-badge" class="hud-hint-badge" aria-hidden="true">1</span>
-          </button>
-
           <button
             type="button"
             id="btn-restart"
@@ -120,6 +98,42 @@
         <div id="hud-confirm-toast" class="hud-confirm-toast" role="status" aria-live="polite" hidden></div>
       </section>
 
+      <!-- 局内底部克制低对比 3 键道具轻胶囊（平时安静不抢棋盘焦点，4/5 预警时轻柔呼吸提示） -->
+      <nav id="prop-dock" class="prop-dock" aria-label="局内主动道具">
+        <button
+          type="button"
+          id="btn-prop-undo"
+          class="prop-pill-btn"
+          aria-label="撤回上一步"
+        >
+          <span id="prop-undo-icon" class="svg-slot" aria-hidden="true"></span>
+          <span class="prop-pill-label">撤回</span>
+          <span id="prop-undo-badge" class="prop-pill-badge" aria-hidden="true"></span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-prop-evacuate"
+          class="prop-pill-btn"
+          aria-label="将猫垫中 2 只猫移出到临时暂存位"
+        >
+          <span id="prop-evacuate-icon" class="svg-slot" aria-hidden="true"></span>
+          <span class="prop-pill-label">移出2猫</span>
+          <span id="prop-evacuate-badge" class="prop-pill-badge" aria-hidden="true"></span>
+        </button>
+
+        <button
+          type="button"
+          id="btn-replay-guide"
+          class="prop-pill-btn"
+          aria-label="提示下一步"
+        >
+          <span id="prop-hint-icon" class="svg-slot" aria-hidden="true"></span>
+          <span class="prop-pill-label">提示</span>
+          <span id="hud-hint-badge" class="prop-pill-badge free" aria-hidden="true">1</span>
+        </button>
+      </nav>
+
       <!-- 方案 A · 无框极简绘本主页：整屏连续暖米纸面 + 无框大字标 + 正面探头纸箱萌猫 + 轻盈底栏 -->
       <section
         id="home-hub-view"
@@ -154,6 +168,15 @@
           </button>
 
           <div class="hub-top-actions">
+            <button
+              type="button"
+              id="btn-hub-checkin"
+              class="hub-circle-btn"
+              aria-label="7 日驿站签到"
+            >
+              <span id="hub-checkin-icon" class="svg-slot" aria-hidden="true"></span>
+              <span id="hub-checkin-dot" class="hud-dot" hidden></span>
+            </button>
             <button
               type="button"
               id="btn-hub-gifts"
@@ -290,8 +313,12 @@
         </div>
 
         <div class="pet-room-heading">
-          <h2 id="pet-room-name" class="pet-room-name">大橘</h2>
-          <p id="pet-room-tagline" class="pet-room-tagline">十个橘猫九个胖，还有一个压塌箱</p>
+          <div class="pet-heading-backdrop">
+            <h2 id="pet-room-name" class="pet-room-name">大橘</h2>
+            <p id="pet-room-tagline" class="pet-room-tagline">十个橘猫九个胖，还有一个压塌箱</p>
+            <div id="pet-heart-row" class="pet-heart-row" aria-label="亲密爱心进度"></div>
+          </div>
+          <p id="pet-room-toast" class="pet-room-toast" role="status" aria-live="polite" hidden></p>
         </div>
 
         <div class="pet-canvas-stage">
@@ -332,12 +359,14 @@
               <span>去闯关领养同款</span>
             </button>
           </div>
-          <div
-            id="pet-cat-rail"
-            class="pet-cat-rail"
-            role="tablist"
-            aria-label="切换已解锁的 14 只猫咪"
-          ></div>
+          <div class="pet-rail-fade-wrap">
+            <div
+              id="pet-cat-rail"
+              class="pet-cat-rail"
+              role="tablist"
+              aria-label="切换 15 只猫咪"
+            ></div>
+          </div>
         </div>
       </section>
     </main>
@@ -350,6 +379,10 @@
           <span class="chance-pill" id="deadend-chance-pill">救场 2/2</span>
         </div>
         <h1 id="deadend-title">猫垫已满</h1>
+        <div id="deadend-streak-warning" class="deadend-streak-warning" hidden>
+          <span id="deadend-streak-icon" class="svg-slot" aria-hidden="true"></span>
+          <span id="deadend-streak-text">即将痛失连胜！立即救场保住纪录</span>
+        </div>
         <div id="deadend-blame-note" class="blame-sticky-note">
           <span class="blame-paw-icon" id="deadend-blame-paw" aria-hidden="true"></span>
           <span>占座的是我们，站长可以再试一次</span>
@@ -426,13 +459,15 @@
     <!-- 3. 通关结算与 3:4《猫快递面单》晒单弹窗 -->
     <dialog id="victory-dialog" closedby="closerequest" aria-labelledby="victory-title">
       <div class="modal-card victory-card">
-        <button type="button" id="victory-unlock-toast" class="unlock-toast" hidden></button>
         <div class="victory-header-stack">
-          <h1 id="victory-title">封箱发车</h1>
-          <div id="victory-rank-strip" class="victory-rank-strip">
-            <strong id="victory-rank-title">实习打包员</strong>
-            <span id="victory-rank-next">距晋升差 2 关</span>
+          <div class="victory-title-row">
+            <h1 id="victory-title">封箱发车</h1>
+            <div id="victory-rank-strip" class="victory-rank-strip">
+              <strong id="victory-rank-title">实习打包员</strong>
+              <span id="victory-rank-next">距晋升差 2 关</span>
+            </div>
           </div>
+          <button type="button" id="victory-unlock-toast" class="unlock-toast" hidden></button>
           <p id="victory-challenge-banner" class="victory-challenge-banner" hidden></p>
         </div>
         <div class="receipt-preview-frame">
@@ -442,6 +477,13 @@
             width="360"
             height="480"
           />
+        </div>
+        <div id="victory-chest-bar" class="victory-chest-bar" aria-label="每 5 关驿站礼盒进度">
+          <div class="victory-chest-top">
+            <span id="victory-chest-label" class="victory-chest-label">再通 4 关开启驿站礼盒</span>
+            <span id="victory-chest-reward" class="victory-chest-reward"></span>
+          </div>
+          <div id="victory-chest-pips" class="victory-chest-pips" aria-hidden="true"></div>
         </div>
         <p id="victory-share-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
         <div class="modal-footer-row victory-footer-grid">
@@ -534,19 +576,35 @@
           <span id="station-rank-next" class="station-rank-next">距晋升还差 5 关</span>
         </div>
 
-        <div class="stats-grid">
+        <div class="stats-grid stats-grid-4">
           <div class="stat-tile">
             <span class="stat-label">主线进度</span>
             <strong id="stat-cleared-count" class="stat-value">0/60</strong>
           </div>
           <div class="stat-tile">
+            <span class="stat-label">最高连胜</span>
+            <strong id="stat-best-streak" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-label">小鱼干</span>
+            <strong id="stat-fish-treats" class="stat-value">0</strong>
+          </div>
+          <div class="stat-tile">
             <span class="stat-label">累计步数</span>
             <strong id="stat-total-moves" class="stat-value">0</strong>
           </div>
-          <div class="stat-tile">
-            <span class="stat-label">救场次数</span>
-            <strong id="stat-total-revives" class="stat-value">0</strong>
+        </div>
+        <span id="stat-total-revives" hidden>0</span>
+
+        <div class="archive-stamp-section">
+          <div class="archive-stamp-head">
+            <strong class="archive-stamp-title">
+              <span id="archive-stamp-icon" class="svg-slot" aria-hidden="true"></span>
+              <span>面单猫猫印章</span>
+            </strong>
+            <span id="archive-stamp-hint" class="archive-stamp-hint">满心主子附带金边亲签</span>
           </div>
+          <div id="archive-stamp-grid" class="archive-stamp-grid" role="radiogroup" aria-label="选择面单猫猫印章"></div>
         </div>
 
         <details id="telemetry-details" class="telemetry-details">
@@ -582,8 +640,8 @@
         </div>
 
         <div class="gifts-balance-row">
-          <span class="gifts-balance-chip" id="gifts-ticket-balance">免广救场券 ×0</span>
           <span class="gifts-balance-chip" id="gifts-treat-balance">小鱼干 ×1</span>
+          <span class="gifts-balance-chip" id="gifts-progress-balance">已拆好友 0/3</span>
         </div>
 
         <div class="gifts-own-card">
@@ -594,29 +652,54 @@
               复制分享
             </button>
           </div>
-          <p class="gifts-hint-copy">发给好友互相拆单，双方都能拿免广救场券与限定主子</p>
+          <p class="gifts-hint-copy">发给好友互相拆单，双方都能拿小鱼干、限定容器与招财锦鲤</p>
         </div>
 
-        <form id="gifts-redeem-form" class="gifts-redeem-box">
-          <label for="friend-code-input" class="gifts-section-label">输入好友单号拆盲盒</label>
-          <div class="gifts-input-row">
-            <input
-              id="friend-code-input"
-              type="text"
-              class="gifts-code-input"
-              placeholder="输入好友 MJ-XXXX-XX 单号"
-              autocomplete="off"
-              spellcheck="false"
-              maxlength="16"
-            />
-            <button type="submit" id="btn-redeem-friend-code" class="btn-secondary compact-btn">
-              拆盲盒
-            </button>
-          </div>
-          <p id="gifts-feedback-msg" class="gifts-feedback-msg" role="status" aria-live="polite" hidden></p>
-        </form>
+        <details id="gifts-manual-foldout" class="gifts-manual-foldout">
+          <summary>已有好友单号？展开手动输入拆盒</summary>
+          <form id="gifts-redeem-form" class="gifts-redeem-box">
+            <label for="friend-code-input" class="gifts-section-label">输入好友单号拆盲盒</label>
+            <div class="gifts-input-row">
+              <input
+                id="friend-code-input"
+                type="text"
+                class="gifts-code-input"
+                placeholder="输入好友 MJ-XXXX-XX 单号"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="16"
+              />
+              <button type="submit" id="btn-redeem-friend-code" class="btn-secondary compact-btn">
+                拆盲盒
+              </button>
+            </div>
+          </form>
+        </details>
+        <p id="gifts-feedback-msg" class="gifts-feedback-msg" role="status" aria-live="polite" hidden></p>
 
         <div id="gifts-milestones-list" class="gifts-milestones-list" aria-label="拆盒阶梯奖励"></div>
+      </div>
+    </dialog>
+
+    <!-- 9. 7 日驿站签到弹窗（第 3 天毛毡猫窝 + 第 7 天限定蜜桃奶酥） -->
+    <dialog id="checkin-dialog" closedby="any" aria-labelledby="checkin-title">
+      <div class="modal-card checkin-card">
+        <div class="modal-header-bar">
+          <h1 id="checkin-title">7 日驿站签到</h1>
+          <form method="dialog">
+            <button value="close" class="icon-close-btn" aria-label="关闭 7 日签到" autofocus>
+              <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M4 4l10 10M14 4L4 14" />
+              </svg>
+            </button>
+          </form>
+        </div>
+        <p class="checkin-sub-copy">每日来驿站打卡领小鱼干，第 3 天送毛毡猫窝，第 7 天抱走「蜜桃奶酥」</p>
+        <div id="checkin-days-grid" class="checkin-days-grid" aria-label="7 日签到奖励列表"></div>
+        <p id="checkin-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
+        <button type="button" id="btn-claim-checkin" class="btn-primary full-btn">
+          领取今日签到
+        </button>
       </div>
     </dialog>
 
