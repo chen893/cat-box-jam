@@ -82,11 +82,14 @@ export interface WxHostMetrics {
   windowHeight: number;
   pixelRatio: number;
   topSafePx: number;
+  bottomSafePx: number;
 }
 
 export function readWxHostMetrics(api: WxGameGlobal): WxHostMetrics {
   const win =
     typeof api.getWindowInfo === 'function' ? api.getWindowInfo() : api.getSystemInfoSync();
+  const windowWidth = win.windowWidth || 375;
+  const windowHeight = win.windowHeight || 667;
   const statusTop =
     'statusBarHeight' in win && typeof win.statusBarHeight === 'number'
       ? win.statusBarHeight
@@ -102,11 +105,16 @@ export function readWxHostMetrics(api: WxGameGlobal): WxHostMetrics {
   } catch {
     // ignore capsule query failure
   }
+  const safeBottom =
+    typeof win.safeArea?.bottom === 'number' && win.safeArea.bottom > 0
+      ? Math.max(0, windowHeight - win.safeArea.bottom)
+      : 0;
   return {
-    windowWidth: win.windowWidth || 375,
-    windowHeight: win.windowHeight || 667,
+    windowWidth,
+    windowHeight,
     pixelRatio: Math.min(win.pixelRatio || 1, 2),
     topSafePx: Math.round(topSafePx),
+    bottomSafePx: Math.min(48, Math.round(safeBottom)),
   };
 }
 
@@ -119,7 +127,8 @@ export function createWxBoardHost(
   api: WxGameGlobal,
   metrics: WxHostMetrics,
   boardOffsetY: number,
-  onForegroundShow?: (query?: Record<string, string>) => void
+  onForegroundShow?: (query?: Record<string, string>) => void,
+  bottomReservedPx = 0
 ): BoardCanvasHost {
   let hidden = false;
   const listeners = new Set<() => void>();
@@ -137,7 +146,7 @@ export function createWxBoardHost(
   return {
     getLogicalSize: () => ({
       width: metrics.windowWidth,
-      height: Math.max(320, metrics.windowHeight - boardOffsetY),
+      height: Math.max(320, metrics.windowHeight - boardOffsetY - bottomReservedPx),
     }),
     getDevicePixelRatio: () => metrics.pixelRatio,
     clientToCanvasLogical: (clientX: number, clientY: number) => ({

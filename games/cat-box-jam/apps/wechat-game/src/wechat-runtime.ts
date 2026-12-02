@@ -7,9 +7,9 @@ import type { ExecutableReviveChoice } from '@cat-box-jam/session';
 import type { WxShareAppMessagePayload } from './wx-types.ts';
 
 export const DEAD_END_MODAL_DELAY_MS = 260;
-export const VICTORY_MODAL_DELAY_MS = 420;
+export const VICTORY_MODAL_DELAY_MS = 1300;
 export const DEAD_END_MODAL_MAX_DELAY_MS = 520;
-export const VICTORY_MODAL_MAX_DELAY_MS = 760;
+export const VICTORY_MODAL_MAX_DELAY_MS = 1550;
 export const TERMINAL_ANIM_SETTLE_PAD_MS = 24;
 
 export interface RectBox {
@@ -59,36 +59,51 @@ export interface WechatReviveButtonViewModel {
   subtitle: string;
   badgeText: string;
   isFree: boolean;
+  usesDailyQuotaFallback: boolean;
 }
 
 /**
  * 过滤微信壳当前可展示的复活方案（最多 2 项）：
- * - 未配置流量主广告位时，仅保留限免项，合规隐藏需观看视频的按钮。
+ * - 已配置流量主广告位时：全部保留（首救限免或看视频）；
+ * - 未配置流量主广告位时：优雅回退每日限免额度（3 次/日），额度耗尽则仅保留限免项，绝不展示无响应按钮。
  */
 export function filterWechatReviveChoices(
   choices: readonly ExecutableReviveChoice[],
-  hasRewardedAdUnit: boolean
+  hasRewardedAdUnit: boolean,
+  dailyQuotaRemaining = 0
 ): ExecutableReviveChoice[] {
   return choices
-    .filter((choice) => choice.isFreeOnce || choice.usesReviveTicket || hasRewardedAdUnit)
+    .filter(
+      (choice) =>
+        choice.isFreeOnce || hasRewardedAdUnit || dailyQuotaRemaining > 0
+    )
     .slice(0, 2);
 }
 
 /**
- * 将可执行复活方案映射为微信 Canvas 弹窗清晰的双行文案与「限免 / 救场券 / 看视频」角标。
+ * 将可执行复活方案映射为微信 Canvas 弹窗清晰的双行文案与纯 IAA 角标（限免 / 免费N / 看视频）。
  */
 export function formatWechatReviveChoice(
-  choice: ExecutableReviveChoice
+  choice: ExecutableReviveChoice,
+  hasRewardedAdUnit = true,
+  dailyQuotaRemaining = 0
 ): WechatReviveButtonViewModel {
-  const isFree = Boolean(choice.isFreeOnce || choice.usesReviveTicket);
-  const freeBadge = choice.usesReviveTicket ? '救场券' : '限免';
+  const isFreeOnce = Boolean(choice.isFreeOnce);
+  const usesDailyQuotaFallback = !isFreeOnce && !hasRewardedAdUnit;
+  const isFree = isFreeOnce || usesDailyQuotaFallback;
+  const badgeText = isFreeOnce
+    ? '限免'
+    : usesDailyQuotaFallback
+      ? `免费 ${Math.max(1, dailyQuotaRemaining)}`
+      : '看视频';
   if (choice.type === 'magnet') {
     return {
       choice,
       title: '精准吸猫',
       subtitle: '吸走 1 只同色猫直接封箱连消',
-      badgeText: isFree ? freeBadge : '看视频',
+      badgeText,
       isFree,
+      usesDailyQuotaFallback,
     };
   }
   const retCount = choice.returnedCount ?? 2;
@@ -96,8 +111,9 @@ export function formatWechatReviveChoice(
     choice,
     title: `退 ${retCount} 猫 + 永开第 6 垫`,
     subtitle: `腾出 ${retCount} 格猫垫并本局永开第 6 垫`,
-    badgeText: isFree ? freeBadge : '看视频',
+    badgeText,
     isFree,
+    usesDailyQuotaFallback,
   };
 }
 
@@ -105,41 +121,49 @@ export interface DeadEndModalLayout {
   card: RectBox;
   titleY: number;
   subtitleY: number;
+  streakWarningRect: RectBox | null;
   choiceRects: RectBox[];
   emptyHintY: number | null;
+  helpBtn: RectBox;
   retryBtn: RectBox;
 }
 
 /**
- * 自适应计算死局弹窗布局（支持 0 / 1 / 2 个复活按钮，兼顾 320px~430px 竖屏与顶部安全区）。
+ * 自适应计算死局弹窗布局（支持 0 / 1 / 2 个复活按钮 + 可选连胜警示条 + 喊好友破局/重玩双底钮）。
  */
 export function computeDeadEndModalLayout(
   windowWidth: number,
   windowHeight: number,
   topSafePx: number,
-  choiceCount: number
+  choiceCount: number,
+  hasStreakWarning = false
 ): DeadEndModalLayout {
   const count = Math.max(0, Math.min(2, Math.floor(choiceCount)));
-  const cardW = Math.min(324, Math.max(268, windowWidth - 32));
-  const headerH = 68;
+  const cardW = Math.min(326, Math.max(272, windowWidth - 32));
+  const headerH = 62;
+  const streakH = hasStreakWarning ? 34 : 0;
   const contentTopGap = 8;
-  const retryBtnH = 42;
-  const bottomPad = 18;
+  const footerBtnH = 40;
+  const bottomPad = 16;
 
   let cardH: number;
   let choiceRects: RectBox[] = [];
   let emptyHintY: number | null = null;
+  let footerY: number;
 
   if (count > 0) {
-    const choiceH = 54;
-    const choiceGap = 10;
-    const retryGap = 14;
+    const choiceH = 52;
+    const choiceGap = 9;
+    const footerGap = 12;
     const choicesBlockH = count * choiceH + (count - 1) * choiceGap;
-    cardH = headerH + contentTopGap + choicesBlockH + retryGap + retryBtnH + bottomPad;
+    cardH = headerH + streakH + contentTopGap + choicesBlockH + footerGap + footerBtnH + bottomPad;
 
     const cardX = (windowWidth - cardW) * 0.5;
     const cardY = Math.max(topSafePx + 8, (windowHeight - cardH) * 0.5);
-    const firstChoiceY = cardY + headerH + contentTopGap;
+    const streakWarningRect = hasStreakWarning
+      ? { x: cardX + 18, y: cardY + headerH + 2, w: cardW - 36, h: 28 }
+      : null;
+    const firstChoiceY = cardY + headerH + streakH + contentTopGap;
     choiceRects = [];
     for (let i = 0; i < count; i++) {
       choiceRects.push({
@@ -149,42 +173,83 @@ export function computeDeadEndModalLayout(
         h: choiceH,
       });
     }
-    const retryY = firstChoiceY + choicesBlockH + retryGap;
+    footerY = firstChoiceY + choicesBlockH + footerGap;
+    const innerW = cardW - 36;
+    const btnGap = 8;
+    const helpW = Math.round((innerW - btnGap) * 0.45);
+    const retryW = innerW - btnGap - helpW;
     return {
       card: { x: cardX, y: cardY, w: cardW, h: cardH },
-      titleY: cardY + 29,
-      subtitleY: cardY + 53,
+      titleY: cardY + 26,
+      subtitleY: cardY + 48,
+      streakWarningRect,
       choiceRects,
       emptyHintY: null,
-      retryBtn: {
-        x: cardX + 18,
-        y: retryY,
-        w: cardW - 36,
-        h: retryBtnH,
-      },
+      helpBtn: { x: cardX + 18, y: footerY, w: helpW, h: footerBtnH },
+      retryBtn: { x: cardX + 18 + helpW + btnGap, y: footerY, w: retryW, h: footerBtnH },
     };
   }
 
-  const emptyBlockH = 42;
-  const retryGap = 10;
-  cardH = headerH + contentTopGap + emptyBlockH + retryGap + retryBtnH + bottomPad;
+  const emptyBlockH = 40;
+  const footerGap = 10;
+  cardH = headerH + streakH + contentTopGap + emptyBlockH + footerGap + footerBtnH + bottomPad;
   const cardX = (windowWidth - cardW) * 0.5;
   const cardY = Math.max(topSafePx + 8, (windowHeight - cardH) * 0.5);
-  emptyHintY = cardY + headerH + contentTopGap + emptyBlockH * 0.5;
-  const retryY = cardY + headerH + contentTopGap + emptyBlockH + retryGap;
+  const streakWarningRect = hasStreakWarning
+    ? { x: cardX + 18, y: cardY + headerH + 2, w: cardW - 36, h: 28 }
+    : null;
+  emptyHintY = cardY + headerH + streakH + contentTopGap + emptyBlockH * 0.5;
+  footerY = cardY + headerH + streakH + contentTopGap + emptyBlockH + footerGap;
+  const innerW = cardW - 36;
+  const btnGap = 8;
+  const helpW = Math.round((innerW - btnGap) * 0.45);
+  const retryW = innerW - btnGap - helpW;
 
   return {
     card: { x: cardX, y: cardY, w: cardW, h: cardH },
-    titleY: cardY + 29,
-    subtitleY: cardY + 53,
+    titleY: cardY + 26,
+    subtitleY: cardY + 48,
+    streakWarningRect,
     choiceRects: [],
     emptyHintY,
-    retryBtn: {
-      x: cardX + 18,
-      y: retryY,
-      w: cardW - 36,
-      h: retryBtnH,
-    },
+    helpBtn: { x: cardX + 18, y: footerY, w: helpW, h: footerBtnH },
+    retryBtn: { x: cardX + 18 + helpW + btnGap, y: footerY, w: retryW, h: footerBtnH },
+  };
+}
+
+export interface WechatPropDockLayout {
+  dockY: number;
+  dockH: number;
+  reservedBottomPx: number;
+  undoBtn: RectBox;
+  evacuateBtn: RectBox;
+  hintBtn: RectBox;
+}
+
+/**
+ * 底部克制低对比 3 键道具轻胶囊布局（紧贴 bottomSafePx 上方，总占位 ~46px，保障 320x568 / 375x667 的 8x9 盘面格距）。
+ */
+export function computeWechatPropDockLayout(
+  windowWidth: number,
+  windowHeight: number,
+  bottomSafePx: number
+): WechatPropDockLayout {
+  const compact = windowWidth < 360;
+  const dockH = compact ? 36 : 38;
+  const bottomPad = Math.max(6, bottomSafePx + 4);
+  const dockY = windowHeight - bottomPad - dockH;
+  const btnGap = compact ? 8 : 10;
+  const btnW = Math.min(104, Math.floor((windowWidth - 28 - btnGap * 2) / 3));
+  const totalW = btnW * 3 + btnGap * 2;
+  const startX = Math.round((windowWidth - totalW) * 0.5);
+
+  return {
+    dockY,
+    dockH,
+    reservedBottomPx: dockH + bottomPad + 4,
+    undoBtn: { x: startX, y: dockY, w: btnW, h: dockH },
+    evacuateBtn: { x: startX + btnW + btnGap, y: dockY, w: btnW, h: dockH },
+    hintBtn: { x: startX + (btnW + btnGap) * 2, y: dockY, w: btnW, h: dockH },
   };
 }
 

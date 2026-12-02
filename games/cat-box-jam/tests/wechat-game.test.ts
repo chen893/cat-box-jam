@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { MAIN_LEVELS, createGameState } from '@cat-box-jam/core';
 import {
   BoardRenderer,
   type BoardCanvasHost,
@@ -15,6 +16,7 @@ import {
   CompositeFrameLoop,
   computeDeadEndModalLayout,
   computeWechatHudLayout,
+  computeWechatPropDockLayout,
   DEAD_END_MODAL_DELAY_MS,
   DeadEndReviveCache,
   filterWechatReviveChoices,
@@ -27,6 +29,7 @@ import {
 } from '../apps/wechat-game/src/wechat-runtime.ts';
 import {
   createWxBoardHost,
+  readWxHostMetrics,
   setupWxShareMenu,
   shareOrSaveWxCatPolaroid,
   WxRewardedVideoManager,
@@ -132,28 +135,35 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(vm1.title).toContain('精准吸猫');
     expect(vm1.badgeText).toBe('看视频');
 
-    // 未配置广告位时隐藏看视频项，仅保留限免项
-    expect(filterWechatReviveChoices(twoChoices, false)).toHaveLength(0);
-    const freeTwo = [makeChoice('return_two', true), makeChoice('magnet', true)];
-    const freeOnly = filterWechatReviveChoices(freeTwo, false);
-    expect(freeOnly).toHaveLength(2);
-    expect(formatWechatReviveChoice(freeOnly[0]!).badgeText).toBe('限免');
-    expect(formatWechatReviveChoice(freeOnly[1]!).badgeText).toBe('限免');
+    // 未配置广告位且无每日限免额度时隐藏看视频项，仅保留限免项；有每日限免额度时优雅降级为「免费 N」
+    expect(filterWechatReviveChoices(twoChoices, false, 0)).toHaveLength(0);
+    const fallbackTwo = filterWechatReviveChoices(twoChoices, false, 3);
+    expect(fallbackTwo).toHaveLength(2);
+    expect(formatWechatReviveChoice(fallbackTwo[0]!, false, 3).badgeText).toBe('免费 3');
+    expect(formatWechatReviveChoice(fallbackTwo[0]!, false, 3).usesDailyQuotaFallback).toBe(true);
 
-    // 弹窗高度随 0 / 1 / 2 选项自适应递增且在 320x568 小屏不溢出
-    const l0 = computeDeadEndModalLayout(320, 568, 64, 0);
-    const l1 = computeDeadEndModalLayout(320, 568, 64, 1);
-    const l2 = computeDeadEndModalLayout(320, 568, 64, 2);
+    const freeTwo = [makeChoice('return_two', true), makeChoice('magnet', true)];
+    const freeOnly = filterWechatReviveChoices(freeTwo, false, 0);
+    expect(freeOnly).toHaveLength(2);
+    expect(formatWechatReviveChoice(freeOnly[0]!, false, 0).badgeText).toBe('限免');
+    expect(formatWechatReviveChoice(freeOnly[1]!, false, 0).badgeText).toBe('限免');
+
+    // 弹窗高度随 0 / 1 / 2 选项及连胜警示条自适应递增且在 320x568 小屏不溢出
+    const l0 = computeDeadEndModalLayout(320, 568, 64, 0, false);
+    const l1 = computeDeadEndModalLayout(320, 568, 64, 1, false);
+    const l2 = computeDeadEndModalLayout(320, 568, 64, 2, true);
     expect(l0.choiceRects).toHaveLength(0);
     expect(l0.emptyHintY).not.toBeNull();
     expect(l1.choiceRects).toHaveLength(1);
     expect(l2.choiceRects).toHaveLength(2);
+    expect(l2.streakWarningRect).not.toBeNull();
     expect(l2.card.h).toBeGreaterThan(l1.card.h);
     expect(l1.card.h).toBeGreaterThan(l0.card.h);
     expect(l2.card.y).toBeGreaterThanOrEqual(64);
     expect(l2.card.y + l2.card.h).toBeLessThanOrEqual(568);
     expect(l2.choiceRects[0]!.y + l2.choiceRects[0]!.h).toBeLessThan(l2.choiceRects[1]!.y);
     expect(l2.choiceRects[1]!.y + l2.choiceRects[1]!.h).toBeLessThan(l2.retryBtn.y);
+    expect(l2.helpBtn.x + l2.helpBtn.w).toBeLessThan(l2.retryBtn.x);
   });
 
   it('P0-3: WxRewardedVideoManager 防重入互斥、实例复用/预加载、严格 isEnded===true 且清理监听无泄漏', async () => {
@@ -252,7 +262,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     });
     const host = createWxBoardHost(
       api,
-      { windowWidth: 375, windowHeight: 667, pixelRatio: 2, topSafePx: 48 },
+      { windowWidth: 375, windowHeight: 667, pixelRatio: 2, topSafePx: 48, bottomSafePx: 0 },
       98
     );
 
@@ -364,10 +374,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     ).toEqual({ menuEnabled: false, callbackRegistered: false });
   });
 
-  it('P1-6: 终局弹窗按死局 260ms / 胜利 420ms 延迟展示，重玩或切关后清理状态', () => {
+  it('P1-6: 终局弹窗按死局 260ms / 胜利 1300ms 延迟展示，重玩或切关后清理状态', () => {
     const ctrl = new TerminalOverlayDelayController();
     expect(DEAD_END_MODAL_DELAY_MS).toBe(260);
-    expect(VICTORY_MODAL_DELAY_MS).toBe(420);
+    expect(VICTORY_MODAL_DELAY_MS).toBe(1300);
 
     // 死局延迟 260ms
     ctrl.schedule('lost', 5, 1000);
@@ -375,10 +385,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(ctrl.isOverlayVisible(5, 'lost', 1259)).toBe(false);
     expect(ctrl.isOverlayVisible(5, 'lost', 1260)).toBe(true);
 
-    // 胜利延迟 420ms
+    // 胜利延迟 1300ms（完整留出 1.2s 胶带拉封+盖章+撒花高潮演出）
     ctrl.schedule('won', 6, 2000);
-    expect(ctrl.isOverlayVisible(6, 'won', 2419)).toBe(false);
-    expect(ctrl.isOverlayVisible(6, 'won', 2420)).toBe(true);
+    expect(ctrl.isOverlayVisible(6, 'won', 3299)).toBe(false);
+    expect(ctrl.isOverlayVisible(6, 'won', 3300)).toBe(true);
 
     // 切关/重玩重置后回到 playing 状态不展示
     ctrl.reset();
@@ -507,12 +517,12 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       true
     );
 
-    // 多箱连消胜利（例如封箱收尾至 +470ms）需延后至收尾后并受最大上限保护
-    ctrl.schedule('won', 11, 2000, 2470);
-    expect(ctrl.isOverlayVisible(11, 'won', 2420)).toBe(false);
-    expect(ctrl.isOverlayVisible(11, 'won', 2470 + TERMINAL_ANIM_SETTLE_PAD_MS)).toBe(true);
+    // 多箱连消胜利（例如封箱收尾至 +1420ms）需延后至收尾后并受最大上限保护
+    ctrl.schedule('won', 11, 2000, 3420);
+    expect(ctrl.isOverlayVisible(11, 'won', 3300)).toBe(false);
+    expect(ctrl.isOverlayVisible(11, 'won', 3420 + TERMINAL_ANIM_SETTLE_PAD_MS)).toBe(true);
 
-    ctrl.schedule('won', 12, 3000, 5000);
+    ctrl.schedule('won', 12, 3000, 6000);
     expect(ctrl.isOverlayVisible(12, 'won', 3000 + VICTORY_MODAL_MAX_DELAY_MS)).toBe(true);
 
     // 验证 BoardRenderer.drawConfettiOverlay 在触发胜利彩带后会将彩带绘制到顶层目标画布
@@ -808,5 +818,76 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     });
     expect(okFallbackAfterThrow).toBe('saved');
     expect(saveAlbumSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('v3.0 微信像素预算：readWxHostMetrics 正确读取 bottomSafePx，320x568 & 375x667 承载 8x9 盘面 + 静默底栏满足格距下限', () => {
+    const notchApi = createMockWxApi({
+      getWindowInfo: () => ({
+        windowWidth: 390,
+        windowHeight: 844,
+        pixelRatio: 3,
+        safeArea: { top: 47, bottom: 810 },
+      }),
+      getMenuButtonBoundingClientRect: () => ({
+        top: 50,
+        bottom: 82,
+        left: 290,
+        right: 377,
+        height: 32,
+      }),
+    });
+    const notchMetrics = readWxHostMetrics(notchApi);
+    expect(notchMetrics.topSafePx).toBe(90);
+    expect(notchMetrics.bottomSafePx).toBe(34);
+    expect(notchMetrics.pixelRatio).toBe(2);
+
+    const lv60 = MAIN_LEVELS[MAIN_LEVELS.length - 1]!;
+    const checkWxViewport = (
+      windowWidth: number,
+      windowHeight: number,
+      topSafePx: number,
+      bottomSafePx: number,
+      minCellPx: number
+    ) => {
+      const dock = computeWechatPropDockLayout(windowWidth, windowHeight, bottomSafePx);
+      expect(dock.undoBtn.x + dock.undoBtn.w).toBeLessThan(dock.evacuateBtn.x);
+      expect(dock.evacuateBtn.x + dock.evacuateBtn.w).toBeLessThan(dock.hintBtn.x);
+      expect(dock.dockY + dock.dockH).toBeLessThanOrEqual(windowHeight - bottomSafePx);
+
+      const boardOffsetY = topSafePx + 44 + 6;
+      const host = createWxBoardHost(
+        createMockWxApi(),
+        { windowWidth, windowHeight, pixelRatio: 2, topSafePx, bottomSafePx },
+        boardOffsetY,
+        undefined,
+        dock.reservedBottomPx
+      );
+      const stubCanvas: CanvasLike = {
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 40 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      };
+      const renderer = new BoardRenderer(stubCanvas, host);
+      renderer.setState(createGameState(lv60));
+      const layout = renderer.getLayout()!;
+      expect(layout.cellSize).toBeGreaterThanOrEqual(minCellPx);
+      renderer.stopLoop();
+    };
+
+    checkWxViewport(375, 667, 48, 0, 34);
+    checkWxViewport(320, 568, 44, 0, 28);
   });
 });
