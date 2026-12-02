@@ -66,10 +66,44 @@ export class SoundEngine {
   private sfxBus: GainNode | null = null;
   private masterGain: GainNode | null = null;
   private muted = false;
+  private pageHidden = typeof document !== 'undefined' && Boolean(document.hidden);
   private noiseBuffer: AudioBuffer | null = null;
   private lastPlayedAt = new Map<string, number>();
   private pendingReplays = new Map<string, PendingReplayItem>();
   private resumeInFlight = false;
+
+  constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          this.suspendForBackground();
+        } else {
+          this.pageHidden = false;
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        this.suspendForBackground();
+      });
+      window.addEventListener('beforeunload', () => {
+        this.suspendForBackground();
+      });
+      window.addEventListener('pageshow', () => {
+        if (typeof document === 'undefined' || !document.hidden) {
+          this.pageHidden = false;
+        }
+      });
+    }
+  }
+
+  private suspendForBackground(): void {
+    this.pageHidden = true;
+    this.pendingReplays.clear();
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+  }
 
   isMuted(): boolean {
     return this.muted;
@@ -93,7 +127,7 @@ export class SoundEngine {
   }
 
   unlock(): void {
-    if (typeof window === 'undefined') return;
+    if (this.pageHidden || typeof window === 'undefined') return;
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
@@ -191,7 +225,13 @@ export class SoundEngine {
     const items = Array.from(this.pendingReplays.values());
     this.pendingReplays.clear();
 
-    if (this.muted || !this.ctx || !this.sfxBus || this.ctx.state !== 'running') {
+    if (
+      this.muted ||
+      this.pageHidden ||
+      !this.ctx ||
+      !this.sfxBus ||
+      this.ctx.state !== 'running'
+    ) {
       return;
     }
 
@@ -211,7 +251,7 @@ export class SoundEngine {
     soundKey: string,
     throttleMs = THROTTLE_MS,
   ): { ctx: AudioContext; bus: GainNode } | null {
-    if (this.muted) return null;
+    if (this.muted || this.pageHidden) return null;
     if (!this.ctx) {
       this.unlock();
     }
@@ -243,7 +283,7 @@ export class SoundEngine {
     opts?: { throttleMs?: number; replayOnResume?: boolean },
   ): void {
     const throttleMs = opts?.throttleMs ?? THROTTLE_MS;
-    if (this.muted) return;
+    if (this.muted || this.pageHidden) return;
     if (!this.ctx) {
       this.unlock();
     }

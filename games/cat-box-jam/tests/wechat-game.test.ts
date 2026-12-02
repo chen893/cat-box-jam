@@ -33,13 +33,17 @@ import {
   setupWxShareMenu,
   shareOrSaveWxCatPolaroid,
   shareOrSaveWxReceipt,
+  WxMediaAudioBridge,
+  WxMinimalSoundBridge,
   WxRewardedVideoManager,
   WxStorageAdapter,
 } from '../apps/wechat-game/src/wx-adapter.ts';
 import type {
   WxGameGlobal,
+  WxInnerAudioContext,
   WxRewardedVideoAd,
   WxShareAppMessagePayload,
+  WxWebAudioContext,
 } from '../apps/wechat-game/src/wx-types.ts';
 
 function createMockWxApi(overrides: Partial<WxGameGlobal> = {}): WxGameGlobal {
@@ -945,5 +949,178 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
     checkWxViewport(375, 667, 48, 0, 34);
     checkWxViewport(320, 568, 44, 0, 28);
+  });
+
+  it('音频稳定性门禁：快速连点不重复拉起 BGM/呼噜/音效，切后台、弹广告与退出销毁彻底停音且拒播', () => {
+    let fakeNow = 20_000;
+    const dateNowSpy = vi.spyOn(Date, 'now').mockImplementation(() => fakeNow);
+
+    interface MockAudio extends WxInnerAudioContext {
+      playCalls: number;
+      pauseCalls: number;
+      stopCalls: number;
+      destroyCalls: number;
+    }
+
+    const createdAudios: MockAudio[] = [];
+    const interruptionHooks: { begin?: () => void; end?: () => void } = {};
+
+    const webAudioState = {
+      suspendCalls: 0,
+      closeCalls: 0,
+      oscStartCalls: 0,
+    };
+
+    const api = createMockWxApi({
+      createInnerAudioContext: () => {
+        const audio: MockAudio = {
+          src: '',
+          loop: false,
+          volume: 1,
+          paused: true,
+          playbackRate: 1,
+          playCalls: 0,
+          pauseCalls: 0,
+          stopCalls: 0,
+          destroyCalls: 0,
+          play() {
+            this.playCalls += 1;
+            this.paused = false;
+          },
+          pause() {
+            this.pauseCalls += 1;
+            this.paused = true;
+          },
+          stop() {
+            this.stopCalls += 1;
+            this.paused = true;
+          },
+          destroy() {
+            this.destroyCalls += 1;
+            this.paused = true;
+          },
+        };
+        createdAudios.push(audio);
+        return audio;
+      },
+      createWebAudioContext: () =>
+        ({
+          state: 'running',
+          currentTime: 0,
+          sampleRate: 44100,
+          destination: {},
+          resume: async () => {},
+          suspend: async () => {
+            webAudioState.suspendCalls += 1;
+          },
+          close: async () => {
+            webAudioState.closeCalls += 1;
+          },
+          createOscillator: () => ({
+            type: 'triangle',
+            frequency: {
+              setValueAtTime: () => {},
+              exponentialRampToValueAtTime: () => {},
+            },
+            connect: () => {},
+            start: () => {
+              webAudioState.oscStartCalls += 1;
+            },
+            stop: () => {},
+          }),
+          createGain: () => ({
+            gain: {
+              value: 1,
+              setValueAtTime: () => {},
+              linearRampToValueAtTime: () => {},
+              exponentialRampToValueAtTime: () => {},
+            },
+            connect: () => {},
+          }),
+        }) as unknown as WxWebAudioContext,
+      onAudioInterruptionBegin: (cb) => {
+        interruptionHooks.begin = cb;
+      },
+      onAudioInterruptionEnd: (cb) => {
+        interruptionHooks.end = cb;
+      },
+    });
+
+    try {
+      const media = new WxMediaAudioBridge(api);
+      const sound = new WxMinimalSoundBridge(api);
+
+      // 1. 快速连点屏幕 10 次触发 unlock()，BGM 只应启动 1 次
+      for (let i = 0; i < 10; i++) {
+        media.unlock();
+        sound.unlock();
+      }
+      const bgm = createdAudios.find((a) => a.src.includes('bgm_cat_cafe'))!;
+      const purr = createdAudios.find((a) => a.src.includes('sfx_pet_purr_loop'))!;
+      expect(bgm.playCalls).toBe(1);
+
+      // 2. 撸猫室 60fps 连续调制呼噜音量，purr.play() 仅调用 1 次；离开撸猫室立刻停呼噜
+      media.setPetRoomAmbience(true);
+      for (let i = 0; i < 20; i++) {
+        media.setPetPurrIntensity(0.75);
+      }
+      expect(purr.playCalls).toBe(1);
+      media.setPetRoomAmbience(false);
+      expect(purr.pauseCalls).toBe(1);
+
+      // 3. 50ms 内连点封箱音效与合成提示音 5 次，受冷却节流均只播放 1 次
+      for (let i = 0; i < 5; i++) {
+        fakeNow += 10;
+        expect(media.playBoxSeal('standard_carton')).toBe(true);
+        sound.playTone(540, 620, 0.06, 0.09);
+      }
+      const sealAudio = createdAudios.find((a) => a.src.includes('sfx_seal_tape'))!;
+      expect(sealAudio.playCalls).toBe(1);
+      expect(webAudioState.oscStartCalls).toBe(1);
+
+      // 4. 切后台 setHidden(true) 立刻暂停 BGM、停掉在播 SFX 并挂起 WebAudio，后台新播全部拦截
+      media.setHidden(true);
+      sound.setHidden(true);
+      expect(bgm.pauseCalls).toBe(1);
+      expect(sealAudio.stopCalls).toBe(1);
+      expect(webAudioState.suspendCalls).toBe(1);
+
+      fakeNow += 1000;
+      expect(media.playBoxSeal('standard_carton')).toBe(false);
+      expect(sealAudio.playCalls).toBe(1);
+      sound.playTone(540, 620, 0.06, 0.09);
+      expect(webAudioState.oscStartCalls).toBe(1);
+
+      // 5. 回到前台恢复 BGM；弹激励视频与系统音频中断同样全停并阻断播放
+      media.setHidden(false);
+      sound.setHidden(false);
+      expect(bgm.playCalls).toBe(2);
+
+      media.setAdSuspended(true);
+      expect(bgm.pauseCalls).toBe(2);
+      expect(media.playVictoryChime()).toBe(false);
+      media.setAdSuspended(false);
+      expect(bgm.playCalls).toBe(3);
+
+      interruptionHooks.begin?.();
+      expect(bgm.pauseCalls).toBe(3);
+      expect(media.playReceiptPrint()).toBe(false);
+      interruptionHooks.end?.();
+      expect(bgm.playCalls).toBe(4);
+
+      // 6. 退出销毁：全部 InnerAudioContext 均被 stop + destroy，WebAudio 关闭，后续调用不再发声
+      media.destroy();
+      sound.destroy();
+      expect(webAudioState.closeCalls).toBe(1);
+      for (const a of createdAudios) {
+        expect(a.destroyCalls).toBe(1);
+      }
+      fakeNow += 1000;
+      media.unlock();
+      expect(media.playBoxSeal('standard_carton')).toBe(false);
+      expect(bgm.playCalls).toBe(4);
+    } finally {
+      dateNowSpy.mockRestore();
+    }
   });
 });

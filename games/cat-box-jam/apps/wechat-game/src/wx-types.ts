@@ -29,6 +29,7 @@ export interface WxWebAudioContext {
   sampleRate: number;
   destination: unknown;
   resume?: () => Promise<void>;
+  suspend?: () => Promise<void>;
   close?: () => Promise<void>;
   createGain?: () => {
     gain: {
@@ -83,12 +84,17 @@ export interface WxInnerAudioContext {
   src: string;
   loop: boolean;
   volume: number;
+  paused?: boolean;
   playbackRate?: number;
   play(): void;
   pause(): void;
   stop(): void;
   seek?(position: number): void;
   destroy(): void;
+  onPlay?(cb: () => void): void;
+  onPause?(cb: () => void): void;
+  onStop?(cb: () => void): void;
+  onEnded?(cb: () => void): void;
   onError?(cb: (err: unknown) => void): void;
 }
 
@@ -140,7 +146,9 @@ export interface WxGameGlobal {
   onShow?(cb: (res?: { query?: Record<string, string> }) => void): void;
   onHide?(cb: () => void): void;
   onAudioInterruptionBegin?(cb: () => void): void;
+  offAudioInterruptionBegin?(cb: () => void): void;
   onAudioInterruptionEnd?(cb: () => void): void;
+  offAudioInterruptionEnd?(cb: () => void): void;
   createRewardedVideoAd?(opts: { adUnitId: string }): WxRewardedVideoAd;
   createWebAudioContext?(): WxWebAudioContext;
   saveImageToPhotosAlbum?(opts: {

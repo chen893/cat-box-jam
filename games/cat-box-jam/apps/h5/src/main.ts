@@ -1630,58 +1630,86 @@ class CatBoxJamH5App {
       this.safeVibrate(out.vibratePattern);
     }
 
+    let playedBump = false;
+    let playedPerkUp = false;
+    let playedHop = false;
+    let playedSleepRub = false;
+    let playedSeal = false;
+    let playedWarning = false;
+    let playedLost = false;
+    let playedVictory = false;
+
     for (const ev of out.events) {
       switch (ev.type) {
         case 'cat_blocked_bump':
         case 'slots_full_need_match':
         case 'buffer_cat_rejected':
-          if (!this.mediaAudio.playBlockedBump()) {
-            this.sound.playBlockedHiss();
+          if (!playedBump) {
+            playedBump = true;
+            if (!this.mediaAudio.playBlockedBump()) {
+              this.sound.playBlockedHiss();
+            }
           }
           break;
         case 'tray_evacuated':
         case 'move_undone':
-          if (!this.mediaAudio.playCatPerkUp()) {
-            this.sound.playCatPerkUp();
+        case 'cat_woke_up':
+        case 'paper_bag_revealed':
+          if (!playedPerkUp) {
+            playedPerkUp = true;
+            if (!this.mediaAudio.playCatPerkUp()) {
+              this.sound.playCatPerkUp();
+            }
           }
           break;
         case 'buffer_cat_entered_box':
-          if (!this.mediaAudio.playCatHop(ev.color)) {
-            this.sound.playCatLaunch(ev.color);
+        case 'cat_slid_out':
+          if (!playedHop) {
+            playedHop = true;
+            if (!this.mediaAudio.playCatHop(ev.color)) {
+              this.sound.playCatLaunch(ev.color);
+            }
           }
           break;
         case 'cat_sleeping_tapped':
         case 'cat_taped_tapped':
-          if (!this.mediaAudio.playSleepingRub()) {
-            this.sound.playSleepingPurr();
+          if (!playedSleepRub) {
+            playedSleepRub = true;
+            if (!this.mediaAudio.playSleepingRub()) {
+              this.sound.playSleepingPurr();
+            }
           }
           break;
         case 'cat_tape_peeled':
-          this.playContainerSealAudio('standard_carton');
-          break;
-        case 'cat_woke_up':
-        case 'paper_bag_revealed':
-          if (!this.mediaAudio.playCatPerkUp()) {
-            this.sound.playCatPerkUp();
-          }
-          break;
-        case 'cat_slid_out':
-          if (!this.mediaAudio.playCatHop(ev.color)) {
-            this.sound.playCatLaunch(ev.color);
+          if (!playedSeal) {
+            playedSeal = true;
+            this.playContainerSealAudio('standard_carton');
           }
           break;
         case 'box_sealed':
-          this.playContainerSealAudio(this.session.getSelectedContainer());
+          if (!playedSeal) {
+            playedSeal = true;
+            this.playContainerSealAudio(this.session.getSelectedContainer());
+          }
           break;
         case 'warning_triggered':
-          this.sound.playWarningPulse();
+          if (!playedWarning) {
+            playedWarning = true;
+            this.sound.playWarningPulse();
+          }
           break;
         case 'game_lost':
-          this.sound.playDeadEndSigh();
+          if (!playedLost) {
+            playedLost = true;
+            this.sound.playDeadEndSigh();
+          }
           break;
         case 'game_won':
-          if (!this.mediaAudio.playVictoryChime()) {
-            this.sound.playVictoryFanfare();
+          if (!playedVictory) {
+            playedVictory = true;
+            if (!this.mediaAudio.playVictoryChime()) {
+              this.sound.playVictoryFanfare();
+            }
           }
           break;
       }

@@ -590,6 +590,9 @@ export class WxMinimalSoundBridge {
   private readonly api: WxGameGlobal;
   private ctx: WxWebAudioContext | null = null;
   private muted = false;
+  private hidden = false;
+  private disposed = false;
+  private lastToneMs = 0;
 
   constructor(api: WxGameGlobal) {
     this.api = api;
@@ -597,10 +600,52 @@ export class WxMinimalSoundBridge {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.suspendContext();
+    }
+  }
+
+  setHidden(hidden: boolean): void {
+    this.hidden = hidden;
+    if (hidden) {
+      this.suspendContext();
+    }
+  }
+
+  private suspendContext(): void {
+    if (!this.ctx || typeof this.ctx.suspend !== 'function') return;
+    try {
+      void this.ctx.suspend().catch(() => {});
+    } catch {
+      // ignore suspend errors
+    }
+  }
+
+  destroy(): void {
+    this.disposed = true;
+    const prev = this.ctx;
+    this.ctx = null;
+    if (!prev) return;
+    try {
+      if (typeof prev.close === 'function') {
+        void prev.close().catch(() => {});
+      } else {
+        void prev.suspend?.().catch(() => {});
+      }
+    } catch {
+      // ignore close errors
+    }
   }
 
   unlock(): void {
-    if (this.muted || typeof this.api.createWebAudioContext !== 'function') return;
+    if (
+      this.muted ||
+      this.hidden ||
+      this.disposed ||
+      typeof this.api.createWebAudioContext !== 'function'
+    ) {
+      return;
+    }
     try {
       if (!this.ctx) {
         this.ctx = this.api.createWebAudioContext();
@@ -614,7 +659,19 @@ export class WxMinimalSoundBridge {
   }
 
   playTone(startFreq: number, endFreq: number, durationSec: number, gainPeak = 0.14): void {
-    if (this.muted || !this.ctx || !this.ctx.createOscillator || !this.ctx.createGain) return;
+    if (
+      this.muted ||
+      this.hidden ||
+      this.disposed ||
+      !this.ctx ||
+      !this.ctx.createOscillator ||
+      !this.ctx.createGain
+    ) {
+      return;
+    }
+    const nowMs = Date.now();
+    if (nowMs - this.lastToneMs < 80) return;
+    this.lastToneMs = nowMs;
     try {
       const now = this.ctx.currentTime;
       const osc = this.ctx.createOscillator();
@@ -638,6 +695,8 @@ export class WxMinimalSoundBridge {
   playBoxPlopBatch(plops: readonly EnteredPlopItem[]): void {
     if (
       this.muted ||
+      this.hidden ||
+      this.disposed ||
       !plops.length ||
       !this.ctx ||
       !this.ctx.createOscillator ||
@@ -676,8 +735,8 @@ export class WxMinimalSoundBridge {
 /**
  * 微信小游戏离线媒体音频桥（原生 createInnerAudioContext）：
  * - 循环播放治愈猫咖 BGM（进撸猫室自动压低）+ 撸猫 ASMR 套件（顺毛、无缝呼噜、颤音、补蹭、3 音色撒娇喵）；
- * - 支持全游戏真实 Foley（猫跳、撞臀、5 款容器封箱、热敏面单、通关风铃）；
- * - 切后台自动停播、回前台按静音态恢复；能力不足或加载失败静默降级。
+ * - 严格维护播放态机（已在播绝不重复 play，切后台/广告/中断/退页立刻全停且拒播，destroy 彻底释放）；
+ * - 全音效自带按源冷却防连点叠播，避免 stop+seek+play 同步打架。
  */
 export class WxMediaAudioBridge {
   private readonly api: WxGameGlobal;
@@ -685,6 +744,8 @@ export class WxMediaAudioBridge {
   private purrCtx: WxInnerAudioContext | null = null;
   private meowCtxs: WxInnerAudioContext[] = [];
   private readonly sfxPool = new Map<string, WxInnerAudioContext>();
+  private readonly playingSfx = new Set<WxInnerAudioContext>();
+  private readonly lastSfxPlayMs = new Map<string, number>();
   private activeVocalCtx: WxInnerAudioContext | null = null;
   private meowIdx = 0;
   private lastBrushMs = 0;
@@ -694,58 +755,221 @@ export class WxMediaAudioBridge {
   private bgmMuted = false;
   private petRoomAmbience = false;
   private hidden = false;
+  private interrupted = false;
+  private adSuspended = false;
+  private disposed = false;
   private unlocked = false;
+  private bgmPlaying = false;
+  private purrPlaying = false;
+  private readonly onInterruptionBeginCb: () => void;
+  private readonly onInterruptionEndCb: () => void;
 
   constructor(api: WxGameGlobal) {
     this.api = api;
+    this.onInterruptionBeginCb = () => {
+      this.interrupted = true;
+      this.pauseBgm();
+      this.stopAllTransient();
+    };
+    this.onInterruptionEndCb = () => {
+      this.interrupted = false;
+      this.syncBgm();
+    };
     try {
-      api.onAudioInterruptionBegin?.(() => {
-        this.pauseBgm();
-        this.setPetPurrIntensity(0);
-      });
-      api.onAudioInterruptionEnd?.(() => {
-        this.syncBgm();
-      });
+      api.onAudioInterruptionBegin?.(this.onInterruptionBeginCb);
+      api.onAudioInterruptionEnd?.(this.onInterruptionEndCb);
     } catch {
       // ignore unsupported interruption hook
     }
   }
 
-  private stopActiveVocal(): void {
-    if (!this.activeVocalCtx) return;
+  private canPlayAudio(): boolean {
+    return (
+      !this.disposed &&
+      !this.masterMuted &&
+      !this.hidden &&
+      !this.interrupted &&
+      !this.adSuspended
+    );
+  }
+
+  private bindTransientLifecycle(ctx: WxInnerAudioContext): void {
+    const clear = () => {
+      this.playingSfx.delete(ctx);
+      if (this.activeVocalCtx === ctx) {
+        this.activeVocalCtx = null;
+      }
+    };
+    ctx.onPlay?.(() => {
+      this.playingSfx.add(ctx);
+    });
+    ctx.onEnded?.(clear);
+    ctx.onStop?.(clear);
+    ctx.onPause?.(clear);
+    ctx.onError?.(clear);
+  }
+
+  private stopOneContext(ctx: WxInnerAudioContext | null): void {
+    if (!ctx) return;
+    this.playingSfx.delete(ctx);
+    if (this.activeVocalCtx === ctx) {
+      this.activeVocalCtx = null;
+    }
     try {
-      this.activeVocalCtx.stop();
+      ctx.stop();
     } catch {
       // ignore
     }
-    this.activeVocalCtx = null;
+  }
+
+  private stopActiveVocal(): void {
+    if (!this.activeVocalCtx) return;
+    this.stopOneContext(this.activeVocalCtx);
+  }
+
+  /** 立刻停止所有一次性音效、猫叫与呼噜（切后台、弹广告、退页、切场景调用） */
+  stopAllTransient(): void {
+    this.stopActiveVocal();
+    this.stopPurrImmediate();
+    this.sfxPool.forEach((c) => {
+      if (this.playingSfx.has(c) || c.paused === false) {
+        this.stopOneContext(c);
+      }
+    });
+    for (const c of this.meowCtxs) {
+      if (this.playingSfx.has(c) || c.paused === false) {
+        this.stopOneContext(c);
+      }
+    }
+    this.playingSfx.clear();
+  }
+
+  private stopPurrImmediate(): void {
+    if (!this.purrCtx) {
+      this.purrPlaying = false;
+      return;
+    }
+    const wasPlaying = this.purrPlaying || this.purrCtx.paused === false;
+    this.purrPlaying = false;
+    try {
+      this.purrCtx.volume = 0;
+      if (wasPlaying) {
+        this.purrCtx.pause();
+      }
+    } catch {
+      // ignore
+    }
   }
 
   setHidden(hidden: boolean): void {
+    if (this.hidden === hidden) return;
     this.hidden = hidden;
     if (hidden) {
       this.pauseBgm();
-      this.setPetPurrIntensity(0);
+      this.stopAllTransient();
     } else {
       this.syncBgm();
     }
   }
 
+  setAdSuspended(suspended: boolean): void {
+    if (this.adSuspended === suspended) return;
+    this.adSuspended = suspended;
+    if (suspended) {
+      this.pauseBgm();
+      this.stopAllTransient();
+    } else {
+      this.syncBgm();
+    }
+  }
+
+  destroy(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    try {
+      this.api.offAudioInterruptionBegin?.(this.onInterruptionBeginCb);
+      this.api.offAudioInterruptionEnd?.(this.onInterruptionEndCb);
+    } catch {
+      // ignore
+    }
+    const destroyCtx = (c: WxInnerAudioContext | null) => {
+      if (!c) return;
+      try {
+        c.stop();
+      } catch {
+        // ignore
+      }
+      try {
+        c.destroy();
+      } catch {
+        // ignore
+      }
+    };
+    destroyCtx(this.bgmCtx);
+    destroyCtx(this.purrCtx);
+    for (const c of this.meowCtxs) destroyCtx(c);
+    this.sfxPool.forEach((c) => destroyCtx(c));
+
+    this.bgmCtx = null;
+    this.purrCtx = null;
+    this.meowCtxs = [];
+    this.sfxPool.clear();
+    this.playingSfx.clear();
+    this.lastSfxPlayMs.clear();
+    this.activeVocalCtx = null;
+    this.bgmPlaying = false;
+    this.purrPlaying = false;
+  }
+
   private ensureCreated(): void {
-    if (this.bgmCtx || typeof this.api.createInnerAudioContext !== 'function') return;
+    if (
+      this.disposed ||
+      this.bgmCtx ||
+      typeof this.api.createInnerAudioContext !== 'function'
+    ) {
+      return;
+    }
     try {
       const bgm = this.api.createInnerAudioContext();
       bgm.src = 'media/bgm_cat_cafe.mp3';
       bgm.loop = true;
       bgm.volume = this.petRoomAmbience ? 0.09 : 0.22;
-      bgm.onError?.(() => {});
+      bgm.onPlay?.(() => {
+        this.bgmPlaying = true;
+      });
+      bgm.onPause?.(() => {
+        this.bgmPlaying = false;
+      });
+      bgm.onStop?.(() => {
+        this.bgmPlaying = false;
+      });
+      bgm.onEnded?.(() => {
+        this.bgmPlaying = false;
+      });
+      bgm.onError?.(() => {
+        this.bgmPlaying = false;
+      });
       this.bgmCtx = bgm;
 
       const purr = this.api.createInnerAudioContext();
       purr.src = 'media/sfx_pet_purr_loop.mp3';
       purr.loop = true;
       purr.volume = 0;
-      purr.onError?.(() => {});
+      purr.onPlay?.(() => {
+        this.purrPlaying = true;
+      });
+      purr.onPause?.(() => {
+        this.purrPlaying = false;
+      });
+      purr.onStop?.(() => {
+        this.purrPlaying = false;
+      });
+      purr.onEnded?.(() => {
+        this.purrPlaying = false;
+      });
+      purr.onError?.(() => {
+        this.purrPlaying = false;
+      });
       this.purrCtx = purr;
 
       const files = [
@@ -758,7 +982,7 @@ export class WxMediaAudioBridge {
         c.src = src;
         c.loop = false;
         c.volume = 0.68;
-        c.onError?.(() => {});
+        this.bindTransientLifecycle(c);
         return c;
       });
     } catch {
@@ -772,11 +996,23 @@ export class WxMediaAudioBridge {
     src: string,
     volume = 0.62,
     rate = 1.0,
-    monophonicVocal = false
+    monophonicVocal = false,
+    cooldownMs = 120
   ): boolean {
-    if (this.masterMuted || typeof this.api.createInnerAudioContext !== 'function') {
+    if (
+      !this.canPlayAudio() ||
+      typeof this.api.createInnerAudioContext !== 'function'
+    ) {
       return false;
     }
+    const now = Date.now();
+    const prevMs = this.lastSfxPlayMs.get(src) ?? 0;
+    if (cooldownMs > 0 && now - prevMs < cooldownMs) {
+      // 冷却期内直接吸收，不回退到振荡器蜂鸣，杜绝连点叠播
+      return true;
+    }
+    this.lastSfxPlayMs.set(src, now);
+
     try {
       if (monophonicVocal) {
         this.stopActiveVocal();
@@ -786,15 +1022,18 @@ export class WxMediaAudioBridge {
         ctx = this.api.createInnerAudioContext();
         ctx.src = src;
         ctx.loop = false;
-        ctx.onError?.(() => {});
+        this.bindTransientLifecycle(ctx);
         this.sfxPool.set(src, ctx);
       }
-      ctx.stop();
-      ctx.seek?.(0);
+      // 仅对仍在播放的实例先 stop()（微信 stop() 会自带归零，不再同步连写 seek(0) 造成指令打架）
+      if (this.playingSfx.has(ctx) || ctx.paused === false) {
+        ctx.stop();
+      }
       ctx.volume = Math.max(0, Math.min(1, volume));
       if (typeof ctx.playbackRate === 'number') {
         ctx.playbackRate = Math.max(0.7, Math.min(1.4, rate));
       }
+      this.playingSfx.add(ctx);
       ctx.play();
       if (monophonicVocal) {
         this.activeVocalCtx = ctx;
@@ -806,6 +1045,7 @@ export class WxMediaAudioBridge {
   }
 
   unlock(): void {
+    if (this.disposed) return;
     this.unlocked = true;
     this.ensureCreated();
     this.syncBgm();
@@ -814,22 +1054,7 @@ export class WxMediaAudioBridge {
   setMasterMuted(muted: boolean): void {
     this.masterMuted = muted;
     if (muted) {
-      this.setPetPurrIntensity(0);
-      this.stopActiveVocal();
-      this.sfxPool.forEach((c) => {
-        try {
-          c.stop();
-        } catch {
-          // ignore
-        }
-      });
-      for (const c of this.meowCtxs) {
-        try {
-          c.stop();
-        } catch {
-          // ignore
-        }
-      }
+      this.stopAllTransient();
     }
     this.syncBgm();
   }
@@ -842,7 +1067,7 @@ export class WxMediaAudioBridge {
   setPetRoomAmbience(active: boolean): void {
     this.petRoomAmbience = active;
     if (!active) {
-      this.setPetPurrIntensity(0);
+      this.stopAllTransient();
     }
     if (this.bgmCtx) {
       this.bgmCtx.volume = active ? 0.09 : 0.22;
@@ -850,8 +1075,15 @@ export class WxMediaAudioBridge {
   }
 
   private pauseBgm(): void {
+    if (!this.bgmCtx) {
+      this.bgmPlaying = false;
+      return;
+    }
+    const wasPlaying = this.bgmPlaying || this.bgmCtx.paused === false;
+    this.bgmPlaying = false;
+    if (!wasPlaying) return;
     try {
-      this.bgmCtx?.pause();
+      this.bgmCtx.pause();
     } catch {
       // ignore pause errors
     }
@@ -859,63 +1091,76 @@ export class WxMediaAudioBridge {
 
   private syncBgm(): void {
     if (!this.bgmCtx) return;
-    const shouldPlay =
-      this.unlocked && !this.masterMuted && !this.bgmMuted && !this.hidden;
+    const shouldPlay = this.unlocked && !this.bgmMuted && this.canPlayAudio();
     try {
       this.bgmCtx.volume = this.petRoomAmbience ? 0.09 : 0.22;
       if (shouldPlay) {
-        this.bgmCtx.play();
+        if (!this.bgmPlaying) {
+          this.bgmPlaying = true;
+          this.bgmCtx.play();
+        }
       } else {
-        this.bgmCtx.pause();
+        this.pauseBgm();
       }
     } catch {
-      // graceful silent degradation
+      this.bgmPlaying = false;
     }
   }
 
   playPetFurBrush(speed01: number): boolean {
+    if (!this.canPlayAudio()) return false;
     const now = Date.now();
     if (now - this.lastBrushMs < 130) return true;
     this.lastBrushMs = now;
     const s = Math.max(0.1, Math.min(1, speed01));
-    return this.playOneShot('media/sfx_pet_fur_brush.mp3', 0.34 + s * 0.22, 0.92 + s * 0.2);
+    return this.playOneShot(
+      'media/sfx_pet_fur_brush.mp3',
+      0.34 + s * 0.22,
+      0.92 + s * 0.2,
+      false,
+      120
+    );
   }
 
   setPetPurrIntensity(intensity01: number): void {
     if (!this.purrCtx) return;
     const target =
-      this.masterMuted || this.hidden || !this.petRoomAmbience
+      !this.canPlayAudio() || !this.petRoomAmbience
         ? 0
         : Math.max(0, Math.min(1, intensity01));
     try {
       if (target > 0.04) {
         this.purrCtx.volume = target * 0.34;
-        this.purrCtx.play();
+        if (!this.purrPlaying) {
+          this.purrPlaying = true;
+          this.purrCtx.play();
+        }
       } else {
-        this.purrCtx.volume = 0;
-        this.purrCtx.pause();
+        this.stopPurrImmediate();
       }
     } catch {
-      // graceful silent degradation
+      this.purrPlaying = false;
     }
   }
 
   playPetTrill(): boolean {
+    if (!this.canPlayAudio()) return false;
     const now = Date.now();
     if (now - this.lastVocalMs < 380) return true;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_pet_trill.mp3', 0.54, 1.0, true);
+    return this.playOneShot('media/sfx_pet_trill.mp3', 0.54, 1.0, true, 320);
   }
 
   playPetNuzzle(): boolean {
+    if (!this.canPlayAudio()) return false;
     const now = Date.now();
     if (now - this.lastVocalMs < 260) return true;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.46, 1.0, true);
+    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.46, 1.0, true, 240);
   }
 
   playHappyMeow(chonk: LoungeChonkLevel = 'normal'): void {
-    if (this.masterMuted) return;
+    if (!this.canPlayAudio()) return;
     const now = Date.now();
     if (now - this.lastVocalMs < 420) return;
     this.lastVocalMs = now;
@@ -925,56 +1170,60 @@ export class WxMediaAudioBridge {
     const c = this.meowCtxs[this.meowIdx % this.meowCtxs.length]!;
     this.meowIdx += 1;
     try {
-      c.stop();
-      c.seek?.(0);
+      if (this.playingSfx.has(c) || c.paused === false) {
+        c.stop();
+      }
       if (typeof c.playbackRate === 'number') {
         c.playbackRate = chonk === 'slim' ? 1.07 : chonk === 'chonk' ? 0.92 : 1.0;
       }
+      this.playingSfx.add(c);
       c.play();
       this.activeVocalCtx = c;
     } catch {
-      // graceful silent degradation
+      this.playingSfx.delete(c);
     }
   }
 
   playCatHop(): boolean {
+    if (!this.canPlayAudio()) return false;
     const now = Date.now();
     if (now - this.lastCatHopMs < 520) return true;
     this.lastCatHopMs = now;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_cat_hop.mp3', 0.46, 1.0, true);
+    return this.playOneShot('media/sfx_cat_hop.mp3', 0.46, 1.0, true, 480);
   }
 
   playBlockedBump(): boolean {
+    if (!this.canPlayAudio()) return false;
     const now = Date.now();
     if (now - this.lastVocalMs < 260) return true;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.5, 1.0, true);
+    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.5, 1.0, true, 240);
   }
 
   playBoxSeal(skin: ContainerSkinId = 'standard_carton'): boolean {
     switch (skin) {
       case 'air_fryer':
-        return this.playOneShot('media/sfx_seal_airfryer.mp3', 0.62, 1.0);
+        return this.playOneShot('media/sfx_seal_airfryer.mp3', 0.62, 1.0, false, 160);
       case 'open_laptop':
-        return this.playOneShot('media/sfx_seal_keyboard.mp3', 0.64, 1.0);
+        return this.playOneShot('media/sfx_seal_keyboard.mp3', 0.64, 1.0, false, 160);
       case 'supermarket_bag':
       case 'lucky_pouch':
-        return this.playOneShot('media/sfx_seal_bag.mp3', 0.6, 1.0);
+        return this.playOneShot('media/sfx_seal_bag.mp3', 0.6, 1.0, false, 160);
       case 'torn_shoebox':
       case 'felt_nest':
-        return this.playOneShot('media/sfx_seal_tape.mp3', 0.6, 0.91);
+        return this.playOneShot('media/sfx_seal_tape.mp3', 0.6, 0.91, false, 160);
       case 'standard_carton':
       default:
-        return this.playOneShot('media/sfx_seal_tape.mp3', 0.62, 1.0);
+        return this.playOneShot('media/sfx_seal_tape.mp3', 0.62, 1.0, false, 160);
     }
   }
 
   playReceiptPrint(): boolean {
-    return this.playOneShot('media/sfx_receipt_printer.mp3', 0.6, 1.0);
+    return this.playOneShot('media/sfx_receipt_printer.mp3', 0.6, 1.0, false, 300);
   }
 
   playVictoryChime(): boolean {
-    return this.playOneShot('media/sfx_victory_chime.mp3', 0.64, 1.0);
+    return this.playOneShot('media/sfx_victory_chime.mp3', 0.64, 1.0, false, 450);
   }
 }

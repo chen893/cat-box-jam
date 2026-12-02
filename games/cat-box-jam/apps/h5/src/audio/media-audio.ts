@@ -83,11 +83,14 @@ export class MediaAudioPlayer {
   private purrSource: AudioBufferSourceNode | null = null;
   private purrGain: GainNode | null = null;
   private purrFallbackEl: HTMLAudioElement | null = null;
+  private purrStopTimerId: number | null = null;
   private purrIntensity = 0;
 
   // 猫咪声带单声道互斥控制（彻底消除连点主页/快速连消时的多猫叫叠音吵闹）
   private activeVocalSource: AudioBufferSourceNode | null = null;
   private activeVocalGain: GainNode | null = null;
+  private activeHtmlVocalEl: HTMLAudioElement | null = null;
+  private readonly lastSfxPlayMs = new Map<SfxKey, number>();
   private lastVocalMs = 0;
   private lastCatHopMs = 0;
 
@@ -96,6 +99,9 @@ export class MediaAudioPlayer {
   private masterMuted = false;
   private bgmMuted = false;
   private petRoomAmbience = false;
+  private pageHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+  private pageUnloaded = false;
+  private bgmPlayPending = false;
   private unlocked = false;
   private bgmInitialized = false;
   private preloadTriggered = false;
@@ -104,10 +110,116 @@ export class MediaAudioPlayer {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
-          this.pauseBgm();
-          this.setPetPurrIntensity(0);
+          this.handlePageSuspend(false);
         } else {
-          this.syncBgmPlayback();
+          this.handlePageResume();
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        this.handlePageSuspend(true);
+      });
+      window.addEventListener('beforeunload', () => {
+        this.handlePageSuspend(true);
+      });
+      window.addEventListener('pageshow', () => {
+        if (typeof document === 'undefined' || !document.hidden) {
+          this.handlePageResume();
+        }
+      });
+    }
+  }
+
+  private handlePageSuspend(unloading: boolean): void {
+    this.pageHidden = true;
+    if (unloading) {
+      this.pageUnloaded = true;
+    }
+    this.pauseBgm();
+    this.stopAllTransient(true);
+    if (this.audioCtx && this.audioCtx.state === 'running') {
+      void this.audioCtx.suspend().catch(() => {});
+    }
+  }
+
+  private handlePageResume(): void {
+    this.pageHidden = false;
+    this.pageUnloaded = false;
+    if (this.unlocked && !this.masterMuted && this.audioCtx && this.audioCtx.state === 'suspended') {
+      void this.audioCtx.resume().catch(() => {});
+    }
+    this.syncBgmPlayback();
+  }
+
+  private isAudiblePageActive(): boolean {
+    return (
+      !this.pageUnloaded &&
+      !this.pageHidden &&
+      (typeof document === 'undefined' || !document.hidden)
+    );
+  }
+
+  /** 立刻停止所有一次性音效、猫叫与呼噜（退页、切后台、切出撸猫室调用） */
+  stopAllTransient(immediate = true): void {
+    if (this.purrStopTimerId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.purrStopTimerId);
+      this.purrStopTimerId = null;
+    }
+    this.purrIntensity = 0;
+
+    if (this.purrSource || this.purrGain) {
+      const srcToStop = this.purrSource;
+      const gainToDisconnect = this.purrGain;
+      this.purrSource = null;
+      this.purrGain = null;
+      try {
+        if (gainToDisconnect && this.audioCtx) {
+          const now = this.audioCtx.currentTime;
+          gainToDisconnect.gain.cancelScheduledValues(now);
+          gainToDisconnect.gain.setValueAtTime(0.0001, now);
+        }
+        srcToStop?.stop();
+        gainToDisconnect?.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.purrFallbackEl) {
+      try {
+        this.purrFallbackEl.pause();
+        this.purrFallbackEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (this.audioCtx) {
+      this.stopActiveVocal(this.audioCtx, immediate);
+    }
+
+    if (this.activeHtmlVocalEl) {
+      try {
+        this.activeHtmlVocalEl.pause();
+        this.activeHtmlVocalEl.currentTime = 0;
+      } catch {
+        // ignore
+      }
+      this.activeHtmlVocalEl = null;
+    }
+
+    if (immediate) {
+      this.htmlAudioFallbacks.forEach((pool) => {
+        for (const el of pool) {
+          try {
+            if (!el.paused) {
+              el.pause();
+            }
+            el.currentTime = 0;
+          } catch {
+            // ignore
+          }
         }
       });
     }
@@ -208,9 +320,25 @@ export class MediaAudioPlayer {
       });
   }
 
-  private playHtmlFallback(key: SfxKey, volume: number, rate = 1): boolean {
-    if (typeof Audio === 'undefined') return false;
+  private playHtmlFallback(
+    key: SfxKey,
+    volume: number,
+    rate = 1,
+    monophonicVocal = false
+  ): boolean {
+    if (this.masterMuted || !this.isAudiblePageActive() || typeof Audio === 'undefined') {
+      return false;
+    }
     try {
+      if (monophonicVocal && this.activeHtmlVocalEl) {
+        try {
+          this.activeHtmlVocalEl.pause();
+          this.activeHtmlVocalEl.currentTime = 0;
+        } catch {
+          // ignore
+        }
+        this.activeHtmlVocalEl = null;
+      }
       let pool = this.htmlAudioFallbacks.get(key);
       if (!pool) {
         pool = [0, 1].map(() => {
@@ -227,9 +355,20 @@ export class MediaAudioPlayer {
       el.currentTime = 0;
       el.volume = Math.max(0, Math.min(1, volume));
       el.playbackRate = Math.max(0.65, Math.min(1.5, rate));
+      if (monophonicVocal) {
+        this.activeHtmlVocalEl = el;
+      }
       const p = el.play();
-      if (p && typeof p.catch === 'function') {
-        p.catch(() => {});
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (this.masterMuted || !this.isAudiblePageActive()) {
+            try {
+              el.pause();
+            } catch {
+              // ignore
+            }
+          }
+        }).catch(() => {});
       }
       return true;
     } catch {
@@ -237,7 +376,7 @@ export class MediaAudioPlayer {
     }
   }
 
-  private stopActiveVocal(ctx: AudioContext): void {
+  private stopActiveVocal(ctx: AudioContext, immediate = false): void {
     const prevSrc = this.activeVocalSource;
     const prevGain = this.activeVocalGain;
     this.activeVocalSource = null;
@@ -246,8 +385,13 @@ export class MediaAudioPlayer {
     try {
       const now = ctx.currentTime;
       prevGain.gain.cancelScheduledValues(now);
-      prevGain.gain.setTargetAtTime(0.0001, now, 0.012);
-      prevSrc.stop(now + 0.045);
+      if (immediate) {
+        prevGain.gain.setValueAtTime(0.0001, now);
+        prevSrc.stop();
+      } else {
+        prevGain.gain.setTargetAtTime(0.0001, now, 0.012);
+        prevSrc.stop(now + 0.045);
+      }
     } catch {
       // ignore already-stopped node
     }
@@ -264,9 +408,18 @@ export class MediaAudioPlayer {
       fadeInSec?: number;
       fadeOutSec?: number;
       monophonicVocal?: boolean;
+      cooldownMs?: number;
     } = {}
   ): boolean {
-    if (this.masterMuted) return true;
+    if (this.masterMuted || !this.isAudiblePageActive()) return true;
+    if (opts.cooldownMs && opts.cooldownMs > 0) {
+      const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const prevMs = this.lastSfxPlayMs.get(key) ?? 0;
+      if (nowMs - prevMs < opts.cooldownMs) {
+        return true;
+      }
+      this.lastSfxPlayMs.set(key, nowMs);
+    }
     const volume = opts.volume ?? 0.65;
     const rate = opts.rate ?? 1.0;
 
@@ -344,12 +497,13 @@ export class MediaAudioPlayer {
       this.loadBuffer(key);
     }
     if (this.fetchBlocked) {
-      return this.playHtmlFallback(key, volume, rate);
+      return this.playHtmlFallback(key, volume, rate, opts.monophonicVocal);
     }
     return false;
   }
 
   unlock(): void {
+    if (!this.isAudiblePageActive()) return;
     this.unlocked = true;
     this.ensureBgm();
     this.ensureWebAudio();
@@ -367,7 +521,7 @@ export class MediaAudioPlayer {
       );
     }
     if (muted) {
-      this.setPetPurrIntensity(0);
+      this.stopAllTransient(true);
     }
     this.syncBgmPlayback();
   }
@@ -381,7 +535,7 @@ export class MediaAudioPlayer {
   setPetRoomAmbience(active: boolean): void {
     this.petRoomAmbience = active;
     if (!active) {
-      this.setPetPurrIntensity(0);
+      this.stopAllTransient(false);
     }
     if (this.bgmEl) {
       try {
@@ -397,6 +551,7 @@ export class MediaAudioPlayer {
   }
 
   private pauseBgm(): void {
+    this.bgmPlayPending = false;
     if (!this.bgmEl) return;
     try {
       if (!this.bgmEl.paused) {
@@ -413,7 +568,7 @@ export class MediaAudioPlayer {
       this.unlocked &&
       !this.masterMuted &&
       !this.bgmMuted &&
-      (typeof document === 'undefined' || !document.hidden);
+      this.isAudiblePageActive();
 
     if (!shouldPlay) {
       this.pauseBgm();
@@ -424,14 +579,28 @@ export class MediaAudioPlayer {
       this.bgmEl.volume = this.petRoomAmbience
         ? BGM_VOLUME_PET_ROOM
         : BGM_VOLUME_NORMAL;
-      if (this.bgmEl.paused) {
+      if (this.bgmEl.paused && !this.bgmPlayPending) {
+        this.bgmPlayPending = true;
         const p = this.bgmEl.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => {});
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            this.bgmPlayPending = false;
+            if (
+              this.masterMuted ||
+              this.bgmMuted ||
+              !this.isAudiblePageActive()
+            ) {
+              this.pauseBgm();
+            }
+          }).catch(() => {
+            this.bgmPlayPending = false;
+          });
+        } else {
+          this.bgmPlayPending = false;
         }
       }
     } catch {
-      // ignore playback restriction
+      this.bgmPlayPending = false;
     }
   }
 
@@ -467,7 +636,7 @@ export class MediaAudioPlayer {
   /** 按撸猫愉悦度实时呼吸调制真猫呼噜无缝循环（松手或离场平滑归零） */
   setPetPurrIntensity(intensity01: number, catId?: LoungeCatId): void {
     const target =
-      this.masterMuted || !this.petRoomAmbience
+      this.masterMuted || !this.petRoomAmbience || !this.isAudiblePageActive()
         ? 0
         : Math.max(0, Math.min(1, intensity01));
     this.purrIntensity = target;
@@ -478,6 +647,10 @@ export class MediaAudioPlayer {
     if (ctx && this.sfxBus && buf && ctx.state === 'running') {
       const now = ctx.currentTime;
       if (target > 0.02) {
+        if (this.purrStopTimerId !== null && typeof window !== 'undefined') {
+          window.clearTimeout(this.purrStopTimerId);
+          this.purrStopTimerId = null;
+        }
         if (!this.purrSource || !this.purrGain) {
           try {
             const src = ctx.createBufferSource();
@@ -510,14 +683,18 @@ export class MediaAudioPlayer {
         const gainToDisconnect = this.purrGain;
         this.purrSource = null;
         this.purrGain = null;
-        window.setTimeout(() => {
+        if (this.purrStopTimerId !== null && typeof window !== 'undefined') {
+          window.clearTimeout(this.purrStopTimerId);
+        }
+        this.purrStopTimerId = window.setTimeout(() => {
+          this.purrStopTimerId = null;
           try {
             srcToStop?.stop();
             gainToDisconnect.disconnect();
           } catch {
             // ignore
           }
-        }, 480);
+        }, 420);
       }
       return;
     }
@@ -585,7 +762,7 @@ export class MediaAudioPlayer {
       monophonicVocal: true,
     });
     if (played) return true;
-    return this.playHtmlFallback(key, 0.64, pitch);
+    return this.playHtmlFallback(key, 0.64, pitch, true);
   }
 
   // =========================================================================
@@ -655,30 +832,31 @@ export class MediaAudioPlayer {
   playBoxSeal(skin: ContainerSkinId = 'standard_carton'): boolean {
     switch (skin) {
       case 'air_fryer':
-        return this.playSample('sealAirfryer', { volume: 0.62, rate: 1.0 });
+        return this.playSample('sealAirfryer', { volume: 0.62, rate: 1.0, cooldownMs: 160 });
       case 'open_laptop':
-        return this.playSample('sealKeyboard', { volume: 0.66, rate: 1.0 });
+        return this.playSample('sealKeyboard', { volume: 0.66, rate: 1.0, cooldownMs: 160 });
       case 'supermarket_bag':
       case 'lucky_pouch':
-        return this.playSample('sealBag', { volume: 0.6, rate: 1.0 });
+        return this.playSample('sealBag', { volume: 0.6, rate: 1.0, cooldownMs: 160 });
       case 'torn_shoebox':
       case 'felt_nest':
         return this.playSample('sealTape', {
           volume: 0.6,
           rate: 0.91,
           lowpassHz: 4200,
+          cooldownMs: 160,
         });
       case 'standard_carton':
       default:
-        return this.playSample('sealTape', { volume: 0.64, rate: 1.0 });
+        return this.playSample('sealTape', { volume: 0.64, rate: 1.0, cooldownMs: 160 });
     }
   }
 
   playReceiptPrint(): boolean {
-    return this.playSample('receiptPrinter', { volume: 0.62, rate: 1.0 });
+    return this.playSample('receiptPrinter', { volume: 0.62, rate: 1.0, cooldownMs: 300 });
   }
 
   playVictoryChime(): boolean {
-    return this.playSample('victoryChime', { volume: 0.64, rate: 1.0 });
+    return this.playSample('victoryChime', { volume: 0.64, rate: 1.0, cooldownMs: 450 });
   }
 }

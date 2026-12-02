@@ -126,7 +126,9 @@ export async function bootstrapWechatGame(
   const sound = new WxMinimalSoundBridge(api);
   const mediaAudio = new WxMediaAudioBridge(api);
   boardHost.onVisibilityChange(() => {
-    mediaAudio.setHidden(boardHost.isHidden());
+    const isHidden = boardHost.isHidden();
+    mediaAudio.setHidden(isHidden);
+    sound.setHidden(isHidden);
   });
   const rewardedVideo = new WxRewardedVideoManager(api);
   const reviveCache = new DeadEndReviveCache();
@@ -546,34 +548,61 @@ export async function bootstrapWechatGame(
     if (out.vibratePattern) {
       api.vibrateShort?.({ type: 'light' });
     }
+    let playedHop = false;
+    let playedBump = false;
+    let playedNuzzle = false;
+    let playedTrill = false;
+    let playedSeal = false;
+    let playedVictory = false;
     for (const ev of out.events) {
       if (ev.type === 'cat_slid_out' || ev.type === 'buffer_cat_entered_box') {
-        if (!mediaAudio.playCatHop()) sound.playTone(460, 680, 0.16);
+        if (!playedHop) {
+          playedHop = true;
+          if (!mediaAudio.playCatHop()) sound.playTone(460, 680, 0.16);
+        }
       } else if (
         ev.type === 'cat_blocked_bump' ||
         ev.type === 'slots_full_need_match' ||
         ev.type === 'buffer_cat_rejected'
       ) {
-        if (!mediaAudio.playBlockedBump()) sound.playTone(170, 62, 0.12, 0.18);
+        if (!playedBump) {
+          playedBump = true;
+          if (!mediaAudio.playBlockedBump()) sound.playTone(170, 62, 0.12, 0.18);
+        }
       } else if (ev.type === 'cat_sleeping_tapped' || ev.type === 'cat_taped_tapped') {
-        if (!mediaAudio.playPetNuzzle()) sound.playTone(240, 195, 0.1, 0.09);
+        if (!playedNuzzle) {
+          playedNuzzle = true;
+          if (!mediaAudio.playPetNuzzle()) sound.playTone(240, 195, 0.1, 0.09);
+        }
       } else if (ev.type === 'cat_tape_peeled') {
-        if (!mediaAudio.playBoxSeal('standard_carton')) sound.playTone(460, 740, 0.12, 0.12);
+        if (!playedSeal) {
+          playedSeal = true;
+          if (!mediaAudio.playBoxSeal('standard_carton')) sound.playTone(460, 740, 0.12, 0.12);
+        }
       } else if (
         ev.type === 'cat_woke_up' ||
         ev.type === 'paper_bag_revealed' ||
         ev.type === 'tray_evacuated' ||
         ev.type === 'move_undone'
       ) {
-        if (!mediaAudio.playPetTrill()) sound.playTone(420, 760, 0.12, 0.1);
+        if (!playedTrill) {
+          playedTrill = true;
+          if (!mediaAudio.playPetTrill()) sound.playTone(420, 760, 0.12, 0.1);
+        }
       } else if (ev.type === 'box_sealed') {
-        if (!mediaAudio.playBoxSeal(session.getSelectedContainer())) {
-          sound.playTone(320, 880, 0.18, 0.16);
+        if (!playedSeal) {
+          playedSeal = true;
+          if (!mediaAudio.playBoxSeal(session.getSelectedContainer())) {
+            sound.playTone(320, 880, 0.18, 0.16);
+          }
         }
       } else if (ev.type === 'warning_triggered' && REWARDED_AD_UNIT_ID) {
         rewardedVideo.preload(REWARDED_AD_UNIT_ID);
       } else if (ev.type === 'game_won') {
-        mediaAudio.playVictoryChime();
+        if (!playedVictory) {
+          playedVictory = true;
+          mediaAudio.playVictoryChime();
+        }
       }
     }
     if (out.enteredPlops.length > 0) {
@@ -614,25 +643,35 @@ export async function bootstrapWechatGame(
     if (rewardedVideo.isInFlight()) return;
     const sid = session.getSessionId();
     const sv = session.getStateVersion();
-    void rewardedVideo.show(REWARDED_AD_UNIT_ID).then((adRes) => {
-      if (adRes.busy) return;
-      if (session.getSessionId() !== sid || session.getStateVersion() !== sv) return;
-      if (!adRes.ended) {
-        api.showToast?.({
-          title: adRes.error ? errorToast : notEndedToast,
-          icon: 'none',
-        });
-        return;
+    mediaAudio.setAdSuspended(true);
+    sound.setHidden(true);
+    void rewardedVideo.show(REWARDED_AD_UNIT_ID).then(
+      (adRes) => {
+        mediaAudio.setAdSuspended(false);
+        sound.setHidden(boardHost.isHidden());
+        if (adRes.busy) return;
+        if (session.getSessionId() !== sid || session.getStateVersion() !== sv) return;
+        if (!adRes.ended) {
+          api.showToast?.({
+            title: adRes.error ? errorToast : notEndedToast,
+            icon: 'none',
+          });
+          return;
+        }
+        const r = session.commitDirectPlacement(placement, Date.now(), false);
+        if (r.applied && r.transition) {
+          handleTransition(r.transition);
+        } else if (r.applied) {
+          renderer.setTutorialTarget(session.computeTutorialGuide());
+        } else {
+          api.showToast?.({ title: GAME_COPY.deadEndReviveFailed, icon: 'none' });
+        }
+      },
+      () => {
+        mediaAudio.setAdSuspended(false);
+        sound.setHidden(boardHost.isHidden());
       }
-      const r = session.commitDirectPlacement(placement, Date.now(), false);
-      if (r.applied && r.transition) {
-        handleTransition(r.transition);
-      } else if (r.applied) {
-        renderer.setTutorialTarget(session.computeTutorialGuide());
-      } else {
-        api.showToast?.({ title: GAME_COPY.deadEndReviveFailed, icon: 'none' });
-      }
-    });
+    );
   };
 
   const confirmSwitchWithStreak = (key: string): boolean => {
@@ -970,6 +1009,7 @@ export async function bootstrapWechatGame(
       onToggleMute: toggleMasterMute,
       onOpenHome: () => {
         if (session.getState().status !== 'playing') return;
+        mediaAudio.stopAllTransient();
         selectedLoungeCatId = session.getFeaturedCatId();
         loungeRenderer.setCat(selectedLoungeCatId);
         activeModal = 'none';
@@ -1360,6 +1400,8 @@ export async function bootstrapWechatGame(
   return {
     stop: () => {
       frameLoop.stop();
+      mediaAudio.destroy();
+      sound.destroy();
     },
   };
 }
