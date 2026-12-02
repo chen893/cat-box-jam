@@ -183,11 +183,12 @@ export interface TutorialGuideTarget {
   catId: string;
   destination: 'box' | 'slot';
   slotIndex?: number;
+  bufferIndex?: number;
   badgeText?: string;
 }
 
 export interface MechanicHintBanner {
-  kind: 'sleep' | 'tunnel' | 'paper_bag' | 'taped' | 'blind_conveyor';
+  kind: 'sleep' | 'tunnel' | 'paper_bag' | 'taped' | 'blind_conveyor' | 'crux';
   text: string;
 }
 
@@ -197,6 +198,8 @@ export interface StageLayoutMetrics {
   dpr: number;
   conveyorRect: { x: number; y: number; w: number; h: number };
   activeBoxRect: { x: number; y: number; w: number; h: number };
+  /** 传送带右侧零额外纵高 2 格临时缓冲槽热区（仅 bufferSlots 非空时亮起响应点击） */
+  bufferRects: Array<{ x: number; y: number; w: number; h: number }>;
   slotsRect: { x: number; y: number; w: number; h: number };
   slotBoxes: Array<{ x: number; y: number; w: number; h: number }>;
   boardRect: { x: number; y: number; w: number; h: number };
@@ -272,6 +275,13 @@ export class BoardRenderer {
   private boardShakeAnim: BoardShakeAnim | null = null;
   private comicFxAnims: ComicFxAnim[] = [];
   private safeRescueCatIds = new Set<string>();
+  private clearPlayableCatIds = new Set<string>();
+  private bufferShakeAnims = new Map<number, PulseFxTimer>();
+  private victoryCelebration: {
+    startTimeMs: number;
+    durationMs: number;
+    fishTreatsEarned: number;
+  } | null = null;
 
   // 零 GC 固定容量粒子池（64 槽位预分配）
   private readonly particles: Particle[] = Array.from(
@@ -311,6 +321,10 @@ export class BoardRenderer {
     }
     for (let i = 0; i < this.sealingAnims.length; i++) {
       const end = this.sealingAnims[i]!.startTimeMs + this.sealingAnims[i]!.durationMs;
+      if (end > nowMs && end > maxEnd) maxEnd = end;
+    }
+    if (this.victoryCelebration) {
+      const end = this.victoryCelebration.startTimeMs + this.victoryCelebration.durationMs;
       if (end > nowMs && end > maxEnd) maxEnd = end;
     }
     return maxEnd;
@@ -369,18 +383,18 @@ export class BoardRenderer {
 
   private recomputeSafeRescueCats(state: GameState): void {
     this.safeRescueCatIds.clear();
-    if (!isWarningState(state)) return;
+    this.clearPlayableCatIds.clear();
     const activeColor = state.boxes[state.activeBoxIndex]?.color;
-    if (!activeColor) return;
+    const warn = isWarningState(state);
     for (const cat of state.cats) {
-      if (
-        !cat.sleeping &&
-        !cat.paperBag &&
-        !cat.taped &&
-        cat.color === activeColor &&
-        checkForwardRayBlock(state, cat).clear
-      ) {
-        this.safeRescueCatIds.add(cat.id);
+      if (cat.sleeping || cat.taped) continue;
+      if (checkForwardRayBlock(state, cat).clear) {
+        if (!cat.paperBag) {
+          this.clearPlayableCatIds.add(cat.id);
+        }
+        if (warn && activeColor && !cat.paperBag && cat.color === activeColor) {
+          this.safeRescueCatIds.add(cat.id);
+        }
       }
     }
   }
@@ -468,18 +482,33 @@ export class BoardRenderer {
   }
 
   triggerVictoryConfetti(): void {
+    this.triggerVictoryCelebration(0);
+  }
+
+  /**
+   * 1.2s 通关多巴胺高潮演出：封箱合盖 → 拉胶带 → 朱砂红印章砸下 → 金色礼花炸开 → 画布内临时 +N 小鱼干计数器飞入淡出
+   */
+  triggerVictoryCelebration(fishTreatsEarned: number): void {
     if (!this.layout) this.recomputeLayout();
     const layout = this.layout;
     if (!layout) return;
 
+    const now = this.host.now();
+    this.victoryCelebration = {
+      startTimeMs: now,
+      durationMs: 1240,
+      fishTreatsEarned: Math.max(0, Math.floor(fishTreatsEarned)),
+    };
+
     const boardCx = layout.boardRect.x + layout.boardRect.w * 0.5;
-    const boardCy = layout.boardRect.y + layout.boardRect.h * 0.45;
+    const boardCy = layout.boardRect.y + layout.boardRect.h * 0.42;
     const boxCx = layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5;
     const boxCy = layout.activeBoxRect.y + layout.activeBoxRect.h * 0.36;
 
-    this.spawnConfettiParticles(boardCx, boardCy, 18);
-    this.spawnConfettiParticles(boxCx, boxCy, 10);
-    this.renderFrame(this.host.now());
+    this.spawnConfettiParticles(boardCx, boardCy, 24);
+    this.spawnConfettiParticles(boxCx, boxCy, 14);
+    this.spawnSparkParticles(boardCx, boardCy, 'orange', 14);
+    this.renderFrame(now);
   }
 
   triggerClutchBadge(): void {
@@ -540,6 +569,8 @@ export class BoardRenderer {
     this.clutchBadge = null;
     this.dispatchBanner = null;
     this.transientPill = null;
+    this.victoryCelebration = null;
+    this.bufferShakeAnims.clear();
     this.flyingAnims.length = 0;
     this.divingAnims.length = 0;
     this.comicFxAnims.length = 0;
@@ -665,19 +696,19 @@ export class BoardRenderer {
     const cols = this.state?.cols ?? 6;
     const rows = this.state?.rows ?? 7;
 
-    const padX = Math.max(10, Math.round(cssWidth * 0.032));
-    const minTopPad = 6;
-    const bottomPad = 8;
-    const conveyorH = Math.min(94, Math.max(76, Math.round(cssHeight * 0.14)));
-    const slotsGapTop = 8;
-    const slotsH = Math.min(68, Math.max(54, Math.round(cssHeight * 0.098)));
-    const minSlotsToBoardGap = 24;
+    const padX = Math.max(8, Math.round(cssWidth * 0.028));
+    const minTopPad = 4;
+    const bottomPad = 6;
+    const conveyorH = Math.min(82, Math.max(66, Math.round(cssHeight * 0.132)));
+    const slotsGapTop = 6;
+    const slotsH = Math.min(60, Math.max(48, Math.round(cssHeight * 0.094)));
+    const minSlotsToBoardGap = 16;
 
     const minBoardTop =
       minTopPad + conveyorH + slotsGapTop + slotsH + minSlotsToBoardGap;
     const availBoardH = Math.max(200, cssHeight - minBoardTop - bottomPad);
     const availBoardW = cssWidth - padX * 2;
-    const boardInnerMargin = 12;
+    const boardInnerMargin = cssWidth < 340 ? 9 : 11;
 
     const cellSize = Math.floor(
       Math.min(
@@ -691,15 +722,15 @@ export class BoardRenderer {
     const boardW = gridPixelW + boardInnerMargin * 2;
     const boardH = gridPixelH + boardInnerMargin * 2;
 
-    // 将「传送带 + 猫垫 + 棋盘」视为一个紧凑视觉整体，严控中段间距（24~34px），
+    // 将「传送带 + 猫垫 + 棋盘」视为一个紧凑视觉整体，严控中段间距（16~30px），
     // 绝不把大屏/平板多余纵高倾倒在猫垫与棋盘之间造成视觉断层
     const extraH = Math.max(0, availBoardH - boardH);
     const slotsToBoardGap = Math.min(
-      34,
-      minSlotsToBoardGap + Math.round(extraH * 0.05)
+      30,
+      minSlotsToBoardGap + Math.round(extraH * 0.06)
     );
     const remainingAfterGap = Math.max(0, extraH - (slotsToBoardGap - minSlotsToBoardGap));
-    const topPad = minTopPad + Math.min(48, Math.round(remainingAfterGap * 0.24));
+    const topPad = minTopPad + Math.min(40, Math.round(remainingAfterGap * 0.24));
 
     const conveyorRect = {
       x: padX,
@@ -708,13 +739,25 @@ export class BoardRenderer {
       h: conveyorH,
     };
 
-    const activeBoxW = Math.min(148, Math.round(conveyorRect.w * 0.43));
+    const activeBoxW = Math.min(138, Math.round(conveyorRect.w * 0.39));
     const activeBoxRect = {
-      x: conveyorRect.x + 13,
-      y: conveyorRect.y + 10,
+      x: conveyorRect.x + 10,
+      y: conveyorRect.y + 8,
       w: activeBoxW,
-      h: conveyorRect.h - 16,
+      h: conveyorRect.h - 14,
     };
+
+    // 零额外纵高 2 格临时缓冲槽：安置在传送带最右侧（每格热区 >= 44px，平时隐匿不抢视觉焦点）
+    const bufSingleW = cssWidth >= 360 ? 50 : 44;
+    const bufGap = 5;
+    const bufH = Math.max(44, conveyorRect.h - 14);
+    const bufTotalW = bufSingleW * 2 + bufGap;
+    const bufStartX = conveyorRect.x + conveyorRect.w - bufTotalW - 8;
+    const bufY = conveyorRect.y + Math.round((conveyorRect.h - bufH) * 0.5);
+    const bufferRects = [
+      { x: bufStartX, y: bufY, w: bufSingleW, h: bufH },
+      { x: bufStartX + bufSingleW + bufGap, y: bufY, w: bufSingleW, h: bufH },
+    ];
 
     const slotsRect = {
       x: padX,
@@ -725,15 +768,15 @@ export class BoardRenderer {
 
     const slotBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
     const totalSlotCols = 6;
-    const slotGap = 6;
-    const slotInnerPad = 8;
+    const slotGap = 5;
+    const slotInnerPad = 7;
     const singleSlotW =
       (slotsRect.w - slotInnerPad * 2 - slotGap * (totalSlotCols - 1)) / totalSlotCols;
-    const singleSlotH = slotsRect.h - 14;
+    const singleSlotH = slotsRect.h - 12;
     for (let i = 0; i < totalSlotCols; i++) {
       slotBoxes.push({
         x: slotsRect.x + slotInnerPad + i * (singleSlotW + slotGap),
-        y: slotsRect.y + 7,
+        y: slotsRect.y + 6,
         w: singleSlotW,
         h: singleSlotH,
       });
@@ -748,6 +791,7 @@ export class BoardRenderer {
       dpr,
       conveyorRect,
       activeBoxRect,
+      bufferRects,
       slotsRect,
       slotBoxes,
       boardRect: { x: boardX, y: boardY, w: boardW, h: boardH },
@@ -922,6 +966,27 @@ export class BoardRenderer {
     bgCtx.lineWidth = 2.0;
     roundRectPath(bgCtx, boardRect.x, boardRect.y, boardRect.w, boardRect.h, 16);
     bgCtx.stroke();
+
+    // 低饱和暖木「喵急送分拣台」微木纹纹理（离屏一次性烘焙，每帧零性能损耗）
+    bgCtx.save();
+    roundRectPath(bgCtx, boardRect.x + 2, boardRect.y + 2, boardRect.w - 4, boardRect.h - 4, 14);
+    bgCtx.clip();
+    bgCtx.strokeStyle = 'rgba(128, 92, 54, 0.065)';
+    bgCtx.lineWidth = 1.2;
+    for (let wy = boardRect.y + 8; wy < boardRect.y + boardRect.h; wy += 16) {
+      bgCtx.beginPath();
+      bgCtx.moveTo(boardRect.x, wy);
+      bgCtx.bezierCurveTo(
+        boardRect.x + boardRect.w * 0.35,
+        wy + ((wy % 32 === 0) ? 2.5 : -2.5),
+        boardRect.x + boardRect.w * 0.7,
+        wy + ((wy % 32 === 0) ? -2.0 : 2.0),
+        boardRect.x + boardRect.w,
+        wy
+      );
+      bgCtx.stroke();
+    }
+    bgCtx.restore();
 
     // 棋盘托盘 1px 顶缘内高光
     bgCtx.strokeStyle = 'rgba(255, 251, 242, 0.62)';
@@ -1250,6 +1315,71 @@ export class BoardRenderer {
           );
           break;
         }
+        case 'tray_evacuated': {
+          ev.movedCats.forEach((cat, idx) => {
+            const br = layout.bufferRects[idx];
+            const sb = layout.slotBoxes[Math.min(idx, layout.slotBoxes.length - 1)]!;
+            if (!br) return;
+            this.flyingAnims.push({
+              catId: cat.id,
+              breed: cat.color,
+              length: cat.length,
+              direction: 'up',
+              fromX: sb.x + sb.w * 0.5,
+              fromY: sb.y + sb.h * 0.5,
+              toX: br.x + br.w * 0.5,
+              toY: br.y + br.h * 0.5,
+              startTimeMs: now + idx * 60,
+              durationMs: 220,
+              skipWiggle: true,
+            });
+          });
+          this.transientPill = {
+            text: '已移至右上缓冲格 · 同色箱到时点它入箱',
+            untilMs: now + 2000,
+          };
+          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
+        case 'buffer_cat_entered_box': {
+          const br = layout.bufferRects[ev.bufferIndex] ?? layout.bufferRects[0];
+          if (br) {
+            this.flyingAnims.push({
+              catId: ev.catId,
+              breed: ev.color,
+              length: 2,
+              direction: 'left',
+              fromX: br.x + br.w * 0.5,
+              fromY: br.y + br.h * 0.5,
+              toX: layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5,
+              toY: layout.activeBoxRect.y + layout.activeBoxRect.h * 0.34,
+              startTimeMs: now,
+              durationMs: 170,
+              skipWiggle: true,
+            });
+          }
+          break;
+        }
+        case 'buffer_cat_rejected': {
+          this.bufferShakeAnims.set(ev.bufferIndex, {
+            startTimeMs: now,
+            durationMs: 320,
+          });
+          this.transientPill = {
+            text: '仅与当前纸箱同色时可点入箱',
+            untilMs: now + 1500,
+          };
+          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
+        case 'move_undone': {
+          this.transientPill = {
+            text: '已撤回上一步',
+            untilMs: now + 1200,
+          };
+          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
       }
     }
   }
@@ -1287,6 +1417,29 @@ export class BoardRenderer {
   hitTestSixthSlotUnlock(clientX: number, clientY: number): boolean {
     if (!this.state || !canPreUnlockSixthSlot(this.state)) return false;
     return this.hitTestSixthSlotBounds(clientX, clientY);
+  }
+
+  /**
+   * 检测是否点击了传送带右侧 2 格临时缓冲槽中的某只猫咪
+   */
+  hitTestBufferSlot(clientX: number, clientY: number): number | null {
+    if (!this.layout || !this.state) return null;
+    const buf = this.state.bufferSlots ?? [];
+    if (buf.length === 0) return null;
+    const { x, y } = this.host.clientToCanvasLogical(clientX, clientY);
+    const pad = 4;
+    for (let i = 0; i < buf.length && i < this.layout.bufferRects.length; i++) {
+      const r = this.layout.bufferRects[i]!;
+      if (
+        x >= r.x - pad &&
+        x <= r.x + r.w + pad &&
+        y >= r.y - pad &&
+        y <= r.y + r.h + pad
+      ) {
+        return i;
+      }
+    }
+    return null;
   }
 
   renderFrame(nowMs: number, force = false): void {
@@ -1353,6 +1506,7 @@ export class BoardRenderer {
     this.drawDivingButts(ctx, nowMs);
     this.drawParticles(ctx);
     this.drawComicFxLayer(ctx, nowMs);
+    this.drawVictoryCelebrationOverlay(ctx, layout, nowMs);
 
     ctx.restore();
   }
@@ -1422,13 +1576,26 @@ export class BoardRenderer {
       }
     }
 
-    const previewStartX = activeBoxRect.x + activeBoxRect.w + 14;
-    const availPreviewW = conveyorRect.x + conveyorRect.w - previewStartX - 8;
+    const hasBufferCats = (state.bufferSlots?.length ?? 0) > 0;
+    const previewStartX = activeBoxRect.x + activeBoxRect.w + 10;
+    const previewRightEdge = hasBufferCats
+      ? (layout.bufferRects[0]?.x ?? conveyorRect.x + conveyorRect.w) - 8
+      : conveyorRect.x + conveyorRect.w - 8;
+    const availPreviewW = Math.max(44, previewRightEdge - previewStartX);
     const upcoming = state.boxes.slice(state.activeBoxIndex + 1);
     const remBoxes = Math.max(0, state.boxes.length - state.activeBoxIndex);
-    const maxPreview = availPreviewW >= 220 ? 3 : availPreviewW >= 146 ? 2 : 1;
-    const previewW = Math.min(104, Math.floor((availPreviewW - 8 * (maxPreview - 1)) / maxPreview));
-    const previewH = Math.max(46, activeBoxRect.h - 16);
+    const maxPreview = hasBufferCats
+      ? 1
+      : availPreviewW >= 220
+        ? 3
+        : availPreviewW >= 146
+          ? 2
+          : 1;
+    const previewW = Math.min(
+      hasBufferCats ? 74 : 104,
+      Math.floor((availPreviewW - 8 * (maxPreview - 1)) / maxPreview)
+    );
+    const previewH = Math.max(44, activeBoxRect.h - 14);
 
     ctx.save();
     ctx.beginPath();
@@ -1539,9 +1706,11 @@ export class BoardRenderer {
 
     ctx.restore();
 
-    // 剩余箱数角标
-    const badgeX = conveyorRect.x + conveyorRect.w - 46;
-    const badgeY = conveyorRect.y + 6;
+    // 剩余箱数角标（缓冲槽激活时左移避让，永不重叠）
+    const badgeX = hasBufferCats
+      ? Math.max(previewStartX, (layout.bufferRects[0]?.x ?? conveyorRect.x + conveyorRect.w) - 46)
+      : conveyorRect.x + conveyorRect.w - 46;
+    const badgeY = conveyorRect.y + 5;
     ctx.fillStyle = 'rgba(92, 63, 35, 0.14)';
     roundRectPath(ctx, badgeX, badgeY, 38, 16, 8);
     ctx.fill();
@@ -1559,8 +1728,102 @@ export class BoardRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillText(`×${remBoxes}`, badgeX + 18, badgeY + 8.5);
 
+    // 零额外纵高 2 格临时缓冲槽：平时隐匿不抢视觉焦点，仅 bufferSlots 非空时亮起承接缓冲猫
+    if (hasBufferCats) {
+      this.drawActiveBufferSlots(ctx, state, layout, nowMs, timeSec);
+    }
+
     // 主箱右上角暖金连击徽章（绝不遮挡棋盘）
     this.drawComboPopup(ctx, layout, nowMs);
+  }
+
+  private drawActiveBufferSlots(
+    ctx: CanvasRenderingContext2D,
+    state: GameState,
+    layout: StageLayoutMetrics,
+    nowMs: number,
+    timeSec: number
+  ): void {
+    const buf = state.bufferSlots ?? [];
+    if (buf.length === 0 || layout.bufferRects.length < 2) return;
+    const activeColor = state.boxes[state.activeBoxIndex]?.color;
+
+    const r0 = layout.bufferRects[0]!;
+    const r1 = layout.bufferRects[1]!;
+    const trayX = r0.x - 4;
+    const trayY = r0.y - 3;
+    const trayW = r1.x + r1.w - r0.x + 8;
+    const trayH = r0.h + 6;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(255, 248, 234, 0.92)';
+    ctx.strokeStyle = '#D98C3E';
+    ctx.lineWidth = 1.5;
+    roundRectPath(ctx, trayX, trayY, trayW, trayH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    for (let i = 0; i < 2; i++) {
+      const r = layout.bufferRects[i]!;
+      const cat = buf[i];
+      const matchesActive = Boolean(cat && activeColor && cat.color === activeColor);
+
+      let shakeX = 0;
+      const shakeAnim = this.bufferShakeAnims.get(i);
+      if (shakeAnim) {
+        const el = nowMs - shakeAnim.startTimeMs;
+        if (el >= shakeAnim.durationMs) {
+          this.bufferShakeAnims.delete(i);
+        } else if (el >= 0) {
+          const t = el / shakeAnim.durationMs;
+          shakeX = Math.sin(t * Math.PI * 5) * (1 - t) * 4;
+        }
+      }
+
+      ctx.save();
+      ctx.translate(shakeX, 0);
+      ctx.fillStyle = matchesActive ? '#F0FAF2' : '#FBF4E6';
+      ctx.strokeStyle = matchesActive
+        ? `rgba(43, 158, 90, ${(0.72 + 0.28 * Math.sin(timeSec * 7)).toFixed(2)})`
+        : '#D1B894';
+      ctx.lineWidth = matchesActive ? 2.2 : 1.3;
+      roundRectPath(ctx, r.x, r.y, r.w, r.h, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      if (cat) {
+        const miniScale = (Math.min(r.w, r.h) / 52) * 0.86;
+        ctx.save();
+        ctx.translate(r.x + r.w * 0.5 + 1.5, r.y + r.h * 0.54);
+        ctx.scale(miniScale, miniScale);
+        drawOrientedTrueCat(ctx, {
+          breed: cat.color,
+          bodyLengthPx: 38,
+          bodyWidthPx: 32,
+          timeSec,
+          phaseSeed: hashSeed(cat.id) % 100,
+          sleeping: false,
+          paperBag: false,
+          airplaneEarsAmount: 0,
+          stretchScaleX: 1,
+          buttWiggleOffsetPx: 0,
+          pawTucked: true,
+          puffedUp: false,
+          rotationAngleRad: 0,
+          isClearPlayable: matchesActive,
+        });
+        ctx.restore();
+
+        if (matchesActive) {
+          ctx.fillStyle = '#2B9E5A';
+          ctx.beginPath();
+          ctx.arc(r.x + r.w - 6, r.y + 6, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+    ctx.restore();
   }
 
   private drawComboPopup(
@@ -1871,6 +2134,8 @@ export class BoardRenderer {
         return '#F57C00';
       case 'blind_conveyor':
         return '#D8A35D';
+      case 'crux':
+        return '#E06D1B';
     }
   }
 
@@ -2075,6 +2340,20 @@ export class BoardRenderer {
       ctx.fill();
 
       if (rem > 0) {
+        // 洞口上方暖米半掀门帘折檐，配合亮金箭头一眼辨认猫咪钻出方向
+        ctx.fillStyle = '#F6E6CA';
+        ctx.strokeStyle = '#3B281B';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(r * 0.42, -r * 0.62);
+        ctx.quadraticCurveTo(r * 0.72, -r * 0.28, r * 0.48, 0);
+        ctx.quadraticCurveTo(r * 0.72, r * 0.28, r * 0.42, r * 0.62);
+        ctx.lineTo(r * 0.26, r * 0.54);
+        ctx.lineTo(r * 0.26, -r * 0.54);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
         // 洞内两只发光猫眼在世界水平坐标系左右并排绘制
         ctx.save();
         ctx.translate(r * 0.14, 0);
@@ -2223,6 +2502,7 @@ export class BoardRenderer {
         pawTucked,
         puffedUp: false,
         rotationAngleRad: catAngle,
+        isClearPlayable: this.clearPlayableCatIds.has(cat.id),
       });
       ctx.restore();
 
@@ -2259,6 +2539,36 @@ export class BoardRenderer {
     timeSec: number
   ): void {
     if (!this.tutorialTarget || state.status !== 'playing') return;
+
+    // 缓冲槽引导：当单步提示指向 bufferSlots 中的同色猫时，直接高亮该缓冲格并指明飞向纸箱
+    if (this.tutorialTarget.bufferIndex !== undefined) {
+      const br = layout.bufferRects[this.tutorialTarget.bufferIndex];
+      if (!br) return;
+      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 6.0);
+      ctx.save();
+      ctx.strokeStyle = `rgba(224, 109, 27, ${(0.75 + pulse * 0.25).toFixed(2)})`;
+      ctx.fillStyle = `rgba(255, 224, 130, ${(0.18 + pulse * 0.14).toFixed(2)})`;
+      ctx.lineWidth = 3;
+      roundRectPath(ctx, br.x - 2, br.y - 2, br.w + 4, br.h + 4, 10);
+      ctx.fill();
+      ctx.stroke();
+      const bx = br.x + br.w * 0.5;
+      const by = br.y + br.h + 13;
+      const label = this.tutorialTarget.badgeText || '点缓冲进箱';
+      ctx.font = '800 10.5px "PingFang SC", system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 14;
+      const pillX = Math.max(8, Math.min(layout.cssWidth - tw - 8, bx - tw * 0.5));
+      ctx.fillStyle = 'rgba(43, 33, 27, 0.92)';
+      roundRectPath(ctx, pillX, by - 9, tw, 18, 9);
+      ctx.fill();
+      ctx.fillStyle = '#FFF8E7';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, pillX + tw * 0.5, by + 0.5);
+      ctx.restore();
+      return;
+    }
+
     const cat = state.cats.find((c) => c.id === this.tutorialTarget!.catId);
     if (!cat) return;
 
@@ -2550,5 +2860,123 @@ export class BoardRenderer {
       drawComicVectorFx(ctx, fx.kind, fx.x, fx.y, p);
     }
     this.comicFxAnims.length = writeIdx;
+  }
+
+  /**
+   * 1.2s 通关高潮演出（纯 Canvas 内自包含，绝不跨画布侵入 DOM 顶栏）：
+   * - 0.16s~0.42s：封箱胶带划过 + 朱砂红「全员已封箱」斜印章弹性砸下
+   * - 0.44s~1.24s：金色星光扩散 + 临时 `+N 小鱼干` 暖金手账胶囊优雅飞起淡出
+   */
+  private drawVictoryCelebrationOverlay(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    nowMs: number
+  ): void {
+    if (!this.victoryCelebration) return;
+    const elapsed = nowMs - this.victoryCelebration.startTimeMs;
+    if (elapsed >= this.victoryCelebration.durationMs) {
+      this.victoryCelebration = null;
+      return;
+    }
+    if (elapsed < 0) return;
+
+    const p = elapsed / this.victoryCelebration.durationMs;
+    const cx = layout.boardRect.x + layout.boardRect.w * 0.5;
+    const cy = layout.boardRect.y + layout.boardRect.h * 0.42;
+
+    // 1. 拉胶带金光条（140ms ~ 420ms）
+    if (p >= 0.11 && p <= 0.42) {
+      const tp = (p - 0.11) / 0.31;
+      const tapeW = Math.min(240, layout.boardRect.w * 0.78) * easeOutCubic(tp);
+      const tapeAlpha = tp > 0.7 ? Math.max(0, 1 - (tp - 0.7) / 0.3) : 0.86;
+      ctx.save();
+      ctx.globalAlpha = tapeAlpha;
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.08);
+      ctx.fillStyle = '#F5A63B';
+      roundRectPath(ctx, -tapeW * 0.5, -13, tapeW, 26, 5);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. 朱砂红「全员已封箱」印章弹性砸下（240ms ~ 1180ms）
+    if (p >= 0.20) {
+      const sp = Math.min(1, (p - 0.20) / 0.22);
+      const stampScale = sp < 1 ? 1.85 - 0.85 * easeOutBack(sp) : 1;
+      const stampAlpha = p > 0.82 ? Math.max(0, 1 - (p - 0.82) / 0.18) : 1;
+      ctx.save();
+      ctx.globalAlpha = stampAlpha;
+      ctx.translate(cx, cy);
+      ctx.rotate(-0.12);
+      ctx.scale(stampScale, stampScale);
+
+      ctx.fillStyle = 'rgba(255, 250, 240, 0.94)';
+      ctx.strokeStyle = '#C62828';
+      ctx.lineWidth = 3.2;
+      roundRectPath(ctx, -84, -30, 168, 60, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(198, 40, 40, 0.55)';
+      roundRectPath(ctx, -78, -24, 156, 48, 7);
+      ctx.stroke();
+
+      ctx.fillStyle = '#C62828';
+      ctx.font = '900 20px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('全员已封箱', 0, -5);
+      ctx.font = '800 10.5px monospace';
+      ctx.fillText('PURR-FECT SEAL', 0, 13);
+      ctx.restore();
+    }
+
+    // 3. 画布内临时 +N 小鱼干 暖金计数胶囊飞入淡出（420ms ~ 1240ms）
+    if (this.victoryCelebration.fishTreatsEarned > 0 && p >= 0.34) {
+      const fp = Math.min(1, (p - 0.34) / 0.66);
+      const easeUp = easeOutCubic(fp);
+      const fy = cy + 54 - easeUp * 42;
+      const fAlpha =
+        fp < 0.16
+          ? fp / 0.16
+          : fp > 0.72
+            ? Math.max(0, 1 - (fp - 0.72) / 0.28)
+            : 1;
+      const label = `小鱼干 +${this.victoryCelebration.fishTreatsEarned}`;
+      ctx.save();
+      ctx.globalAlpha = fAlpha;
+      ctx.font = '900 14px "PingFang SC", system-ui, sans-serif';
+      const tw = ctx.measureText(label).width + 38;
+      const th = 30;
+      const fx = cx - tw * 0.5;
+      ctx.fillStyle = '#FFF8E6';
+      ctx.strokeStyle = '#DF7B24';
+      ctx.lineWidth = 2;
+      roundRectPath(ctx, fx, fy - th * 0.5, tw, th, 15);
+      ctx.fill();
+      ctx.stroke();
+
+      // 左侧矢量小鱼图标
+      ctx.fillStyle = '#F5A63B';
+      ctx.strokeStyle = '#7A4315';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(fx + 16, fy, 6.2, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(fx + 21, fy);
+      ctx.lineTo(fx + 25.5, fy - 3.4);
+      ctx.lineTo(fx + 25.5, fy + 3.4);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#8C4308';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, fx + 30, fy + 0.5);
+      ctx.restore();
+    }
   }
 }

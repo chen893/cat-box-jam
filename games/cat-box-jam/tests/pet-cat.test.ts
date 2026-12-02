@@ -1,10 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LOUNGE_CATS } from '@cat-box-jam/core';
 import {
+  CONTAINER_SKINS,
+  LOUNGE_CATS,
+  MAIN_LEVELS,
+  createGameState,
+  evacuateTrayCats,
+} from '@cat-box-jam/core';
+import {
+  BoardRenderer,
   CAT_CARD_HEIGHT,
   CAT_CARD_WIDTH,
+  RECEIPT_HEIGHT,
+  RECEIPT_WIDTH,
+  drawCatContainerBox,
+  drawCatExpressReceipt,
   drawCatPolaroidCard,
   PetCatRenderer,
+  resolveContainerBreedRemark,
   type BoardCanvasHost,
   type CanvasLike,
 } from '@cat-box-jam/render';
@@ -136,13 +148,13 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     expect(lastPurrCall?.[0]).toBe(0);
   });
 
-  it('全部 14 种花色（含招财锦鲤）渲染、投喂小鱼干高潮与极端 dt / NaN 触控输入下零崩溃', () => {
+  it('全部 15 种花色（含招财锦鲤与蜜桃奶酥）渲染、投喂小鱼干高潮与极端 dt / NaN 触控输入下零崩溃', () => {
     const onClimaxMeow = vi.fn();
     const renderer = new PetCatRenderer(createStubCanvas(), createStubHost(), {
       onClimaxMeow,
     });
 
-    expect(LOUNGE_CATS.length).toBe(14);
+    expect(LOUNGE_CATS.length).toBe(15);
     for (const cat of LOUNGE_CATS) {
       renderer.setCat(cat.id);
       renderer.renderFrame(1 / 60);
@@ -248,9 +260,9 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     }
   });
 
-  it('14 只猫咪平滑覆盖全 6 章 60 关，且 3:4 拍立得分享卡兼容预留章与真实太阳码注入', () => {
+  it('15 只猫咪平滑覆盖全 6 章 60 关与 7 日签限定，且 3:4 拍立得/面单兼容印章、全 7 种容器与太阳码注入', () => {
     expect(LOUNGE_CATS.map((c) => c.unlockCompletedLevels)).toEqual([
-      0, 0, 0, 1, 3, 6, 10, 15, 20, 25, 30, 38, 48, 60,
+      0, 0, 0, 1, 3, 6, 10, 15, 20, 25, 30, 38, 48, 60, 0,
     ]);
 
     const canvas = createStubCanvas();
@@ -276,5 +288,111 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
         miniProgramCodeImage: platform === 'wechat-game' ? fakeCode : null,
       });
     }
+
+    // 全部 7 种容器皮肤绘制与面单渲染（验证 featuredCatId/stampCatId 不再遮蔽 resolveContainerBreedRemark）
+    expect(CONTAINER_SKINS.length).toBe(7);
+    const drawnTextsBySkin: Record<string, string[]> = {};
+    const lv1 = MAIN_LEVELS[0]!;
+    for (const skin of CONTAINER_SKINS) {
+      drawCatContainerBox(ctx, {
+        x: 20,
+        y: 20,
+        w: 120,
+        h: 96,
+        skin: skin.id,
+        color: 'orange',
+        filled: 2,
+        capacity: 3,
+        isActive: true,
+        sealProgress01: 0,
+        timeSec: 1.2,
+      });
+
+      const texts: string[] = [];
+      const receiptCtx = new Proxy(
+        {
+          fillText: (text: string) => {
+            texts.push(String(text));
+          },
+          measureText: () => ({ width: 40 }),
+          createLinearGradient: () => ({ addColorStop: () => {} }),
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+        },
+        {
+          get(target, prop) {
+            if (prop in target) return target[prop as keyof typeof target];
+            return () => {};
+          },
+        }
+      ) as unknown as CanvasRenderingContext2D;
+
+      drawCatExpressReceipt(receiptCtx, {
+        level: lv1,
+        moveCount: 12,
+        attemptCount: 1,
+        revivesUsed: 0,
+        containerSkin: skin.id,
+        completedDateText: '2026-12-02',
+        featuredCatId: 'peach_mochi',
+        stampCatId: 'peach_mochi',
+        stampMaxedHeart: true,
+        platform: 'wechat-game',
+        miniProgramCodeImage: fakeCode,
+        winStreak: 5,
+      });
+      drawnTextsBySkin[skin.id] = texts;
+      expect(resolveContainerBreedRemark(skin.id, 'orange', 1).length).toBeGreaterThan(4);
+    }
+
+    // 验证即使同时传入 featuredCatId，不同容器皮肤的面单备注依然命中对应皮肤的专属梗而不是被固定文案短路
+    expect(drawnTextsBySkin.felt_nest).not.toEqual(drawnTextsBySkin.lucky_pouch);
+    expect(
+      drawnTextsBySkin.air_fryer?.some((t) => t.includes('180度') || t.includes('焦糖') || t.includes('内胆'))
+    ).toBe(true);
+    expect(RECEIPT_WIDTH).toBe(720);
+    expect(RECEIPT_HEIGHT).toBe(960);
+  });
+
+  it('BoardRenderer 小屏像素预算（320x568 & 375x667 承载 8x9 盘面）与暂存位命中检测', () => {
+    const lv60 = MAIN_LEVELS[MAIN_LEVELS.length - 1]!;
+    expect(lv60.cols).toBe(8);
+    expect(lv60.rows).toBe(9);
+
+    const checkViewport = (width: number, height: number, minCell: number) => {
+      const host: BoardCanvasHost = {
+        ...createStubHost(),
+        getLogicalSize: () => ({ width, height }),
+      };
+      const renderer = new BoardRenderer(createStubCanvas(), host);
+      const state = createGameState(lv60);
+      renderer.setState(state);
+      const layout = renderer.getLayout()!;
+      expect(layout.cellSize).toBeGreaterThanOrEqual(minCell);
+      expect(layout.bufferRects.length).toBe(2);
+      // 暂存位为空时命中检测返回 null
+      const r0 = layout.bufferRects[0]!;
+      expect(renderer.hitTestBufferSlot(r0.x + r0.w * 0.5, r0.y + r0.h * 0.5)).toBeNull();
+      // 模拟移出 2 猫到暂存位后可精准命中
+      const stateWithSlots = {
+        ...state,
+        slots: [
+          { id: 'c1', color: 'orange' as const, length: 2 as const },
+          { id: 'c2', color: 'void' as const, length: 2 as const },
+        ],
+      };
+      const ev = evacuateTrayCats(stateWithSlots, 2);
+      expect(ev.changed).toBe(true);
+      expect(ev.state.bufferSlots.length).toBe(2);
+      renderer.setState(ev.state);
+      expect(renderer.hitTestBufferSlot(r0.x + r0.w * 0.5, r0.y + r0.h * 0.5)).toBe(0);
+      const r1 = layout.bufferRects[1]!;
+      expect(renderer.hitTestBufferSlot(r1.x + r1.w * 0.5, r1.y + r1.h * 0.5)).toBe(1);
+      renderer.triggerVictoryCelebration(25);
+      renderer.renderFrame(host.now());
+      renderer.stopLoop();
+    };
+
+    checkViewport(375, 667, 34);
+    checkViewport(320, 568, 28);
   });
 });

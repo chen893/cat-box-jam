@@ -27,9 +27,17 @@ export interface ReceiptPosterInput {
   footerBrandText?: string;
   confession?: MatchConfession | null;
   featuredCatId?: LoungeCatId;
+  /** 结算面单右侧猫猫印章主子（独立于 featuredCatId，换用后即时重绘面单） */
+  stampCatId?: LoungeCatId;
+  /** 该印章主子是否已喂满爱心（满心叠加金边亲签勋章环） */
+  stampMaxedHeart?: boolean;
   featuredCatImage?: CanvasImageSource | null;
+  /** 预留微信小程序太阳码贴图位（仅在非 xhs 平台且传入有效图像时绘制） */
+  miniProgramCodeImage?: CanvasImageSource | null;
+  platform?: 'web' | 'xhs' | 'wechat-game';
   blameNoteCleared?: boolean;
   allMainCleared?: boolean;
+  winStreak?: number;
 }
 
 function hashSeed(text: string): number {
@@ -77,41 +85,80 @@ function resolvePackingStatusText(input: ReceiptPosterInput): string {
   return '一命零救场';
 }
 
-function resolveContainerBreedRemark(
+function getImgDims(
+  img: CanvasImageSource | null | undefined
+): { w: number; h: number } | null {
+  if (!img || typeof img !== 'object') return null;
+  const a = img as { naturalWidth?: number; naturalHeight?: number; width?: number; height?: number; complete?: boolean };
+  if (a.complete === false) return null;
+  const w = Number(a.naturalWidth || a.width || 0);
+  const h = Number(a.naturalHeight || a.height || 0);
+  return w > 0 && h > 0 ? { w, h } : null;
+}
+
+export function resolveContainerBreedRemark(
   skin: ContainerSkinId,
-  dominantBreed: CatBreedId
+  dominantBreed: CatBreedId,
+  seedNum = 0
 ): string {
   const breedName = BREED_META[dominantBreed].name;
+  const pick = (list: readonly string[]): string =>
+    list[Math.abs(seedNum) % list.length]!;
+
   switch (skin) {
     case 'air_fryer':
       if (dominantBreed === 'orange') {
-        return '180度焦糖大橘吐司 · 切勿倒置';
+        return pick([
+          '180度焦糖大橘吐司 · 切勿倒置',
+          '大橘已烤出酥脆双下巴 · 轻拿轻放',
+          '焦糖蜜橘特快内胆 · 刚出炉烫手',
+        ]);
       }
       if (dominantBreed === 'void') {
-        return '180度焦香玄猫吐司 · 并非烤糊';
+        return pick([
+          '180度焦香玄猫吐司 · 并非烤糊',
+          '黑芝麻流心内胆件 · 请勿摇晃',
+        ]);
       }
-      if (dominantBreed === 'calico') {
-        return '180度脆皮三花吐司 · 刚出炉烫手';
-      }
-      return `180度液态${breedName}吐司 · 切勿倒置`;
+      return pick([
+        `180度液态${breedName}吐司 · 切勿倒置`,
+        `金黄酥脆${breedName}特快 · 请备冻干签收`,
+      ]);
     case 'open_laptop':
-      if (dominantBreed === 'void') {
-        return '收件人键盘已被玄猫踩出 Ctrl+Alt+喵';
-      }
-      return '收件人电脑已被踩出 Ctrl+Alt+喵';
+      return pick([
+        `收件人电脑已被${breedName}踩出 Ctrl+Alt+喵`,
+        `${breedName}正趴在暖风口帮您狂按 Enter`,
+        '严禁合盖 · 内含正在替您写周报的主子',
+      ]);
     case 'supermarket_bag':
-      return '内含哗啦啦响袋诱捕件 · 一拎就响';
+      return pick([
+        `内含哗啦啦响袋${breedName} · 一拎就打呼噜`,
+        '超市特供响袋诱捕件 · 拆袋请备罐头',
+        `${breedName}拒绝离开塑料袋 · 建议连袋签收`,
+      ]);
     case 'torn_shoebox':
-      if (dominantBreed === 'orange') {
-        return '明明小两号硬要塞满的液态大橘';
-      }
-      return '明明小两号硬要塞满的液态猫';
+      return pick([
+        `明明小两号硬要塞满的液态${breedName}`,
+        `${breedName}已将破角运动鞋盒撑成圆吐司`,
+        '高密度压缩鞋盒件 · 开盖小心毛团弹出',
+      ]);
+    case 'felt_nest':
+      return pick([
+        `软糯毛毡猫窝件 · ${breedName}一坐就不想出窝`,
+        `暖绒绒毛毡特快 · 内含满电呼噜声`,
+      ]);
+    case 'lucky_pouch':
+      return pick([
+        `招财金绳特快袋 · ${breedName}替你把好运塞满`,
+        `旺运锦袋封口完毕 · 今日打包逢抽必顺`,
+      ]);
     case 'standard_carton':
     default:
-      if (dominantBreed === 'orange') {
-        return '内含高纯度大橘液态吐司 · 请备冻干签收';
-      }
-      return '内含高纯度液态猫吐司 · 请备冻干签收';
+      return pick([
+        `内含高纯度${breedName}液态吐司 · 请备冻干签收`,
+        `${breedName}已主动钻箱就位 · 封箱胶带已贴牢`,
+        `特快瓦楞老家件 · 开箱即收获呼噜一团`,
+      ]);
   }
 }
 
@@ -319,15 +366,16 @@ export function drawCatExpressReceipt(
     input.level.cats.length +
     input.level.tunnels.reduce((acc, t) => acc + t.queue.length, 0);
 
+  const resolvedStampCatId = input.stampCatId ?? input.featuredCatId;
   ctx.fillStyle = '#221E1D';
   ctx.textAlign = 'left';
-  ctx.font = `900 26px ${sansFont}`;
+  ctx.font = `900 28px ${sansFont}`;
   const lvBadge =
     input.level.levelNumber > 0 ? `主线 Lv.${input.level.levelNumber}` : '每日残局';
-  const infoTextMaxW = input.featuredCatId ? innerW - 144 : innerW - 44;
+  const infoTextMaxW = resolvedStampCatId ? innerW - 144 : innerW - 44;
   ctx.fillText(`${lvBadge} · 《${input.level.title}》`, innerX + 22, infoY + 16, infoTextMaxW);
 
-  ctx.font = `600 19px ${sansFont}`;
+  ctx.font = `700 20px ${sansFont}`;
   ctx.fillStyle = '#4E433B';
   ctx.fillText(
     `装载规格：${input.level.cols}×${input.level.rows} 盘面  |  共封 ${input.level.boxes.length} 箱 (${totalCats} 只真猫)`,
@@ -337,17 +385,30 @@ export function drawCatExpressReceipt(
   );
   ctx.fillText(`使用容器：【${skinSpec.name}】`, innerX + 22, infoY + 88, infoTextMaxW);
 
-  // 右侧「见证招牌主子」圆章（100% 同画风粗线手绘头像，与下方盘面猫彻底统一）
-  if (input.featuredCatId) {
-    const catSpec = getLoungeCatSpec(input.featuredCatId);
+  // 右侧「猫猫亲签印章」圆章（支持独立 stampCatId 与满心金边勋章环）
+  if (resolvedStampCatId) {
+    const catSpec = getLoungeCatSpec(resolvedStampCatId);
     const badgeCx = innerX + innerW - 68;
     const badgeCy = infoY + 46;
     ctx.save();
-    drawLoungeCatAvatar(ctx, input.featuredCatId, badgeCx, badgeCy, 42);
-    ctx.fillStyle = '#3A281E';
-    ctx.font = `800 12px ${sansFont}`;
+    if (input.stampMaxedHeart) {
+      ctx.strokeStyle = '#E08B1F';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.arc(badgeCx, badgeCy, 47, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    drawLoungeCatAvatar(ctx, resolvedStampCatId, badgeCx, badgeCy, 42);
+    ctx.fillStyle = input.stampMaxedHeart ? '#B8540A' : '#3A281E';
+    ctx.font = `800 12.5px ${sansFont}`;
     ctx.textAlign = 'center';
-    ctx.fillText(`见证·${catSpec.name}`, badgeCx, badgeCy + 54);
+    ctx.fillText(
+      input.stampMaxedHeart ? `满心印·${catSpec.name}` : `印章·${catSpec.name}`,
+      badgeCx,
+      badgeCy + 55
+    );
     ctx.restore();
   }
 
@@ -462,19 +523,24 @@ export function drawCatExpressReceipt(
     ctx.fillText(`${BREED_META[breed].name} ×${count}`, cx, cy + 46, cardSpan * 0.82);
   });
 
-  // 7. 底部容器×猫种联动梗备注 + 哈气吐槽 + 动态朱砂红质检方章
+  // 7. 底部容器×猫种动态备注（修复被 featuredCatId 短路覆盖的 Bug）+ 哈气/亲签备注 + 动态朱砂红质检方章/太阳码
   const footerY = portraitAreaY + 196;
   drawDashedRule(footerY);
 
-  const remarkText = input.featuredCatId
-    ? getLoungeCatSpec(input.featuredCatId).receiptRemark
-    : resolveContainerBreedRemark(input.containerSkin, dominantBreed);
-  const leftTextMaxW = innerW - 196;
+  const remarkSeed = hashSeed(`${input.level.id}:${input.moveCount}:${input.containerSkin}`);
+  const remarkText = resolveContainerBreedRemark(
+    input.containerSkin,
+    dominantBreed,
+    remarkSeed
+  );
+  const hasRealMpCode =
+    input.platform !== 'xhs' && getImgDims(input.miniProgramCodeImage) !== null;
+  const leftTextMaxW = innerW - (hasRealMpCode ? 216 : 196);
 
   ctx.fillStyle = '#221E1D';
-  ctx.font = `800 18px ${sansFont}`;
+  ctx.font = `800 19.5px ${sansFont}`;
   ctx.textAlign = 'left';
-  ctx.fillText(`备注：${remarkText}`, innerX + 22, footerY + 34, leftTextMaxW);
+  ctx.fillText(`备注：${remarkText}`, innerX + 22, footerY + 32, leftTextMaxW);
 
   const drawDateLine = (dy: number, fontSize: number): void => {
     let cursorX = innerX + 22;
@@ -492,7 +558,11 @@ export function drawCatExpressReceipt(
     cursorX += ctx.measureText(input.completedDateText).width;
 
     ctx.font = `600 ${fontSize}px ${sansFont}`;
-    const brandText = input.footerBrandText ?? '猫猫钻纸箱';
+    const brandText =
+      input.footerBrandText ??
+      (input.platform === 'xhs'
+        ? '小红书搜「猫猫钻纸箱」'
+        : '微信小游戏 · 猫猫钻纸箱');
     const suffix = ` | ${brandText}`;
     const remainingW = Math.max(40, maxRight - cursorX);
     ctx.fillText(suffix, cursorX, dy, remainingW);
@@ -500,44 +570,74 @@ export function drawCatExpressReceipt(
 
   if (blockedCount >= 3) {
     ctx.fillStyle = '#A63A14';
-    ctx.font = `700 15px ${sansFont}`;
+    ctx.font = `700 15.5px ${sansFont}`;
     ctx.fillText(
       `验视记录：被哈气 ${blockedCount} 次，建议备好小鱼干防身`,
       innerX + 22,
       footerY + 66,
       leftTextMaxW
     );
-    drawDateLine(footerY + 98, 14.5);
+    drawDateLine(footerY + 98, 15);
+  } else if (resolvedStampCatId) {
+    const stampSpec = getLoungeCatSpec(resolvedStampCatId);
+    ctx.fillStyle = '#7A5634';
+    ctx.font = `700 15.5px ${sansFont}`;
+    ctx.fillText(stampSpec.receiptRemark, innerX + 22, footerY + 66, leftTextMaxW);
+    drawDateLine(footerY + 98, 15);
   } else {
-    drawDateLine(footerY + 74, 15);
+    drawDateLine(footerY + 74, 15.5);
   }
 
-  // 动态朱砂红斜章（置于右下留白区，绝不遮挡左侧备注与花色肖像）
-  const stamp = resolveStampBadge(input);
-  ctx.save();
-  ctx.translate(innerX + innerW - 94, footerY + 60);
-  ctx.rotate(-0.14);
-  ctx.strokeStyle = '#C62828';
-  ctx.fillStyle = 'rgba(198, 40, 40, 0.09)';
-  ctx.lineWidth = 3.4;
-  roundRectPath(ctx, -74, -30, 148, 60, 9);
-  ctx.fill();
-  ctx.stroke();
+  // 右下留白区：若注入了正式微信小程序太阳码则绘制太阳码圆框，否则绘制动态朱砂红斜章
+  if (hasRealMpCode && input.miniProgramCodeImage) {
+    const codeCx = innerX + innerW - 74;
+    const codeCy = footerY + 62;
+    const codeR = 46;
+    ctx.save();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#C9B190';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(codeCx, codeCy, codeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(codeCx, codeCy, codeR - 4, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(
+      input.miniProgramCodeImage,
+      codeCx - (codeR - 4),
+      codeCy - (codeR - 4),
+      (codeR - 4) * 2,
+      (codeR - 4) * 2
+    );
+    ctx.restore();
+  } else {
+    const stamp = resolveStampBadge(input);
+    ctx.save();
+    ctx.translate(innerX + innerW - 94, footerY + 60);
+    ctx.rotate(-0.14);
+    ctx.strokeStyle = '#C62828';
+    ctx.fillStyle = 'rgba(198, 40, 40, 0.09)';
+    ctx.lineWidth = 3.4;
+    roundRectPath(ctx, -74, -30, 148, 60, 9);
+    ctx.fill();
+    ctx.stroke();
 
-  // 内圈细印线，增强传统朱砂印章质感
-  ctx.lineWidth = 1.1;
-  ctx.strokeStyle = 'rgba(198, 40, 40, 0.55)';
-  roundRectPath(ctx, -68, -24, 136, 48, 6);
-  ctx.stroke();
+    ctx.lineWidth = 1.1;
+    ctx.strokeStyle = 'rgba(198, 40, 40, 0.55)';
+    roundRectPath(ctx, -68, -24, 136, 48, 6);
+    ctx.stroke();
 
-  ctx.fillStyle = '#C62828';
-  ctx.font = `900 20px ${sansFont}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(stamp.title, 0, -7);
-  ctx.font = '800 11.5px monospace';
-  ctx.fillText(stamp.subtitle, 0, 13);
-  ctx.restore();
+    ctx.fillStyle = '#C62828';
+    ctx.font = `900 20px ${sansFont}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stamp.title, 0, -7);
+    ctx.font = '800 11.5px monospace';
+    ctx.fillText(stamp.subtitle, 0, 13);
+    ctx.restore();
+  }
 }
 
 /**

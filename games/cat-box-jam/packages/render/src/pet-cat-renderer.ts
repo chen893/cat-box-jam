@@ -89,6 +89,12 @@ const VARIANT_TINT_MAP: Partial<Record<LoungeCatId, VariantTintSpec>> = {
     compositeOp: 'source-atop',
     tintAlpha: 0.34,
   },
+  peach_mochi: {
+    baseId: 'ragdoll_cat',
+    tintColor: '#FFB8A8',
+    compositeOp: 'source-atop',
+    tintAlpha: 0.24,
+  },
 };
 
 function getImageDimensions(

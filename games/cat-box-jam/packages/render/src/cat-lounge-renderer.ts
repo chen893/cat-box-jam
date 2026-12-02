@@ -271,6 +271,19 @@ function drawFaceCoatMarkings(
       ctx.globalAlpha = 1;
       break;
     }
+    case 'peach_mochi': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.arc(-r * 0.5, -r * 0.3, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = spec.furSecondaryHex ?? '#F7C99E';
+      ctx.beginPath();
+      ctx.arc(r * 0.48, -r * 0.24, r * 0.36, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      break;
+    }
     default:
       break;
   }
@@ -686,6 +699,27 @@ export class CatLoungeRenderer {
       roundRectPath(ctx, -halfW - 4, rimY - 12, boxW + 8, 28, 12);
       ctx.fill();
       ctx.stroke();
+    } else if (this.containerSkin === 'felt_nest') {
+      // 毛毡猫窝双猫耳靠背
+      ctx.fillStyle = '#F2E3CA';
+      for (const sx of [-1, 1] as const) {
+        ctx.beginPath();
+        ctx.moveTo(sx * (halfW - 44), rimY + 4);
+        ctx.quadraticCurveTo(sx * (halfW - 18), rimY - 36, sx * (halfW - 2), rimY + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    } else if (this.containerSkin === 'lucky_pouch') {
+      // 招财快递袋金色抽绳双耳
+      ctx.strokeStyle = '#F2BD3E';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(-halfW + 30, rimY - 4, 18, Math.PI, 0);
+      ctx.arc(halfW - 30, rimY - 4, 18, Math.PI, 0);
+      ctx.stroke();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.8;
     } else {
       // 瓦楞纸箱 / 运动鞋盒向外摊开的两侧后翻盖
       const flapFill = this.containerSkin === 'torn_shoebox' ? '#DF7460' : '#EAC591';
@@ -950,6 +984,38 @@ export class CatLoungeRenderer {
       ctx.fillRect(x + 4, y + 28, boxW - 8, 14);
       ctx.fillStyle = '#FFF7EA';
       ctx.fillRect(x + 26, y + 33, boxW - 52, 4);
+    } else if (this.containerSkin === 'felt_nest') {
+      // 毛毡猫窝主体
+      ctx.fillStyle = '#EBD9BE';
+      roundRectPath(ctx, x - 2, y + 2, boxW + 4, boxH - 2, 22);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.save();
+      ctx.strokeStyle = '#9C7B56';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([6, 5]);
+      roundRectPath(ctx, x + 8, y + 12, boxW - 16, boxH - 22, 14);
+      ctx.stroke();
+      ctx.restore();
+    } else if (this.containerSkin === 'lucky_pouch') {
+      // 招财快递袋主体
+      ctx.fillStyle = '#C9382C';
+      roundRectPath(ctx, x + 2, y, boxW - 4, boxH, 18);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#F5C451';
+      ctx.fillRect(x + 4, y + 18, boxW - 8, 6);
+      ctx.beginPath();
+      ctx.arc(0, y + 44, 15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#9A2319';
+      ctx.font = '900 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('旺', 0, y + 45);
     } else {
       // 经典暖牛皮瓦楞纸箱 + 标志性橙色封箱胶带
       const bodyGrad = ctx.createLinearGradient(0, y, 0, y + boxH);

@@ -153,6 +153,8 @@ export interface TrueCatDrawOptions {
   pawTucked: boolean;
   puffedUp: boolean;
   rotationAngleRad?: number;
+  /** 当前盘面无阻挡且可直接点按出发的猫咪：柔和轮廓提亮 */
+  isClearPlayable?: boolean;
 }
 
 /**
@@ -177,6 +179,7 @@ export function drawOrientedTrueCat(
     pawTucked,
     puffedUp,
     rotationAngleRad = 0,
+    isClearPlayable = false,
   } = opts;
 
   ctx.save();
@@ -270,13 +273,18 @@ export function drawOrientedTrueCat(
     ctx.fillText('?', 0, 0.5);
     ctx.restore();
 
-    ctx.fillStyle = '#FFE082';
+    // 提亮纸袋猫方向箭头：亮奶金底 + 暖棕描边，深浅棋盘均一眼辨认朝向
+    ctx.fillStyle = '#FFF3A8';
+    ctx.strokeStyle = '#5C3816';
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(halfL * 0.76, 0);
-    ctx.lineTo(halfL * 0.48, -halfW * 0.32);
-    ctx.lineTo(halfL * 0.48, halfW * 0.32);
+    ctx.moveTo(halfL * 0.8, 0);
+    ctx.lineTo(halfL * 0.44, -halfW * 0.36);
+    ctx.lineTo(halfL * 0.44, halfW * 0.36);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
     ctx.restore();
     return;
@@ -423,6 +431,18 @@ export function drawOrientedTrueCat(
   traceBodyPath();
   ctx.fill();
 
+  // 当前无阻挡可出发猫柔和暖金轮廓提亮（极轻克制，一眼扫出可点猫不杂乱）
+  if (isClearPlayable && !sleeping && !taped && !puffedUp) {
+    const glowPulse = 0.52 + 0.24 * Math.sin(timeSec * 4.2 + phaseSeed);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 245, 200, ${glowPulse.toFixed(2)})`;
+    ctx.lineWidth = 4.6;
+    ctx.lineJoin = 'round';
+    traceBodyPath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 5. 真猫品种头臀斑纹 + 背脊奶油高光弧 + 针织小肚兜
   ctx.save();
   ctx.clip();
@@ -437,11 +457,12 @@ export function drawOrientedTrueCat(
     ctx.arc(-halfL * 0.62, halfW * 0.48 + rumpY, halfW * 0.58, 0, Math.PI * 2);
     ctx.fill();
   } else if (breed === 'cow') {
+    // 奶牛猫经典额头八字刘海 + 臀背黑白奶牛斑（紧贴纯白躯干零配色错位）
     ctx.fillStyle = meta.furAccentHex;
     ctx.beginPath();
-    ctx.arc(eyeX + halfW * 0.08, -halfW * 0.44, halfW * 0.45, 0, Math.PI * 2);
-    ctx.arc(eyeX + halfW * 0.08, halfW * 0.44, halfW * 0.45, 0, Math.PI * 2);
-    ctx.arc(-halfL * 0.68, rumpY, halfW * 0.54, 0, Math.PI * 2);
+    ctx.ellipse(earBaseX - halfW * 0.04, -halfW * 0.44, halfW * 0.46, halfW * 0.36, -0.25, 0, Math.PI * 2);
+    ctx.ellipse(earBaseX - halfW * 0.02, halfW * 0.46, halfW * 0.42, halfW * 0.34, 0.25, 0, Math.PI * 2);
+    ctx.ellipse(-halfL * 0.68, halfW * 0.14 + rumpY, halfW * 0.56, halfW * 0.48, 0.12, 0, Math.PI * 2);
     ctx.fill();
   } else if (breed === 'siamese') {
     ctx.fillStyle = meta.furAccentHex;
@@ -449,15 +470,26 @@ export function drawOrientedTrueCat(
     ctx.ellipse(eyeX + halfW * 0.14, 0, halfW * 0.45, halfW * 0.52, 0, 0, Math.PI * 2);
     ctx.fill();
   } else if (breed === 'orange') {
+    // 大橘额头经典三道 M 字虎斑 + 臀侧柔和对称虎斑短纹（横竖向严格贴合猫脊不歪斜）
     const browStartX = earBaseX + halfW * 0.02;
     const browEndX = Math.max(browStartX + 2.2, eyeX - halfW * 0.14);
     ctx.strokeStyle = meta.furAccentHex;
-    ctx.lineWidth = 2.1;
+    ctx.lineWidth = 2.0;
     ctx.lineCap = 'round';
     for (const sy of [-0.24, 0, 0.24]) {
       ctx.beginPath();
       ctx.moveTo(browStartX, sy * halfW);
       ctx.lineTo(browEndX, sy * halfW);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(196, 102, 20, 0.52)';
+    ctx.lineWidth = Math.max(1.8, halfW * 0.11);
+    for (const bx of [-halfL * 0.64, -halfL * 0.8]) {
+      ctx.beginPath();
+      ctx.moveTo(bx, -halfW * 0.72 + rumpY * 0.6);
+      ctx.lineTo(bx + halfW * 0.06, -halfW * 0.34 + rumpY * 0.4);
+      ctx.moveTo(bx, halfW * 0.72 + rumpY * 0.6);
+      ctx.lineTo(bx + halfW * 0.06, halfW * 0.34 + rumpY * 0.4);
       ctx.stroke();
     }
   }
@@ -996,6 +1028,28 @@ const CONTAINER_SKIN_PALETTE: Record<
     closedLidFill: '#F7ECDA',
     flapFill: '#FFF6E8',
   },
+  felt_nest: {
+    bodyTop: '#F3E5D0',
+    bodyMid: '#E8D5B9',
+    bodyBottom: '#D7BF9D',
+    innerTop: '#4A3626',
+    innerBottom: '#6E523B',
+    rimStroke: '#8E6D4B',
+    topHighlight: 'rgba(255, 252, 244, 0.58)',
+    closedLidFill: '#ECDCC4',
+    flapFill: '#F1E3CC',
+  },
+  lucky_pouch: {
+    bodyTop: '#DC4B3E',
+    bodyMid: '#C7382C',
+    bodyBottom: '#A6281E',
+    innerTop: '#33100C',
+    innerBottom: '#591F18',
+    rimStroke: '#7A1B14',
+    topHighlight: 'rgba(255, 224, 150, 0.45)',
+    closedLidFill: '#D44134',
+    flapFill: '#E05245',
+  },
 };
 
 /**
@@ -1083,6 +1137,38 @@ export function drawCatContainerBox(
       ctx.arc(x + w * 0.22, y + 1.2, 8.2, Math.PI * 1.12, Math.PI * 1.88);
       ctx.arc(x + w * 0.78, y + 1.2, 8.2, Math.PI * 1.12, Math.PI * 1.88);
       ctx.stroke();
+    } else if (skin === 'felt_nest') {
+      // 毛毡猫窝：顶部左右两只圆润毛毡猫耳形窝沿剪影
+      ctx.fillStyle = palette.flapFill;
+      ctx.strokeStyle = palette.rimStroke;
+      ctx.lineWidth = 1.6;
+      for (const ex of [x + w * 0.22, x + w * 0.78]) {
+        ctx.beginPath();
+        ctx.moveTo(ex - 9, y + 4);
+        ctx.quadraticCurveTo(ex, y - 10, ex + 9, y + 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#F3B6AE';
+        ctx.beginPath();
+        ctx.moveTo(ex - 4.5, y + 3);
+        ctx.quadraticCurveTo(ex, y - 4, ex + 4.5, y + 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = palette.flapFill;
+      }
+    } else if (skin === 'lucky_pouch') {
+      // 招财快递袋：顶部左右金色束口抽绳双耳
+      ctx.strokeStyle = '#F5C451';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(x + w * 0.26, y + 1, 7.5, Math.PI, 0);
+      ctx.arc(x + w * 0.74, y + 1, 7.5, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#FFE28A';
+      ctx.beginPath();
+      ctx.arc(x + w * 0.5, y + 1, 3.2, 0, Math.PI * 2);
+      ctx.fill();
     } else if (skin !== 'air_fryer') {
       ctx.fillStyle = palette.flapFill;
       ctx.strokeStyle = palette.rimStroke;
@@ -1216,6 +1302,24 @@ export function drawCatContainerBox(
     ctx.fillStyle = '#FFB74D';
     ctx.beginPath();
     ctx.arc(x + w - (isActive ? 13 : 9), y + h - (isActive ? 9.5 : 8), isActive ? 2.6 : 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (skin === 'felt_nest') {
+    // 毛毡猫窝底部温柔虚线针脚与圆润绒球边
+    ctx.strokeStyle = 'rgba(138, 102, 66, 0.36)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3.5, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x + 6, y + h - 8);
+    ctx.lineTo(x + w - 6, y + h - 8);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (skin === 'lucky_pouch') {
+    // 招财快递袋底部双金线锦边 + 金色吉币印记
+    ctx.fillStyle = 'rgba(245, 196, 81, 0.45)';
+    ctx.fillRect(x + 4, y + h - 10, w - 8, 2);
+    ctx.fillStyle = '#FFD966';
+    ctx.beginPath();
+    ctx.arc(x + w - (isActive ? 14 : 10), y + h - 6, 3.2, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
