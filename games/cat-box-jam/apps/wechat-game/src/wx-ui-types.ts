@@ -1105,3 +1105,45 @@ export function drawHeartIcon(
   }
   ctx.restore();
 }
+
+export function drawIconReceiptShare(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  size = 18,
+  color = WX_INK
+): void {
+  withIcon24(ctx, cx, cy, size, color, () => {
+    ctx.fillStyle = '#FFF9EE';
+    ctx.beginPath();
+    ctx.moveTo(5.2, 3.6);
+    ctx.lineTo(18.8, 3.6);
+    ctx.lineTo(18.8, 20.6);
+    ctx.lineTo(16.2, 18.8);
+    ctx.lineTo(14.0, 20.6);
+    ctx.lineTo(12.0, 18.8);
+    ctx.lineTo(10.0, 20.6);
+    ctx.lineTo(7.8, 18.8);
+    ctx.lineTo(5.2, 20.6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#9C7B5C';
+    ctx.lineWidth = 1.75;
+    ctx.beginPath();
+    ctx.moveTo(8.2, 8.3);
+    ctx.lineTo(15.6, 8.3);
+    ctx.moveTo(8.2, 11.7);
+    ctx.lineTo(13.2, 11.7);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FF9933';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(15.2, 14.8, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+}

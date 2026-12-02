@@ -48,12 +48,13 @@ export function drawVestIcon(
   icon: 'fish' | 'paw' | 'yarn' | 'clover' | 'moon',
   cx: number,
   cy: number,
-  r: number
+  r: number,
+  colorHex = '#FFFFFF'
 ): void {
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.strokeStyle = '#FFFFFF';
+  ctx.fillStyle = colorHex;
+  ctx.strokeStyle = colorHex;
   ctx.lineWidth = Math.max(1.4, r * 0.22);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -1376,33 +1377,32 @@ export function drawCatContainerBox(
     ctx.lineTo(mouthX + mouthW - 4, mouthY + mouthH + 0.6);
     ctx.stroke();
 
-    const eyePairs = Math.max(1, filled);
-    const colorPhase = BOX_EYE_COLOR_PHASE[color];
-    for (let i = 0; i < eyePairs; i++) {
-      const slotX =
-        filled === 0
-          ? x + w * 0.5
-          : x + 16 + ((w - 32) * (i + 0.5)) / Math.max(1, capacity);
-      const ey = mouthY + mouthH * 0.54;
-      const blinkSeed = phaseOffset * 2.17 + colorPhase + i * 1.43;
-      const blinkPeriod = 3.9 + Math.abs(Math.sin(blinkSeed * 1.31)) * 1.8;
-      const initialPhase =
-        Math.abs(Math.cos(blinkSeed * 2.07)) * (blinkPeriod - 0.45);
-      const blinkLocal = (timeSec + initialPhase) % blinkPeriod;
-      const blink = timeSec > 0 && blinkLocal > blinkPeriod - 0.16 ? 0.22 : 1;
+    if (filled > 0) {
+      const colorPhase = BOX_EYE_COLOR_PHASE[color];
+      for (let i = 0; i < filled; i++) {
+        const slotX =
+          x + 16 + ((w - 32) * (i + 0.5)) / Math.max(1, capacity);
+        const ey = mouthY + mouthH * 0.54;
+        const blinkSeed = phaseOffset * 2.17 + colorPhase + i * 1.43;
+        const blinkPeriod = 3.9 + Math.abs(Math.sin(blinkSeed * 1.31)) * 1.8;
+        const initialPhase =
+          Math.abs(Math.cos(blinkSeed * 2.07)) * (blinkPeriod - 0.45);
+        const blinkLocal = (timeSec + initialPhase) % blinkPeriod;
+        const blink = timeSec > 0 && blinkLocal > blinkPeriod - 0.16 ? 0.22 : 1;
 
-      ctx.fillStyle = i < filled ? meta.eyeHex : 'rgba(255, 240, 153, 0.48)';
-      ctx.beginPath();
-      ctx.ellipse(slotX - 4, ey, 2.6, 2.4 * blink, 0, 0, Math.PI * 2);
-      ctx.ellipse(slotX + 4, ey, 2.6, 2.4 * blink, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (blink > 0.5 && i < filled) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.fillStyle = meta.eyeHex;
         ctx.beginPath();
-        ctx.arc(slotX - 4.7, ey - 0.8, 0.85, 0, Math.PI * 2);
-        ctx.arc(slotX + 3.3, ey - 0.8, 0.85, 0, Math.PI * 2);
+        ctx.ellipse(slotX - 4, ey, 2.6, 2.4 * blink, 0, 0, Math.PI * 2);
+        ctx.ellipse(slotX + 4, ey, 2.6, 2.4 * blink, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        if (blink > 0.5) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.beginPath();
+          ctx.arc(slotX - 4.7, ey - 0.8, 0.85, 0, Math.PI * 2);
+          ctx.arc(slotX + 3.3, ey - 0.8, 0.85, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
   }

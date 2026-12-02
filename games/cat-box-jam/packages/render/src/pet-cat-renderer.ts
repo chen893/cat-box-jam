@@ -516,16 +516,9 @@ export class PetCatRenderer {
     this.climaxTimer = 2.6;
     this.climaxCount += 1;
     this.treatFlyProgress = 0;
-    this.treatBubbleTimer = 2.4;
-    const phrases = [
-      '咔嚓咔嚓！今天必连封',
-      '太香啦！好运值拉满',
-      '喵呜～再来一条小鱼干',
-    ];
-    this.treatBubbleText =
-      this.catId === 'lucky_koi'
-        ? '锦鲤赐福！开箱必大顺'
-        : phrases[this.treatFeedCount % phrases.length]!;
+    this.treatBubbleTimer = 2.0;
+    const phrases = ['咔嚓咔嚓！', '喵呜~', '呼噜呼噜~'];
+    this.treatBubbleText = phrases[this.treatFeedCount % phrases.length]!;
     this.treatFeedCount += 1;
 
     const { cx, cy, scale } = this.computeTransform();
@@ -914,6 +907,9 @@ export class PetCatRenderer {
     const { cx, cy, scale } = this.computeTransform();
     const breath = Math.sin(this.timeSec * 2.0) * 1.8;
 
+    // 暖阳亚麻软垫背景（有背景图时柔和铺底，无图时自动绘暖米手账光晕）
+    this.drawCoverBackground(ctx, w, h, cx, cy);
+
     ctx.save();
     ctx.translate(cx, cy + this.swapBounceY);
     ctx.scale(scale, scale);
@@ -1166,7 +1162,8 @@ export class PetCatRenderer {
         break;
       }
       case 'calico':
-      case 'lucky_koi': {
+      case 'lucky_koi':
+      case 'peach_mochi': {
         ctx.fillStyle = spec.furAccentHex;
         ctx.beginPath();
         ctx.ellipse(4, -34, 42, 34, -0.1, 0, Math.PI * 2);
@@ -1437,7 +1434,8 @@ export class PetCatRenderer {
         break;
       }
       case 'calico':
-      case 'lucky_koi': {
+      case 'lucky_koi':
+      case 'peach_mochi': {
         ctx.fillStyle = spec.furAccentHex;
         ctx.beginPath();
         ctx.arc(-r * 0.56, -r * 0.26, r * 0.52, 0, Math.PI * 2);

@@ -1,4 +1,5 @@
 import {
+  GAME_COPY,
   MemoryStorageAdapter,
   XHS_PLATFORM_POLICY,
   type StorageAdapter,
@@ -153,12 +154,14 @@ export function createXhsPlatformHost(): H5PlatformHost {
         // 版本低于 9.49/9.55 时静默沿用 CSS env(safe-area-inset-top)
       }
     },
-    async saveReceiptImage(dataUrl: string, _filename: string): Promise<SaveReceiptResult> {
+    async saveReceiptImage(dataUrl: string, filename: string): Promise<SaveReceiptResult> {
       const bridge = getXhsBridge();
+      const isPolaroid = filename.includes('polaroid');
+      const okMsg = isPolaroid ? GAME_COPY.savePolaroidOk : GAME_COPY.saveReceiptOk;
       if (!bridge || typeof bridge.saveImageToPhotosAlbum !== 'function') {
         return {
           ok: false,
-          message: '当前环境不支持直存相册，请长按面单保存',
+          message: GAME_COPY.saveNoPermission,
         };
       }
       return new Promise<SaveReceiptResult>((resolve) => {
@@ -166,17 +169,17 @@ export function createXhsPlatformHost(): H5PlatformHost {
           bridge.saveImageToPhotosAlbum!({
             filePath: dataUrl,
             base64: dataUrl,
-            success: () => resolve({ ok: true, message: '面单已保存到相册' }),
+            success: () => resolve({ ok: true, message: okMsg }),
             fail: () =>
               resolve({
                 ok: false,
-                message: '未获相册权限，可长按面单保存后继续游戏',
+                message: GAME_COPY.saveNoPermission,
               }),
           });
         } catch {
           resolve({
             ok: false,
-            message: '保存失败，可长按面单保存后继续游戏',
+            message: GAME_COPY.saveNoPermission,
           });
         }
       });

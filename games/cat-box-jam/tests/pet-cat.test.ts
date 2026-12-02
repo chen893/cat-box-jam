@@ -16,7 +16,6 @@ import {
   drawCatExpressReceipt,
   drawCatPolaroidCard,
   PetCatRenderer,
-  resolveContainerBreedRemark,
   type BoardCanvasHost,
   type CanvasLike,
 } from '@cat-box-jam/render';
@@ -189,7 +188,7 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     expect(Number.isFinite(snap.bodyAspectRatio)).toBe(true);
   });
 
-  it('注入厚涂毛绒分层位图后自动切换 28 条带弹簧形变模式并覆盖全 14 只花色', () => {
+  it('注入厚涂毛绒分层位图后自动切换 28 条带弹簧形变模式并覆盖全 15 只花色', () => {
     const drawImageSpy = vi.fn();
     const ctx = new Proxy(
       {
@@ -249,10 +248,8 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     renderer.renderFrame(1 / 60);
 
     expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(true);
-    // 至少包含背景(1) + 28 条带猫咪网格(28) + 针织手掌(1) = 30 次 drawImage
     expect(drawImageSpy.mock.calls.length).toBeGreaterThanOrEqual(30);
 
-    // 遍历全部 14 只花色（7 只直绘原生厚涂位图 + 7 只离屏色阶映射花色），全部命中厚涂模式且零异常
     for (const cat of LOUNGE_CATS) {
       renderer.setCat(cat.id);
       renderer.renderFrame(1 / 60);
@@ -260,10 +257,9 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     }
   });
 
-  it('15 只猫咪平滑覆盖全 6 章 60 关与 7 日签限定，且 3:4 拍立得/面单兼容印章、全 7 种容器与太阳码注入', () => {
-    expect(LOUNGE_CATS.map((c) => c.unlockCompletedLevels)).toEqual([
-      0, 0, 0, 1, 3, 6, 10, 15, 20, 25, 30, 38, 48, 60, 0,
-    ]);
+  it('15 只猫咪纯单机平滑覆盖全 6 章 60 关与 7 日签限定，3:4 拍立得/面单兼容全 7 种容器与太阳码注入', () => {
+    expect(LOUNGE_CATS.length).toBe(15);
+    expect(LOUNGE_CATS.filter((c) => c.exclusiveSource === 'checkin_day7')).toHaveLength(1);
 
     const canvas = createStubCanvas();
     canvas.width = CAT_CARD_WIDTH;
@@ -280,18 +276,15 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     for (const platform of ['web', 'xhs', 'wechat-game'] as const) {
       drawCatPolaroidCard(ctx, {
         catId: 'lucky_koi',
-        stationRankTitle: '金牌装猫官',
+        stationRankTitle: '猫箱大师',
         completedMainCount: 18,
-        stationCode: 'MJ-H2P5-GL',
         dateText: '2026-11-30',
         platform,
         miniProgramCodeImage: platform === 'wechat-game' ? fakeCode : null,
       });
     }
 
-    // 全部 7 种容器皮肤绘制与面单渲染（验证 featuredCatId/stampCatId 不再遮蔽 resolveContainerBreedRemark）
     expect(CONTAINER_SKINS.length).toBe(7);
-    const drawnTextsBySkin: Record<string, string[]> = {};
     const lv1 = MAIN_LEVELS[0]!;
     for (const skin of CONTAINER_SKINS) {
       drawCatContainerBox(ctx, {
@@ -340,15 +333,10 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
         miniProgramCodeImage: fakeCode,
         winStreak: 5,
       });
-      drawnTextsBySkin[skin.id] = texts;
-      expect(resolveContainerBreedRemark(skin.id, 'orange', 1).length).toBeGreaterThan(4);
+      // 面单严禁包含反玩法的「通关步数」与洋泾浜副标
+      expect(texts.some((t) => t.includes('通关步数'))).toBe(false);
+      expect(texts.some((t) => t.includes('CLUTCH MASTER'))).toBe(false);
     }
-
-    // 验证即使同时传入 featuredCatId，不同容器皮肤的面单备注依然命中对应皮肤的专属梗而不是被固定文案短路
-    expect(drawnTextsBySkin.felt_nest).not.toEqual(drawnTextsBySkin.lucky_pouch);
-    expect(
-      drawnTextsBySkin.air_fryer?.some((t) => t.includes('180度') || t.includes('焦糖') || t.includes('内胆'))
-    ).toBe(true);
     expect(RECEIPT_WIDTH).toBe(720);
     expect(RECEIPT_HEIGHT).toBe(960);
   });

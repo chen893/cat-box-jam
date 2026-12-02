@@ -136,6 +136,12 @@ export const SVG_ICONS = {
     <circle cx="17.4" cy="9.4" r="1.1" fill="#E85A4F" stroke="none"/>
   </svg>`,
 
+  receiptShare: `<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="#4A2E1B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5.5 3.5h13v17l-2.2-1.6-2.1 1.6-2.2-1.6-2.2 1.6-2.1-1.6-2.2 1.6v-17z" fill="#FFFDF6"/>
+    <path d="M8.5 8h7M8.5 11.5h5" stroke="#8A6443" stroke-width="1.8"/>
+    <circle cx="15" cy="14.2" r="2.2" fill="#FF8C38" stroke="#4A2E1B" stroke-width="1.5"/>
+  </svg>`,
+
   undoStep: `<svg viewBox="0 0 26 26" width="22" height="22" fill="none" stroke="#4A2E1B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <circle cx="13" cy="13" r="10.5" fill="#BEE4FF"/>
     <path d="M10.2 8.4L6.6 11.8l3.6 3.4" stroke="#1E6091" stroke-width="2.5"/>

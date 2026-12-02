@@ -18,10 +18,7 @@ export interface MatchConfession {
 }
 
 /**
- * 从单步引擎事件批次提炼“本局猫的口供”：
- * - 单步双封箱（一指触发多猫回流连封）
- * - 撞臀/路过唤醒睡猫
- * - 牛皮纸盲袋首次探头
+ * 从单步引擎事件批次提炼本局高光瞬间（短句克制，无审讯腔或竞品串台词）
  */
 export function extractMoveConfession(
   events: readonly GameEvent[]
@@ -34,7 +31,7 @@ export function extractMoveConfession(
   let bumped: Extract<GameEvent, { type: 'cat_blocked_bump' }> | null = null;
 
   for (let i = 0; i < events.length; i++) {
-    const ev = events[i];
+    const ev = events[i]!;
     if (ev.type === 'box_sealed') sealedEvents.push(ev);
     else if (ev.type === 'cat_entered_box' && ev.fromSlotIndex !== undefined) {
       slotEnteredEvents.push(ev);
@@ -44,56 +41,49 @@ export function extractMoveConfession(
     else if (ev.type === 'cat_blocked_bump' && !bumped) bumped = ev;
   }
 
-  // 1. 最高光：单步连封 2+ 箱（如一指点暹罗封箱，紧接着垫上大橘自动涌入再封一箱）
   if (sealedEvents.length >= 2) {
-    const actorBreed: CatBreedId = slidOut ? slidOut.color : sealedEvents[0].color;
+    const actorBreed: CatBreedId = slidOut ? slidOut.color : sealedEvents[0]!.color;
     const actorName = BREED_META[actorBreed].name;
     const chainBreed: CatBreedId =
       slotEnteredEvents.length > 0
-        ? slotEnteredEvents[0].color
-        : sealedEvents[1].color;
-    const chainName = BREED_META[chainBreed].name;
+        ? slotEnteredEvents[0]!.color
+        : sealedEvents[1]!.color;
     const chainBreeds: CatBreedId[] = [actorBreed];
     for (let i = 0; i < slotEnteredEvents.length && chainBreeds.length < 4; i++) {
-      chainBreeds.push(slotEnteredEvents[i].color);
+      chainBreeds.push(slotEnteredEvents[i]!.color);
     }
     if (chainBreeds.length === 1) {
       chainBreeds.push(chainBreed);
     }
 
-    const catReply =
-      slotEnteredEvents.length >= 2
-        ? `${chainName}口供：箱门一开，我们${slotEnteredEvents.length}只自己就上车了`
-        : `${chainName}口供：前箱一合，我们顺势把下箱也封了`;
-
     return {
       kind: 'double_seal',
       priority: 100 + sealedEvents.length * 5 + slotEnteredEvents.length,
       badgeTag: `一指${sealedEvents.length}连封`,
-      headline: `站长口供：我只点了一只${actorName}`,
-      catReply,
+      headline: `点出${actorName}，连续封满 ${sealedEvents.length} 箱`,
+      catReply: '前箱刚合盖，后面几只顺势钻进新箱',
       actorBreed,
       chainBreeds,
       chainCount: slotEnteredEvents.length + (slidOut ? 1 : 0),
     };
   }
 
-  // 2. 撞臀或擦肩唤醒睡猫
   if (wokeEvents.length > 0) {
-    const actorBreed: CatBreedId = slidOut ? slidOut.color : 'orange';
-    const byBump = bumped !== null || wokeEvents[0].reason === 'bumped';
+    const actorBreed: CatBreedId = slidOut
+      ? slidOut.color
+      : sealedEvents[0]?.color ?? 'orange';
+    const byBump = bumped !== null || wokeEvents[0]!.reason === 'bumped';
     const headline = byBump
-      ? '站长口供：不小心怼了一下前排猫屁股'
-      : `站长口供：只是让${BREED_META[actorBreed].name}从睡猫旁溜过`;
-    const catReply =
-      wokeEvents.length >= 2
-        ? `睡猫口供：谁吵醒本喵的？连惊醒${wokeEvents.length}只！`
-        : '睡猫口供：刚梦到小鱼干，就被一屁股顶醒了';
+      ? `轻撞叫醒 ${wokeEvents.length} 只睡猫`
+      : `顺路叫醒 ${wokeEvents.length} 只睡猫`;
+    const catReply = byBump
+      ? '刚睡着就被轻轻碰醒了'
+      : '旁边一动静，睡猫立马睁眼';
 
     return {
       kind: 'wake_chain',
       priority: 70 + wokeEvents.length * 3,
-      badgeTag: wokeEvents.length >= 2 ? `连环惊醒×${wokeEvents.length}` : '屁股闹钟',
+      badgeTag: wokeEvents.length >= 2 ? `连醒 ${wokeEvents.length} 猫` : '叫醒睡猫',
       headline,
       catReply,
       actorBreed,
@@ -102,16 +92,15 @@ export function extractMoveConfession(
     };
   }
 
-  // 3. 钻纸袋盲猫首次探头亮色
   if (revealedEvents.length > 0) {
-    const revealBreed = revealedEvents[0].color;
+    const revealBreed = revealedEvents[0]!.color;
     const revealName = BREED_META[revealBreed].name;
     return {
       kind: 'paper_bag_peek',
       priority: 55 + revealedEvents.length * 2,
-      badgeTag: '盲袋开盒',
-      headline: '站长口供：清开前路顺手验了个牛皮纸袋',
-      catReply: `${revealName}口供：藏不住了，是我探头啦！`,
+      badgeTag: '纸袋探头',
+      headline: `清开前路，纸袋里探出${revealName}`,
+      catReply: '藏不住了，是我探头啦',
       actorBreed: revealBreed,
       chainBreeds: [revealBreed],
       chainCount: revealedEvents.length,
@@ -128,9 +117,9 @@ export function createClutchConfession(
   return {
     kind: 'clutch_escape',
     priority: 85,
-    badgeTag: '4/5 丝血反杀',
-    headline: '站长口供：猫垫都闪红灯了硬是没爆仓',
-    catReply: `${name}口供：差一厘米翻车，全靠本喵丝滑钻箱`,
+    badgeTag: '极限过关',
+    headline: '猫垫只剩 1 格，稳稳清场过关',
+    catReply: `差一点就满垫，${name}刚好钻进箱`,
     actorBreed: dominantBreed,
     chainBreeds: [dominantBreed],
     chainCount: 1,

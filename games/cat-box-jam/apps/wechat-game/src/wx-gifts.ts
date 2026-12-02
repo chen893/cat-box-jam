@@ -1,213 +1,18 @@
-import {
-  MAIN_LEVELS,
-  SHARE_GIFT_MILESTONES,
-  type LoungeCatId,
-} from '@cat-box-jam/core';
-import {
-  drawCatContainerBox,
-  drawLoungeCatAvatar,
-  roundRectPath,
-} from '@cat-box-jam/render';
-import type { GameSessionController } from '@cat-box-jam/session';
+import { MAIN_LEVELS, type LoungeCatId } from '@cat-box-jam/core';
+import { drawLoungeCatAvatar, roundRectPath } from '@cat-box-jam/render';
+import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
 import {
   drawGameModalFrame,
   drawIconBackChevron,
-  drawIconFishTreat,
-  drawIconGiftBox,
   drawIconMedal,
   drawIconStampSeal,
   drawTactilePill,
-  drawTiltedStamp,
   WX_INK,
   WX_INK_DEEP,
   wxFont,
   type HitRect,
 } from './wx-ui-types.ts';
-
-export interface WxGiftsModalParams {
-  ctx: CanvasRenderingContext2D;
-  metrics: WxHostMetrics;
-  session: GameSessionController;
-  onShareGiftCard: () => void;
-  onClose: () => void;
-}
-
-/**
- * 驿站礼盒（1 键分享即领：彻底告别假单号、输入框和文字墙，3 档大彩绘宝箱直给）
- */
-export function renderWxGiftsModal(
-  params: WxGiftsModalParams,
-  buttons: HitRect[]
-): void {
-  const { ctx, metrics, session, onShareGiftCard, onClose } = params;
-  const status = session.getShareGiftStatus();
-  const claimed = Math.min(3, status.claimedCount);
-
-  const cardW = Math.min(340, metrics.windowWidth - 24);
-  const cardH = 312;
-  const cardX = Math.round((metrics.windowWidth - cardW) * 0.5);
-  const cardY = Math.max(
-    metrics.topSafePx + 24,
-    Math.round((metrics.windowHeight - cardH) * 0.5)
-  );
-
-  drawGameModalFrame(
-    ctx,
-    metrics.windowWidth,
-    metrics.windowHeight,
-    cardX,
-    cardY,
-    cardW,
-    cardH,
-    '驿站礼盒',
-    buttons,
-    onClose
-  );
-
-  // 顶部双胶囊（小鱼干总数 & 进度 N/3）
-  const chipY = cardY + 34;
-  const chipW = 92;
-  const chipH = 28;
-  const chipGap = 12;
-  const chipStartX = cardX + (cardW - (chipW * 2 + chipGap)) * 0.5;
-
-  const drawChip = (
-    x: number,
-    text: string,
-    drawIcon: (ix: number, iy: number) => void
-  ): void => {
-    ctx.fillStyle = '#FFF7E6';
-    ctx.strokeStyle = '#C9A678';
-    ctx.lineWidth = 1.8;
-    roundRectPath(ctx, x, chipY, chipW, chipH, 14);
-    ctx.fill();
-    ctx.stroke();
-    ctx.font = wxFont(900, 12.5);
-    const tw = ctx.measureText(text).width;
-    const sx = x + (chipW - (18 + 5 + tw)) * 0.5;
-    drawIcon(sx + 9, chipY + chipH * 0.5);
-    ctx.fillStyle = WX_INK_DEEP;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, sx + 22, chipY + chipH * 0.5 + 0.5);
-  };
-
-  drawChip(chipStartX, `×${status.fishTreats}`, (ix, iy) =>
-    drawIconFishTreat(ctx, ix, iy, 18, WX_INK)
-  );
-  drawChip(chipStartX + chipW + chipGap, `${claimed}/3`, (ix, iy) =>
-    drawIconGiftBox(ctx, ix, iy, 17, WX_INK)
-  );
-
-  // 3 列大彩绘礼盒陈列卡（小鱼干 ×4 / 招财快递袋 / 招财锦鲤大头像）
-  const padX = 16;
-  const colGap = 8;
-  const colW = (cardW - padX * 2 - colGap * 2) / 3;
-  const colH = 148;
-  const gridY = chipY + chipH + 14;
-
-  SHARE_GIFT_MILESTONES.forEach((m, idx) => {
-    const cx = cardX + padX + idx * (colW + colGap);
-    const reached = status.claimedCount >= m.requiredFriends;
-    const isNext = !reached && status.claimedCount + 1 === m.requiredFriends;
-
-    ctx.fillStyle = reached ? '#3F8A50' : isNext ? '#B55209' : '#B89464';
-    roundRectPath(ctx, cx, gridY + 3.5, colW, colH, 17);
-    ctx.fill();
-
-    ctx.fillStyle = reached ? '#EAF8EC' : isNext ? '#FFF2D6' : '#FFFDF8';
-    ctx.strokeStyle = reached ? '#4EA862' : isNext ? '#EA731D' : '#C2A074';
-    ctx.lineWidth = isNext ? 2.2 : 1.8;
-    roundRectPath(ctx, cx, gridY, colW, colH, 17);
-    ctx.fill();
-    ctx.stroke();
-
-    const midX = cx + colW * 0.5;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = isNext ? '#C64B00' : '#8A6443';
-    ctx.font = wxFont(900, 10.5);
-    ctx.fillText(`第 ${m.requiredFriends} 次`, midX, gridY + 16);
-
-    const artY = gridY + 62;
-    if (m.unlockContainerId) {
-      drawCatContainerBox(ctx, {
-        x: midX - 24,
-        y: artY - 19,
-        w: 48,
-        h: 38,
-        color: 'orange',
-        capacity: 3,
-        filled: 1,
-        isActive: false,
-        sealProgress01: 0,
-        skin: m.unlockContainerId,
-        timeSec: 0,
-      });
-    } else if (m.unlockCatId) {
-      ctx.strokeStyle = '#D97706';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(midX, artY, 24, 0, Math.PI * 2);
-      ctx.stroke();
-      drawLoungeCatAvatar(ctx, m.unlockCatId, midX, artY, 23);
-    } else {
-      drawIconFishTreat(ctx, midX - 6, artY - 4, 28, WX_INK);
-      drawIconFishTreat(ctx, midX + 7, artY + 6, 28, WX_INK);
-    }
-
-    const titleText = m.unlockContainerId
-      ? '招财快递袋'
-      : m.unlockCatId
-        ? '招财锦鲤'
-        : `小鱼干 ×${m.fishTreats}`;
-    ctx.fillStyle = WX_INK_DEEP;
-    ctx.font = wxFont(900, 12);
-    ctx.fillText(titleText, midX, gridY + 114);
-
-    if (m.unlockContainerId || m.unlockCatId) {
-      ctx.fillStyle = '#C65300';
-      ctx.font = wxFont(900, 10.5);
-      ctx.fillText(`鱼干 ×${m.fishTreats}`, midX, gridY + 132);
-    }
-
-    if (reached) {
-      drawTiltedStamp(ctx, midX, gridY + colH * 0.5, '已领');
-    }
-  });
-
-  // 底部 1 键分享主钮
-  const sendBtn = {
-    x: cardX + 20,
-    y: cardY + cardH - 58,
-    w: cardW - 40,
-    h: 44,
-  };
-  const allDone = claimed >= 3;
-  if (!allDone) {
-    buttons.push({ ...sendBtn, action: onShareGiftCard });
-  }
-  drawTactilePill(
-    ctx,
-    sendBtn.x,
-    sendBtn.y,
-    sendBtn.w,
-    sendBtn.h,
-    22,
-    allDone ? 'muted' : 'primary',
-    allDone
-  );
-  ctx.fillStyle = allDone ? '#7A6856' : '#FFFFFF';
-  ctx.font = wxFont(900, 15.5);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(
-    allDone ? '已全部领完' : `分享给好友 (${claimed}/3)`,
-    sendBtn.x + sendBtn.w * 0.5,
-    sendBtn.y + sendBtn.h * 0.5 + 0.5
-  );
-}
 
 export interface WxArchiveModalParams {
   ctx: CanvasRenderingContext2D;
@@ -220,7 +25,7 @@ export interface WxArchiveModalParams {
 }
 
 /**
- * 驿站档案（丝带标头 + 3 格核心大数字 + 猫猫印章收藏盒）
+ * 猫箱档案（丝带标头 + 3 格核心大数字 + 猫猫印章收藏盒）
  */
 export function renderWxArchiveModal(
   params: WxArchiveModalParams,
@@ -268,7 +73,7 @@ export function renderWxArchiveModal(
     cardY,
     cardW,
     cardH,
-    '驿站档案',
+    GAME_COPY.modalArchiveTitle,
     buttons,
     onClose
   );

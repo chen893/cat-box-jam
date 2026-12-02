@@ -1,6 +1,6 @@
-import { LEVEL_CHAPTERS, MAIN_LEVELS } from '@cat-box-jam/core';
+import { getDailyLevel, LEVEL_CHAPTERS, MAIN_LEVELS } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
-import type { GameSessionController } from '@cat-box-jam/session';
+import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
 import {
   drawGameModalFrame,
@@ -57,35 +57,40 @@ export function renderWxLevelSelectModal(
     cardY,
     cardW,
     cardH,
-    '选择关卡',
+    GAME_COPY.modalLevelsTitle,
     buttons,
     onClose
   );
 
-  // 每日残局快捷条
+  // 今日残局快捷条
   const padX = 16;
   const dailyY = cardY + 34;
   const dailyH = 44;
+  const todayDailyDone = session.getSave().completedLevelIds.includes(getDailyLevel().id);
   drawTactilePill(ctx, cardX + padX, dailyY, cardW - padX * 2, dailyH, 14, 'sunny', false);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = WX_INK_DEEP;
   ctx.font = wxFont(900, 13.5);
-  ctx.fillText('今日每日残局', cardX + padX + 14, dailyY + dailyH * 0.5 + 0.5);
+  ctx.fillText(GAME_COPY.dailyModeName, cardX + padX + 14, dailyY + dailyH * 0.5 + 0.5);
 
   const dailyBtn = {
-    x: cardX + cardW - padX - 76,
+    x: cardX + cardW - padX - 80,
     y: dailyY + 7,
-    w: 66,
+    w: 70,
     h: 30,
   };
   buttons.push({ ...dailyBtn, action: onLaunchDaily });
   drawTactilePill(ctx, dailyBtn.x, dailyBtn.y, dailyBtn.w, dailyBtn.h, 12, 'primary', false);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = wxFont(900, 12);
+  ctx.font = wxFont(900, 11.5);
   ctx.textAlign = 'center';
-  ctx.fillText('挑战', dailyBtn.x + dailyBtn.w * 0.5, dailyBtn.y + dailyBtn.h * 0.5 + 0.5);
+  ctx.fillText(
+    todayDailyDone ? GAME_COPY.levelDailyReplay : GAME_COPY.levelDailyPlay,
+    dailyBtn.x + dailyBtn.w * 0.5,
+    dailyBtn.y + dailyBtn.h * 0.5 + 0.5
+  );
 
   // 6 章节 3×2 标签
   const tabY = dailyY + dailyH + 12;
@@ -144,7 +149,6 @@ export function renderWxLevelSelectModal(
     const isDone = completedIds.includes(lv.id);
     const isCurrent = !session.isDaily() && currentLevel.levelNumber === lv.levelNumber;
     const isCrux = lv.tier === 'crux';
-    const bestMoves = isDone ? session.getLevelBestMoves(lv.levelNumber) : null;
 
     if (isUnlocked) {
       buttons.push({
@@ -203,7 +207,7 @@ export function renderWxLevelSelectModal(
       ctx.font = wxFont(900, 8.5);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('急', gx + cellW - 5, gy + 5.5);
+      ctx.fillText(GAME_COPY.levelCruxBadge, gx + cellW - 5, gy + 5.5);
     }
 
     ctx.textAlign = 'center';
@@ -215,11 +219,7 @@ export function renderWxLevelSelectModal(
     if (isDone) {
       ctx.fillStyle = '#24783C';
       ctx.font = wxFont(900, 9.5);
-      ctx.fillText(
-        bestMoves !== null ? `${bestMoves}步` : '已通',
-        gx + cellW * 0.5,
-        gy + cellH * 0.77
-      );
+      ctx.fillText(GAME_COPY.levelCleared, gx + cellW * 0.5, gy + cellH * 0.77);
     } else if (!isUnlocked) {
       drawIconLockGold(ctx, gx + cellW * 0.5, gy + cellH * 0.76, 13, '#8B7762');
     }

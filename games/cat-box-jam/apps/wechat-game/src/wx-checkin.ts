@@ -3,7 +3,7 @@ import {
   drawLoungeCatAvatar,
   roundRectPath,
 } from '@cat-box-jam/render';
-import type { GameSessionController } from '@cat-box-jam/session';
+import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
 import {
   drawGameModalFrame,
@@ -52,7 +52,7 @@ export function renderWxCheckInModal(
     cardY,
     cardW,
     cardH,
-    '7 日签到',
+    GAME_COPY.modalCheckInTitle,
     buttons,
     onClose
   );
@@ -106,7 +106,7 @@ export function renderWxCheckInModal(
         skin: item.unlockContainerId,
         timeSec: 0,
       });
-    } else if (item.fishTreats >= 3) {
+    } else if (item.fishTreats >= 2) {
       drawIconFishTreat(ctx, rx + cellW * 0.5 - 5, ry + 40, 26, WX_INK);
       drawIconFishTreat(ctx, rx + cellW * 0.5 + 7, ry + 46, 26, WX_INK);
     } else {
@@ -163,15 +163,21 @@ export function renderWxCheckInModal(
   ctx.textAlign = 'left';
   ctx.fillStyle = '#A84E14';
   ctx.font = wxFont(900, 10.5);
-  ctx.fillText('第 7 天 · 限定主子', d7X + 70, d7Y + 19);
+  ctx.fillText('第 7 天 · 限定猫咪', d7X + 70, d7Y + 19);
   ctx.fillStyle = WX_INK_DEEP;
   ctx.font = wxFont(900, 15.5);
   ctx.fillText('蜜桃奶酥', d7X + 70, d7Y + 40);
 
-  drawIconFishTreat(ctx, d7X + 79, d7Y + 58, 17, WX_INK);
-  ctx.fillStyle = '#A84700';
-  ctx.font = wxFont(900, 12.5);
-  ctx.fillText(`×${day7.fishTreats}`, d7X + 91, d7Y + 58.5);
+  if (day7.fishTreats > 0) {
+    drawIconFishTreat(ctx, d7X + 79, d7Y + 58, 17, WX_INK);
+    ctx.fillStyle = '#A84700';
+    ctx.font = wxFont(900, 12.5);
+    ctx.fillText(`×${day7.fishTreats}`, d7X + 91, d7Y + 58.5);
+  } else {
+    ctx.fillStyle = '#A84700';
+    ctx.font = wxFont(900, 11.5);
+    ctx.fillText('入住猫房', d7X + 70, d7Y + 58.5);
+  }
 
   if (d7Claimed) {
     drawTiltedStamp(ctx, d7X + d7W - 34, d7Y + d7H * 0.5, '已领');
@@ -212,9 +218,9 @@ export function renderWxCheckInModal(
   ctx.textBaseline = 'middle';
   const btnText =
     status.nextDay === null
-      ? '7 日奖励已全领'
+      ? GAME_COPY.checkInAllDone
       : canClaim
-        ? `领取第 ${status.nextDay} 天`
-        : '明日再来';
+        ? GAME_COPY.checkInClaimButton(status.nextDay)
+        : GAME_COPY.checkInTomorrowButton;
   ctx.fillText(btnText, btnRect.x + btnRect.w * 0.5, btnRect.y + btnRect.h * 0.5 + 0.5);
 }

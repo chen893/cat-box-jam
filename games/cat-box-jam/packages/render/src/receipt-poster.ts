@@ -55,21 +55,21 @@ export function resolveStampBadge(input: ReceiptPosterInput): {
 } {
   const blocked = input.blockedCount ?? 0;
   if (input.isDaily || input.level.levelNumber === 0) {
-    return { title: '今日已签收', subtitle: 'DAILY PASSED' };
+    return { title: '今日已签收', subtitle: '今日残局' };
   }
   if (input.level.levelNumber === 60 && input.allMainCleared !== false) {
-    return { title: '总仓大满贯', subtitle: 'ALL CLEAR' };
+    return { title: '全关大满贯', subtitle: '圆满通关' };
   }
   if (input.clutchEscape && input.revivesUsed === 0) {
-    return { title: '极限卡点王', subtitle: 'CLUTCH MASTER' };
+    return { title: '极限卡点王', subtitle: '惊险过关' };
   }
   if (input.revivesUsed === 0 && blocked === 0) {
-    return { title: '液态猫大师', subtitle: 'PURR-FECT' };
+    return { title: '一气呵成', subtitle: '顺滑封箱' };
   }
   if (input.revivesUsed > 0) {
-    return { title: '差点爆仓', subtitle: 'SAVED IN TIME' };
+    return { title: '险些满垫', subtitle: '救场过关' };
   }
-  return { title: '金牌装猫官', subtitle: 'CAT PACKER PASS' };
+  return { title: '顺利封箱', subtitle: '全部装箱' };
 }
 
 function resolvePackingStatusText(input: ReceiptPosterInput): string {
@@ -77,12 +77,9 @@ function resolvePackingStatusText(input: ReceiptPosterInput): string {
     return `救场 ${input.revivesUsed} 次`;
   }
   if (input.clutchEscape) {
-    return '极限零救场';
+    return '极限过关';
   }
-  if ((input.blockedCount ?? 0) === 0) {
-    return '零撞臀直达';
-  }
-  return '一命零救场';
+  return '一命通关';
 }
 
 function getImgDims(
@@ -107,57 +104,40 @@ export function resolveContainerBreedRemark(
 
   switch (skin) {
     case 'air_fryer':
-      if (dominantBreed === 'orange') {
-        return pick([
-          '180度焦糖大橘吐司 · 切勿倒置',
-          '大橘已烤出酥脆双下巴 · 轻拿轻放',
-          '焦糖蜜橘特快内胆 · 刚出炉烫手',
-        ]);
-      }
-      if (dominantBreed === 'void') {
-        return pick([
-          '180度焦香玄猫吐司 · 并非烤糊',
-          '黑芝麻流心内胆件 · 请勿摇晃',
-        ]);
-      }
       return pick([
-        `180度液态${breedName}吐司 · 切勿倒置`,
-        `金黄酥脆${breedName}特快 · 请备冻干签收`,
+        `${breedName}刚钻进炸锅胆，圆乎乎一团`,
+        `内含暖烘烘${breedName}，请备小鱼干`,
       ]);
     case 'open_laptop':
       return pick([
-        `收件人电脑已被${breedName}踩出 Ctrl+Alt+喵`,
-        `${breedName}正趴在暖风口帮您狂按 Enter`,
-        '严禁合盖 · 内含正在替您写周报的主子',
+        `${breedName}趴在键盘上不想挪窝`,
+        `别合盖，${breedName}正占着暖风口`,
       ]);
     case 'supermarket_bag':
       return pick([
-        `内含哗啦啦响袋${breedName} · 一拎就打呼噜`,
-        '超市特供响袋诱捕件 · 拆袋请备罐头',
-        `${breedName}拒绝离开塑料袋 · 建议连袋签收`,
+        `${breedName}钻进塑料袋就不肯出来了`,
+        `拎起就打呼噜，建议连袋一起收`,
       ]);
     case 'torn_shoebox':
       return pick([
-        `明明小两号硬要塞满的液态${breedName}`,
-        `${breedName}已将破角运动鞋盒撑成圆吐司`,
-        '高密度压缩鞋盒件 · 开盖小心毛团弹出',
+        `鞋盒小了两号，${breedName}还是挤进去了`,
+        `开盖当心${breedName}直接弹出来`,
       ]);
     case 'felt_nest':
       return pick([
-        `软糯毛毡猫窝件 · ${breedName}一坐就不想出窝`,
-        `暖绒绒毛毡特快 · 内含满电呼噜声`,
+        `${breedName}一坐进毛毡窝就秒睡`,
+        `暖乎乎猫窝，附带持续呼噜声`,
       ]);
     case 'lucky_pouch':
       return pick([
-        `招财金绳特快袋 · ${breedName}替你把好运塞满`,
-        `旺运锦袋封口完毕 · 今日打包逢抽必顺`,
+        `${breedName}稳稳装进招财锦袋`,
+        `金绳系好了，今天手气不错`,
       ]);
     case 'standard_carton':
     default:
       return pick([
-        `内含高纯度${breedName}液态吐司 · 请备冻干签收`,
-        `${breedName}已主动钻箱就位 · 封箱胶带已贴牢`,
-        `特快瓦楞老家件 · 开箱即收获呼噜一团`,
+        `${breedName}自己钻进纸箱躺平了`,
+        `箱盖封好，开箱请备小鱼干`,
       ]);
   }
 }
@@ -171,7 +151,6 @@ export function drawCatExpressReceipt(
 ): void {
   const width = RECEIPT_WIDTH;
   const height = RECEIPT_HEIGHT; // 严格 3:4 比例，适配小红书/朋友圈竖图传播
-  const blockedCount = input.blockedCount ?? 0;
 
   // 1. 暖木底衬背景
   ctx.fillStyle = '#E5D5BC';
@@ -371,19 +350,19 @@ export function drawCatExpressReceipt(
   ctx.textAlign = 'left';
   ctx.font = `900 28px ${sansFont}`;
   const lvBadge =
-    input.level.levelNumber > 0 ? `主线 Lv.${input.level.levelNumber}` : '每日残局';
+    input.level.levelNumber > 0 ? `第 ${input.level.levelNumber} 关` : '今日残局';
   const infoTextMaxW = resolvedStampCatId ? innerW - 144 : innerW - 44;
-  ctx.fillText(`${lvBadge} · 《${input.level.title}》`, innerX + 22, infoY + 16, infoTextMaxW);
+  ctx.fillText(lvBadge, innerX + 22, infoY + 16, infoTextMaxW);
 
   ctx.font = `700 20px ${sansFont}`;
   ctx.fillStyle = '#4E433B';
   ctx.fillText(
-    `共封 ${input.level.boxes.length} 箱 · ${totalCats} 只真猫`,
+    `共封 ${input.level.boxes.length} 箱 · 装满 ${totalCats} 只猫`,
     innerX + 22,
     infoY + 54,
     infoTextMaxW
   );
-  ctx.fillText(`使用容器：【${skinSpec.name}】`, innerX + 22, infoY + 88, infoTextMaxW);
+  ctx.fillText(`使用容器：${skinSpec.name}`, innerX + 22, infoY + 88, infoTextMaxW);
 
   // 右侧「猫猫亲签印章」圆章（支持独立 stampCatId 与满心金边勋章环）
   if (resolvedStampCatId) {
@@ -414,14 +393,14 @@ export function drawCatExpressReceipt(
 
   drawDashedRule(infoY + 116);
 
-  // 三宫格核心战绩大数字（去出戏：改为“封箱状态”）
+  // 三宫格核心战绩（真实反映装箱玩法，不照搬无意义的步数指标）
   const statY = infoY + 136;
   const colW = innerW / 3;
   const stats = [
-    { label: '通关步数', val: `${input.moveCount} 步` },
-    { label: '尝试局数', val: `第 ${input.attemptCount} 次` },
+    { label: '装箱数量', val: `${totalCats} 只` },
+    { label: '封箱总数', val: `${input.level.boxes.length} 箱` },
     {
-      label: '封箱状态',
+      label: '通关评价',
       val: resolvePackingStatusText(input),
     },
   ];
@@ -440,34 +419,31 @@ export function drawCatExpressReceipt(
 
   drawDashedRule(statY + 84);
 
-  // 6. 装箱猫咪肖像清单区（绘制本关登场的真猫品种插画！）
   const portraitAreaY = statY + 108;
   ctx.fillStyle = '#221E1D';
   ctx.font = `800 20px ${sansFont}`;
   ctx.textAlign = 'left';
-  ctx.fillText('本单装箱花色验视记录：', innerX + 22, portraitAreaY + 16);
+  ctx.fillText('本箱猫咪清单', innerX + 22, portraitAreaY + 16);
 
-  // 失败「猫签锅便签」同一关赢下后的翻面销条双爪印（置于验视标题右侧留白位，绝不遮挡容器名称！）
   if (input.blameNoteCleared) {
     ctx.save();
-    ctx.translate(innerX + innerW - 134, portraitAreaY + 14);
+    ctx.translate(innerX + innerW - 122, portraitAreaY + 14);
     ctx.rotate(-0.025);
     ctx.fillStyle = '#FFF3B0';
     ctx.strokeStyle = '#9C7A22';
     ctx.lineWidth = 1.6;
-    roundRectPath(ctx, -112, -15, 224, 28, 6);
+    roundRectPath(ctx, -100, -15, 200, 28, 6);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#6B4C12';
     ctx.font = `800 13px ${sansFont}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('上次占的座，今天腾干净啦', 8, 0);
+    ctx.fillText('这回顺利过关啦', 8, 0);
     ctx.save();
-    ctx.translate(-96, 0);
+    ctx.translate(-84, 0);
     ctx.rotate(-0.2);
-    ctx.fillStyle = '#E06B88';
-    drawVestIcon(ctx, 'paw', 0, 0, 6.5);
+    drawVestIcon(ctx, 'paw', 0, 0, 6.5, '#D85A7A');
     ctx.restore();
     ctx.restore();
   }
@@ -568,17 +544,7 @@ export function drawCatExpressReceipt(
     ctx.fillText(suffix, cursorX, dy, remainingW);
   };
 
-  if (blockedCount >= 3) {
-    ctx.fillStyle = '#A63A14';
-    ctx.font = `700 15.5px ${sansFont}`;
-    ctx.fillText(
-      `验视记录：被哈气 ${blockedCount} 次，建议备好小鱼干防身`,
-      innerX + 22,
-      footerY + 66,
-      leftTextMaxW
-    );
-    drawDateLine(footerY + 98, 15);
-  } else if (resolvedStampCatId) {
+  if (resolvedStampCatId) {
     const stampSpec = getLoungeCatSpec(resolvedStampCatId);
     ctx.fillStyle = '#7A5634';
     ctx.font = `700 15.5px ${sansFont}`;

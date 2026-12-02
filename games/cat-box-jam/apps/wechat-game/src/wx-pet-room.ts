@@ -1,6 +1,11 @@
-import { getLoungeCatSpec, type LoungeCatId } from '@cat-box-jam/core';
+import {
+  getLoungeCatSpec,
+  LOUNGE_CATS,
+  type LoungeCatId,
+  type LoungeCatSpec,
+} from '@cat-box-jam/core';
 import { drawLoungeCatAvatar, roundRectPath } from '@cat-box-jam/render';
-import type { GameSessionController } from '@cat-box-jam/session';
+import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
 import type { WxCanvas } from './wx-types.ts';
 import {
@@ -9,6 +14,7 @@ import {
   drawIconBackChevron,
   drawIconCamera,
   drawIconFishTreat,
+  drawIconLockGold,
   drawIconStampSeal,
   drawSpeakerIcon,
   drawTactilePill,
@@ -31,6 +37,7 @@ export interface WxPetRoomRenderParams {
   onAdoptAndPlay: () => void;
   onFeedTreat: (catId: LoungeCatId) => void;
   onSelectCat: (catId: LoungeCatId) => void;
+  onTapLockedCat: (cat: LoungeCatSpec) => void;
   onChangePage: (page: number) => void;
 }
 
@@ -55,6 +62,7 @@ export function renderWxPetRoom(
     onAdoptAndPlay,
     onFeedTreat,
     onSelectCat,
+    onTapLockedCat,
     onChangePage,
   } = params;
 
@@ -172,7 +180,7 @@ export function renderWxPetRoom(
   ctx.font = wxFont(900, 9.5);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('拍立得', camCx, camCy + 12);
+  ctx.fillText(GAME_COPY.petPolaroidBtn, camCx, camCy + 12);
 
   // 右浮动：大金小鱼干投喂圆钮（或访客去领养主钮）
   if (isGuestPreview) {
@@ -185,7 +193,7 @@ export function renderWxPetRoom(
     ctx.fillStyle = '#FFFFFF';
     ctx.font = wxFont(900, 13);
     ctx.textAlign = 'center';
-    ctx.fillText('去闯关领养', adoptX + adoptW * 0.5, adoptY + adoptH * 0.5 + 0.5);
+    ctx.fillText(GAME_COPY.petGoPlayUnlock, adoptX + adoptW * 0.5, adoptY + adoptH * 0.5 + 0.5);
   } else {
     const fishTreats = session.getFishTreats();
     const treatR = 30;
@@ -198,29 +206,38 @@ export function renderWxPetRoom(
       h: treatR * 2,
       action: () => onFeedTreat(selectedLoungeCatId),
     });
-    drawCircleSurface(ctx, treatCx, treatCy, treatR, fishTreats > 0 ? 'gold' : 'cream');
+    drawCircleSurface(
+      ctx,
+      treatCx,
+      treatCy,
+      treatR,
+      !heartStatus.maxed && fishTreats > 0 ? 'gold' : 'cream'
+    );
+    ctx.save();
+    if (heartStatus.maxed) ctx.globalAlpha = 0.55;
     drawIconFishTreat(ctx, treatCx, treatCy - 2, 28, WX_INK);
+    ctx.restore();
 
-    // 右下高对比深可可数量胶囊 ×N
-    const cntText = `×${fishTreats}`;
+    // 右下高对比胶囊（满心显示「满心」，未满心显示 ×N）
+    const cntText = heartStatus.maxed ? '满心' : `×${fishTreats}`;
     ctx.font = wxFont(900, 11);
-    const cntW = Math.max(26, ctx.measureText(cntText).width + 12);
+    const cntW = Math.max(28, ctx.measureText(cntText).width + 12);
     const cntH = 19;
     const cntX = treatCx + treatR - cntW + 4;
     const cntY = treatCy + treatR - cntH + 4;
-    ctx.fillStyle = WX_INK;
+    ctx.fillStyle = heartStatus.maxed ? '#2F9E53' : WX_INK;
     ctx.strokeStyle = '#FFFAF0';
     ctx.lineWidth = 1.8;
     roundRectPath(ctx, cntX, cntY, cntW, cntH, 9.5);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#FFE79E';
+    ctx.fillStyle = heartStatus.maxed ? '#FFFFFF' : '#FFE79E';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(cntText, cntX + cntW * 0.5, cntY + cntH * 0.5 + 0.5);
   }
 
-  // 底部纤细磨砂猫猫头像条
+  // 底部纤细磨砂猫猫头像条（展示全部 15 只猫咪，未解锁带金锁，玩家可预览收集目标）
   ctx.save();
   ctx.fillStyle = 'rgba(255, 250, 240, 0.84)';
   ctx.strokeStyle = 'rgba(74, 46, 27, 0.24)';
@@ -230,23 +247,20 @@ export function renderWxPetRoom(
   ctx.stroke();
   ctx.restore();
 
-  const unlockedCats = session.getUnlockedLoungeCats();
-  const usePaging = unlockedCats.length > 5;
-  const pageSize = usePaging ? 4 : 5;
-  const pageCount = Math.max(1, Math.ceil(unlockedCats.length / pageSize));
+  const allCats = LOUNGE_CATS;
+  const pageSize = 4;
+  const pageCount = Math.max(1, Math.ceil(allCats.length / pageSize));
   const safePage = Math.max(0, Math.min(pageCount - 1, petRailPage));
-  const pageSlice = usePaging
-    ? unlockedCats.slice(safePage * pageSize, (safePage + 1) * pageSize)
-    : unlockedCats;
+  const pageSlice = allCats.slice(safePage * pageSize, (safePage + 1) * pageSize);
 
   const avatarR = 22;
-  const gap = usePaging ? 12 : 14;
+  const gap = 12;
   const rowY = railY + 33;
   const totalW =
     pageSlice.length * (avatarR * 2) + Math.max(0, pageSlice.length - 1) * gap;
   const startX = (w - totalW) * 0.5 + avatarR;
 
-  if (usePaging) {
+  if (pageCount > 1) {
     const prevCx = railX + 22;
     const nextCx = railX + railW - 22;
     buttons.push({
@@ -272,13 +286,20 @@ export function renderWxPetRoom(
   for (let i = 0; i < pageSlice.length; i++) {
     const cat = pageSlice[i]!;
     const cx = startX + i * (avatarR * 2 + gap);
+    const unlocked = session.isLoungeCatUnlockedNow(cat.id);
     const isAct = cat.id === currentCatId;
     buttons.push({
       x: cx - avatarR - 4,
       y: rowY - avatarR - 4,
       w: avatarR * 2 + 8,
       h: avatarR * 2 + 24,
-      action: () => onSelectCat(cat.id),
+      action: () => {
+        if (unlocked) {
+          onSelectCat(cat.id);
+        } else {
+          onTapLockedCat(cat);
+        }
+      },
     });
 
     if (isAct) {
@@ -288,17 +309,24 @@ export function renderWxPetRoom(
       ctx.arc(cx, rowY, avatarR + 4, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      ctx.strokeStyle = '#8A6443';
+      ctx.strokeStyle = unlocked ? '#8A6443' : '#BFA88E';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.arc(cx, rowY, avatarR + 1, 0, Math.PI * 2);
       ctx.stroke();
     }
+    ctx.save();
+    if (!unlocked) ctx.globalAlpha = 0.45;
     drawLoungeCatAvatar(ctx, cat.id, cx, rowY, avatarR);
+    ctx.restore();
+
+    if (!unlocked) {
+      drawIconLockGold(ctx, cx + avatarR - 5, rowY - avatarR + 5, 14, WX_INK);
+    }
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isAct ? '#C65100' : WX_INK;
+    ctx.fillStyle = !unlocked ? '#9B8773' : isAct ? '#C65100' : WX_INK;
     ctx.font = wxFont(900, 10.5);
     ctx.fillText(cat.name, cx, rowY + avatarR + 14);
   }

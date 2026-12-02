@@ -27,11 +27,19 @@ if (!fs.existsSync(jsPath)) {
   throw new Error('XHS build verification failed: root app.js missing');
 }
 const jsCode = fs.readFileSync(jsPath, 'utf8');
-if (jsCode.includes('__CAT_BOX_APP__')) {
-  throw new Error('XHS build verification failed: diagnostic test bridge leaked into XHS bundle');
-}
-if (html.includes('telemetry-details') || jsCode.includes('telemetry-json-preview')) {
-  throw new Error('XHS build verification failed: diagnostic telemetry UI leaked into XHS bundle');
+for (const forbidden of [
+  '__CAT_BOX_APP__',
+  'ad-dialog',
+  'gifts-dialog',
+  'telemetry-details',
+  'telemetry-json-preview',
+  'claimDirectShareGift',
+]) {
+  if (html.includes(forbidden) || jsCode.includes(forbidden)) {
+    throw new Error(
+      `XHS build verification failed: forbidden marker "${forbidden}" leaked into XHS bundle`
+    );
+  }
 }
 
 if (fs.existsSync(zipPath)) {

@@ -16,7 +16,6 @@ import {
   buildWechatSharePayload,
   CompositeFrameLoop,
   computeDeadEndModalLayout,
-  computeWechatHudLayout,
   computeWechatPropDockLayout,
   DEAD_END_MODAL_DELAY_MS,
   DeadEndReviveCache,
@@ -33,6 +32,7 @@ import {
   readWxHostMetrics,
   setupWxShareMenu,
   shareOrSaveWxCatPolaroid,
+  shareOrSaveWxReceipt,
   WxRewardedVideoManager,
   WxStorageAdapter,
 } from '../apps/wechat-game/src/wx-adapter.ts';
@@ -133,7 +133,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(vm0.title).toContain('退 2 猫');
     expect(vm0.title).toContain('第 6 垫');
     expect(vm0.badgeText).toBe('看视频');
-    expect(vm1.title).toContain('精准吸猫');
+    expect(vm1.title).toContain('吸走 1 猫');
     expect(vm1.badgeText).toBe('看视频');
 
     // 未配置广告位且无每日限免额度时隐藏看视频项，仅保留限免项；有每日限免额度时优雅降级为「免费 N」
@@ -396,28 +396,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(ctrl.isOverlayVisible(7, 'playing', 3000)).toBe(false);
   });
 
-  it('P1-8: 微信顶栏 HUD 在 320px~430px 全宽与胶囊安全区下零重叠不溢出，静音设置可持久化', async () => {
-    for (const width of [320, 340, 360, 375, 390, 414, 430]) {
-      const topSafePx = 88;
-      const hud = computeWechatHudLayout(width, topSafePx, 44);
-      expect(hud.bar.y).toBe(topSafePx);
-      expect(hud.bar.x).toBeGreaterThanOrEqual(8);
-      expect(hud.bar.x + hud.bar.w).toBeLessThanOrEqual(width - 8);
-
-      // 左侧标题裁剪区严格不与静音按钮重叠
-      expect(hud.titleClip.x + hud.titleClip.w).toBeLessThan(hud.muteBtn.x);
-      expect(hud.titleClip.w).toBeGreaterThanOrEqual(64);
-
-      // 四枚功能按钮严格顺序排列、互不重叠、不溢出右侧边界
-      expect(hud.muteBtn.x + hud.muteBtn.w).toBeLessThan(hud.skinBtn.x);
-      expect(hud.skinBtn.x + hud.skinBtn.w).toBeLessThan(hud.modeBtn.x);
-      expect(hud.modeBtn.x + hud.modeBtn.w).toBeLessThan(hud.restartBtn.x);
-      expect(hud.restartBtn.x + hud.restartBtn.w).toBeLessThanOrEqual(
-        hud.bar.x + hud.bar.w - 4
-      );
-    }
-
-    // 验证静音状态通过 WxStorageAdapter 持久化和重启恢复
+  it('P1-8: 微信静音设置通过 WxStorageAdapter 持久化与重启恢复', async () => {
     const wxApi = createMockWxApi();
     const sessionA = new GameSessionController({
       storage: new WxStorageAdapter(wxApi),
@@ -715,16 +694,15 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
   it('拍立得萌猫分享：支持 ?cat= 与太阳码 scene 解析、showShareImageMenu 带 entrancePath 直达及旧基础库回退相册', async () => {
     expect(
-      parseWechatInboundQuery({ cat: 'lucky_koi', gift: 'MJ-AB12-CD' })
+      parseWechatInboundQuery({ cat: 'lucky_koi', challenge: 'L12-play' })
     ).toEqual({
       catId: 'lucky_koi',
-      gift: 'MJ-AB12-CD',
+      challenge: 'L12-play',
     });
     expect(
-      parseWechatInboundQuery({ scene: encodeURIComponent('c=snow_oddeye&g=MJ-XY34-ZZ') })
+      parseWechatInboundQuery({ scene: encodeURIComponent('c=snow_oddeye') })
     ).toEqual({
       catId: 'snow_oddeye',
-      gift: 'MJ-XY34-ZZ',
     });
 
     const catSharePayload = buildWechatSharePayload({
@@ -732,12 +710,11 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       isDaily: false,
       levelNumber: 5,
       completedMainCount: 4,
-      stationCode: 'MJ-H2P5-GL',
       previewCatId: 'lucky_koi',
       previewCatName: '招财锦鲤',
     });
     expect(catSharePayload.title).toContain('招财锦鲤');
-    expect(catSharePayload.query).toBe('cat=lucky_koi&gift=MJ-H2P5-GL');
+    expect(catSharePayload.query).toBe('cat=lucky_koi');
 
     const makeExportableCanvas = () =>
       ({
@@ -771,20 +748,19 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       modernWx,
       {
         catId: 'lucky_koi',
-        stationRankTitle: '实习打包员',
+        stationRankTitle: '打包新手',
         completedMainCount: 2,
-        stationCode: 'MJ-H2P5-GL',
         dateText: '2026-11-30',
         platform: 'wechat-game',
       },
-      'cat=lucky_koi&gift=MJ-H2P5-GL'
+      'cat=lucky_koi'
     );
     expect(okModern).toBe('shared');
     expect(showShareImageMenuSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         path: 'wxfile://tmp_polaroid.png',
         needShowEntrance: true,
-        entrancePath: '?cat=lucky_koi&gift=MJ-H2P5-GL',
+        entrancePath: '?cat=lucky_koi',
       })
     );
 
@@ -796,9 +772,8 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     });
     const okLegacy = await shareOrSaveWxCatPolaroid(legacyWx, {
       catId: 'orange_tabby',
-      stationRankTitle: '实习打包员',
+      stationRankTitle: '打包新手',
       completedMainCount: 0,
-      stationCode: 'MJ-H2P5-GL',
       dateText: '2026-11-30',
       platform: 'wechat-game',
     });
@@ -815,14 +790,90 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     });
     const okFallbackAfterThrow = await shareOrSaveWxCatPolaroid(throwingShareWx, {
       catId: 'calico_cat',
-      stationRankTitle: '实习打包员',
+      stationRankTitle: '打包新手',
       completedMainCount: 1,
-      stationCode: 'MJ-H2P5-GL',
       dateText: '2026-11-30',
       platform: 'wechat-game',
     });
     expect(okFallbackAfterThrow).toBe('saved');
     expect(saveAlbumSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('面单三合一晒单：shareOrSaveWxReceipt 优先拉起 showShareImageMenu（附战书入口），取消静默返回，旧库回退相册保存', async () => {
+    const lv1 = MAIN_LEVELS[0]!;
+    const receiptInput = {
+      level: lv1,
+      moveCount: 12,
+      attemptCount: 1,
+      revivesUsed: 0,
+      isDaily: false,
+      completedDateText: '2026-12-02',
+      containerSkin: 'standard_carton' as const,
+      completedMainCount: 1,
+      platform: 'wechat-game' as const,
+    };
+
+    const makeReceiptCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 60 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+        toTempFilePath: ({ success }: { success?: (r: { tempFilePath: string }) => void }) => {
+          success?.({ tempFilePath: 'wxfile://tmp_receipt.png' });
+        },
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const showShareImageMenuSpy = vi.fn(({ success }) => success?.());
+    const modernWx = createMockWxApi({
+      createCanvas: makeReceiptCanvas,
+      showShareImageMenu: showShareImageMenuSpy,
+    });
+    const sharedRes = await shareOrSaveWxReceipt(
+      modernWx,
+      receiptInput,
+      'challenge=cbj_test_token'
+    );
+    expect(sharedRes).toBe('shared');
+    expect(showShareImageMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: 'wxfile://tmp_receipt.png',
+        needShowEntrance: true,
+        entrancePath: '?challenge=cbj_test_token',
+      })
+    );
+
+    // 用户取消菜单时返回 cancelled 且不误触相册保存
+    const saveAlbumSpy = vi.fn(({ success }) => success?.());
+    const cancelWx = createMockWxApi({
+      createCanvas: makeReceiptCanvas,
+      showShareImageMenu: ({ fail }) => fail?.({ errMsg: 'showShareImageMenu:fail cancel' }),
+      saveImageToPhotosAlbum: saveAlbumSpy,
+    });
+    const cancelledRes = await shareOrSaveWxReceipt(cancelWx, receiptInput);
+    expect(cancelledRes).toBe('cancelled');
+    expect(saveAlbumSpy).not.toHaveBeenCalled();
+
+    // 旧版基础库无 showShareImageMenu 时优雅回退 saveImageToPhotosAlbum
+    const legacyWx = createMockWxApi({
+      createCanvas: makeReceiptCanvas,
+      saveImageToPhotosAlbum: saveAlbumSpy,
+    });
+    const savedRes = await shareOrSaveWxReceipt(legacyWx, receiptInput);
+    expect(savedRes).toBe('saved');
+    expect(saveAlbumSpy).toHaveBeenCalledTimes(1);
   });
 
   it('v3.0 微信像素预算：readWxHostMetrics 正确读取 bottomSafePx，320x568 & 375x667 承载 8x9 盘面 + 静默底栏满足格距下限', () => {

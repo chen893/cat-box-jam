@@ -139,6 +139,8 @@ export interface WxGameGlobal {
   onTouchCancel?(cb: (e: WxTouchEvent) => void): void;
   onShow?(cb: (res?: { query?: Record<string, string> }) => void): void;
   onHide?(cb: () => void): void;
+  onAudioInterruptionBegin?(cb: () => void): void;
+  onAudioInterruptionEnd?(cb: () => void): void;
   createRewardedVideoAd?(opts: { adUnitId: string }): WxRewardedVideoAd;
   createWebAudioContext?(): WxWebAudioContext;
   saveImageToPhotosAlbum?(opts: {

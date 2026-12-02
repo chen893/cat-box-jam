@@ -1,4 +1,4 @@
-import type { ContainerSkinId, LoungeChonkLevel } from '@cat-box-jam/core';
+import type { ContainerSkinId } from '@cat-box-jam/core';
 import {
   CAT_CARD_HEIGHT,
   CAT_CARD_WIDTH,
@@ -11,9 +11,10 @@ import type {
   BoardCanvasHost,
   CanvasLike,
   CatPolaroidCardInput,
+  LoungeChonkLevel,
   ReceiptPosterInput,
 } from '@cat-box-jam/render';
-import type { StorageAdapter } from '@cat-box-jam/session';
+import type { EnteredPlopItem, StorageAdapter } from '@cat-box-jam/session';
 import type {
   WxCanvas,
   WxGameGlobal,
@@ -411,6 +412,91 @@ export function exportAndSaveWxReceipt(
 }
 
 export type WxCatPolaroidShareOutcome = 'shared' | 'saved' | 'cancelled' | 'failed';
+export type WxReceiptShareOutcome = WxCatPolaroidShareOutcome;
+
+/**
+ * 微信小游戏《猫快递面单》三合一晒单/存图：
+ * 优先拉起微信官方 wx.showShareImageMenu（一键转发好友附带 ?challenge= 战书入口 / 发朋友圈 / 存相册），
+ * 若旧版基础库不支持或原生调用异常则优雅回退至 wx.saveImageToPhotosAlbum，用户主动取消不报失败。
+ */
+export function shareOrSaveWxReceipt(
+  api: WxGameGlobal,
+  receipt: ReceiptPosterInput,
+  entranceQuery?: string
+): Promise<WxReceiptShareOutcome> {
+  return new Promise((resolve) => {
+    try {
+      const off: WxCanvas = api.createCanvas();
+      off.width = RECEIPT_WIDTH;
+      off.height = RECEIPT_HEIGHT;
+      const ctx = off.getContext('2d');
+      if (!ctx || typeof off.toTempFilePath !== 'function') {
+        resolve('failed');
+        return;
+      }
+      drawCatExpressReceipt(ctx, receipt);
+      off.toTempFilePath({
+        fileType: 'png',
+        destWidth: RECEIPT_WIDTH,
+        destHeight: RECEIPT_HEIGHT,
+        success: ({ tempFilePath }) => {
+          const fallbackSave = () => {
+            if (typeof api.saveImageToPhotosAlbum !== 'function') {
+              resolve('failed');
+              return;
+            }
+            try {
+              api.saveImageToPhotosAlbum({
+                filePath: tempFilePath,
+                success: () => {
+                  api.showToast?.({ title: '面单已存相册', icon: 'success' });
+                  resolve('saved');
+                },
+                fail: () => {
+                  api.showToast?.({ title: '未获相册权限，可在右上角转发战绩', icon: 'none' });
+                  resolve('failed');
+                },
+              });
+            } catch {
+              resolve('failed');
+            }
+          };
+
+          if (typeof api.showShareImageMenu === 'function') {
+            try {
+              api.showShareImageMenu({
+                path: tempFilePath,
+                needShowEntrance: true,
+                ...(entranceQuery ? { entrancePath: `?${entranceQuery}` } : {}),
+                success: () => resolve('shared'),
+                fail: (err) => {
+                  const msg =
+                    typeof (err as { errMsg?: unknown })?.errMsg === 'string'
+                      ? String((err as { errMsg: string }).errMsg)
+                      : '';
+                  if (/cancel/i.test(msg)) {
+                    resolve('cancelled');
+                    return;
+                  }
+                  fallbackSave();
+                },
+              });
+              return;
+            } catch {
+              fallbackSave();
+              return;
+            }
+          }
+
+          fallbackSave();
+        },
+        fail: () => resolve('failed'),
+      });
+    } catch {
+      resolve('failed');
+    }
+  });
+}
 
 /**
  * 微信小游戏《云吸猫拍立得》分享/保存：
@@ -547,6 +633,43 @@ export class WxMinimalSoundBridge {
       // 能力不足时静默降级，确保核心可玩
     }
   }
+
+  /** 五声音阶连消入箱水滴音（与 H5 端保持一致的升调爽感） */
+  playBoxPlopBatch(plops: readonly EnteredPlopItem[]): void {
+    if (
+      this.muted ||
+      !plops.length ||
+      !this.ctx ||
+      !this.ctx.createOscillator ||
+      !this.ctx.createGain
+    ) {
+      return;
+    }
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    try {
+      const baseNow = this.ctx.currentTime;
+      for (let i = 0; i < Math.min(plops.length, 6); i++) {
+        const item = plops[i]!;
+        const idx = Math.min(scale.length - 1, Math.max(0, item.comboCount - 1 + item.filled - 1));
+        const freq = scale[idx]!;
+        const t = baseNow + i * 0.068;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * 0.72, t);
+        osc.frequency.exponentialRampToValueAtTime(freq, t + 0.055);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(0.14, t + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.16);
+      }
+    } catch {
+      // graceful silent degradation
+    }
+  }
 }
 
 
@@ -562,6 +685,7 @@ export class WxMediaAudioBridge {
   private purrCtx: WxInnerAudioContext | null = null;
   private meowCtxs: WxInnerAudioContext[] = [];
   private readonly sfxPool = new Map<string, WxInnerAudioContext>();
+  private activeVocalCtx: WxInnerAudioContext | null = null;
   private meowIdx = 0;
   private lastBrushMs = 0;
   private lastVocalMs = 0;
@@ -574,6 +698,27 @@ export class WxMediaAudioBridge {
 
   constructor(api: WxGameGlobal) {
     this.api = api;
+    try {
+      api.onAudioInterruptionBegin?.(() => {
+        this.pauseBgm();
+        this.setPetPurrIntensity(0);
+      });
+      api.onAudioInterruptionEnd?.(() => {
+        this.syncBgm();
+      });
+    } catch {
+      // ignore unsupported interruption hook
+    }
+  }
+
+  private stopActiveVocal(): void {
+    if (!this.activeVocalCtx) return;
+    try {
+      this.activeVocalCtx.stop();
+    } catch {
+      // ignore
+    }
+    this.activeVocalCtx = null;
   }
 
   setHidden(hidden: boolean): void {
@@ -623,11 +768,19 @@ export class WxMediaAudioBridge {
     }
   }
 
-  private playOneShot(src: string, volume = 0.62, rate = 1.0): boolean {
+  private playOneShot(
+    src: string,
+    volume = 0.62,
+    rate = 1.0,
+    monophonicVocal = false
+  ): boolean {
     if (this.masterMuted || typeof this.api.createInnerAudioContext !== 'function') {
       return false;
     }
     try {
+      if (monophonicVocal) {
+        this.stopActiveVocal();
+      }
       let ctx = this.sfxPool.get(src);
       if (!ctx) {
         ctx = this.api.createInnerAudioContext();
@@ -643,6 +796,9 @@ export class WxMediaAudioBridge {
         ctx.playbackRate = Math.max(0.7, Math.min(1.4, rate));
       }
       ctx.play();
+      if (monophonicVocal) {
+        this.activeVocalCtx = ctx;
+      }
       return true;
     } catch {
       return false;
@@ -659,6 +815,21 @@ export class WxMediaAudioBridge {
     this.masterMuted = muted;
     if (muted) {
       this.setPetPurrIntensity(0);
+      this.stopActiveVocal();
+      this.sfxPool.forEach((c) => {
+        try {
+          c.stop();
+        } catch {
+          // ignore
+        }
+      });
+      for (const c of this.meowCtxs) {
+        try {
+          c.stop();
+        } catch {
+          // ignore
+        }
+      }
     }
     this.syncBgm();
   }
@@ -733,14 +904,14 @@ export class WxMediaAudioBridge {
     const now = Date.now();
     if (now - this.lastVocalMs < 380) return true;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_pet_trill.mp3', 0.54, 1.0);
+    return this.playOneShot('media/sfx_pet_trill.mp3', 0.54, 1.0, true);
   }
 
   playPetNuzzle(): boolean {
     const now = Date.now();
     if (now - this.lastVocalMs < 260) return true;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.46, 1.0);
+    return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.46, 1.0, true);
   }
 
   playHappyMeow(chonk: LoungeChonkLevel = 'normal'): void {
@@ -750,7 +921,8 @@ export class WxMediaAudioBridge {
     this.lastVocalMs = now;
     this.ensureCreated();
     if (this.meowCtxs.length === 0) return;
-    const c = this.meowCtxs[this.meowIdx % this.meowCtxs.length];
+    this.stopActiveVocal();
+    const c = this.meowCtxs[this.meowIdx % this.meowCtxs.length]!;
     this.meowIdx += 1;
     try {
       c.stop();
@@ -759,6 +931,7 @@ export class WxMediaAudioBridge {
         c.playbackRate = chonk === 'slim' ? 1.07 : chonk === 'chonk' ? 0.92 : 1.0;
       }
       c.play();
+      this.activeVocalCtx = c;
     } catch {
       // graceful silent degradation
     }
@@ -769,14 +942,14 @@ export class WxMediaAudioBridge {
     if (now - this.lastCatHopMs < 520) return true;
     this.lastCatHopMs = now;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_cat_hop.mp3', 0.46, 1.0);
+    return this.playOneShot('media/sfx_cat_hop.mp3', 0.46, 1.0, true);
   }
 
   playBlockedBump(): boolean {
     const now = Date.now();
     if (now - this.lastVocalMs < 260) return true;
     this.lastVocalMs = now;
-    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.5, 1.0);
+    return this.playOneShot('media/sfx_cat_bump_grump.mp3', 0.5, 1.0, true);
   }
 
   playBoxSeal(skin: ContainerSkinId = 'standard_carton'): boolean {
@@ -786,8 +959,10 @@ export class WxMediaAudioBridge {
       case 'open_laptop':
         return this.playOneShot('media/sfx_seal_keyboard.mp3', 0.64, 1.0);
       case 'supermarket_bag':
+      case 'lucky_pouch':
         return this.playOneShot('media/sfx_seal_bag.mp3', 0.6, 1.0);
       case 'torn_shoebox':
+      case 'felt_nest':
         return this.playOneShot('media/sfx_seal_tape.mp3', 0.6, 0.91);
       case 'standard_carton':
       default:

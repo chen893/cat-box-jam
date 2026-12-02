@@ -804,7 +804,8 @@ export class SoundEngine {
             return;
           }
 
-          case 'torn_shoebox': {
+          case 'torn_shoebox':
+          case 'felt_nest': {
             // 破鞋盒：纸盒盖子合上的温暖闷响“咔咚” + 轻柔胶带声
             this.playNoiseBurst(ctx, voiceGain, {
               start: now,
@@ -867,7 +868,8 @@ export class SoundEngine {
             return;
           }
 
-          case 'supermarket_bag': {
+          case 'supermarket_bag':
+          case 'lucky_pouch': {
             // 超市塑料袋：双段高频沙沙抖动声 + 轻快系袋声
             this.playNoiseBurst(ctx, voiceGain, {
               start: now,

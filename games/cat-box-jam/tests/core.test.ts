@@ -11,7 +11,6 @@ import {
   DEFAULT_AD_DURATION_MS,
   encodeChallengeToken,
   evacuateTrayCats,
-  generateStationCode,
   getAvailableReviveOptions,
   getDailyLevel,
   getMainLevel,
@@ -22,7 +21,6 @@ import {
   LEVEL_CHAPTERS,
   MAIN_LEVELS,
   MAX_REVIVES_PER_LEVEL,
-  normalizeStationCode,
   parseChallengeToken,
   RewardedAdGate,
   simulateSmartHumanBot,
@@ -31,7 +29,6 @@ import {
   tapBufferCat,
   tapCat,
   TelemetryRecorder,
-  validateFriendGiftRedemption,
   type GameState,
   type LevelDefinition,
 } from '@cat-box-jam/core';
@@ -357,10 +354,11 @@ describe('3 大真猫机关逻辑校验（呼呼睡猫 / 猫隧道 / 钻纸袋�
     expect(directTap.changed).toBe(false);
     expect(directTap.events[0]?.type).toBe('cat_sleeping_tapped');
 
-    // 2) 后方猫撞屁股回弹 -> 惊醒 sleep-butt，且 bumper 自身留在原位不占猫垫
+    // 2) 后方猫撞屁股回弹 -> 惊醒 sleep-butt，且 bumper 自身留在原位不占猫垫，且绝不记为受阻失误
     const bumpWake = tapCat(st, 'bumper');
     expect(bumpWake.changed).toBe(true);
     expect(bumpWake.state.slots.length).toBe(0);
+    expect(bumpWake.state.blockedTapCoords.length).toBe(0);
     expect(
       bumpWake.state.cats.find((c) => c.id === 'sleep-butt')?.sleeping
     ).toBe(false);
@@ -708,50 +706,23 @@ describe('V2 60 关新机关（胶带封印猫 / 盲盒传送带）与无后端�
     expect(lv1Smart.winRate).toBeGreaterThanOrEqual(0.8);
   });
 
-  it('无后端互寄单号校验码、防自拆防重拆与同盘面挑战码编解码完全闭环', () => {
-    const codeA = generateStationCode('device-alpha');
-    const codeB = generateStationCode('device-beta');
-    expect(codeA).toMatch(/^MJ-[23456789A-HJ-NP-Z]{4}-[23456789A-HJ-NP-Z]{2}$/);
-    expect(codeA).not.toBe(codeB);
-
-    // 大小写与去短横线容错规范化
-    expect(normalizeStationCode(codeB.toLowerCase().replace(/-/g, ''))).toBe(codeB);
-    // 篡改 1 位必须被校验码拒绝
-    const tampered = `${codeB.slice(0, -1)}${codeB.endsWith('2') ? '3' : '2'}`;
-    expect(normalizeStationCode(tampered)).toBeNull();
-
-    // 防自拆
-    const selfRes = validateFriendGiftRedemption(codeA, codeA, []);
-    expect(selfRes.ok).toBe(false);
-    if (!selfRes.ok) expect(selfRes.reason).toBe('self_code');
-
-    // 正常拆好友单号 & 防重拆
-    const okRes = validateFriendGiftRedemption(codeB, codeA, []);
-    expect(okRes.ok).toBe(true);
-    const dupRes = validateFriendGiftRedemption(codeB, codeA, [codeB]);
-    expect(dupRes.ok).toBe(false);
-    if (!dupRes.ok) expect(dupRes.reason).toBe('already_claimed');
-
-    // 挑战码双向编解码（主线挑衅 + 求助 + 每日残局）
-    const t1 = encodeChallengeToken({ kind: 'main', levelNumber: 26, mode: 'versus', targetMoves: 22 });
-    expect(t1).toBe('L26-22');
+  it('同盘面挑战码编解码（无步数比拼、无假单号）完全闭环', () => {
+    const t1 = encodeChallengeToken({ kind: 'main', levelNumber: 26, mode: 'versus' });
+    expect(t1).toBe('L26-play');
     expect(parseChallengeToken(t1)).toEqual({
       kind: 'main',
       levelNumber: 26,
       mode: 'versus',
-      targetMoves: 22,
     });
     expect(parseChallengeToken('L14-help')).toEqual({
       kind: 'main',
       levelNumber: 14,
       mode: 'help',
-      targetMoves: undefined,
     });
-    expect(parseChallengeToken('D20261130-19')).toEqual({
+    expect(parseChallengeToken('D20261130-play')).toEqual({
       kind: 'daily',
       dateSeed: '2026-11-30',
       mode: 'versus',
-      targetMoves: 19,
     });
     // 非法日历日期必须拒绝，防止伪造无限每日残局首胜奖励
     expect(parseChallengeToken('D20261301-help')).toBeNull();
@@ -852,7 +823,7 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
       isDaily: false,
     });
     expect(stamp.title).toBe('极限卡点王');
-    expect(stamp.subtitle).toBe('CLUTCH MASTER');
+    expect(stamp.subtitle).toBe('惊险过关');
   });
 
   it('回归：磁铁救场在死锁盘面拒绝放行、且严格禁吸 paperBag 与 tunnels.queue 隐藏猫', () => {

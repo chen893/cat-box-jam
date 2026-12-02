@@ -99,8 +99,8 @@ export function formatWechatReviveChoice(
   if (choice.type === 'magnet') {
     return {
       choice,
-      title: '精准吸猫',
-      subtitle: '吸走 1 只同色猫直接封箱连消',
+      title: '吸走 1 猫封箱',
+      subtitle: '凑齐当前纸箱直接连消',
       badgeText,
       isFree,
       usesDailyQuotaFallback,
@@ -109,8 +109,8 @@ export function formatWechatReviveChoice(
   const retCount = choice.returnedCount ?? 2;
   return {
     choice,
-    title: `退 ${retCount} 猫 + 永开第 6 垫`,
-    subtitle: `腾出 ${retCount} 格猫垫并本局永开第 6 垫`,
+    title: `退 ${retCount} 猫 + 开第 6 垫`,
+    subtitle: '腾出空位并解锁额外 1 格',
     badgeText,
     isFree,
     usesDailyQuotaFallback,
@@ -405,67 +405,11 @@ export class CompositeFrameLoop {
   }
 }
 
-export interface WechatHudLayout {
-  bar: RectBox;
-  titleClip: RectBox;
-  titleTextX: number;
-  titleFontPx: number;
-  btnFontPx: number;
-  muteBtn: RectBox;
-  skinBtn: RectBox;
-  modeBtn: RectBox;
-  restartBtn: RectBox;
-}
-
-/**
- * 微信顶栏 HUD 响应式几何布局：
- * 在 320px~430px 竖屏及微信右上角胶囊安全区下方，确保左侧标题与 4 枚按钮（静音/容器/每日/重玩）绝不重叠、不溢出。
- */
-export function computeWechatHudLayout(
-  windowWidth: number,
-  topSafePx: number,
-  hudBarH = 44
-): WechatHudLayout {
-  const barX = 10;
-  const barW = Math.max(280, windowWidth - 20);
-  const compact = windowWidth < 360;
-  const btnH = 28;
-  const btnY = topSafePx + (hudBarH - btnH) * 0.5;
-  const btnGap = compact ? 4 : 6;
-  const textBtnW = compact ? 40 : 44;
-  const muteBtnW = compact ? 34 : 36;
-  const innerPadRight = compact ? 6 : 8;
-  const innerPadLeft = compact ? 8 : 10;
-
-  const rightEdge = barX + barW - innerPadRight;
-  const restartX = rightEdge - textBtnW;
-  const modeX = restartX - btnGap - textBtnW;
-  const skinX = modeX - btnGap - textBtnW;
-  const muteX = skinX - btnGap - muteBtnW;
-
-  const titleTextX = barX + innerPadLeft;
-  const titleRightGap = compact ? 6 : 8;
-  const titleClipW = Math.max(64, muteX - titleRightGap - titleTextX);
-
-  return {
-    bar: { x: barX, y: topSafePx, w: barW, h: hudBarH },
-    titleClip: { x: titleTextX - 2, y: topSafePx, w: titleClipW + 2, h: hudBarH },
-    titleTextX,
-    titleFontPx: compact ? 13 : 14,
-    btnFontPx: compact ? 11 : 12,
-    muteBtn: { x: muteX, y: btnY, w: muteBtnW, h: btnH },
-    skinBtn: { x: skinX, y: btnY, w: textBtnW, h: btnH },
-    modeBtn: { x: modeX, y: btnY, w: textBtnW, h: btnH },
-    restartBtn: { x: restartX, y: btnY, w: textBtnW, h: btnH },
-  };
-}
-
 export interface WechatShareContext {
   gameTitle: string;
   isDaily: boolean;
   levelNumber: number;
   completedMainCount: number;
-  stationCode?: string;
   challengeToken?: string;
   previewCatId?: LoungeCatId;
   previewCatName?: string;
@@ -473,19 +417,17 @@ export interface WechatShareContext {
 
 export interface ParsedWechatInboundQuery {
   challenge?: string;
-  gift?: string;
   catId?: LoungeCatId;
 }
 
 /**
- * 解析微信启动 / 热切入 query（同时兼容直接参数 ?cat=xxx&gift=xxx 与太阳码 scene=c%3Dxxx）
+ * 解析微信启动 / 热切入 query（同时兼容直接参数 ?cat=xxx&challenge=xxx 与太阳码 scene=c%3Dxxx）
  */
 export function parseWechatInboundQuery(
   query?: Record<string, string> | null
 ): ParsedWechatInboundQuery {
   if (!query) return {};
   let rawCat = query.cat || query.c || '';
-  let rawGift = query.gift || '';
   let rawChallenge = query.challenge || '';
 
   if (query.scene) {
@@ -498,7 +440,6 @@ export function parseWechatInboundQuery(
         const k = pairs[i]!.slice(0, eqIdx).trim();
         const v = pairs[i]!.slice(eqIdx + 1).trim();
         if ((k === 'cat' || k === 'c') && !rawCat) rawCat = v;
-        if ((k === 'gift' || k === 'g') && !rawGift) rawGift = v;
         if (k === 'challenge' && !rawChallenge) rawChallenge = v;
       }
     } catch {
@@ -509,7 +450,6 @@ export function parseWechatInboundQuery(
   const catId = rawCat ? normalizeLoungeCatId(rawCat.trim()) : null;
   return {
     ...(rawChallenge.trim() ? { challenge: rawChallenge.trim() } : {}),
-    ...(rawGift.trim() ? { gift: rawGift.trim() } : {}),
     ...(catId ? { catId } : {}),
   };
 }
@@ -521,21 +461,15 @@ export function buildWechatSharePayload(
   ctx: WechatShareContext
 ): WxShareAppMessagePayload {
   if (ctx.previewCatId && ctx.previewCatName) {
-    const parts = [`cat=${encodeURIComponent(ctx.previewCatId)}`];
-    if (ctx.stationCode) {
-      parts.push(`gift=${encodeURIComponent(ctx.stationCode)}`);
-    }
     return {
-      title: `${ctx.gameTitle} · 快来云撸这只软乎乎的「${ctx.previewCatName}」`,
-      query: parts.join('&'),
+      title: `${ctx.gameTitle} · 看看我养的「${ctx.previewCatName}」`,
+      query: `cat=${encodeURIComponent(ctx.previewCatId)}`,
     };
   }
 
   const query = ctx.challengeToken
     ? `challenge=${encodeURIComponent(ctx.challengeToken)}`
-    : ctx.stationCode
-      ? `gift=${encodeURIComponent(ctx.stationCode)}`
-      : undefined;
+    : undefined;
 
   if (ctx.isDaily) {
     return {
@@ -545,12 +479,12 @@ export function buildWechatSharePayload(
   }
   if (ctx.completedMainCount > 0) {
     return {
-      title: `${ctx.gameTitle} · 已打包 ${ctx.completedMainCount} 关，单手点一点把小猫装进纸箱`,
+      title: `${ctx.gameTitle} · 已通 ${ctx.completedMainCount} 关，一起把小猫装进纸箱`,
       ...(query ? { query } : {}),
     };
   }
   return {
-    title: `${ctx.gameTitle} · 单手轻点解谜，把满地小猫按序装进纸箱`,
+    title: `${ctx.gameTitle} · 单手点一点，把满地小猫按序装进纸箱`,
     ...(query ? { query } : {}),
   };
 }

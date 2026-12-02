@@ -1,6 +1,6 @@
 import { MAIN_LEVELS } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
-import type { GameSessionController } from '@cat-box-jam/session';
+import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
 import type { WxCanvas } from './wx-types.ts';
 import {
@@ -9,7 +9,6 @@ import {
   drawIconBoxSkin,
   drawIconCalendarCheck,
   drawIconDailyStar,
-  drawIconGiftBox,
   drawIconLevelsGrid,
   drawIconMedal,
   drawIconPaw,
@@ -82,7 +81,6 @@ export interface WxHomeHubRenderParams {
   loungeCanvas: WxCanvas;
   onOpenArchive: () => void;
   onOpenCheckIn: () => void;
-  onOpenGifts: () => void;
   onToggleMute: () => void;
   onStartPlay: () => void;
   onOpenLevels: () => void;
@@ -92,7 +90,7 @@ export interface WxHomeHubRenderParams {
 }
 
 /**
- * 商业休闲手游质感大厅主页（零独立 8+ 开屏页、去副标题废话、立体艺术大标题 + 4 彩色圆角图标坞）
+ * 商业休闲手游质感大厅主页（零独立 8+ 开屏页、立体艺术大标题 + 4 彩色圆角图标坞）
  */
 export function renderWxHomeHub(
   params: WxHomeHubRenderParams,
@@ -107,7 +105,6 @@ export function renderWxHomeHub(
     loungeCanvas,
     onOpenArchive,
     onOpenCheckIn,
-    onOpenGifts,
     onToggleMute,
     onStartPlay,
     onOpenLevels,
@@ -137,10 +134,9 @@ export function renderWxHomeHub(
   const summary = session.getStationArchiveSummary();
   const streak = session.getWinStreak();
   const canCheckIn = session.getCheckInStatus().canClaimToday;
-  const giftsPending = session.getShareGiftStatus().claimedCount < 3;
   const padX = 14;
 
-  // 1. 顶栏（微信胶囊下方）：左紧凑立体徽章进度钮 + 右 3 枚立体圆钮（签到/礼盒/音效）
+  // 1. 顶栏（微信胶囊下方）：左紧凑立体徽章进度钮 + 右 2 枚立体圆钮（签到 / 音效）
   const topCenterY = layout.topRowY + 20;
   const progText = `${summary.completedMainCount}/${MAIN_LEVELS.length}`;
   ctx.font = wxFont(900, 13);
@@ -163,8 +159,7 @@ export function renderWxHomeHub(
   const circleR = 19;
   const circleGap = 9;
   const soundCx = w - padX - circleR;
-  const giftsCx = soundCx - circleR * 2 - circleGap;
-  const checkinCx = giftsCx - circleR * 2 - circleGap;
+  const checkinCx = soundCx - circleR * 2 - circleGap;
 
   const drawTopCircle = (
     cx: number,
@@ -197,12 +192,6 @@ export function renderWxHomeHub(
     canCheckIn,
     () => drawIconCalendarCheck(ctx, checkinCx, topCenterY, 20, WX_INK),
     onOpenCheckIn
-  );
-  drawTopCircle(
-    giftsCx,
-    giftsPending,
-    () => drawIconGiftBox(ctx, giftsCx, topCenterY, 20, WX_INK),
-    onOpenGifts
   );
   drawTopCircle(
     soundCx,
@@ -291,28 +280,28 @@ export function renderWxHomeHub(
     action: () => void;
   }> = [
     {
-      label: '选关',
+      label: GAME_COPY.navLevels,
       variant: 'sunny',
       dot: false,
       drawIcon: (cx, cy) => drawIconLevelsGrid(ctx, cx, cy, 22, WX_INK),
       action: onOpenLevels,
     },
     {
-      label: '残局',
+      label: GAME_COPY.navDaily,
       variant: 'peach',
       dot: false,
       drawIcon: (cx, cy) => drawIconDailyStar(ctx, cx, cy, 22, WX_INK),
       action: onStartDaily,
     },
     {
-      label: '容器',
+      label: GAME_COPY.navContainers,
       variant: 'mint',
       dot: session.hasUnseenUnlockedSkins(),
       drawIcon: (cx, cy) => drawIconBoxSkin(ctx, cx, cy, 22, WX_INK),
       action: onOpenContainers,
     },
     {
-      label: '撸猫',
+      label: GAME_COPY.navPetRoom,
       variant: 'pink',
       dot: session.hasUnseenUnlockedCats(),
       drawIcon: (cx, cy) => drawIconPaw(ctx, cx, cy, 22, WX_INK),

@@ -22,12 +22,12 @@ export interface LevelChapterMeta {
 }
 
 export const LEVEL_CHAPTERS: readonly LevelChapterMeta[] = [
-  { id: 1, name: '阳光初见', startLevel: 1, endLevel: 10, tagline: '基础封箱 · 呼呼睡猫' },
-  { id: 2, name: '暗管分拣', startLevel: 11, endLevel: 20, tagline: '猫隧道 · 牛皮纸袋' },
-  { id: 3, name: '胶带封印', startLevel: 21, endLevel: 30, tagline: '胶带锁猫 · 盲盒传送带' },
-  { id: 4, name: '午夜快线', startLevel: 31, endLevel: 40, tagline: '8×9 全机关交锋' },
-  { id: 5, name: '旗舰枢纽', startLevel: 41, endLevel: 50, tagline: '双深洞 · 高压周转' },
-  { id: 6, name: '传奇总舵', startLevel: 51, endLevel: 60, tagline: '终极大师波浪试炼' },
+  { id: 1, name: '阳光纸箱', startLevel: 1, endLevel: 10, tagline: '基础装箱 · 睡猫' },
+  { id: 2, name: '暗管小猫', startLevel: 11, endLevel: 20, tagline: '猫洞 · 牛皮纸袋' },
+  { id: 3, name: '胶带封箱', startLevel: 21, endLevel: 30, tagline: '胶带猫 · 盲盒带' },
+  { id: 4, name: '午夜快递', startLevel: 31, endLevel: 40, tagline: '8×9 进阶盘面' },
+  { id: 5, name: '双洞大仓', startLevel: 41, endLevel: 50, tagline: '双隧道配合' },
+  { id: 6, name: '大师挑战', startLevel: 51, endLevel: 60, tagline: '终章挑战' },
 ] as const;
 
 const CHAR_BREED: Record<string, CatBreedId> = {
@@ -48,7 +48,7 @@ const CHAR_DIR: Record<string, Direction> = {
 const TIERS: readonly DifficultyTier[] = ['breeze', 'standard', 'crux'];
 
 function decodeLevel(row: CompactLevelTuple): LevelDefinition {
-  const [n, title, subtitle, tierIdx, cols, rows, flags, boxesStr, catsStr, tunnelsStr] = row;
+  const [n, _title, _subtitle, tierIdx, cols, rows, flags, boxesStr, catsStr, tunnelsStr] = row;
   const boxes: BoxSpec[] = boxesStr.split(',').map((token, idx) => ({
     id: `box-${idx + 1}`,
     color: CHAR_BREED[token[0]!]!,
@@ -91,8 +91,8 @@ function decodeLevel(row: CompactLevelTuple): LevelDefinition {
   return {
     id: `lv-${String(n).padStart(2, '0')}`,
     levelNumber: n,
-    title,
-    subtitle,
+    title: `第 ${n} 关`,
+    subtitle: '',
     tier: TIERS[tierIdx] ?? 'standard',
     cols,
     rows,
@@ -100,7 +100,8 @@ function decodeLevel(row: CompactLevelTuple): LevelDefinition {
     tunnels,
     boxes,
     firstDeadEndFreeRevive: Boolean(flags & 1),
-    blindConveyor: Boolean(flags & 2),
+    // 盲盒传送带仅在第三章教学与精选节奏关启用，避免后半程叠加双深洞纸袋退化为盲抽运气局
+    blindConveyor: Boolean(flags & 2) && (n === 26 || n === 28 || n === 30 || n === 36 || n === 42),
   };
 }
 
@@ -146,12 +147,29 @@ export function cloneLevelDefinition(level: LevelDefinition): LevelDefinition {
   };
 }
 
+function parseDateSeedToEpochDay(dateSeed: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateSeed.trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mon = Number(m[2]);
+  const d = Number(m[3]);
+  const ms = Date.UTC(y, mon - 1, d);
+  if (!Number.isFinite(ms)) return null;
+  return Math.floor(ms / 86400000);
+}
+
 export function getDailyLevel(dateSeed: string = formatLocalDateSeed()): LevelDefinition {
   const exact = VERIFIED_DAILY_POOL.find((entry) => entry.seed === dateSeed);
-  const picked =
-    exact ?? VERIFIED_DAILY_POOL[hashSeed(`daily-pool-v2:${dateSeed}`) % VERIFIED_DAILY_POOL.length]!;
+  const epochDay = parseDateSeedToEpochDay(dateSeed);
+  const idx =
+    epochDay !== null
+      ? ((epochDay % VERIFIED_DAILY_POOL.length) + VERIFIED_DAILY_POOL.length) %
+        VERIFIED_DAILY_POOL.length
+      : hashSeed(`daily-pool-v2:${dateSeed}`) % VERIFIED_DAILY_POOL.length;
+  const picked = exact ?? VERIFIED_DAILY_POOL[idx]!;
   const cloned = cloneLevelDefinition(picked.level);
   cloned.id = `daily-${dateSeed}`;
-  cloned.title = `每日残局 · ${dateSeed}`;
+  cloned.title = `今日残局 · ${dateSeed}`;
+  cloned.subtitle = '';
   return cloned;
 }

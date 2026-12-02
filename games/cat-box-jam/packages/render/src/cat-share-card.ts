@@ -20,7 +20,6 @@ export interface CatPolaroidCardInput {
   miniProgramCodeImage?: CanvasImageSource | null;
   stationRankTitle: string;
   completedMainCount: number;
-  stationCode: string;
   dateText: string;
   platform: 'web' | 'xhs' | 'wechat-game';
 }
@@ -137,45 +136,12 @@ function drawSunCodeSlot(
     return;
   }
 
-  // 精致太阳码风格放射虚线圈 + 中央主子小头像（未配置静态太阳码或小红书合规态）
-  const ringRadii = [44, 36];
-  for (let ri = 0; ri < ringRadii.length; ri++) {
-    const r = ringRadii[ri]!;
-    ctx.save();
-    ctx.strokeStyle = ri === 0 ? '#E06D1B' : '#C8A982';
-    ctx.lineWidth = ri === 0 ? 2.2 : 1.6;
-    ctx.setLineDash(ri === 0 ? [5, 4] : [3, 4]);
-    ctx.beginPath();
-    ctx.arc(cx, cy - 3, r, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  drawLoungeCatAvatar(ctx, catId, cx, cy - 4, 21);
-
-  // 底部小铭牌胶囊
-  const pillW = 74;
-  const pillH = 20;
-  const pillX = cx - pillW * 0.5;
-  const pillY = cy + 31;
-  ctx.fillStyle = '#E06D1B';
-  roundRectPath(ctx, pillX, pillY, pillW, pillH, 10);
-  ctx.fill();
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 11px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(platform === 'xhs' ? '同名可搜' : '云吸同款', cx, pillY + pillH * 0.5);
+  // 未配置真实太阳码时画简洁猫头像印记（不画误导扫码的放射虚线圈）
+  drawLoungeCatAvatar(ctx, catId, cx, cy - 2, 34);
 
   ctx.restore();
 }
 
-/**
- * 纯 Canvas 2D 绘制 3:4《云吸猫拍立得》分享海报（720×960，零 Emoji、三端共享）：
- * - 上方暖阳亚麻垫展示当前猫咪厚涂毛绒写真（离线自动回退矢量萌猫）+ 俏皮台词气泡；
- * - 中部手账白边展示猫咪图鉴编号、花色名、喵生格言与铲屎官职级进度；
- * - 底部内置微信静态太阳码贴图位（支持放入 wx_miniprogram_code.png 自动点亮）与互寄礼盒单号。
- */
 export function drawCatPolaroidCard(
   ctx: CanvasRenderingContext2D,
   input: CatPolaroidCardInput
@@ -187,11 +153,13 @@ export function drawCatPolaroidCard(
   );
   const serialNo = `NO.${String(catIdx + 1).padStart(2, '0')}`;
   const rarityLabel =
-    input.catId === 'lucky_koi'
-      ? '限定瑞兽'
-      : input.catId === 'snow_oddeye'
-        ? '鸳鸯掌柜'
-        : '驿站主子';
+    input.catId === 'peach_mochi'
+      ? '签到限定'
+      : input.catId === 'lucky_koi'
+        ? '好运锦鲤'
+        : input.catId === 'snow_oddeye'
+          ? '鸳鸯眼'
+          : '猫窝主子';
 
   ctx.save();
 
@@ -241,7 +209,7 @@ export function drawCatPolaroidCard(
   ctx.font = '900 15px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('喵急送 · 云吸猫拍立得', 0, 0);
+  ctx.fillText('猫猫拍立得', 0, 0);
   ctx.restore();
 
   // 3. 拍立得方形暖阳取景窗
@@ -382,20 +350,20 @@ export function drawCatPolaroidCard(
   ctx.font = '900 15px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('云吸猫认证', 0, -5);
-  ctx.font = '800 9px sans-serif';
-  ctx.fillText('CAT LOUNGE PASS', 0, 11);
+  ctx.fillText('撸猫留念', 0, -5);
+  ctx.font = '700 10px sans-serif';
+  ctx.fillText('猫猫钻纸箱', 0, 11);
   ctx.restore();
 
-  // 猫咪性格格言
+  // 猫咪简介
   ctx.fillStyle = '#6B5542';
   ctx.font = '600 20px sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillText(spec.tagline, photoX + 4, metaTopY + 64);
 
-  // 铲屎官档案条
-  const barY = metaTopY + 84; // 692
+  // 玩家进度条
+  const barY = metaTopY + 84;
   const barH = 44;
   ctx.fillStyle = '#F7EFE1';
   ctx.strokeStyle = '#E2D2BA';
@@ -409,7 +377,7 @@ export function drawCatPolaroidCard(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(
-    `铲屎官职级：${input.stationRankTitle} · 已通 ${input.completedMainCount} 关`,
+    `${input.stationRankTitle} · 已通 ${input.completedMainCount} 关`,
     photoX + 16,
     barY + barH * 0.5
   );
@@ -418,8 +386,7 @@ export function drawCatPolaroidCard(
   ctx.textAlign = 'right';
   ctx.fillText(input.dateText, photoX + photoW - 16, barY + barH * 0.5);
 
-  // 5. 虚线分割与底部预览直达引流区
-  const dashY = barY + barH + 20; // 756
+  const dashY = barY + barH + 20;
   ctx.save();
   ctx.strokeStyle = '#D6C3A8';
   ctx.lineWidth = 1.5;
@@ -430,7 +397,7 @@ export function drawCatPolaroidCard(
   ctx.stroke();
   ctx.restore();
 
-  const footerCenterY = dashY + 76; // 832
+  const footerCenterY = dashY + 76;
   const hasRealMpCode =
     input.platform !== 'xhs' && getSourceDim(input.miniProgramCodeImage) !== null;
 
@@ -439,29 +406,23 @@ export function drawCatPolaroidCard(
   if (input.platform === 'xhs') {
     ctx.fillStyle = '#2B211B';
     ctx.font = '900 22px sans-serif';
-    ctx.fillText(`小红书搜「猫猫钻纸箱」试撸${spec.name}`, photoX + 4, dashY + 42);
+    ctx.fillText(`小红书搜「猫猫钻纸箱」撸${spec.name}`, photoX + 4, dashY + 56);
     ctx.fillStyle = '#6E5844';
     ctx.font = '600 16px sans-serif';
-    ctx.fillText('单手轻点把小猫装进纸箱 · 解锁 14 只毛绒主子', photoX + 4, dashY + 74);
-    ctx.fillStyle = '#C65A11';
-    ctx.font = '800 16px sans-serif';
-    ctx.fillText(`互寄礼盒单号：${input.stationCode}`, photoX + 4, dashY + 104);
+    ctx.fillText(`单手把小猫装进纸箱 · 共 ${LOUNGE_CATS.length} 只猫咪可收集`, photoX + 4, dashY + 90);
   } else {
     ctx.fillStyle = '#2B211B';
     ctx.font = '900 22px sans-serif';
-    ctx.fillText(`微信搜「猫猫钻纸箱」云撸${spec.name}`, photoX + 4, dashY + 42);
+    ctx.fillText(`微信搜「猫猫钻纸箱」撸${spec.name}`, photoX + 4, dashY + 56);
     ctx.fillStyle = '#6E5844';
     ctx.font = '600 16px sans-serif';
     ctx.fillText(
       hasRealMpCode
-        ? '长按识别右侧小程序码 · 直接进屋试撸同款主子'
-        : '微信转发给好友点气泡入口 · 直接进屋试撸这只猫',
+        ? '长按识别右侧小程序码，直接进屋撸这只猫'
+        : `单手把小猫装进纸箱 · 共 ${LOUNGE_CATS.length} 只猫咪可收集`,
       photoX + 4,
-      dashY + 74
+      dashY + 90
     );
-    ctx.fillStyle = '#C65A11';
-    ctx.font = '800 16px sans-serif';
-    ctx.fillText(`附赠互寄礼盒单号：${input.stationCode}`, photoX + 4, dashY + 104);
   }
 
   // 右侧小程序太阳码贴图位（或精致圆章）

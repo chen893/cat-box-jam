@@ -3,11 +3,11 @@ import {
   type ContainerSkinId,
   type LoungeCatId,
   type LoungeCatSpec,
-  type LoungeChonkLevel,
 } from '@cat-box-jam/core';
 import { roundRectPath } from './cat-art.ts';
 import type { BoardCanvasHost, CanvasLike } from './host-types.ts';
 
+export type LoungeChonkLevel = 'slim' | 'normal' | 'chonk';
 export type LoungePlayMood = 'idle' | 'dead_end' | 'clutch_win' | 'won';
 
 export interface CatLoungeCallbacks {

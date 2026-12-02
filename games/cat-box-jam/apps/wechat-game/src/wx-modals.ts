@@ -7,14 +7,15 @@ import {
 } from '@cat-box-jam/core';
 import {
   drawCatContainerBox,
-  RECEIPT_HEIGHT,
-  RECEIPT_WIDTH,
+  drawLoungeCatAvatar,
+  resolveStampBadge,
   roundRectPath,
 } from '@cat-box-jam/render';
-import type {
-  ExecutableReviveChoice,
-  GameSessionController,
-  VictorySnapshot,
+import {
+  GAME_COPY,
+  type ExecutableReviveChoice,
+  type GameSessionController,
+  type VictorySnapshot,
 } from '@cat-box-jam/session';
 import {
   computeDeadEndModalLayout,
@@ -22,12 +23,13 @@ import {
   formatWechatReviveChoice,
 } from './wechat-runtime.ts';
 import type { WxHostMetrics } from './wx-adapter.ts';
-import type { WxCanvas } from './wx-types.ts';
 import {
   drawFlameIcon,
   drawGameModalFrame,
+  drawIconFishTreat,
   drawIconLockGold,
   drawIconPeekingCatOops,
+  drawIconReceiptShare,
   drawTactilePill,
   WX_INK,
   WX_INK_DEEP,
@@ -44,7 +46,7 @@ export interface WxContainerModalParams {
 }
 
 /**
- * 「万物长猫」2 列双栏陈列柜（大图占主角 + 顶部 1 行选中吐槽条）
+ * 选箱子 2 列双栏陈列柜（大图占主角，零多余文案条）
  */
 export function renderWxContainerModal(
   params: WxContainerModalParams,
@@ -58,41 +60,33 @@ export function renderWxContainerModal(
   const availH = h - metrics.topSafePx - Math.max(16, metrics.bottomSafePx + 8) - 24;
   const gridGap = 8;
   const tileH = Math.min(
-    86,
-    Math.max(66, Math.floor((availH - 92 - (rows - 1) * gridGap) / rows))
+    88,
+    Math.max(66, Math.floor((availH - 56 - (rows - 1) * gridGap) / rows))
   );
-  const cardH = 88 + rows * tileH + (rows - 1) * gridGap;
+  const cardH = 52 + rows * tileH + (rows - 1) * gridGap;
   const cardX = Math.round((w - cardW) * 0.5);
   const cardY = Math.max(metrics.topSafePx + 22, Math.round((h - cardH) * 0.5));
 
-  drawGameModalFrame(ctx, w, h, cardX, cardY, cardW, cardH, '万物长猫', buttons, onClose);
+  drawGameModalFrame(
+    ctx,
+    w,
+    h,
+    cardX,
+    cardY,
+    cardW,
+    cardH,
+    GAME_COPY.modalContainersTitle,
+    buttons,
+    onClose
+  );
 
   const completedCount = session.getCompletedMainCount();
-  const bonusSkins = session.getShareGiftStatus().bonusUnlockedSkins;
+  const bonusSkins = session.getBonusUnlockedSkins();
   const selectedId = session.getSelectedContainer();
-  const selectedSpec =
-    CONTAINER_SKINS.find((s) => s.id === selectedId) ?? CONTAINER_SKINS[0]!;
 
-  // 顶部 1 行趣味吐槽条
   const padX = 16;
-  const gagY = cardY + 32;
-  ctx.fillStyle = '#FFF6E0';
-  ctx.strokeStyle = '#CFA264';
-  ctx.lineWidth = 1.4;
-  ctx.setLineDash([4, 3]);
-  roundRectPath(ctx, cardX + padX, gagY, cardW - padX * 2, 28, 10);
-  ctx.fill();
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.fillStyle = '#6B431C';
-  ctx.font = wxFont(800, 11.5);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`${selectedSpec.name} · ${selectedSpec.tagline}`, w * 0.5, gagY + 14.5, cardW - padX * 2 - 14);
-
-  // 2 列陈列方格
   const colW = (cardW - padX * 2 - gridGap) * 0.5;
-  const gridStartY = gagY + 38;
+  const gridStartY = cardY + 34;
 
   CONTAINER_SKINS.forEach((skin, idx) => {
     const col = idx % 2;
@@ -168,11 +162,9 @@ export function renderWxContainerModal(
     } else if (!unlocked) {
       const lockText =
         skin.exclusiveSource === 'checkin_day3'
-          ? '签3天'
-          : skin.exclusiveSource === 'share_gift_tier2'
-            ? '享2次'
-            : `通${skin.unlockCompletedLevels}关`;
-      const bw = 48;
+          ? GAME_COPY.skinLockCheckIn
+          : GAME_COPY.skinLockLevel(skin.unlockCompletedLevels);
+      const bw = 54;
       ctx.fillStyle = '#EFE3CF';
       ctx.strokeStyle = '#BBA283';
       ctx.lineWidth = 1.2;
@@ -192,16 +184,18 @@ export interface WxVictoryModalParams {
   ctx: CanvasRenderingContext2D;
   metrics: WxHostMetrics;
   snapshot: VictorySnapshot | null;
-  receiptCanvas: WxCanvas | null;
+  activeStampCatId: LoungeCatId;
   onEquipSkin: (skinId: ContainerSkinId) => void;
   onEquipStampCat: (catId: LoungeCatId) => void;
-  onSaveReceipt: () => void;
-  onChallengeFriend: () => void;
+  onShareReceipt: () => void;
   onNextLevel: () => void;
 }
 
 /**
- * 通关结算弹窗（焦糖丝带标头 + 去厚外框悬浮 3:4 热敏面单 + 5 关礼盒条 + 3D 下一关主钮）
+ * 极简三段式通关结算弹窗：
+ * 1. 庆祝主舞台（猫猫印章头像 + 斜角红章 + 步数 + 大号小鱼干奖励）
+ * 2. 5 关礼盒单一进度钩子（外加仅触发时才现身的条件高亮条）
+ * 3. 主视觉宽大「下一关」3D 按钮 + 唯一克制次按钮「晒面单」（高光局带角标）
  */
 export function renderWxVictoryModal(
   params: WxVictoryModalParams,
@@ -211,53 +205,171 @@ export function renderWxVictoryModal(
     ctx,
     metrics,
     snapshot,
-    receiptCanvas,
+    activeStampCatId,
     onEquipSkin,
     onEquipStampCat,
-    onSaveReceipt,
-    onChallengeFriend,
+    onShareReceipt,
     onNextLevel,
   } = params;
 
   const w = metrics.windowWidth;
   const h = metrics.windowHeight;
-  const cardW = Math.min(342, w - 24);
+  const cardW = Math.min(336, w - 28);
   const hasBanner = Boolean(
     snapshot?.newlyUnlockedSkin ||
       snapshot?.newlyUnlockedCat ||
       snapshot?.claimedMilestoneChest ||
       snapshot?.challengeReward
   );
-  const bannerH = hasBanner ? 30 : 0;
-  const chestBarH = 44;
-  const topBudget = 34 + bannerH;
-  const bottomBudget = chestBarH + 66;
-  const maxCardH = h - metrics.topSafePx - Math.max(14, metrics.bottomSafePx + 6) - 24;
-  const previewMaxH = Math.min(286, Math.max(160, maxCardH - topBudget - bottomBudget));
-  const previewW = Math.min(
-    cardW - 36,
-    Math.round((previewMaxH * RECEIPT_WIDTH) / RECEIPT_HEIGHT)
-  );
-  const previewH = Math.round((previewW * RECEIPT_HEIGHT) / RECEIPT_WIDTH);
-  const cardH = receiptCanvas ? topBudget + previewH + bottomBudget : 228 + bannerH;
+  const fishTreatsEarned = snapshot?.fishTreatsEarned ?? null;
+  const streakBonusTreats = snapshot?.streakBonusTreats ?? null;
+  const hasFishReward = fishTreatsEarned !== null && fishTreatsEarned > 0;
+  const hasStreakReward = streakBonusTreats !== null && streakBonusTreats > 0;
+  const hasRewardRow = hasFishReward || hasStreakReward;
+  const heroH = hasRewardRow ? 148 : 112;
+  const bannerBlockH = hasBanner ? 38 : 0;
+  const chestBlockH = snapshot ? 50 : 0;
+  const footerH = 104;
+  const cardH = 34 + heroH + bannerBlockH + chestBlockH + footerH + 14;
   const cardX = Math.round((w - cardW) * 0.5);
   const cardY = Math.max(metrics.topSafePx + 22, Math.round((h - cardH) * 0.5));
 
   const ribbonTitle = snapshot?.rankPromoted
     ? `晋升·${snapshot.rankInfo.title}`
-    : '封箱发车！';
+    : GAME_COPY.modalVictoryTitle;
   drawGameModalFrame(ctx, w, h, cardX, cardY, cardW, cardH, ribbonTitle, buttons);
 
-  let cursorY = cardY + 30;
+  let cursorY = cardY + 34;
 
+  // 1. 庆祝主舞台：暖光晕 + 猫猫头像 + 斜角红章 + 步数 + 小鱼干大胶囊
+  const avatarCx = w * 0.5;
+  const avatarCy = cursorY + 42;
+  const stampCatId: LoungeCatId =
+    snapshot?.receipt.stampCatId ?? activeStampCatId ?? 'orange_tabby';
+
+  ctx.save();
+  const glow = ctx.createRadialGradient(avatarCx, avatarCy, 10, avatarCx, avatarCy, 56);
+  glow.addColorStop(0, 'rgba(255, 224, 128, 0.72)');
+  glow.addColorStop(0.55, 'rgba(255, 200, 102, 0.25)');
+  glow.addColorStop(1, 'rgba(255, 200, 102, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, 56, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 头像底托圆环
+  ctx.fillStyle = '#FFE4A3';
+  ctx.strokeStyle = WX_INK;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, 34, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.arc(avatarCx, avatarCy, 29.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  drawLoungeCatAvatar(ctx, stampCatId, avatarCx, avatarCy + 1, 29);
+
+  // 右上斜角红章（与面单印章文案同源）
+  if (snapshot) {
+    const badge = resolveStampBadge(snapshot.receipt);
+    ctx.save();
+    ctx.translate(avatarCx + 56, avatarCy - 18);
+    ctx.rotate(-0.14);
+    ctx.font = wxFont(900, 11);
+    const bw = Math.max(66, Math.ceil(ctx.measureText(badge.title).width + 16));
+    const bh = 22;
+    ctx.fillStyle = '#FFF3EC';
+    ctx.strokeStyle = '#D94338';
+    ctx.lineWidth = 1.9;
+    roundRectPath(ctx, -bw * 0.5, -bh * 0.5, bw, bh, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#B92D22';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(badge.title, 0, 0.6);
+    ctx.restore();
+  }
+
+  // 精简过关一行字（以封箱数为正向进度指标，不展示无区分度的步数）
+  const metaY = cursorY + 92;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#6E4B2F';
+  ctx.font = wxFont(800, 13);
+  if (snapshot) {
+    const levelLabel = snapshot.receipt.isDaily
+      ? GAME_COPY.dailyModeName
+      : `第 ${snapshot.receipt.level.levelNumber} 关`;
+    ctx.fillText(
+      `${levelLabel} · 装满 ${snapshot.receipt.level.boxes.length} 箱`,
+      w * 0.5,
+      metaY
+    );
+  } else {
+    ctx.fillText('猫猫全部顺利装箱！', w * 0.5, metaY);
+  }
+
+  // 大号小鱼干奖励胶囊（仅实得 > 0 时展示，杜绝 +0 空奖）
+  const rewardY = cursorY + 112;
+  if (hasRewardRow) {
+    const fishText = hasFishReward ? `+${fishTreatsEarned}` : '';
+    ctx.font = wxFont(900, 16);
+    const fishPillW = hasFishReward
+      ? Math.max(88, Math.ceil(ctx.measureText(fishText).width + 52))
+      : 0;
+    const streakText = hasStreakReward ? `连胜 +${streakBonusTreats}` : '';
+    ctx.font = wxFont(900, 12.5);
+    const streakPillW = hasStreakReward
+      ? Math.max(84, Math.ceil(ctx.measureText(streakText).width + 34))
+      : 0;
+    const gap = hasFishReward && hasStreakReward ? 8 : 0;
+    const totalW = fishPillW + gap + streakPillW;
+    let drawX = Math.round(w * 0.5 - totalW * 0.5);
+
+    if (hasFishReward) {
+      drawTactilePill(ctx, drawX, rewardY, fishPillW, 34, 17, 'sunny', false);
+      drawIconFishTreat(ctx, drawX + 24, rewardY + 17, 22, WX_INK);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = WX_INK_DEEP;
+      ctx.font = wxFont(900, 16.5);
+      ctx.fillText(fishText, drawX + 41, rewardY + 17.5);
+      drawX += fishPillW + gap;
+    }
+
+    if (hasStreakReward) {
+      ctx.fillStyle = '#FFE7CC';
+      ctx.strokeStyle = '#DF7B24';
+      ctx.lineWidth = 1.8;
+      roundRectPath(ctx, drawX, rewardY + 3, streakPillW, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+      drawFlameIcon(ctx, drawX + 15, rewardY + 17, 1.05);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#B84A00';
+      ctx.font = wxFont(900, 12);
+      ctx.fillText(streakText, drawX + 26, rewardY + 17.5);
+    }
+  }
+
+  cursorY += heroH;
+
+  // 2. 条件高亮条（仅当解锁新箱/新猫/开礼盒/领赏金时才出现）
   if (snapshot && hasBanner) {
-    const pillW = Math.min(cardW - 28, 280);
-    const pillX = cardX + (cardW - pillW) * 0.5;
-    const pillY = cursorY;
+    const pillW = cardW - 32;
+    const pillX = cardX + 16;
+    const pillY = cursorY + 4;
     ctx.fillStyle = '#E6F7EA';
     ctx.strokeStyle = '#2F8F46';
     ctx.lineWidth = 1.8;
-    roundRectPath(ctx, pillX, pillY, pillW, 26, 13);
+    roundRectPath(ctx, pillX, pillY, pillW, 28, 14);
     ctx.fill();
     ctx.stroke();
 
@@ -267,103 +379,74 @@ export function renderWxVictoryModal(
     ctx.textBaseline = 'middle';
     if (snapshot.newlyUnlockedSkin) {
       const skin = snapshot.newlyUnlockedSkin;
-      ctx.fillText(`解锁新箱：${skin.name} · 点此换用`, w * 0.5, pillY + 13.5);
+      ctx.fillText(`解锁新箱：${skin.name} · 点此换用`, w * 0.5, pillY + 14.5);
       buttons.push({
         x: pillX,
         y: pillY,
         w: pillW,
-        h: 26,
+        h: 28,
         action: () => onEquipSkin(skin.id),
       });
     } else if (snapshot.newlyUnlockedCat) {
       const cat = snapshot.newlyUnlockedCat;
-      ctx.fillText(`解锁猫猫印章：${cat.name} · 点此换上`, w * 0.5, pillY + 13.5);
+      ctx.fillText(`解锁新猫：${cat.name} · 点此换上`, w * 0.5, pillY + 14.5);
       buttons.push({
         x: pillX,
         y: pillY,
         w: pillW,
-        h: 26,
+        h: 28,
         action: () => onEquipStampCat(cat.id),
       });
     } else if (snapshot.challengeReward) {
-      ctx.fillText(`破关赏金：小鱼干 +${snapshot.challengeReward.fishTreats}`, w * 0.5, pillY + 13.5);
+      ctx.fillText(`破关赏金：小鱼干 +${snapshot.challengeReward.fishTreats}`, w * 0.5, pillY + 14.5);
     } else if (snapshot.claimedMilestoneChest) {
       ctx.fillText(
         `开启 ${snapshot.claimedMilestoneChest.levelMilestone} 关礼盒：鱼干 +${snapshot.claimedMilestoneChest.fishTreats}`,
         w * 0.5,
-        pillY + 13.5
+        pillY + 14.5
       );
     }
-    cursorY += 32;
+    cursorY += bannerBlockH;
   }
 
-  // 无框直接悬浮 3:4 热敏快递面单（仅保留轻投影）
-  if (receiptCanvas) {
-    const px = cardX + (cardW - previewW) * 0.5;
-    const py = cursorY + 2;
-    ctx.save();
-    ctx.fillStyle = 'rgba(48, 28, 12, 0.16)';
-    roundRectPath(ctx, px + 2, py + 5, previewW, previewH, 10);
-    ctx.fill();
-    ctx.drawImage(
-      receiptCanvas as unknown as CanvasImageSource,
-      px,
-      py,
-      previewW,
-      previewH
-    );
-    ctx.restore();
-    cursorY = py + previewH + 10;
-  } else if (snapshot) {
-    ctx.fillStyle = '#6E5C4D';
-    ctx.font = wxFont(800, 13.5);
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      `共 ${snapshot.receipt.moveCount} 步通关 · 小鱼干 +${snapshot.fishTreatsEarned}`,
-      w * 0.5,
-      cursorY + 34
-    );
-    cursorY += 68;
-  }
-
-  // 每 5 关驿站礼盒进度条
+  // 3. 单一进度钩子：每 5 关驿站礼盒进度条
   if (snapshot) {
     const barX = cardX + 16;
     const barW = cardW - 32;
-    const barY = cursorY;
-    const barH = 36;
+    const barY = cursorY + 8;
+    const barH = 38;
     const chestStatus = snapshot.progressChestStatus;
     const justClaimed = snapshot.claimedMilestoneChest;
     ctx.fillStyle = justClaimed ? '#EAF7EC' : '#FFF7E6';
     ctx.strokeStyle = justClaimed ? '#5BB06A' : '#D4B07E';
     ctx.lineWidth = 1.6;
-    roundRectPath(ctx, barX, barY, barW, barH, 12);
+    roundRectPath(ctx, barX, barY, barW, barH, 13);
     ctx.fill();
     ctx.stroke();
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = WX_INK;
-    ctx.font = wxFont(900, 11);
+    ctx.font = wxFont(900, 11.5);
     const leftText = justClaimed
       ? `累计 ${justClaimed.levelMilestone} 关礼盒已开`
       : chestStatus.nextChest
         ? `再通 ${Math.max(1, chestStatus.nextChest.levelMilestone - chestStatus.completedMainCount)} 关开 ${chestStatus.nextChest.levelMilestone} 关礼盒`
         : '全 60 关礼盒已集齐';
-    ctx.fillText(leftText, barX + 10, barY + 13);
+    ctx.fillText(leftText, barX + 11, barY + 13.5);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = justClaimed ? '#1B5E20' : '#C65300';
-    ctx.font = wxFont(900, 11);
+    ctx.font = wxFont(900, 11.5);
     const rightText = justClaimed
       ? `小鱼干 +${justClaimed.fishTreats}`
       : chestStatus.nextChest
         ? `鱼干 ×${chestStatus.nextChest.fishTreats}`
         : '大满贯';
-    ctx.fillText(rightText, barX + barW - 10, barY + 13);
+    ctx.fillText(rightText, barX + barW - 11, barY + 13.5);
 
     const pipGap = 5;
-    const pipW = (barW - 20 - pipGap * 4) / 5;
+    const pipW = (barW - 22 - pipGap * 4) / 5;
     const filled = justClaimed
       ? 5
       : chestStatus.nextChest
@@ -372,45 +455,75 @@ export function renderWxVictoryModal(
     for (let i = 0; i < 5; i++) {
       ctx.fillStyle =
         i < filled ? (justClaimed ? '#34A853' : '#FF9933') : '#E3D2B6';
-      roundRectPath(ctx, barX + 10 + i * (pipW + pipGap), barY + 24, pipW, 6, 3);
+      roundRectPath(ctx, barX + 11 + i * (pipW + pipGap), barY + 25.5, pipW, 6.5, 3.2);
       ctx.fill();
     }
+    cursorY += chestBlockH;
   }
 
-  // 底部 3 钮：存面单 / 晒战绩 / 宽大立体下一关
-  const btnRowY = cardY + cardH - 56;
-  const btnGap = 7;
-  const innerW = cardW - 32;
-  const sideW = Math.round((innerW - btnGap * 2) * 0.28);
-  const nextW = innerW - btnGap * 2 - sideW * 2;
-  const saveBtn: HitRect = { x: cardX + 16, y: btnRowY, w: sideW, h: 42, action: onSaveReceipt };
-  const challengeBtn: HitRect = {
-    x: saveBtn.x + saveBtn.w + btnGap,
-    y: btnRowY,
-    w: sideW,
-    h: 42,
-    action: onChallengeFriend,
-  };
+  // 4. 底部操作区：通栏 3D「下一关」主钮 + 居中克制「晒面单」次钮
+  const nextY = cursorY + 12;
   const nextBtn: HitRect = {
-    x: challengeBtn.x + challengeBtn.w + btnGap,
-    y: btnRowY,
-    w: nextW,
-    h: 42,
+    x: cardX + 16,
+    y: nextY,
+    w: cardW - 32,
+    h: 48,
     action: onNextLevel,
   };
-  buttons.push(saveBtn, challengeBtn, nextBtn);
+  buttons.push(nextBtn);
+  drawTactilePill(ctx, nextBtn.x, nextBtn.y, nextBtn.w, nextBtn.h, 17, 'primary', false);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = wxFont(900, 16.5);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    snapshot?.nextButtonLabel ?? GAME_COPY.victoryNextMain,
+    nextBtn.x + nextBtn.w * 0.5,
+    nextBtn.y + nextBtn.h * 0.5 + 0.6
+  );
 
-  const drawBtn = (r: HitRect, label: string, primary: boolean): void => {
-    drawTactilePill(ctx, r.x, r.y, r.w, r.h, 15, primary ? 'primary' : 'cream', false);
-    ctx.fillStyle = primary ? '#FFFFFF' : WX_INK_DEEP;
-    ctx.font = wxFont(900, primary ? 14.5 : 12.5);
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, r.x + r.w * 0.5, r.y + r.h * 0.5 + 0.5);
+  // 高光局判定：告白彩蛋 / 极限卡点 / 今日残局 / 难点关 / 全主线大满贯
+  const isHighlightRun = Boolean(
+    snapshot &&
+      (snapshot.receipt.confession ||
+        snapshot.receipt.clutchEscape ||
+        snapshot.receipt.isDaily ||
+        snapshot.receipt.level.tier === 'crux' ||
+        snapshot.receipt.allMainCleared)
+  );
+  const shareW = isHighlightRun ? 156 : 124;
+  const shareH = 34;
+  const shareBtn: HitRect = {
+    x: Math.round(w * 0.5 - shareW * 0.5),
+    y: nextY + 58,
+    w: shareW,
+    h: shareH,
+    action: onShareReceipt,
   };
-  drawBtn(saveBtn, '存面单', false);
-  drawBtn(challengeBtn, '晒战绩', false);
-  drawBtn(nextBtn, snapshot?.nextButtonLabel ?? '下一关', true);
+  buttons.push(shareBtn);
+  drawTactilePill(ctx, shareBtn.x, shareBtn.y, shareBtn.w, shareBtn.h, 17, 'cream', false);
+
+  const iconX = shareBtn.x + (isHighlightRun ? 24 : 28);
+  const cy = shareBtn.y + shareH * 0.5;
+  drawIconReceiptShare(ctx, iconX, cy, 17, WX_INK);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = WX_INK_DEEP;
+  ctx.font = wxFont(900, 13);
+  ctx.fillText(GAME_COPY.victoryShareReceipt, iconX + 15, cy + 0.5);
+
+  if (isHighlightRun) {
+    const tagX = shareBtn.x + shareW - 44;
+    const tagY = cy - 9.5;
+    ctx.fillStyle = '#FF7E26';
+    roundRectPath(ctx, tagX, tagY, 34, 19, 9.5);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = wxFont(900, 10.5);
+    ctx.textAlign = 'center';
+    ctx.fillText(GAME_COPY.victoryHighlightTag, tagX + 17, cy + 0.5);
+  }
 }
 
 export interface WxDeadEndModalParams {
@@ -493,7 +606,11 @@ export function renderWxDeadEndModal(
   ctx.font = wxFont(900, 19.5);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('猫垫挤爆啦！', modal.card.x + modal.card.w * 0.5, modal.titleY + 4);
+  ctx.fillText(
+    GAME_COPY.modalDeadEndTitle,
+    modal.card.x + modal.card.w * 0.5,
+    modal.titleY + 4
+  );
 
   ctx.fillStyle = '#8A6443';
   ctx.font = wxFont(800, 12);
@@ -512,7 +629,7 @@ export function renderWxDeadEndModal(
     ctx.font = wxFont(900, 11.5);
     ctx.textAlign = 'center';
     ctx.fillText(
-      `保住 ${streak} 连胜纪录！`,
+      GAME_COPY.deadEndStreakHint(streak),
       sr.x + sr.w * 0.5 + 6,
       sr.y + sr.h * 0.5 + 0.5
     );
@@ -598,10 +715,10 @@ export function renderWxDeadEndModal(
     ctx.textBaseline = 'middle';
     const fallbackNote =
       st.revivesUsed >= st.maxRevives
-        ? '本关救场次数已用完，换个顺序再试吧'
+        ? GAME_COPY.deadEndNoReviveLimit
         : !hasRewardedAdUnit && dailyQuotaRemaining <= 0
-          ? '今日限免额度已用完，重开本关再试吧'
-          : '当前盘面暂无可兑现救场方案';
+          ? GAME_COPY.deadEndNoQuota
+          : GAME_COPY.deadEndUnsolvable;
     ctx.fillText(fallbackNote, modal.card.x + modal.card.w * 0.5, modal.emptyHintY);
   }
 
@@ -614,7 +731,7 @@ export function renderWxDeadEndModal(
   ctx.fillStyle = '#7C5F47';
   ctx.font = wxFont(800, 12.5);
   ctx.fillText(
-    '喊好友破局',
+    GAME_COPY.deadEndShareHelp,
     modal.helpBtn.x + modal.helpBtn.w * 0.5,
     modal.helpBtn.y + modal.helpBtn.h * 0.5 + 0.5
   );
@@ -634,7 +751,7 @@ export function renderWxDeadEndModal(
   ctx.fillStyle = retryArmed ? '#B71C1C' : '#7C5F47';
   ctx.font = wxFont(retryArmed ? 900 : 800, 12.5);
   ctx.fillText(
-    retryArmed ? `确认断掉 ${streak} 连胜` : '重玩本关',
+    retryArmed ? GAME_COPY.deadEndRetryStreak(streak) : GAME_COPY.deadEndRetry,
     modal.retryBtn.x + modal.retryBtn.w * 0.5,
     modal.retryBtn.y + modal.retryBtn.h * 0.5 + 0.5
   );

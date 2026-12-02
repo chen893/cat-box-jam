@@ -17,8 +17,6 @@ export type LoungeCatId =
   | 'lucky_koi'
   | 'peach_mochi';
 
-export type LoungeChonkLevel = 'slim' | 'normal' | 'chonk';
-
 export type CoatPatternKind =
   | 'orange_tabby'
   | 'cow'
@@ -40,17 +38,15 @@ export interface LoungeCatSpec {
   id: LoungeCatId;
   name: string;
   tagline: string;
-  /** 对应的盘面基础色系（用于声音/面单兼容） */
+  /** 对应的盘面基础色系（用于声音与面单配色） */
   breed: CatBreedId;
   pattern: CoatPatternKind;
   unlockCompletedLevels: number;
-  /** 7 日驿站迎客签第 7 天限定解锁，不与主线进度冲突 */
+  /** 7 日签到第 7 天限定解锁 */
   exclusiveSource?: 'checkin_day7';
-  /** 支持通过完成任意每日残局解锁的替代路径 */
-  unlockWithDaily?: boolean;
-  /** 支持通过好友互助礼盒提前解锁（如 3 位好友解锁限定招财锦鲤） */
-  unlockWithShareFriends?: number;
-  /** 撸猫房极轻爱心满心上限（3–5 颗，1 小鱼干 = 1 颗爱心，满心解锁专属印章） */
+  /** 替代解锁路径：累计通关指定次数每日残局 */
+  unlockDailyClears?: number;
+  /** 撸猫房满心所需爱心数（3–5 颗，1 鱼干 = 1 颗爱心） */
   heartsRequired?: number;
   furBaseHex: string;
   furShadowHex: string;
@@ -59,25 +55,21 @@ export interface LoungeCatSpec {
   earInnerHex: string;
   eyeLeftHex: string;
   eyeRightHex: string;
-  /** 底部圆形花色切换点的纯色/双色标识 */
   swatchPrimaryHex: string;
   swatchSecondaryHex: string;
   swatchTertiaryHex?: string;
   gagBubbleText: string;
-  knockBubbleText: string;
   receiptRemark: string;
 }
 
 /**
- * 14 种猫咪花色图鉴（跨全 6 章 60 关平滑收集 + 每日残局 + 好友互助双轨解锁）：
- * - 初始解锁 3 种经典花色（大橘/奶牛/玄猫），打开猫窝就能随手切换撸猫；
- * - 其余 11 种覆盖第 1 章至第 6 章（Lv.1 / 3 / 6 / 10 / 15 / 20 / 25 / 30 / 38 / 48或残局 / 60或3好友）。
+ * 15 只猫咪图鉴（纯单机闯关 + 每日残局 + 7 日签到解锁，零假社交）
  */
 export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
   {
     id: 'orange_tabby',
     name: '大橘',
-    tagline: '十个橘猫九个胖，还有一个压塌箱',
+    tagline: '有点挤，但能装下',
     breed: 'orange',
     pattern: 'orange_tabby',
     unlockCompletedLevels: 0,
@@ -89,14 +81,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#FFE278',
     swatchPrimaryHex: '#F7B45C',
     swatchSecondaryHex: '#C96F1A',
-    gagBubbleText: '已摊成 10 斤橘味吐司',
-    knockBubbleText: '别敲箱子，双下巴在震！',
-    receiptRemark: '大橘亲签：箱子刚够塞下双下巴',
+    gagBubbleText: '呼噜呼噜，刚刚好',
+    receiptRemark: '箱子刚够塞下双下巴',
   },
   {
     id: 'cow_cat',
     name: '奶牛',
-    tagline: '猫中哈士奇，拆箱第一名',
+    tagline: '拆箱最积极的一只',
     breed: 'cow',
     pattern: 'cow',
     unlockCompletedLevels: 0,
@@ -108,14 +99,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#B6F27E',
     swatchPrimaryHex: '#FAF7F2',
     swatchSecondaryHex: '#2C2E35',
-    gagBubbleText: '手速太慢，本喵要开始跑酷了',
-    knockBubbleText: '谁敲箱！准备迎战！',
-    receiptRemark: '奶牛亲签：拆箱前请做好心理准备',
+    gagBubbleText: '再不封箱我就溜了',
+    receiptRemark: '开箱前请扶好盖子',
   },
   {
     id: 'void_cat',
     name: '玄猫',
-    tagline: '关灯自动隐身的夜班煤球',
+    tagline: '关灯就只剩两只眼',
     breed: 'void',
     pattern: 'void',
     unlockCompletedLevels: 0,
@@ -127,14 +117,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#FFE359',
     swatchPrimaryHex: '#2B2836',
     swatchSecondaryHex: '#FFE359',
-    gagBubbleText: '一团会自己升温的液态煤球',
-    knockBubbleText: '别晃，黑芝麻要洒出来了',
-    receiptRemark: '玄猫亲签：暗处两颗黄灯笼已核验',
+    gagBubbleText: '别关灯，我还在箱里',
+    receiptRemark: '暗处两颗黄灯笼已就位',
   },
   {
     id: 'calico_cat',
     name: '三花',
-    tagline: '精致富贵花，专挑小鞋盒挤',
+    tagline: '专挑最小的箱子挤',
     breed: 'calico',
     pattern: 'calico',
     unlockCompletedLevels: 1,
@@ -148,14 +137,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     swatchPrimaryHex: '#FFF8EE',
     swatchSecondaryHex: '#E67A32',
     swatchTertiaryHex: '#332C2A',
-    gagBubbleText: '鞋盒小两号，已自动液化适配',
-    knockBubbleText: '轻点敲，三花要溢出来了！',
-    receiptRemark: '三花亲签：明明小两号偏要硬挤',
+    gagBubbleText: '小两号也能钻进去',
+    receiptRemark: '明明小两号偏要硬挤',
   },
   {
     id: 'siamese_cat',
     name: '暹罗',
-    tagline: '天越冷越糊的挖煤工',
+    tagline: '天冷就糊的挖煤小猫',
     breed: 'siamese',
     pattern: 'siamese',
     unlockCompletedLevels: 3,
@@ -167,14 +155,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#7CE4FF',
     swatchPrimaryHex: '#F4E7D4',
     swatchSecondaryHex: '#4E392C',
-    gagBubbleText: '再摸两下脸就要烤焦啦',
-    knockBubbleText: '别催，键盘已帮你按 Ctrl+S',
-    receiptRemark: '暹罗亲签：焦糖挖煤工验货放行',
+    gagBubbleText: '脸黑不是烤焦啦',
+    receiptRemark: '纸箱暖和，不想出来',
   },
   {
     id: 'orange_white',
     name: '橘白',
-    tagline: '头戴橘帽的软糯糯米糍',
+    tagline: '软糯糯的橘帽小团子',
     breed: 'orange',
     pattern: 'orange_white',
     unlockCompletedLevels: 6,
@@ -186,14 +173,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#FFE07A',
     swatchPrimaryHex: '#FFF9F0',
     swatchSecondaryHex: '#F29A42',
-    gagBubbleText: '一半橘皮一半奶冻，完美配比',
-    knockBubbleText: '刚揣好手手，不许捣乱！',
-    receiptRemark: '橘白亲签：内含半糖橘子奶冻',
+    gagBubbleText: '揣好手手准备睡觉',
+    receiptRemark: '刚揣好手手就封箱了',
   },
   {
     id: 'silver_shaded',
     name: '银渐层',
-    tagline: '自带柔光滤镜的毛绒汤圆',
+    tagline: '圆滚滚的毛绒小汤圆',
     breed: 'cow',
     pattern: 'silver_shaded',
     unlockCompletedLevels: 10,
@@ -205,14 +191,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#7BE0A0',
     swatchPrimaryHex: '#EFF2F6',
     swatchSecondaryHex: '#8E98A8',
-    gagBubbleText: '毛毛已蓬松至 200%',
-    knockBubbleText: '轻点，刚梳好的银背毛！',
-    receiptRemark: '银渐层亲签：贵宾级毛绒圆球件',
+    gagBubbleText: '毛刚梳好，轻点摸',
+    receiptRemark: '软乎乎一团，轻拿轻放',
   },
   {
     id: 'british_blue',
     name: '蓝猫',
-    tagline: '发腮界的蓝灰色实心秤砣',
+    tagline: '腮帮圆圆的蓝胖子',
     breed: 'siamese',
     pattern: 'solid_blue',
     unlockCompletedLevels: 15,
@@ -224,14 +209,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#F9B94E',
     swatchPrimaryHex: '#838FA3',
     swatchSecondaryHex: '#566073',
-    gagBubbleText: '腮帮肉已超出纸箱承重上限',
-    knockBubbleText: '敲不动，本喵底盘太稳',
-    receiptRemark: '蓝猫亲签：超重蓝胖子请双手捧箱',
+    gagBubbleText: '底盘太稳，推不动',
+    receiptRemark: '偏重，建议双手捧箱',
   },
   {
     id: 'lihua_tabby',
     name: '狸花',
-    tagline: '中华田园战神，巡仓保安队长',
+    tagline: '神气十足的巡逻小猫',
     breed: 'orange',
     pattern: 'lihua',
     unlockCompletedLevels: 20,
@@ -243,14 +227,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#B4E86B',
     swatchPrimaryHex: '#B6956C',
     swatchSecondaryHex: '#4A3623',
-    gagBubbleText: '保安队长今天准你多撸三下',
-    knockBubbleText: '谁在动仓库货箱！',
-    receiptRemark: '狸花亲签：全仓安保核验无误',
+    gagBubbleText: '今天准你多摸两下',
+    receiptRemark: '巡完纸箱顺路躺平',
   },
   {
     id: 'ragdoll_cat',
     name: '布偶',
-    tagline: '一摸就瘫成一滩云朵的仙女猫',
+    tagline: '一摸就瘫的软绵小猫',
     breed: 'calico',
     pattern: 'ragdoll',
     unlockCompletedLevels: 25,
@@ -263,14 +246,13 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     swatchPrimaryHex: '#FBF7F0',
     swatchSecondaryHex: '#7A5B47',
     swatchTertiaryHex: '#7BD4FF',
-    gagBubbleText: '已融化为高纯度棉花糖',
-    knockBubbleText: '哎呀，被震得翻了个软肚皮',
-    receiptRemark: '布偶亲签：含高纯度云朵仙气',
+    gagBubbleText: '摊平了，随便rua',
+    receiptRemark: '一进箱就摊成一团云',
   },
   {
     id: 'tortie_cat',
     name: '玳瑁',
-    tagline: '每只都是绝版配色的焦糖拿铁',
+    tagline: '花纹独一无二的小家伙',
     breed: 'void',
     pattern: 'tortie',
     unlockCompletedLevels: 30,
@@ -284,17 +266,16 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     swatchPrimaryHex: '#3A2E2A',
     swatchSecondaryHex: '#E58A3C',
     swatchTertiaryHex: '#F5C469',
-    gagBubbleText: '焦糖玛奇朵已被揉匀',
-    knockBubbleText: '限量版花纹不许乱晃！',
-    receiptRemark: '玳瑁亲签：全球孤品花色特快件',
+    gagBubbleText: '花色不重样，别摸乱',
+    receiptRemark: '独版花色，请备冻干',
   },
   {
     id: 'cream_puff',
     name: '奶油',
-    tagline: '刚出炉的软乎乎法式奶黄包',
+    tagline: '软乎乎的奶黄小毛球',
     breed: 'orange',
     pattern: 'cream',
-    unlockCompletedLevels: 38,
+    unlockCompletedLevels: 36,
     furBaseHex: '#FBE5B8',
     furShadowHex: '#EBC98E',
     furAccentHex: '#D8A65E',
@@ -303,18 +284,17 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     eyeRightHex: '#F4A940',
     swatchPrimaryHex: '#FBE5B8',
     swatchSecondaryHex: '#D8A65E',
-    gagBubbleText: '软得像发酵过头的奶黄吐司',
-    knockBubbleText: '晃一下要塌陷啦！',
-    receiptRemark: '奶油亲签：刚出炉奶黄包轻拿轻放',
+    gagBubbleText: '软软的，别压扁啦',
+    receiptRemark: '软绵绵一团，切勿倒置',
   },
   {
     id: 'snow_oddeye',
     name: '雪球',
-    tagline: '蓝黄鸳鸯眼的限定纯白大掌柜',
+    tagline: '蓝黄鸳鸯眼的纯白小猫',
     breed: 'cow',
     pattern: 'white_oddeye',
-    unlockCompletedLevels: 48,
-    unlockWithDaily: true,
+    unlockCompletedLevels: 42,
+    unlockDailyClears: 3,
     furBaseHex: '#FFFFFF',
     furShadowHex: '#ECEEF2',
     furAccentHex: '#D8DDE6',
@@ -324,18 +304,17 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     swatchPrimaryHex: '#FFFFFF',
     swatchSecondaryHex: '#74D7FF',
     swatchTertiaryHex: '#FFD55C',
-    gagBubbleText: '金牌大掌柜特批免检放行！',
-    knockBubbleText: '雪球滚起来可是会粘毛的',
-    receiptRemark: '雪球掌柜亲签：鸳鸯眼金牌特快',
+    gagBubbleText: '一蓝一黄，看清啦',
+    receiptRemark: '纯白毛球，容易粘猫毛',
   },
   {
     id: 'lucky_koi',
     name: '招财锦鲤',
-    tagline: '金鳞护体，今日打包逢抽必顺',
+    tagline: '自带红金斑纹的好运猫',
     breed: 'orange',
     pattern: 'lucky_koi',
-    unlockCompletedLevels: 60,
-    unlockWithShareFriends: 3,
+    unlockCompletedLevels: 50,
+    unlockDailyClears: 5,
     furBaseHex: '#FFF6E6',
     furShadowHex: '#F3DFC1',
     furAccentHex: '#E8562A',
@@ -346,15 +325,14 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     swatchPrimaryHex: '#FFF6E6',
     swatchSecondaryHex: '#E8562A',
     swatchTertiaryHex: '#F4B429',
-    gagBubbleText: '锦鲤附体，今天把把零翻车！',
-    knockBubbleText: '摸一下好运直达 60 关！',
-    receiptRemark: '招财锦鲤亲签：鸿运当头特快专递',
+    gagBubbleText: '摸一下，下一关更顺',
+    receiptRemark: '顺顺当当，一把装箱',
     heartsRequired: 5,
   },
   {
     id: 'peach_mochi',
     name: '蜜桃奶酥',
-    tagline: '7日签限定 · 粉扑扑的草莓奶盖大福',
+    tagline: '7 日签到解锁的粉糯小猫',
     breed: 'calico',
     pattern: 'peach_mochi',
     unlockCompletedLevels: 0,
@@ -370,9 +348,8 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     swatchPrimaryHex: '#FFF5EE',
     swatchSecondaryHex: '#F29C8E',
     swatchTertiaryHex: '#F7C99E',
-    gagBubbleText: '连签 7 天，本喵已熟透成蜜桃大福',
-    knockBubbleText: '轻轻敲，桃味奶盖要晃出来啦！',
-    receiptRemark: '蜜桃奶酥亲签：连签七日甜蜜特快',
+    gagBubbleText: '连签 7 天，跟你回家啦',
+    receiptRemark: '甜糯蜜桃团，已装箱',
   },
 ] as const;
 
@@ -390,21 +367,19 @@ export function getCatHeartsRequired(catId: LoungeCatId): number {
   return 3;
 }
 
-export const LOUNGE_CHONK_OPTIONS: readonly {
-  id: LoungeChonkLevel;
-  label: string;
-  weightText: string;
-}[] = [
-  { id: 'slim', label: '苗条', weightText: '3.6kg' },
-  { id: 'normal', label: '标准', weightText: '5.8kg' },
-  { id: 'chonk', label: '煤气罐', weightText: '9.9kg' },
-] as const;
+export function getTotalHeartsToMaxAllCats(): number {
+  let total = 0;
+  for (let i = 0; i < LOUNGE_CATS.length; i++) {
+    total += getCatHeartsRequired(LOUNGE_CATS[i]!.id);
+  }
+  return total;
+}
 
 export function normalizeLoungeCatId(value: unknown): LoungeCatId | null {
   if (typeof value !== 'string') return null;
   for (let i = 0; i < LOUNGE_CATS.length; i++) {
-    if (LOUNGE_CATS[i].id === value) {
-      return LOUNGE_CATS[i].id;
+    if (LOUNGE_CATS[i]!.id === value) {
+      return LOUNGE_CATS[i]!.id;
     }
   }
   return null;
@@ -412,19 +387,15 @@ export function normalizeLoungeCatId(value: unknown): LoungeCatId | null {
 
 export function getLoungeCatSpec(id: LoungeCatId): LoungeCatSpec {
   for (let i = 0; i < LOUNGE_CATS.length; i++) {
-    if (LOUNGE_CATS[i].id === id) {
-      return LOUNGE_CATS[i];
+    if (LOUNGE_CATS[i]!.id === id) {
+      return LOUNGE_CATS[i]!;
     }
   }
-  return LOUNGE_CATS[0];
+  return LOUNGE_CATS[0]!;
 }
 
 export function isLoungeCatId(value: unknown): value is LoungeCatId {
   return normalizeLoungeCatId(value) !== null;
-}
-
-export function isLoungeChonkLevel(value: unknown): value is LoungeChonkLevel {
-  return value === 'slim' || value === 'normal' || value === 'chonk';
 }
 
 export function isLoungeCatUnlocked(
@@ -437,7 +408,12 @@ export function isLoungeCatUnlocked(
   const spec = getLoungeCatSpec(catId);
   if (spec.exclusiveSource) return false;
   if (completedMainCount >= spec.unlockCompletedLevels) return true;
-  if (spec.unlockWithDaily && completedDailyCount > 0) return true;
+  if (
+    typeof spec.unlockDailyClears === 'number' &&
+    completedDailyCount >= spec.unlockDailyClears
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -449,24 +425,4 @@ export function getUnlockedLoungeCats(
   return LOUNGE_CATS.filter((cat) =>
     isLoungeCatUnlocked(cat.id, completedMainCount, completedDailyCount, bonusUnlockedCats)
   );
-}
-
-export function getNextLockedLoungeCat(
-  completedMainCount: number,
-  completedDailyCount = 0,
-  bonusUnlockedCats: readonly LoungeCatId[] = []
-): LoungeCatSpec | null {
-  for (let i = 0; i < LOUNGE_CATS.length; i++) {
-    if (
-      !isLoungeCatUnlocked(
-        LOUNGE_CATS[i].id,
-        completedMainCount,
-        completedDailyCount,
-        bonusUnlockedCats
-      )
-    ) {
-      return LOUNGE_CATS[i];
-    }
-  }
-  return null;
 }

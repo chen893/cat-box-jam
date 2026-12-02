@@ -6,7 +6,8 @@
   "description": "《猫猫钻纸箱》跨端 Monorepo（核心逻辑 / 会话状态机 / 跨端渲染 / H5 Web+小红书小工具 / 微信小游戏）",
   "scripts": {
     "dev": "vite --config apps/h5/vite.config.ts --mode web",
-    "build": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode web",
+    "build": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode web && node apps/h5/scripts/check-web-dist.mjs",
+    "build:e2e": "pnpm typecheck && VITE_E2E_TEST=1 vite build --config apps/h5/vite.config.ts --mode web",
     "build:xhs": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode xhs && node apps/h5/scripts/pack-xhs-zip.mjs",
     "build:wechat": "pnpm typecheck && vite build --config apps/wechat-game/vite.config.ts",
     "build:all": "pnpm build && pnpm build:xhs && pnpm build:wechat",
@@ -19,7 +20,7 @@
     "typecheck": "pnpm typecheck:core && pnpm typecheck:session && pnpm typecheck:render && pnpm typecheck:h5 && pnpm typecheck:wechat && tsc --noEmit",
     "test:unit": "vitest run",
     "verify:levels": "node scripts/verify-levels.ts",
-    "test:e2e": "pnpm build && playwright test"
+    "test:e2e": "pnpm build:e2e && playwright test && pnpm build"
   },
   "devDependencies": {
     "@cat-box-jam/core": "workspace:*",

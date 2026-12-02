@@ -654,15 +654,16 @@ export function tapCat(
   // 2. 检测前方射线阻挡
   const rayCheck = checkForwardRayBlock(nextState, cat);
   if (!rayCheck.clear) {
-    nextState.blockedTapCoords.push(recordCell);
     const wokeCatIds: string[] = [];
 
-    // 被后方猫撞屁股回弹时惊醒呼呼睡猫！
+    // 轻撞前方睡猫属于有效唤醒策略，不计入误触撞墙
     if (rayCheck.blockerCat && rayCheck.blockerCat.sleeping) {
       rayCheck.blockerCat.sleeping = false;
       wokeCatIds.push(rayCheck.blockerCat.id);
       nextState.moveCount += 1;
       nextState.moveHistory.push(`bump:${cat.id}->${rayCheck.blockerCat.id}`);
+    } else {
+      nextState.blockedTapCoords.push(recordCell);
     }
 
     events.push({
@@ -860,8 +861,8 @@ export function getAvailableReviveOptions(state: GameState): ReviveOption[] {
   if (state.slots.length >= 2) {
     options.push({
       type: 'return_two',
-      label: '退 2 猫回场边 + 本局永开第 6 垫',
-      description: '腾出猫垫缓冲位，并永久解锁第 6 格应急猫垫',
+      label: '退 2 猫 + 开第 6 垫',
+      description: '空出猫垫并加开第 6 格',
       isFreeOnce,
     });
   }
@@ -878,8 +879,8 @@ export function getAvailableReviveOptions(state: GameState): ReviveOption[] {
   ) {
     options.push({
       type: 'magnet',
-      label: '精准吸猫',
-      description: '直接吸走盘面 1 只明牌同色猫立即封箱，触发下一箱连消',
+      label: '吸走 1 猫封箱',
+      description: '同色直入当前纸箱',
       isFreeOnce,
     });
   }

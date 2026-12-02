@@ -163,19 +163,10 @@
               type="button"
               id="btn-hub-checkin"
               class="hub-circle-btn"
-              aria-label="7 日驿站签到"
+              aria-label="7 日签到"
             >
               <span id="hub-checkin-icon" class="svg-slot" aria-hidden="true"></span>
               <span id="hub-checkin-dot" class="hud-dot" hidden></span>
-            </button>
-            <button
-              type="button"
-              id="btn-hub-gifts"
-              class="hub-circle-btn"
-              aria-label="驿站分享礼盒"
-            >
-              <span id="hub-gifts-icon" class="svg-slot" aria-hidden="true"></span>
-              <span id="hub-gifts-dot" class="hud-dot" hidden></span>
             </button>
             <button
               type="button"
@@ -367,80 +358,84 @@
           <button type="button" id="btn-deadend-retry" class="btn-quiet">
             重玩本关
           </button>
-          <span class="quiet-sep" aria-hidden="true">·</span>
+          <span id="deadend-quiet-sep" class="quiet-sep" aria-hidden="true">·</span>
           <button type="button" id="btn-deadend-help" class="btn-quiet">
-            喊好友破局
+            喊好友帮忙
           </button>
         </div>
       </div>
     </dialog>
 
-    <!-- 2. 模拟激励视频弹窗 -->
-    <dialog id="ad-dialog" closedby="none" aria-labelledby="ad-title">
-      <div class="modal-card ad-card">
-        <div class="ad-top-bar">
-          <span class="ad-badge">激励视频</span>
-          <span id="ad-countdown-pill" class="ad-timer-pill">3.0s</span>
-        </div>
-
-        <div class="ad-stage-visual" aria-hidden="true">
-          <div class="ad-truck-bounce">
-            <svg
-              viewBox="0 0 132 76"
-              width="132"
-              height="76"
-              fill="none"
-              stroke="#4A2E1B"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M8 34h12M4 44h16M10 54h10" stroke="#D89A58" stroke-width="2" />
-              <rect x="28" y="22" width="76" height="40" rx="7" fill="#DDA96C" />
-              <path d="M28 24l-9-11h24l4 11M104 24l9-11H89l-4 11" fill="#EBC592" />
-              <rect x="28" y="37" width="76" height="9" fill="#E06D1B" stroke="none" />
-              <circle cx="56" cy="30" r="2.8" fill="#FFF099" stroke="none" />
-              <circle cx="68" cy="30" r="2.8" fill="#FFF099" stroke="none" />
-              <circle cx="46" cy="64" r="6" fill="#4A382B" />
-              <circle cx="46" cy="64" r="2.2" fill="#FFF4E0" stroke="none" />
-              <circle cx="88" cy="64" r="6" fill="#4A382B" />
-              <circle cx="88" cy="64" r="2.2" fill="#FFF4E0" stroke="none" />
-            </svg>
-          </div>
-          <div class="ad-road-strip"></div>
-          <h1 id="ad-title">喵急送特快专车</h1>
-          <p class="ad-sub-caption">正在紧急调派中</p>
-        </div>
-
-        <div class="ad-progress-track" aria-hidden="true">
-          <div id="ad-progress-fill" class="ad-progress-fill"></div>
-        </div>
-
-        <div class="modal-footer-row ad-actions-row">
-          <button type="button" id="btn-ad-abort" class="btn-secondary" autofocus>
-            放弃
-          </button>
-          <button type="button" id="btn-ad-claim" class="btn-primary" disabled>
-            3s 后领奖
-          </button>
-        </div>
-      </div>
-    </dialog>
-
-    <!-- 3. 通关结算与无框 3:4《猫快递面单》晒单弹窗 -->
+    <!-- 2. 极简爽快通关弹窗（萌猫庆贺 + 大号小鱼干 + 唯一 5 关礼盒条 + 超大下一关主钮 + 轻巧「晒面单」） -->
     <dialog id="victory-dialog" closedby="closerequest" aria-labelledby="victory-title">
       <div class="modal-ribbon-header">
         <h1 id="victory-title" class="modal-ribbon-title">封箱发车！</h1>
       </div>
       <div class="modal-card victory-card">
-        <div class="victory-header-stack">
-          <div id="victory-rank-strip" class="victory-rank-strip">
-            <strong id="victory-rank-title">实习打包员</strong>
-            <span id="victory-rank-next">距晋升差 2 关</span>
+        <div class="victory-hero-stage">
+          <div class="victory-cat-halo">
+            <img
+              id="victory-cat-avatar"
+              class="victory-cat-avatar"
+              alt="通关猫猫印章"
+              width="76"
+              height="76"
+            />
+            <span id="victory-stamp-title" class="victory-stamp-chip">全员入箱</span>
           </div>
-          <button type="button" id="victory-unlock-toast" class="unlock-toast" hidden></button>
-          <p id="victory-challenge-banner" class="victory-challenge-banner" hidden></p>
+          <p id="victory-level-sub" class="victory-level-sub">第 1 关 · 装满 4 箱</p>
+          <div id="victory-reward-row" class="victory-reward-row">
+            <span id="victory-reward-pill" class="victory-fish-reward">
+              <span id="victory-fish-icon" class="svg-slot" aria-hidden="true"></span>
+              <strong id="victory-fish-count">+1</strong>
+            </span>
+            <span id="victory-streak-bonus" class="victory-streak-bonus" hidden>
+              <span id="victory-streak-icon" class="svg-slot" aria-hidden="true"></span>
+              <strong id="victory-streak-text">连胜 +1</strong>
+            </span>
+          </div>
         </div>
+
+        <div id="victory-rank-strip" class="victory-rank-strip promoted" hidden>
+          <strong id="victory-rank-title">晋升！熟练封箱师</strong>
+        </div>
+        <button type="button" id="victory-unlock-toast" class="unlock-toast" hidden></button>
+        <p id="victory-challenge-banner" class="victory-challenge-banner" hidden></p>
+
+        <div id="victory-chest-bar" class="victory-chest-bar" aria-label="每 5 关驿站礼盒进度">
+          <div class="victory-chest-top">
+            <span id="victory-chest-label" class="victory-chest-label">再通 4 关开 Lv.5 礼盒</span>
+            <span id="victory-chest-reward" class="victory-chest-reward"></span>
+          </div>
+          <div id="victory-chest-pips" class="victory-chest-pips" aria-hidden="true"></div>
+        </div>
+
+        <div class="victory-actions-stack">
+          <button type="button" id="btn-next-level" class="btn-primary full-btn victory-next-cta" autofocus>
+            下一关
+          </button>
+          <button type="button" id="btn-open-receipt-preview" class="victory-share-receipt-btn">
+            <span id="victory-receipt-icon" class="svg-slot" aria-hidden="true"></span>
+            <span>晒面单</span>
+            <span id="victory-receipt-sparkle" class="receipt-highlight-tag" hidden>高光</span>
+          </button>
+        </div>
+      </div>
+    </dialog>
+
+    <!-- 3b. 高清 3:4《猫快递面单》独立晒单预览弹窗（按需点开，长按/保存/复制战书） -->
+    <dialog id="receipt-preview-dialog" closedby="any" aria-labelledby="receipt-preview-title">
+      <div class="modal-ribbon-header">
+        <h1 id="receipt-preview-title" class="modal-ribbon-title">猫快递面单</h1>
+        <form method="dialog" class="modal-close-form">
+          <button value="close" class="icon-close-btn" aria-label="关闭面单预览" autofocus>
+            <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+              <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" />
+            </svg>
+          </button>
+        </form>
+      </div>
+      <div class="modal-card receipt-preview-card">
         <div class="receipt-hero-stage">
           <img
             id="receipt-poster-img"
@@ -449,37 +444,27 @@
             height="480"
           />
         </div>
-        <div id="victory-chest-bar" class="victory-chest-bar" aria-label="每 5 关驿站礼盒进度">
-          <div class="victory-chest-top">
-            <span id="victory-chest-label" class="victory-chest-label">再通 4 关开 Lv.5 礼盒</span>
-            <span id="victory-chest-reward" class="victory-chest-reward"></span>
-          </div>
-          <div id="victory-chest-pips" class="victory-chest-pips" aria-hidden="true"></div>
-        </div>
         <p id="victory-share-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
-        <div class="modal-footer-row victory-footer-grid">
+        <div class="modal-footer-row receipt-preview-actions">
+          <button type="button" id="btn-victory-challenge" class="btn-secondary">
+            复制挑战
+          </button>
           <a
             id="btn-download-receipt"
-            class="btn-secondary link-btn"
+            class="btn-primary link-btn"
             download="cat-express-receipt.png"
             href="#"
           >
-            存面单
+            保存面单
           </a>
-          <button type="button" id="btn-victory-challenge" class="btn-secondary">
-            晒战绩
-          </button>
-          <button type="button" id="btn-next-level" class="btn-primary" autofocus>
-            下一关
-          </button>
         </div>
       </div>
     </dialog>
 
-    <!-- 4. 「万物长猫」2 列双栏陈列柜式容器图鉴弹窗 -->
+    <!-- 4. 选个箱子 2 列双栏陈列柜式容器图鉴弹窗 -->
     <dialog id="containers-dialog" closedby="any" aria-labelledby="containers-title">
       <div class="modal-ribbon-header">
-        <h1 id="containers-title" class="modal-ribbon-title">万物长猫</h1>
+        <h1 id="containers-title" class="modal-ribbon-title">选个箱子</h1>
         <form method="dialog" class="modal-close-form">
           <button value="close" class="icon-close-btn" aria-label="关闭容器图鉴" autofocus>
             <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
@@ -489,12 +474,11 @@
         </form>
       </div>
       <div class="modal-card">
-        <p id="containers-selected-gag" class="containers-selected-gag">快递瓦楞老家 · 封箱胶带已备好</p>
         <div id="containers-list" class="skin-grid"></div>
       </div>
     </dialog>
 
-    <!-- 5. 60 关分章选关与每日残局弹窗 -->
+    <!-- 5. 60 关分章选关与今日残局弹窗 -->
     <dialog id="levels-dialog" closedby="any" aria-labelledby="levels-title">
       <div class="modal-ribbon-header">
         <h1 id="levels-title" class="modal-ribbon-title">选择关卡</h1>
@@ -521,16 +505,17 @@
             <span class="legend-chip"><span class="legend-dot done" aria-hidden="true"></span>已通</span>
           </div>
         </div>
+        <p id="levels-inline-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
         <div id="levels-grid" class="levels-grid"></div>
       </div>
     </dialog>
 
-    <!-- 6. 喵急送驿站档案（极简 3 格核心数据 + 猫猫印章收藏盒） -->
+    <!-- 6. 猫箱档案（极简 3 格核心数据 + 猫猫印章收藏盒） -->
     <dialog id="telemetry-dialog" closedby="any" aria-labelledby="telemetry-title">
       <div class="modal-ribbon-header">
-        <h1 id="telemetry-title" class="modal-ribbon-title">驿站档案</h1>
+        <h1 id="telemetry-title" class="modal-ribbon-title">猫箱档案</h1>
         <form method="dialog" class="modal-close-form">
-          <button value="close" class="icon-close-btn" aria-label="关闭驿站档案" autofocus>
+          <button value="close" class="icon-close-btn" aria-label="关闭猫箱档案" autofocus>
             <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
               <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" />
             </svg>
@@ -541,7 +526,7 @@
         <div class="station-rank-bar">
           <span id="station-rank-icon" class="station-rank-icon" aria-hidden="true"></span>
           <div class="station-rank-copy">
-            <strong id="station-rank-title" class="station-rank-title">实习打包员</strong>
+            <strong id="station-rank-title" class="station-rank-title">打包新手</strong>
           </div>
           <span id="station-rank-next" class="station-rank-next">差 3 关晋升</span>
         </div>
@@ -560,8 +545,6 @@
             <span class="stat-label">小鱼干</span>
           </div>
         </div>
-        <span id="stat-total-moves" hidden>0</span>
-        <span id="stat-total-revives" hidden>0</span>
 
         <div class="archive-stamp-section">
           <div class="archive-stamp-head">
@@ -572,54 +555,10 @@
           </div>
           <div id="archive-stamp-grid" class="archive-stamp-grid" role="radiogroup" aria-label="选择面单猫猫印章"></div>
         </div>
-
-        <details id="telemetry-details" class="telemetry-details">
-          <summary>诊断数据 (JSON)</summary>
-          <pre
-            id="telemetry-json-preview"
-            class="telemetry-pre"
-            tabindex="0"
-            role="region"
-            aria-label="埋点 JSON 数据"
-          ></pre>
-          <div class="modal-footer-row">
-            <button type="button" id="btn-export-telemetry" class="btn-secondary full-btn">
-              导出 JSON
-            </button>
-          </div>
-        </details>
       </div>
     </dialog>
 
-    <!-- 7. 驿站礼盒（1 键分享即领，彻底告别假单号与输入框，纯大图标 3 档礼盒） -->
-    <dialog id="gifts-dialog" closedby="any" aria-labelledby="gifts-title">
-      <div class="modal-ribbon-header">
-        <h1 id="gifts-title" class="modal-ribbon-title">驿站礼盒</h1>
-        <form method="dialog" class="modal-close-form">
-          <button value="close" class="icon-close-btn" aria-label="关闭驿站礼盒" autofocus>
-            <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-              <path d="M4.5 4.5l9 9M13.5 4.5l-9 9" />
-            </svg>
-          </button>
-        </form>
-      </div>
-      <div class="modal-card gifts-card">
-        <div class="gifts-balance-row">
-          <span class="gifts-balance-chip" id="gifts-treat-balance">×1</span>
-          <span class="gifts-balance-chip" id="gifts-progress-balance">0/3</span>
-        </div>
-
-        <div id="gifts-milestones-list" class="gifts-chest-grid" aria-label="分享阶梯礼盒"></div>
-
-        <p id="gifts-feedback-msg" class="gifts-feedback-msg" role="status" aria-live="polite" hidden></p>
-
-        <button type="button" id="btn-copy-gift-link" class="btn-primary full-btn gifts-share-cta">
-          分享给好友
-        </button>
-      </div>
-    </dialog>
-
-    <!-- 9. 7 日签到弹窗（零长说明、零「待解锁」、大彩绘道具图 + 第 7 天蜜桃奶酥大头像） -->
+    <!-- 7. 7 日签到弹窗（零长说明、大彩绘道具图 + 第 7 天蜜桃奶酥大头像） -->
     <dialog id="checkin-dialog" closedby="any" aria-labelledby="checkin-title">
       <div class="modal-ribbon-header">
         <h1 id="checkin-title" class="modal-ribbon-title">7 日签到</h1>

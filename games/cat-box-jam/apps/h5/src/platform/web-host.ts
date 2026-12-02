@@ -1,4 +1,8 @@
-import { WEB_PLATFORM_POLICY, type StorageAdapter } from '@cat-box-jam/session';
+import {
+  GAME_COPY,
+  WEB_PLATFORM_POLICY,
+  type StorageAdapter,
+} from '@cat-box-jam/session';
 import type { H5PlatformHost, SaveReceiptResult } from './host.ts';
 
 class WebLocalStorageAdapter implements StorageAdapter {
@@ -27,7 +31,7 @@ export function createWebPlatformHost(): H5PlatformHost {
       // Web 端直接由 CSS env(safe-area-inset-*) 处理
     },
     async saveReceiptImage(_dataUrl: string, _filename: string): Promise<SaveReceiptResult> {
-      return { ok: true, message: '面单已开始下载' };
+      return { ok: true, message: GAME_COPY.saveDownloadStarted };
     },
   };
 }

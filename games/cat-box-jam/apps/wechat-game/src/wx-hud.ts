@@ -1,6 +1,6 @@
 import { isWarningState } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
-import type { GameSessionController } from '@cat-box-jam/session';
+import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import { computeWechatPropDockLayout } from './wechat-runtime.ts';
 import type { WxHostMetrics } from './wx-adapter.ts';
 import {
@@ -127,7 +127,7 @@ export function renderWxTopHud(
   const isDaily = session.isDaily();
   const isCrux = !isDaily && level.tier === 'crux';
 
-  const lvLabel = isDaily ? '今日残局' : `Lv.${level.levelNumber}`;
+  const lvLabel = isDaily ? GAME_COPY.dailyModeName : `Lv.${level.levelNumber}`;
   ctx.font = wxFont(900, compact ? 15 : 16);
   const lvW = ctx.measureText(lvLabel).width;
   const streakW = streak >= 2 ? (streak >= 10 ? 44 : 38) : 0;
@@ -180,15 +180,15 @@ export function renderWxTopHud(
     ctx.font = wxFont(900, 10.5);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('急', 0, 0.5);
+    ctx.fillText(GAME_COPY.levelCruxBadge, 0, 0.5);
     ctx.restore();
   }
 
   // 4. 重开武装暖奶油气泡（禁黑条）
   if (restartArmed) {
     const toastText = restartWarnStreak
-      ? `再点重开将断 ${streak} 连胜！`
-      : '再点一次重开本关';
+      ? GAME_COPY.toastRestartStreakWarn(streak)
+      : GAME_COPY.toastRestartConfirm;
     ctx.save();
     ctx.font = wxFont(900, 12);
     const tw = Math.min(w - 32, ctx.measureText(toastText).width + 28);
@@ -318,7 +318,7 @@ export function renderWxBottomPropDock(
 
   drawPropPill(
     dock.undoBtn,
-    '撤回',
+    GAME_COPY.propUndo,
     'sky',
     isPlaying && session.canUndoLastMove(),
     resolveBadge(0, session.getRemainingUndos() <= 0),
@@ -328,7 +328,7 @@ export function renderWxBottomPropDock(
 
   drawPropPill(
     dock.evacuateBtn,
-    '腾位',
+    GAME_COPY.propEvacuate,
     'peach',
     isPlaying && session.canEvacuateTray(),
     resolveBadge(0, st.evacuateUsed >= st.maxEvacuate),
@@ -338,7 +338,7 @@ export function renderWxBottomPropDock(
 
   drawPropPill(
     dock.hintBtn,
-    '提示',
+    GAME_COPY.propHint,
     'sunny',
     isPlaying,
     resolveBadge(session.getRemainingFreeHints(), false),

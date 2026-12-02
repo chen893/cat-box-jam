@@ -30,22 +30,9 @@ function xhsClassicHtmlPlugin(): Plugin {
   };
 }
 
-function stripProdDiagnosticsHtmlPlugin(): Plugin {
-  return {
-    name: 'strip-prod-diagnostics-html',
-    enforce: 'post',
-    apply: 'build',
-    transformIndexHtml(html) {
-      return html.replace(
-        /\s*<details\s+id="telemetry-details"[\s\S]*?<\/details>/,
-        ''
-      );
-    },
-  };
-}
-
 export default defineConfig(({ mode }) => {
   const isXhs = mode === 'xhs';
+  const isE2e = !isXhs && process.env.VITE_E2E_TEST === '1';
   const outDir = path.resolve(repoRoot, isXhs ? 'dist/xhs' : 'dist/web');
 
   return {
@@ -53,11 +40,9 @@ export default defineConfig(({ mode }) => {
     base: './',
     define: {
       __APP_TARGET__: JSON.stringify(isXhs ? 'xhs' : 'web'),
-      __ENABLE_DIAGNOSTICS_UI__: JSON.stringify(mode === 'development'),
+      __ENABLE_E2E_BRIDGE__: JSON.stringify(isE2e),
     },
-    plugins: isXhs
-      ? [stripProdDiagnosticsHtmlPlugin(), xhsClassicHtmlPlugin()]
-      : [stripProdDiagnosticsHtmlPlugin()],
+    plugins: isXhs ? [xhsClassicHtmlPlugin()] : [],
     build: {
       target: 'es2017',
       outDir,

@@ -463,32 +463,16 @@ export class BoardRenderer {
     this.renderFrame(now);
   }
 
-  triggerDispatchBanner(
-    title: string,
-    badgeLabel: string,
-    accentHex = '#E06D1B'
-  ): void {
-    const now = this.host.now();
-    const durationMs = 1350;
-    this.dispatchBanner = {
-      title,
-      badgeLabel,
-      accentHex,
-      startTimeMs: now,
-      fadeOutStartMs: now + durationMs - 280,
-      endTimeMs: now + durationMs,
-    };
-    this.renderFrame(now);
-  }
-
   triggerVictoryConfetti(): void {
+    // 防止同局胜利二次触发覆写已有 +N 小鱼干庆贺演出
+    if (this.victoryCelebration) return;
     this.triggerVictoryCelebration(0);
   }
 
   /**
-   * 1.2s 通关多巴胺高潮演出：封箱合盖 → 拉胶带 → 朱砂红印章砸下 → 金色礼花炸开 → 画布内临时 +N 小鱼干计数器飞入淡出
+   * 1.2s 通关高潮演出：封箱合盖 → 朱砂红印章砸下 → 金色礼花炸开 → 有新鱼干时弹出 +N 计数胶囊
    */
-  triggerVictoryCelebration(fishTreatsEarned: number): void {
+  triggerVictoryCelebration(fishTreatsEarned: number | null): void {
     if (!this.layout) this.recomputeLayout();
     const layout = this.layout;
     if (!layout) return;
@@ -497,7 +481,7 @@ export class BoardRenderer {
     this.victoryCelebration = {
       startTimeMs: now,
       durationMs: 1240,
-      fishTreatsEarned: Math.max(0, Math.floor(fishTreatsEarned)),
+      fishTreatsEarned: fishTreatsEarned ? Math.max(0, Math.floor(fishTreatsEarned)) : 0,
     };
 
     const boardCx = layout.boardRect.x + layout.boardRect.w * 0.5;
@@ -2884,12 +2868,10 @@ export class BoardRenderer {
       ctx.stroke();
 
       ctx.fillStyle = '#C62828';
-      ctx.font = '900 20px "PingFang SC", system-ui, sans-serif';
+      ctx.font = '900 22px "PingFang SC", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('全员已封箱', 0, -5);
-      ctx.font = '800 10.5px monospace';
-      ctx.fillText('PURR-FECT SEAL', 0, 13);
+      ctx.fillText('全员已封箱', 0, 1);
       ctx.restore();
     }
 

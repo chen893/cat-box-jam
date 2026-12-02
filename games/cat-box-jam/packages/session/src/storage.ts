@@ -2,24 +2,20 @@ import {
   CHECKIN_DAY_REWARDS,
   cloneGameState,
   CONTAINER_SKINS,
-  generateStationCode,
   getCatHeartsRequired,
   getCheckInRewardForDay,
   getMilestoneChestForLevel,
-  getRewardForFriendCount,
   HEART_MILESTONE_REWARDS,
   isContainerUnlocked,
   isLoungeCatUnlocked,
   LOUNGE_CATS,
   MAIN_LEVELS,
   normalizeLoungeCatId,
-  normalizeStationCode,
   resolveFirstClearFishTreats,
   type ChallengePayload,
   type ContainerSkinId,
   type GameState,
   type LoungeCatId,
-  type LoungeChonkLevel,
   type TelemetryStoreData,
 } from '@cat-box-jam/core';
 
@@ -44,6 +40,7 @@ export interface PersistedActiveRun {
   blockedCount?: number;
   reachedWarning?: boolean;
   revivesAtWarning?: number;
+  usedAidInLevel?: boolean;
   clutchEscaped?: boolean;
   challenge: ChallengePayload | null;
 }
@@ -54,14 +51,12 @@ export interface DailyReviveQuotaState {
 }
 
 /**
- * cat-box-jam-v3 存档结构（未上线零用户纯净版，全量 G-Set 只增不减幂等账本）：
- * - 单货币架构：全游戏仅保留「小鱼干」(fishTreats)，由全部只增不减收入事件集减去消费集严格派生；
+ * cat-box-jam-v3 存档结构（未上线零用户纯净版）：
+ * - 单货币架构：仅保留「小鱼干」(fishTreats)，由只增不减收入事件集减去消费集派生；
  * - 严禁将撤回快照栈写入 activeRun / mainActiveRun（撤回栈仅存 session 内存）。
  */
 export interface PersistedSave {
   completedLevelIds: string[];
-  /** 主线各关最佳步数记录（lv-01 -> 9） */
-  levelBestMoves: Record<string, number>;
   currentLevelNumber: number;
   /** 连胜火焰（仅主线前沿关计连胜，复活通关保连胜） */
   winStreak: number;
@@ -78,38 +73,31 @@ export interface PersistedSave {
   selectedStampCatId: LoungeCatId;
   notifiedUnlockedCats: LoungeCatId[];
   seenUnlockedCats: LoungeCatId[];
-  loungeChonk: LoungeChonkLevel;
-  loungeNightMode: boolean;
   bgmMuted: boolean;
   pendingBlameLevelId: string | null;
-  catPetCompletions: Partial<Record<LoungeCatId, number>>;
-  /** 撸猫房极轻 3–5 颗爱心喂食 G-Set（catId -> opId[]，1 小鱼干 = 1 颗爱心） */
+  /** 撸猫房 3–5 颗爱心喂食 G-Set（catId -> opId[]，1 小鱼干 = 1 颗爱心） */
   catHeartFeedOps: Partial<Record<LoungeCatId, string[]>>;
   /** 终身首次满心猫 G-Set（解锁该猫专属印章） */
   claimedCatHeartRewards: LoungeCatId[];
-  /** 满心猫数里程碑 G-Set（1 / 3 / 6 / 10 / 14） */
+  /** 满心猫数里程碑 G-Set（1 / 3 / 6 / 10 / 15） */
   claimedHeartMilestones: number[];
-  /** 首通小鱼干 G-Set（仅主线与每日残局首通入账） */
+  /** 首通小鱼干 G-Set（主线与每日残局首通入账） */
   firstClearRewardedLevels: string[];
-  /** 连胜结算额外小鱼干 G-Set（格式 "opId:amount"） */
-  streakBonusTreatsOps: string[];
   /** 每 5 关进度礼盒已领档位 G-Set（5 / 10 / ... / 60） */
   claimedMilestoneChests: number[];
-  /** 7 日驿站迎客签已签天数 G-Set（1..7）与最后签到本地日期（防回拨） */
+  /** 7 日签到已签天数 G-Set（1..7）与最后签到本地日期 */
   claimedCheckInDays: number[];
   lastCheckInDate: string | null;
-  /** 零后端社交与消费 G-Set */
-  stationCode: string;
-  claimedFriendCodes: string[];
+  /** 同盘挑战首胜与消费 G-Set */
   claimedChallengeIds: string[];
   spentTreatOps: string[];
-  /** 派生余额（不可直接手动改写，统一由 recomputeCurrencyBalances 派生） */
+  /** 派生余额（不可手动改写，统一由 recomputeCurrencyBalances 派生） */
   fishTreats: number;
   bonusUnlockedSkins: ContainerSkinId[];
   bonusUnlockedCats: LoungeCatId[];
-  /** 当前展示盘面快照（可为主线、每日或好友挑战） */
+  /** 当前展示盘面快照（playing 与 lost 均落盘，防死局刷新白嫖保连胜） */
   activeRun?: PersistedActiveRun | null;
-  /** 独立保护的主线非挑战残局快照，打开好友挑战不会冲掉正在玩的主线局 */
+  /** 独立保护的主线非挑战残局快照 */
   mainActiveRun?: PersistedActiveRun | null;
 }
 
@@ -136,21 +124,11 @@ function resolveFirstClearTreatsForLevelId(levelId: string): number {
   return resolveFirstClearFishTreats(lv.levelNumber, lv.tier, false);
 }
 
-function parseStreakBonusOpAmount(op: string): number {
-  const colonIdx = op.lastIndexOf(':');
-  if (colonIdx <= 0) return 1;
-  const n = Number(op.slice(colonIdx + 1));
-  if (!Number.isFinite(n) || n <= 0) return 1;
-  return Math.min(3, Math.floor(n));
-}
-
 export function computeEarnedFishTreats(save: {
   firstClearRewardedLevels: readonly string[];
-  streakBonusTreatsOps: readonly string[];
   claimedMilestoneChests: readonly number[];
   claimedCheckInDays: readonly number[];
   claimedHeartMilestones: readonly number[];
-  claimedFriendCodes: readonly string[];
   claimedChallengeIds: readonly string[];
 }): number {
   // 初始赠送 1 条小鱼干供新玩家体验撸猫投喂
@@ -158,10 +136,6 @@ export function computeEarnedFishTreats(save: {
 
   for (let i = 0; i < save.firstClearRewardedLevels.length; i++) {
     total += resolveFirstClearTreatsForLevelId(save.firstClearRewardedLevels[i]!);
-  }
-
-  for (let i = 0; i < save.streakBonusTreatsOps.length; i++) {
-    total += parseStreakBonusOpAmount(save.streakBonusTreatsOps[i]!);
   }
 
   for (let i = 0; i < save.claimedMilestoneChests.length; i++) {
@@ -180,12 +154,8 @@ export function computeEarnedFishTreats(save: {
     if (reward) total += reward.fishTreats;
   }
 
-  for (let i = 1; i <= save.claimedFriendCodes.length; i++) {
-    total += getRewardForFriendCount(i).fishTreats;
-  }
-
-  // 好友破局每关终身首胜奖小鱼干 +2
-  total += save.claimedChallengeIds.length * 2;
+  // 好友同盘首胜奖小鱼干 +1
+  total += save.claimedChallengeIds.length;
 
   return total;
 }
@@ -212,53 +182,41 @@ export function getCatHeartProgressFromSave(
 export function resolveStationRank(completedMainCount: number): StationRankInfo {
   const total = MAIN_LEVELS.length;
   if (completedMainCount >= total) {
-    return { title: '传奇猫快递总舵主', nextHint: '已达最高职级' };
+    return { title: '猫箱大师', nextHint: '全关已通关' };
   }
   if (completedMainCount >= 45) {
     return {
-      title: '旗舰总仓大掌柜',
-      nextHint: `距传奇总舵主差 ${total - completedMainCount} 关`,
+      title: '驿站站长',
+      nextHint: `还差 ${total - completedMainCount} 关满级`,
     };
   }
   if (completedMainCount >= 30) {
     return {
-      title: '午夜盲线首席总监',
-      nextHint: `距晋升差 ${45 - completedMainCount} 关`,
+      title: '大箱管家',
+      nextHint: `还差 ${45 - completedMainCount} 关晋升`,
     };
   }
-  if (completedMainCount >= 20) {
+  if (completedMainCount >= 15) {
     return {
-      title: '胶带封印大师',
-      nextHint: `距晋升差 ${30 - completedMainCount} 关`,
+      title: '折箱能手',
+      nextHint: `还差 ${30 - completedMainCount} 关晋升`,
     };
   }
-  if (completedMainCount >= 10) {
+  if (completedMainCount >= 5) {
     return {
-      title: '高级猫语调度',
-      nextHint: `距晋升差 ${20 - completedMainCount} 关`,
-    };
-  }
-  if (completedMainCount >= 3) {
-    return {
-      title: '熟练封箱师',
-      nextHint: `距晋升差 ${10 - completedMainCount} 关`,
+      title: '熟练封箱',
+      nextHint: `还差 ${15 - completedMainCount} 关晋升`,
     };
   }
   return {
-    title: '实习打包员',
-    nextHint: `距晋升差 ${3 - completedMainCount} 关`,
+    title: '打包新手',
+    nextHint: `还差 ${5 - completedMainCount} 关晋升`,
   };
-}
-
-function createFreshStationCode(): string {
-  const entropy = `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
-  return generateStationCode(entropy);
 }
 
 export function createDefaultSave(): PersistedSave {
   return {
     completedLevelIds: [],
-    levelBestMoves: {},
     currentLevelNumber: 1,
     winStreak: 0,
     bestWinStreak: 0,
@@ -271,21 +229,15 @@ export function createDefaultSave(): PersistedSave {
     selectedStampCatId: 'orange_tabby',
     notifiedUnlockedCats: [],
     seenUnlockedCats: [],
-    loungeChonk: 'normal',
-    loungeNightMode: false,
     bgmMuted: false,
     pendingBlameLevelId: null,
-    catPetCompletions: {},
     catHeartFeedOps: {},
     claimedCatHeartRewards: [],
     claimedHeartMilestones: [],
     firstClearRewardedLevels: [],
-    streakBonusTreatsOps: [],
     claimedMilestoneChests: [],
     claimedCheckInDays: [],
     lastCheckInDate: null,
-    stationCode: createFreshStationCode(),
-    claimedFriendCodes: [],
     claimedChallengeIds: [],
     spentTreatOps: [],
     fishTreats: 1,
@@ -302,7 +254,7 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
   if (
     !candidate.state ||
     typeof candidate.state !== 'object' ||
-    candidate.state.status !== 'playing' ||
+    (candidate.state.status !== 'playing' && candidate.state.status !== 'lost') ||
     !Array.isArray(candidate.state.cats) ||
     !Array.isArray(candidate.state.boxes) ||
     !Array.isArray(candidate.state.slots)
@@ -343,6 +295,7 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
         typeof candidate.revivesAtWarning === 'number' && candidate.revivesAtWarning >= 0
           ? Math.floor(candidate.revivesAtWarning)
           : 0,
+      usedAidInLevel: Boolean(candidate.usedAidInLevel),
       clutchEscaped: Boolean(candidate.clutchEscaped),
       challenge:
         candidate.challenge && typeof candidate.challenge === 'object'
@@ -395,18 +348,6 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
     const mainCount = completed.filter((id) => id.indexOf('lv-') === 0).length;
     const dailyCount = completed.filter((id) => id.indexOf('daily-') === 0).length;
 
-    const levelBestMoves: Record<string, number> = {};
-    if (parsed.levelBestMoves && typeof parsed.levelBestMoves === 'object') {
-      const keys = Object.keys(parsed.levelBestMoves);
-      for (let i = 0; i < keys.length; i++) {
-        const k = keys[i]!;
-        const v = Number((parsed.levelBestMoves as Record<string, unknown>)[k]);
-        if (Number.isFinite(v) && v > 0) {
-          levelBestMoves[k] = Math.floor(v);
-        }
-      }
-    }
-
     const bonusUnlockedSkins: ContainerSkinId[] = Array.isArray(parsed.bonusUnlockedSkins)
       ? parsed.bonusUnlockedSkins.filter((id): id is ContainerSkinId =>
           CONTAINER_SKINS.some((s) => s.id === id)
@@ -424,32 +365,11 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
     const claimedCheckInDays = parseUniqueNumberList(parsed.claimedCheckInDays).filter(
       (d) => d >= 1 && d <= CHECKIN_DAY_REWARDS.length
     );
-    // 保证签到派生限定资产一致性
     if (claimedCheckInDays.indexOf(3) !== -1 && bonusUnlockedSkins.indexOf('felt_nest') === -1) {
       bonusUnlockedSkins.push('felt_nest');
     }
     if (claimedCheckInDays.indexOf(7) !== -1 && bonusUnlockedCats.indexOf('peach_mochi') === -1) {
       bonusUnlockedCats.push('peach_mochi');
-    }
-
-    const validStationCode =
-      (typeof parsed.stationCode === 'string' && normalizeStationCode(parsed.stationCode)) ||
-      createFreshStationCode();
-
-    const claimedFriendCodes: string[] = [];
-    if (Array.isArray(parsed.claimedFriendCodes)) {
-      for (let i = 0; i < parsed.claimedFriendCodes.length; i++) {
-        const norm = normalizeStationCode(String(parsed.claimedFriendCodes[i] ?? ''));
-        if (norm && norm !== validStationCode && claimedFriendCodes.indexOf(norm) === -1) {
-          claimedFriendCodes.push(norm);
-        }
-      }
-    }
-    if (claimedFriendCodes.length >= 2 && bonusUnlockedSkins.indexOf('lucky_pouch') === -1) {
-      bonusUnlockedSkins.push('lucky_pouch');
-    }
-    if (claimedFriendCodes.length >= 3 && bonusUnlockedCats.indexOf('lucky_koi') === -1) {
-      bonusUnlockedCats.push('lucky_koi');
     }
 
     const normalizedFeatured = normalizeLoungeCatId(parsed.featuredCatId);
@@ -487,26 +407,6 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
       isLoungeCatUnlocked(normalizedStamp, mainCount, dailyCount, bonusUnlockedCats)
         ? normalizedStamp
         : validFeaturedCat;
-
-    const validChonk: LoungeChonkLevel =
-      parsed.loungeChonk === 'slim' ||
-      parsed.loungeChonk === 'normal' ||
-      parsed.loungeChonk === 'chonk'
-        ? parsed.loungeChonk
-        : 'normal';
-
-    const validPetCompletions: Partial<Record<LoungeCatId, number>> = {};
-    if (parsed.catPetCompletions && typeof parsed.catPetCompletions === 'object') {
-      const entries = Object.keys(parsed.catPetCompletions);
-      for (let i = 0; i < entries.length; i++) {
-        const rawKey = entries[i]!;
-        const cid = normalizeLoungeCatId(rawKey);
-        const val = (parsed.catPetCompletions as Record<string, unknown>)[rawKey];
-        if (cid && typeof val === 'number' && val > 0) {
-          validPetCompletions[cid] = Math.floor(val);
-        }
-      }
-    }
 
     const catHeartFeedOps: Partial<Record<LoungeCatId, string[]>> = {};
     if (parsed.catHeartFeedOps && typeof parsed.catHeartFeedOps === 'object') {
@@ -563,7 +463,6 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
 
     const save: PersistedSave = {
       completedLevelIds: completed,
-      levelBestMoves,
       currentLevelNumber:
         typeof parsed.currentLevelNumber === 'number' &&
         parsed.currentLevelNumber >= 1 &&
@@ -594,27 +493,21 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
         alreadyUnlockedCats
       ),
       seenUnlockedCats: normalizeCatList(parsed.seenUnlockedCats, alreadyUnlockedCats),
-      loungeChonk: validChonk,
-      loungeNightMode: Boolean(parsed.loungeNightMode),
       bgmMuted: Boolean(parsed.bgmMuted),
       pendingBlameLevelId:
         typeof parsed.pendingBlameLevelId === 'string' &&
         parsed.pendingBlameLevelId.length > 0
           ? parsed.pendingBlameLevelId
           : null,
-      catPetCompletions: validPetCompletions,
       catHeartFeedOps,
       claimedCatHeartRewards: normalizeCatList(parsed.claimedCatHeartRewards, []),
       claimedHeartMilestones: parseUniqueNumberList(parsed.claimedHeartMilestones),
       firstClearRewardedLevels: parseUniqueStringList(parsed.firstClearRewardedLevels),
-      streakBonusTreatsOps: parseUniqueStringList(parsed.streakBonusTreatsOps),
       claimedMilestoneChests: parseUniqueNumberList(parsed.claimedMilestoneChests),
       claimedCheckInDays,
       lastCheckInDate: isIsoDateString(parsed.lastCheckInDate)
         ? parsed.lastCheckInDate
         : null,
-      stationCode: validStationCode,
-      claimedFriendCodes,
       claimedChallengeIds: parseUniqueStringList(parsed.claimedChallengeIds),
       spentTreatOps: parseUniqueStringList(parsed.spentTreatOps),
       fishTreats: 1,
@@ -650,38 +543,22 @@ function mergeUniqueNumbers(target: number[], incoming: readonly number[]): void
 }
 
 /**
- * 幂等合并来自其他同源标签页的新增收入、消费扣款、通关与解锁记录：
- * 全部收支严格基于 G-Set 求并后由 recomputeCurrencyBalances 派生余额，既不丢单也不复活已花小鱼干。
+ * 幂等合并来自其他同源标签页的新增收入、消费扣款、通关与解锁记录
  */
 export function mergeExternalSaveIntoLocal(
   local: PersistedSave,
   external: PersistedSave
 ): void {
-  if (external.stationCode && external.stationCode !== local.stationCode) {
-    local.stationCode = external.stationCode;
-  }
-
   mergeUniqueStrings(local.completedLevelIds, external.completedLevelIds);
   if (external.tutorialCompleted) {
     local.tutorialCompleted = true;
   }
 
-  // 合并每关最佳步数（取较小正值）
-  const bestKeys = Object.keys(external.levelBestMoves);
-  for (let i = 0; i < bestKeys.length; i++) {
-    const k = bestKeys[i]!;
-    const extMoves = external.levelBestMoves[k]!;
-    const locMoves = local.levelBestMoves[k];
-    if (!locMoves || extMoves < locMoves) {
-      local.levelBestMoves[k] = extMoves;
-    }
-  }
   if (external.bestWinStreak > local.bestWinStreak) {
     local.bestWinStreak = external.bestWinStreak;
   }
 
   mergeUniqueStrings(local.firstClearRewardedLevels, external.firstClearRewardedLevels);
-  mergeUniqueStrings(local.streakBonusTreatsOps, external.streakBonusTreatsOps);
   mergeUniqueNumbers(local.claimedMilestoneChests, external.claimedMilestoneChests);
   mergeUniqueNumbers(local.claimedCheckInDays, external.claimedCheckInDays);
   if (
@@ -691,7 +568,6 @@ export function mergeExternalSaveIntoLocal(
     local.lastCheckInDate = external.lastCheckInDate;
   }
 
-  // 合并每只猫喂鱼干爱心 G-Set
   const heartCats = Object.keys(external.catHeartFeedOps) as LoungeCatId[];
   for (let i = 0; i < heartCats.length; i++) {
     const cid = heartCats[i]!;
@@ -708,7 +584,6 @@ export function mergeExternalSaveIntoLocal(
     }
   }
   mergeUniqueNumbers(local.claimedHeartMilestones, external.claimedHeartMilestones);
-
   mergeUniqueStrings(local.claimedChallengeIds, external.claimedChallengeIds);
   mergeUniqueStrings(local.spentTreatOps, external.spentTreatOps);
 
@@ -731,38 +606,6 @@ export function mergeExternalSaveIntoLocal(
     }
   }
 
-  for (let i = 0; i < external.claimedFriendCodes.length; i++) {
-    const fcode = external.claimedFriendCodes[i]!;
-    if (fcode === local.stationCode) continue;
-    if (local.claimedFriendCodes.indexOf(fcode) === -1) {
-      local.claimedFriendCodes.push(fcode);
-    }
-  }
-  for (let i = local.claimedFriendCodes.length - 1; i >= 0; i--) {
-    if (local.claimedFriendCodes[i] === local.stationCode) {
-      local.claimedFriendCodes.splice(i, 1);
-    }
-  }
-
-  // 合并后确保跨档限定奖励自动对齐
-  if (
-    local.claimedFriendCodes.length >= 2 &&
-    local.bonusUnlockedSkins.indexOf('lucky_pouch') === -1
-  ) {
-    local.bonusUnlockedSkins.push('lucky_pouch');
-    if (local.notifiedUnlockedSkins.indexOf('lucky_pouch') === -1) {
-      local.notifiedUnlockedSkins.push('lucky_pouch');
-    }
-  }
-  if (
-    local.claimedFriendCodes.length >= 3 &&
-    local.bonusUnlockedCats.indexOf('lucky_koi') === -1
-  ) {
-    local.bonusUnlockedCats.push('lucky_koi');
-    if (local.notifiedUnlockedCats.indexOf('lucky_koi') === -1) {
-      local.notifiedUnlockedCats.push('lucky_koi');
-    }
-  }
   if (
     local.claimedCheckInDays.indexOf(3) !== -1 &&
     local.bonusUnlockedSkins.indexOf('felt_nest') === -1

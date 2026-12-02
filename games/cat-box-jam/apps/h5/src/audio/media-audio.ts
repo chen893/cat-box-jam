@@ -3,9 +3,8 @@ import {
   type CatBreedId,
   type ContainerSkinId,
   type LoungeCatId,
-  type LoungeChonkLevel,
 } from '@cat-box-jam/core';
-import type { PetStrokeZone } from '@cat-box-jam/render';
+import type { LoungeChonkLevel, PetStrokeZone } from '@cat-box-jam/render';
 import { AUDIO_MEDIA_URLS } from '../assets/media-manifest.ts';
 
 type SfxKey =
@@ -660,8 +659,10 @@ export class MediaAudioPlayer {
       case 'open_laptop':
         return this.playSample('sealKeyboard', { volume: 0.66, rate: 1.0 });
       case 'supermarket_bag':
+      case 'lucky_pouch':
         return this.playSample('sealBag', { volume: 0.6, rate: 1.0 });
       case 'torn_shoebox':
+      case 'felt_nest':
         return this.playSample('sealTape', {
           volume: 0.6,
           rate: 0.91,
