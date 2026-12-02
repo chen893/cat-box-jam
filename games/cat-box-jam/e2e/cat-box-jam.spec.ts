@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { generateStationCode } from '@cat-box-jam/core';
 
 const SCREENSHOT_DIR = 'test-results/screenshots';
 
@@ -244,7 +243,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     await page.waitForTimeout(360);
 
     const receiptNotClipped = await page.evaluate(() => {
-      const frame = document.querySelector('.receipt-preview-frame')!.getBoundingClientRect();
+      const frame = document.querySelector('.receipt-hero-stage')!.getBoundingClientRect();
       const img = document.getElementById('receipt-poster-img')!.getBoundingClientRect();
       return {
         imgTopOk: img.top >= frame.top - 1,
@@ -315,7 +314,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     });
     await expect(page.locator('#hud-level-title')).toHaveText('Lv.9');
     await expect(page.locator('#hud-crux-badge')).toBeVisible();
-    await expect(page.locator('#hud-crux-badge')).toHaveText('加急');
+    await expect(page.locator('#hud-crux-badge')).toHaveText('急');
 
     // =========================================================================
     // 阶段 B：故意塞满 5 垫触发死局 → 验证广告放弃不发奖 → 满 3 秒复活续玩
@@ -726,16 +725,10 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     await page.locator('#btn-hub-gifts').click();
     const giftsDialog = page.locator('#gifts-dialog');
     await expect(giftsDialog).toBeVisible();
-    await page.locator('#gifts-manual-foldout summary').click();
 
-    const fCodes = [
-      generateStationCode('e2e-friend-1'),
-      generateStationCode('e2e-friend-2'),
-      generateStationCode('e2e-friend-3'),
-    ];
-    for (const code of fCodes) {
-      await page.locator('#friend-code-input').fill(code);
-      await page.locator('#btn-redeem-friend-code').click();
+    // 一键分享即领 3 档礼盒（1/3 小鱼干 -> 2/3 招财快递袋 -> 3/3 招财锦鲤，零假单号与输入框）
+    for (let i = 0; i < 3; i++) {
+      await page.locator('#btn-copy-gift-link').click();
       await expect(page.locator('#gifts-feedback-msg')).toBeVisible();
     }
 
@@ -807,8 +800,8 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     await page.goto('/?cat=cream_puff');
     await expect(page.locator('#pet-room-view')).toBeVisible({ timeout: 5000 });
     await expect(page.locator('#pet-room-name')).toHaveText('奶油');
-    await expect(page.locator('#pet-room-tagline')).toContainText('好友特邀云吸猫试撸');
     await expect(page.locator('#btn-pet-adopt-play')).toBeVisible();
+    await expect(page.locator('#btn-pet-treat')).toBeHidden();
     await page.waitForTimeout(260);
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/21-guest-cat-preview-mode.png`,
@@ -817,7 +810,7 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     await expect(page.locator('#pet-room-view')).toBeHidden();
     await expect(page.locator('#game-canvas')).toBeVisible();
 
-    // 验证雪球白猫顶栏暖棕底衬可读性与 375x667 视口下 Lv.60 8x9 盘面
+    // 验证雪球白猫顶栏暖棕底衬可读性与中后期关键关卡稳态抽检（Lv.25 / 30 / 38 / 48 / 60 @ 375x667）
     await page.goto('/?cat=snow_oddeye');
     await expect(page.locator('#pet-room-view')).toBeVisible({ timeout: 5000 });
     await page.waitForTimeout(260);
@@ -826,14 +819,22 @@ test.describe('《猫猫钻纸箱》精简视觉版 + 动态指引 + 零 Emoji E
     });
     await page.locator('#btn-pet-adopt-play').click();
     await page.setViewportSize({ width: 375, height: 667 });
-    await page.evaluate(() => {
-      const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
-      app.loadMainLevel(60);
-    });
-    await page.waitForTimeout(260);
-    await page.screenshot({
-      path: `${SCREENSHOT_DIR}/24-lv60-8x9-compact-375x667.png`,
-    });
+    for (const [lvNum, filename] of [
+      [25, '24a-lv25-compact-375x667.png'],
+      [30, '24b-lv30-compact-375x667.png'],
+      [38, '24c-lv38-compact-375x667.png'],
+      [48, '24d-lv48-compact-375x667.png'],
+      [60, '24-lv60-8x9-compact-375x667.png'],
+    ] as const) {
+      await page.evaluate((num) => {
+        const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+        app.loadMainLevel(num);
+      }, lvNum);
+      await page.waitForTimeout(240);
+      await page.screenshot({
+        path: `${SCREENSHOT_DIR}/${filename}`,
+      });
+    }
 
     // 验证老玩家二次冷启动刷新直接落点在驿站猫窝主页
     await page.reload();

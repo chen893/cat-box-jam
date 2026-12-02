@@ -11,6 +11,7 @@ import {
   type ExecutableReviveChoice,
 } from '@cat-box-jam/session';
 import { bootstrapWechatGame } from '../apps/wechat-game/src/game.ts';
+import { computeWxHomeHubLayout } from '../apps/wechat-game/src/wx-home-hub.ts';
 import {
   buildWechatSharePayload,
   CompositeFrameLoop,
@@ -671,10 +672,14 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     try {
       const handle = await bootstrapWechatGame(wxApi);
 
-      // 首帧绘制启动屏，点按「开始游戏」按钮进入关卡主界面
+      // 首帧直接绘制无开屏绘本主页，点按居中「开始游戏」主胶囊进入关卡主界面
       fakeNow = 10016;
       expect(flushOneFrame()).toBe(true);
-      onTouchStartCb!({ touches: [{ clientX: 187, clientY: 470 }] });
+      const homeMetrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(homeMetrics);
+      onTouchStartCb!({
+        touches: [{ clientX: Math.round(homeMetrics.windowWidth * 0.5), clientY: homeLayout.playY + 26 }],
+      });
 
       // 关卡内正常运行两帧
       fakeNow = 10032;

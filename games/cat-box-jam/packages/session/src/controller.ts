@@ -13,6 +13,7 @@ import {
   evacuateTrayCats,
   extractMoveConfession,
   formatLocalDateSeed,
+  generateStationCode,
   getAvailableReviveOptions,
   getCatHeartsRequired,
   getCheckInRewardForDay,
@@ -1588,7 +1589,7 @@ export class GameSessionController {
         result.push({
           ...enrichedOpt,
           directFree: false,
-          directBadgeText: this.policy.reviveGateMode === 'rewarded_video' ? '看视频' : '3s',
+          directBadgeText: '看视频',
         });
       }
     }
@@ -2225,6 +2226,43 @@ export class GameSessionController {
       bonusUnlockedSkins: [...this.save.bonusUnlockedSkins],
       bonusUnlockedCats: [...this.save.bonusUnlockedCats],
       milestones: SHARE_GIFT_MILESTONES,
+    };
+  }
+
+  /**
+   * 一键直接分享领礼盒（单机友好：点击分享即解锁下一档 1/3 -> 2/3 -> 3/3，无需好友核验或手输单号）
+   */
+  claimDirectShareGift(): FriendGiftRedeemResult & {
+    alreadyMaxed?: boolean;
+    claimedTier?: number;
+  } {
+    this.syncExternalSaveFromStorage();
+    const currentCount = this.save.claimedFriendCodes.length;
+    if (currentCount >= SHARE_GIFT_MILESTONES.length) {
+      return {
+        ok: false,
+        alreadyMaxed: true,
+        claimedTier: currentCount,
+        message: '3 份礼盒已全部领完啦！',
+      };
+    }
+
+    const nextTier = currentCount + 1;
+    let salt = 0;
+    let candidate = generateStationCode(`direct-share-tier-${nextTier}`);
+    while (
+      candidate === this.save.stationCode ||
+      this.save.claimedFriendCodes.indexOf(candidate) !== -1
+    ) {
+      salt += 1;
+      candidate = generateStationCode(`direct-share-tier-${nextTier}-s${salt}`);
+    }
+
+    const res = this.redeemFriendGiftCode(candidate);
+    return {
+      ...res,
+      alreadyMaxed: false,
+      claimedTier: this.save.claimedFriendCodes.length,
     };
   }
 

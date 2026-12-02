@@ -1033,27 +1033,36 @@ export class BoardRenderer {
     w: number,
     h: number
   ): void {
-    ctx.fillStyle = '#FCF9F2';
-    ctx.strokeStyle = '#C9B292';
-    ctx.lineWidth = 1.6;
-    roundRectPath(ctx, x, y, w, h, 10);
+    // 厚实软糯毛毡猫垫：底部实体暖棕垫厚 + 奶油毛毡渐变 + 顶缘高光 + 极细内缝线（彻底告别虚线上传框感）
+    ctx.save();
+    ctx.fillStyle = '#C9AE8B';
+    roundRectPath(ctx, x, y + 2.5, w, h, 12);
+    ctx.fill();
+
+    const cushionGrad = ctx.createLinearGradient(x, y, x, y + h);
+    cushionGrad.addColorStop(0, '#FFFBF2');
+    cushionGrad.addColorStop(0.55, '#F8ECD7');
+    cushionGrad.addColorStop(1, '#EFE0C4');
+    ctx.fillStyle = cushionGrad;
+    ctx.strokeStyle = '#7A5638';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, x, y, w, h - 1, 12);
     ctx.fill();
     ctx.stroke();
 
-    // 极微内凹顶缘
-    ctx.strokeStyle = 'rgba(148, 118, 82, 0.11)';
-    ctx.lineWidth = 1;
+    // 顶部奶油高光弧
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(x + 8, y + 1.5);
-    ctx.lineTo(x + w - 8, y + 1.5);
+    ctx.moveTo(x + 9, y + 2.2);
+    ctx.lineTo(x + w - 9, y + 2.2);
     ctx.stroke();
 
-    // 极简毛毡细腻虚线压边
-    ctx.save();
-    ctx.strokeStyle = 'rgba(176, 148, 110, 0.44)';
+    // 极柔和内缝线装饰
+    ctx.strokeStyle = 'rgba(154, 114, 72, 0.24)';
     ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    roundRectPath(ctx, x + 4, y + 4, w - 8, h - 8, 7);
+    ctx.setLineDash([2.5, 3.5]);
+    roundRectPath(ctx, x + 4.5, y + 4.5, w - 9, h - 10, 8.5);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
@@ -1931,21 +1940,36 @@ export class BoardRenderer {
           ctx.translate(-(sb.x + sb.w * 0.5), -(sb.y + sb.h * 0.5));
         }
 
-        ctx.fillStyle = canPreUnlock ? '#FFE8D2' : '#EAE0D0';
-        ctx.strokeStyle = canPreUnlock ? '#E06D1B' : '#B5A38C';
-        ctx.lineWidth = canPreUnlock ? 2.1 : 1.5;
-        ctx.setLineDash([4, 3]);
-        roundRectPath(ctx, sb.x, sb.y, sb.w, sb.h, 10);
+        // 第 6 格锁定垫：暖绒绑带锁盖（非虚线框）
+        ctx.fillStyle = canPreUnlock ? '#DF9245' : '#C3B198';
+        roundRectPath(ctx, sb.x, sb.y + 2.5, sb.w, sb.h, 12);
+        ctx.fill();
+
+        const lockGrad = ctx.createLinearGradient(sb.x, sb.y, sb.x, sb.y + sb.h);
+        if (canPreUnlock) {
+          lockGrad.addColorStop(0, '#FFF1D6');
+          lockGrad.addColorStop(1, '#FFD7A3');
+        } else {
+          lockGrad.addColorStop(0, '#F1E7D8');
+          lockGrad.addColorStop(1, '#E2D4BF');
+        }
+        ctx.fillStyle = lockGrad;
+        ctx.strokeStyle = canPreUnlock ? '#C95A10' : '#7A5E45';
+        ctx.lineWidth = canPreUnlock ? 2.1 : 1.7;
+        roundRectPath(ctx, sb.x, sb.y, sb.w, sb.h - 1, 12);
         ctx.fill();
         ctx.stroke();
-        ctx.setLineDash([]);
+
+        // 中央水平浅色蝴蝶结丝带条
+        ctx.fillStyle = canPreUnlock ? 'rgba(232, 116, 36, 0.18)' : 'rgba(138, 108, 74, 0.14)';
+        ctx.fillRect(sb.x + 2, sb.y + sb.h * 0.42, sb.w - 4, 8);
 
         const cx = sb.x + sb.w * 0.5;
         const cy = sb.y + sb.h * 0.48;
 
         if (canPreUnlock) {
-          ctx.strokeStyle = '#C64B00';
-          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = '#B84A00';
+          ctx.lineWidth = 2.6;
           ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.moveTo(cx - 6, cy - 4);
@@ -1959,8 +1983,11 @@ export class BoardRenderer {
           const px = cx - pillW * 0.5;
           const py = sb.y + sb.h - 15;
           ctx.fillStyle = '#E06D1B';
+          ctx.strokeStyle = '#4A2E1B';
+          ctx.lineWidth = 1.2;
           roundRectPath(ctx, px, py, pillW, pillH, 6);
           ctx.fill();
+          ctx.stroke();
 
           ctx.fillStyle = '#FFFFFF';
           ctx.beginPath();
@@ -1970,13 +1997,13 @@ export class BoardRenderer {
           ctx.closePath();
           ctx.fill();
         } else {
-          ctx.strokeStyle = '#8D7A64';
-          ctx.fillStyle = '#D9C9B2';
+          ctx.strokeStyle = '#5A3E28';
+          ctx.fillStyle = '#F6C256';
           ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.arc(cx, cy - 4, 4.5, Math.PI, 0);
           ctx.stroke();
-          roundRectPath(ctx, cx - 6.5, cy - 3.5, 13, 10, 2.5);
+          roundRectPath(ctx, cx - 6.8, cy - 3.5, 13.6, 10.5, 3);
           ctx.fill();
           ctx.stroke();
         }
@@ -2083,7 +2110,7 @@ export class BoardRenderer {
       return;
     }
 
-    // 4. 机关首遇极简轻胶囊（直接优先于开局派单条显示）
+    // 4. 机关首遇极简轻胶囊（暖奶油轻量提示，不压迫棋盘边沿；取消黑底开局派单条）
     if (this.mechanicBanner) {
       this.drawSimpleMidPill(
         ctx,
@@ -2094,31 +2121,6 @@ export class BoardRenderer {
         1
       );
       return;
-    }
-
-    // 4. 开局派单小条（Lv.1 首玩引导生效时自动隐藏，避免橙色虚线横穿文字）
-    if (this.dispatchBanner && !this.tutorialTarget) {
-      const elapsed = nowMs - this.dispatchBanner.startTimeMs;
-      if (elapsed < 0) return;
-
-      let alpha = 1;
-      let offsetY = 0;
-
-      if (elapsed < 140) {
-        const inT = easeOutCubic(elapsed / 140);
-        alpha = inT;
-        offsetY = (1 - inT) * 3;
-      } else if (nowMs > this.dispatchBanner.fadeOutStartMs) {
-        const fadeSpan = Math.max(
-          1,
-          this.dispatchBanner.endTimeMs - this.dispatchBanner.fadeOutStartMs
-        );
-        const outT = Math.min(1, (nowMs - this.dispatchBanner.fadeOutStartMs) / fadeSpan);
-        alpha = 1 - outT;
-        offsetY = -2.5 * outT;
-      }
-
-      this.drawDispatchMidPill(ctx, layout, midY + offsetY, this.dispatchBanner, alpha);
     }
   }
 
@@ -2149,78 +2151,29 @@ export class BoardRenderer {
   ): void {
     ctx.save();
     ctx.globalAlpha = alpha;
-    ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
+    ctx.font = '800 10.5px "PingFang SC", system-ui, sans-serif';
     const textW = ctx.measureText(text).width;
-    const pillW = Math.min(layout.cssWidth - 20, textW + 28);
-    const pillH = 22;
+    const pillW = Math.min(layout.cssWidth - 20, textW + 26);
+    const pillH = 20;
     const px = (layout.cssWidth - pillW) * 0.5;
     const py = midY - pillH * 0.5;
 
-    ctx.fillStyle = 'rgba(43, 33, 27, 0.88)';
-    roundRectPath(ctx, px, py, pillW, pillH, 11);
-    ctx.fill();
-
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.arc(px + 11, midY, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#FFF8E7';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, px + 19, midY + 0.5);
-    ctx.restore();
-  }
-
-  private drawDispatchMidPill(
-    ctx: CanvasRenderingContext2D,
-    layout: StageLayoutMetrics,
-    midY: number,
-    banner: DispatchBannerAnim,
-    alpha: number
-  ): void {
-    ctx.save();
-    ctx.globalAlpha = alpha;
-
-    ctx.font = '800 10px "PingFang SC", system-ui, sans-serif';
-    const badgeTextW = ctx.measureText(banner.badgeLabel).width;
-    const badgeW = Math.max(28, badgeTextW + 12);
-    const badgeH = 16;
-
-    ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
-    const titleW = ctx.measureText(banner.title).width;
-
-    const pillH = 22;
-    const pillW = Math.min(layout.cssWidth - 20, badgeW + titleW + 22);
-    const px = (layout.cssWidth - pillW) * 0.5;
-    const py = midY - pillH * 0.5;
-
-    ctx.fillStyle = 'rgba(54, 40, 29, 0.90)';
-    ctx.strokeStyle = 'rgba(255, 240, 214, 0.24)';
-    ctx.lineWidth = 1;
-    roundRectPath(ctx, px, py, pillW, pillH, 11);
+    ctx.fillStyle = '#FFF9EC';
+    ctx.strokeStyle = '#5A3A22';
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, px, py, pillW, pillH, 10);
     ctx.fill();
     ctx.stroke();
 
-    // 左侧胶囊 badgeLabel
-    const bx = px + 3;
-    const by = py + 3;
-    ctx.fillStyle = banner.accentHex;
-    roundRectPath(ctx, bx, by, badgeW, badgeH, 8);
+    ctx.fillStyle = accentHex;
+    ctx.beginPath();
+    ctx.arc(px + 10, midY, 3.6, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 10px "PingFang SC", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(banner.badgeLabel, bx + badgeW * 0.5, midY + 0.5);
-
-    // 右侧标题 title
-    ctx.fillStyle = '#FFF8E7';
-    ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
+    ctx.fillStyle = '#4A2E1B';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(banner.title, bx + badgeW + 8, midY + 0.5);
+    ctx.fillText(text, px + 18, midY + 0.5);
     ctx.restore();
   }
 
@@ -2365,26 +2318,25 @@ export class BoardRenderer {
         ctx.fill();
         ctx.restore();
 
-        // 醒目四向出口发光指示箭（上/下/左/右均在洞口边沿清晰可辨）
-        const arrowPulse = Math.sin(timeSec * 5.2) * 1.4 + (tapAnim ? 0.8 : 0);
-        const tipX = Math.min(r + 2.2, r + 0.4 + arrowPulse);
-        // 出口侧柔亮开口光边，强化方向朝向
-        ctx.strokeStyle = 'rgba(255, 213, 128, 0.72)';
-        ctx.lineWidth = 2.2;
+        // 醒目四向出口发光指示箭（放大加粗高对比，确保 8×9 紧凑盘面四向出口 100% 一眼可辨）
+        const arrowPulse = Math.sin(timeSec * 5.2) * 1.5 + (tapAnim ? 0.9 : 0);
+        const tipX = Math.min(r + 3.2, r + 1.2 + arrowPulse);
+        ctx.strokeStyle = 'rgba(255, 224, 130, 0.92)';
+        ctx.lineWidth = 2.8;
         ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(0, 0, r - 1.2, -0.52, 0.52);
+        ctx.arc(0, 0, r - 0.8, -0.58, 0.58);
         ctx.stroke();
 
-        ctx.fillStyle = '#FFD166';
-        ctx.strokeStyle = '#2E1F14';
-        ctx.lineWidth = 1.6;
+        ctx.fillStyle = '#FFE066';
+        ctx.strokeStyle = '#3B2313';
+        ctx.lineWidth = 2.0;
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        ctx.moveTo(tipX + 1.2, 0);
-        ctx.lineTo(tipX - 6.8, -5.2);
-        ctx.lineTo(tipX - 4.8, 0);
-        ctx.lineTo(tipX - 6.8, 5.2);
+        ctx.moveTo(tipX + 2.2, 0);
+        ctx.lineTo(tipX - 7.8, -6.4);
+        ctx.lineTo(tipX - 5.0, 0);
+        ctx.lineTo(tipX - 7.8, 6.4);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
@@ -2509,12 +2461,15 @@ export class BoardRenderer {
       if (cat.sleeping) {
         const zFloat = (timeSec * 14 + phaseSeed * 10) % 10;
         const zBoost = sleepShake ? 1.3 : 1;
-        // 将 Zzz 紧贴在睡猫自身额头内上方，绝不漂移到相邻猫咪缝隙造成归属误读
+        // 将 Zzz 轻置于睡猫额头偏右上角，避免遮挡猫咪眼睛和五官
         const zx = Math.max(
           layout.boardRect.x + 16,
-          Math.min(layout.boardRect.x + layout.boardRect.w - 16, headPx.x + cellSize * 0.14)
+          Math.min(layout.boardRect.x + layout.boardRect.w - 16, headPx.x + cellSize * 0.24)
         );
-        const zy = headPx.y - cellSize * 0.18 - zFloat * 0.4;
+        const zy = Math.max(
+          layout.boardRect.y + 12,
+          headPx.y - cellSize * 0.28 - zFloat * 0.35
+        );
         ctx.save();
         ctx.translate(zx, zy);
         ctx.scale(zBoost, zBoost);
@@ -2558,10 +2513,13 @@ export class BoardRenderer {
       ctx.font = '800 10.5px "PingFang SC", system-ui, sans-serif';
       const tw = ctx.measureText(label).width + 14;
       const pillX = Math.max(8, Math.min(layout.cssWidth - tw - 8, bx - tw * 0.5));
-      ctx.fillStyle = 'rgba(43, 33, 27, 0.92)';
+      ctx.fillStyle = '#FFF9EC';
+      ctx.strokeStyle = '#5A3A22';
+      ctx.lineWidth = 1.6;
       roundRectPath(ctx, pillX, by - 9, tw, 18, 9);
       ctx.fill();
-      ctx.fillStyle = '#FFF8E7';
+      ctx.stroke();
+      ctx.fillStyle = '#4A2E1B';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, pillX + tw * 0.5, by + 0.5);
@@ -2668,11 +2626,14 @@ export class BoardRenderer {
         ? Math.min(layout.cssHeight - 24, maxY + 4)
         : Math.max(layout.boardRect.y + 4, minY - 24);
 
-      ctx.fillStyle = 'rgba(43, 33, 27, 0.9)';
+      ctx.fillStyle = '#FFF9EC';
+      ctx.strokeStyle = '#5A3A22';
+      ctx.lineWidth = 1.6;
       roundRectPath(ctx, bx, by, tw, 20, 10);
       ctx.fill();
+      ctx.stroke();
 
-      ctx.fillStyle = '#FFF8E7';
+      ctx.fillStyle = '#4A2E1B';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, bx + tw * 0.5, by + 10.5);

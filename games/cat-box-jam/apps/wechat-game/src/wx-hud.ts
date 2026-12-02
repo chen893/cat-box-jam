@@ -1,12 +1,25 @@
 import { isWarningState } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
 import type { GameSessionController } from '@cat-box-jam/session';
-import {
-  computeWechatHudLayout,
-  computeWechatPropDockLayout,
-} from './wechat-runtime.ts';
+import { computeWechatPropDockLayout } from './wechat-runtime.ts';
 import type { WxHostMetrics } from './wx-adapter.ts';
-import { drawFlameIcon, drawSpeakerIcon, type HitRect } from './wx-ui-types.ts';
+import {
+  drawCircleSurface,
+  drawFlameIcon,
+  drawIconEvacuate,
+  drawIconHint,
+  drawIconHome,
+  drawIconPlayTriangle,
+  drawIconRestart,
+  drawIconUndo,
+  drawSpeakerIcon,
+  drawTactilePill,
+  WX_INK,
+  WX_INK_DEEP,
+  wxFont,
+  type HitRect,
+  type TactilePillVariant,
+} from './wx-ui-types.ts';
 
 export interface WxHudRenderContext {
   ctx: CanvasRenderingContext2D;
@@ -15,17 +28,20 @@ export interface WxHudRenderContext {
   session: GameSessionController;
   loungeOpen: boolean;
   restartArmed: boolean;
+  restartWarnStreak: boolean;
   hasRewardedAdUnit: boolean;
   nowMs: number;
   onToggleMute: () => void;
   onOpenHome: () => void;
-  onOpenLevelsOrMode: () => void;
   onRestartTap: () => void;
   onUndoTap: () => void;
   onEvacuateTap: () => void;
   onHintTap: () => void;
 }
 
+/**
+ * 立体游戏顶栏 HUD：左 3D 主页圆钮 · 居中卡纸关卡木牌（去「主线」标签）· 右重开/音量圆钮
+ */
 export function renderWxTopHud(
   params: WxHudRenderContext,
   buttons: HitRect[]
@@ -35,149 +51,166 @@ export function renderWxTopHud(
     metrics,
     hudBarH,
     session,
-    loungeOpen,
     restartArmed,
+    restartWarnStreak,
     onToggleMute,
     onOpenHome,
-    onOpenLevelsOrMode,
     onRestartTap,
   } = params;
 
-  const level = session.getLevel();
-  const hud = computeWechatHudLayout(metrics.windowWidth, metrics.topSafePx, hudBarH);
+  const w = metrics.windowWidth;
+  const compact = w < 360;
+  const padX = compact ? 10 : 14;
+  const btnR = compact ? 18 : 19;
+  const cy = metrics.topSafePx + hudBarH * 0.5;
 
-  ctx.fillStyle = '#FBF6EC';
-  ctx.strokeStyle = '#CBB799';
-  ctx.lineWidth = 1.5;
-  roundRectPath(ctx, hud.bar.x, hud.bar.y, hud.bar.w, hud.bar.h, 14);
-  ctx.fill();
-  ctx.stroke();
-
-  // 左侧关卡标题 + 连胜火焰 + 加急徽章（裁剪防撞按钮）
-  const streak = session.getWinStreak();
-  const isCrux = !session.isDaily() && level.tier === 'crux';
-  const titleLabel = session.isDaily()
-    ? '每日残局'
-    : `Lv.${level.levelNumber}`;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(hud.titleClip.x, hud.titleClip.y, hud.titleClip.w, hud.titleClip.h);
-  ctx.clip();
-  ctx.fillStyle = '#2B211B';
-  ctx.font = `900 ${hud.titleFontPx}px sans-serif`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  const cy = hud.bar.y + hud.bar.h * 0.5;
-  ctx.fillText(titleLabel, hud.titleTextX, cy);
-
-  let cursorX = hud.titleTextX + ctx.measureText(titleLabel).width + 6;
-  if (streak >= 2) {
-    const pillW = streak >= 10 ? 40 : 34;
-    const pillH = 20;
-    ctx.fillStyle = '#FFE8C2';
-    ctx.strokeStyle = '#E08222';
-    ctx.lineWidth = 1;
-    roundRectPath(ctx, cursorX, cy - pillH * 0.5, pillW, pillH, 10);
-    ctx.fill();
-    ctx.stroke();
-    drawFlameIcon(ctx, cursorX + 10, cy, 0.88);
-    ctx.fillStyle = '#A93C00';
-    ctx.font = '900 11px sans-serif';
-    ctx.fillText(String(streak), cursorX + 18, cy + 0.5);
-    cursorX += pillW + 5;
-  }
-
-  if (isCrux) {
-    const badgeW = 30;
-    const badgeH = 19;
-    ctx.fillStyle = '#FDE7DC';
-    ctx.strokeStyle = '#E07A50';
-    ctx.lineWidth = 1;
-    roundRectPath(ctx, cursorX, cy - badgeH * 0.5, badgeW, badgeH, 9.5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#B83D14';
-    ctx.font = '800 10px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('加急', cursorX + badgeW * 0.5, cy + 0.5);
-  }
-  ctx.restore();
-
-  // 静音按钮
-  const muted = session.isMuted();
+  // 1. 左上：3D 圆形主页钮（首关 Lv.1 新手期隐藏小红点避免分心）
+  const homeCx = padX + btnR;
   buttons.push({
-    x: hud.muteBtn.x,
-    y: hud.muteBtn.y,
-    w: hud.muteBtn.w,
-    h: hud.muteBtn.h,
+    x: homeCx - btnR,
+    y: cy - btnR,
+    w: btnR * 2,
+    h: btnR * 2,
+    action: onOpenHome,
+  });
+  drawCircleSurface(ctx, homeCx, cy, btnR, 'cream');
+  drawIconHome(ctx, homeCx, cy, compact ? 19 : 20, WX_INK);
+
+  const isLv1Fresh = session.getCompletedMainCount() === 0;
+  const hasHomeDot =
+    !isLv1Fresh &&
+    (session.hasUnseenLoungeBadges() || session.getCheckInStatus().canClaimToday);
+  if (hasHomeDot) {
+    ctx.fillStyle = '#FF4D4F';
+    ctx.strokeStyle = '#FFFAF0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(homeCx + btnR - 4, cy - btnR + 4, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // 2. 右上：重玩 + 音量两枚 3D 圆钮
+  const gap = compact ? 7 : 9;
+  const soundCx = w - padX - btnR;
+  const restartCx = soundCx - btnR * 2 - gap;
+
+  buttons.push({
+    x: restartCx - btnR,
+    y: cy - btnR,
+    w: btnR * 2,
+    h: btnR * 2,
+    action: onRestartTap,
+  });
+  drawCircleSurface(ctx, restartCx, cy, btnR, restartArmed ? 'red' : 'cream');
+  drawIconRestart(
+    ctx,
+    restartCx,
+    cy,
+    compact ? 18 : 19,
+    restartArmed ? '#FFFFFF' : WX_INK
+  );
+
+  buttons.push({
+    x: soundCx - btnR,
+    y: cy - btnR,
+    w: btnR * 2,
+    h: btnR * 2,
     action: onToggleMute,
   });
-  ctx.fillStyle = muted ? '#EFE5D7' : '#F2E6D0';
-  ctx.strokeStyle = muted ? '#C97B4B' : '#CBB799';
-  ctx.lineWidth = 1.2;
-  roundRectPath(ctx, hud.muteBtn.x, hud.muteBtn.y, hud.muteBtn.w, hud.muteBtn.h, 8);
-  ctx.fill();
-  ctx.stroke();
-  drawSpeakerIcon(
-    ctx,
-    hud.muteBtn.x + hud.muteBtn.w * 0.5,
-    hud.muteBtn.y + hud.muteBtn.h * 0.5,
-    muted
-  );
+  drawCircleSurface(ctx, soundCx, cy, btnR, 'cream');
+  drawSpeakerIcon(ctx, soundCx, cy, session.isMuted(), compact ? 18 : 20);
 
-  const drawHudPill = (
-    rect: { x: number; y: number; w: number; h: number },
-    label: string,
-    highlight: boolean,
-    dot: boolean,
-    danger: boolean,
-    action: () => void
-  ): void => {
-    buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action });
-    ctx.fillStyle = danger ? '#FFEBEE' : highlight ? '#FDE4C8' : '#F2E6D0';
-    ctx.strokeStyle = danger ? '#D32F2F' : highlight ? '#E06D1B' : '#CBB799';
-    ctx.lineWidth = 1.2;
-    roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 8);
+  // 3. 居中立体关卡木牌（仅每日残局显示「残局」徽章，主线直接干净显示 Lv.N）
+  const level = session.getLevel();
+  const streak = session.getWinStreak();
+  const isDaily = session.isDaily();
+  const isCrux = !isDaily && level.tier === 'crux';
+
+  const lvLabel = isDaily ? '今日残局' : `Lv.${level.levelNumber}`;
+  ctx.font = wxFont(900, compact ? 15 : 16);
+  const lvW = ctx.measureText(lvLabel).width;
+  const streakW = streak >= 2 ? (streak >= 10 ? 44 : 38) : 0;
+  const plaqueW = Math.min(
+    restartCx - btnR - (homeCx + btnR) - 16,
+    Math.max(82, lvW + 28 + (streakW > 0 ? streakW + 6 : 0))
+  );
+  const plaqueH = 34;
+  const plaqueX = Math.round((w - plaqueW) * 0.5);
+  const plaqueY = Math.round(cy - plaqueH * 0.5);
+
+  drawTactilePill(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 17, 'cream', false);
+
+  const contentW = lvW + (streakW > 0 ? streakW + 6 : 0);
+  let cursorX = w * 0.5 - contentW * 0.5;
+  ctx.fillStyle = WX_INK_DEEP;
+  ctx.font = wxFont(900, compact ? 15 : 16);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(lvLabel, cursorX, cy + 0.5);
+  cursorX += lvW + 6;
+
+  if (streak >= 2) {
+    const pillH = 20;
+    ctx.fillStyle = '#FFE49E';
+    ctx.strokeStyle = WX_INK;
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, cursorX, cy - pillH * 0.5, streakW, pillH, 10);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = danger ? '#C62828' : highlight ? '#B84D05' : '#2B211B';
-    ctx.font = `700 ${hud.btnFontPx}px sans-serif`;
+    drawFlameIcon(ctx, cursorX + 10, cy, 0.85);
+    ctx.fillStyle = '#9E3500';
+    ctx.font = wxFont(900, 11);
+    ctx.fillText(String(streak), cursorX + 18, cy + 0.5);
+  }
+
+  // 加急关红漆圆章斜扣在木牌右上角
+  if (isCrux) {
+    ctx.save();
+    ctx.translate(plaqueX + plaqueW - 2, plaqueY + 2);
+    ctx.rotate(0.2);
+    ctx.fillStyle = '#D93B3B';
+    ctx.strokeStyle = '#FFFAF0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, 10.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#FFFAF0';
+    ctx.font = wxFont(900, 10.5);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, rect.x + rect.w * 0.5, rect.y + rect.h * 0.5);
-    if (dot) {
-      ctx.fillStyle = '#E06D1B';
-      ctx.beginPath();
-      ctx.arc(rect.x + rect.w - 4, rect.y + 4, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  };
+    ctx.fillText('急', 0, 0.5);
+    ctx.restore();
+  }
 
-  const hasHomeDot =
-    session.hasUnseenLoungeBadges() || session.getCheckInStatus().canClaimToday;
-  drawHudPill(hud.skinBtn, '主页', loungeOpen, hasHomeDot, false, onOpenHome);
-  drawHudPill(
-    hud.modeBtn,
-    session.isDaily() ? '主线' : '选关',
-    session.isDaily(),
-    false,
-    false,
-    onOpenLevelsOrMode
-  );
-  drawHudPill(
-    hud.restartBtn,
-    restartArmed ? '确认' : '重玩',
-    false,
-    false,
-    restartArmed,
-    onRestartTap
-  );
+  // 4. 重开武装暖奶油气泡（禁黑条）
+  if (restartArmed) {
+    const toastText = restartWarnStreak
+      ? `再点重开将断 ${streak} 连胜！`
+      : '再点一次重开本关';
+    ctx.save();
+    ctx.font = wxFont(900, 12);
+    const tw = Math.min(w - 32, ctx.measureText(toastText).width + 28);
+    const th = 28;
+    const tx = (w - tw) * 0.5;
+    const ty = metrics.topSafePx + hudBarH + 5;
+    ctx.fillStyle = restartWarnStreak ? '#FFF0ED' : '#FFF9EC';
+    ctx.strokeStyle = restartWarnStreak ? '#C62828' : WX_INK;
+    ctx.lineWidth = 2;
+    roundRectPath(ctx, tx, ty, tw, th, 14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = restartWarnStreak ? '#A61C1C' : WX_INK;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(toastText, w * 0.5, ty + th * 0.5 + 0.5);
+    ctx.restore();
+  }
 }
 
 /**
- * 底部克制低对比 3 键主动道具胶囊（撤回 / 移出2猫 / 提示）：
- * 平时安静不抢盘面焦点，4/5 预警态轻柔暖金呼吸提示。
+ * 底部 3 键立体彩色游戏道具坞（撤回天蓝 / 腾位蜜桃 / 提示暖金 + 高对比圆角标）
  */
 export function renderWxBottomPropDock(
   params: WxHudRenderContext,
@@ -196,7 +229,7 @@ export function renderWxBottomPropDock(
   const st = session.getState();
   const isPlaying = st.status === 'playing';
   const warn = isPlaying && isWarningState(st);
-  const pulse = warn ? 0.5 + 0.5 * Math.sin(nowMs * 0.0055) : 0;
+  const pulseLift = warn ? Math.sin(nowMs * 0.0065) * 1.8 : 0;
   const dock = computeWechatPropDockLayout(
     metrics.windowWidth,
     metrics.windowHeight,
@@ -204,88 +237,112 @@ export function renderWxBottomPropDock(
   );
   const quotaLeft = session.getDailyReviveQuotaRemaining();
 
-  const resolveBadge = (
-    freeCount: number,
-    exhausted: boolean
-  ): { text: string; bg: string; fg: string } => {
+  type BadgeSpec =
+    | { kind: 'text'; text: string; bg: string }
+    | { kind: 'video'; bg: string };
+
+  const resolveBadge = (freeCount: number, exhausted: boolean): BadgeSpec => {
     if (exhausted) {
-      return { text: '已用', bg: '#ABA092', fg: '#FFFDF8' };
+      return { kind: 'text', text: '已用', bg: '#9E8D7A' };
     }
     if (freeCount > 0) {
-      return { text: String(freeCount), bg: '#2E7D32', fg: '#FFFFFF' };
+      return { kind: 'text', text: String(freeCount), bg: '#2F9E53' };
     }
     if (hasRewardedAdUnit) {
-      return { text: '视频', bg: '#D86E1C', fg: '#FFFFFF' };
+      return { kind: 'video', bg: '#EA731D' };
     }
     return quotaLeft > 0
-      ? { text: `免${quotaLeft}`, bg: '#2E7D32', fg: '#FFFFFF' }
-      : { text: '已满', bg: '#ABA092', fg: '#FFFDF8' };
+      ? { kind: 'text', text: `免${quotaLeft}`, bg: '#2F9E53' }
+      : { kind: 'text', text: '已满', bg: '#9E8D7A' };
   };
 
   const drawPropPill = (
     rect: { x: number; y: number; w: number; h: number },
     label: string,
+    variant: TactilePillVariant,
     enabled: boolean,
-    badge: { text: string; bg: string; fg: string },
+    badge: BadgeSpec,
+    drawIcon: (ix: number, iy: number) => void,
     action: () => void
   ): void => {
     buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action });
+    const ry = rect.y - (warn && enabled ? Math.max(0, pulseLift) : 0);
+
     ctx.save();
-    ctx.globalAlpha = enabled ? (warn ? 0.96 : 0.84) : 0.48;
-    ctx.fillStyle =
-      warn && enabled
-        ? `rgba(255, 248, 232, ${0.9 + pulse * 0.08})`
-        : 'rgba(255, 251, 244, 0.82)';
-    ctx.strokeStyle =
-      warn && enabled
-        ? `rgba(224, 109, 27, ${0.55 + pulse * 0.35})`
-        : 'rgba(176, 146, 108, 0.56)';
-    ctx.lineWidth = warn && enabled ? 1.5 : 1.1;
-    roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, rect.h * 0.5);
+    drawTactilePill(ctx, rect.x, ry, rect.w, rect.h, 15, variant, !enabled);
+
+    const inkColor = enabled ? WX_INK_DEEP : '#8A7662';
+    ctx.font = wxFont(900, rect.w < 86 ? 12 : 13);
+    const textW = ctx.measureText(label).width;
+    const iconSize = 19;
+    const contentGap = 5;
+    const totalW = iconSize + contentGap + textW;
+    const startX = rect.x + (rect.w - totalW) * 0.5;
+    const midY = ry + rect.h * 0.5;
+
+    if (!enabled) ctx.globalAlpha = 0.55;
+    drawIcon(startX + iconSize * 0.5, midY);
+
+    ctx.fillStyle = inkColor;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, startX + iconSize + contentGap, midY + 0.5);
+    ctx.globalAlpha = 1;
+
+    // 高对比深描边角标
+    const bh = 18;
+    const bw =
+      badge.kind === 'video' ? 18 : Math.max(18, badge.text.length * 8 + 9);
+    const bx = rect.x + rect.w - bw + 3;
+    const by = ry - 6;
+
+    ctx.fillStyle = badge.bg;
+    ctx.strokeStyle = WX_INK;
+    ctx.lineWidth = 1.6;
+    roundRectPath(ctx, bx, by, bw, bh, 9);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = enabled ? '#4A3624' : '#8A7662';
-    ctx.font = '800 12px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, rect.x + rect.w * 0.5 - 6, rect.y + rect.h * 0.5 + 0.5);
+    if (badge.kind === 'video') {
+      drawIconPlayTriangle(ctx, bx + bw * 0.5 + 0.5, by + bh * 0.5, 8, '#FFFFFF');
+    } else {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = wxFont(900, 10);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badge.text, bx + bw * 0.5, by + bh * 0.5 + 0.5);
+    }
 
-    // 右上轻角标
-    const bw = Math.max(22, badge.text.length * 8 + 10);
-    const bh = 16;
-    const bx = rect.x + rect.w - bw + 2;
-    const by = rect.y - 5;
-    ctx.fillStyle = badge.bg;
-    roundRectPath(ctx, bx, by, bw, bh, 8);
-    ctx.fill();
-    ctx.fillStyle = badge.fg;
-    ctx.font = '800 9.5px sans-serif';
-    ctx.fillText(badge.text, bx + bw * 0.5, by + bh * 0.5 + 0.5);
     ctx.restore();
   };
 
   drawPropPill(
     dock.undoBtn,
     '撤回',
+    'sky',
     isPlaying && session.canUndoLastMove(),
     resolveBadge(0, session.getRemainingUndos() <= 0),
+    (ix, iy) => drawIconUndo(ctx, ix, iy, 19, WX_INK),
     onUndoTap
   );
 
   drawPropPill(
     dock.evacuateBtn,
-    '移出2猫',
+    '腾位',
+    'peach',
     isPlaying && session.canEvacuateTray(),
     resolveBadge(0, st.evacuateUsed >= st.maxEvacuate),
+    (ix, iy) => drawIconEvacuate(ctx, ix, iy, 19, WX_INK),
     onEvacuateTap
   );
 
   drawPropPill(
     dock.hintBtn,
     '提示',
+    'sunny',
     isPlaying,
     resolveBadge(session.getRemainingFreeHints(), false),
+    (ix, iy) => drawIconHint(ctx, ix, iy, 19, WX_INK),
     onHintTap
   );
 }

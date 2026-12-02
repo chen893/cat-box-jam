@@ -3,6 +3,9 @@
   "libVersion": "2.32.3",
   "appid": "touristappid",
   "projectname": "cat-box-jam-wechat-game",
+  "packOptions": {
+    "include": [{ "type": "folder", "value": "media" }]
+  },
   "setting": {
     "urlCheck": true,
     "es6": false,

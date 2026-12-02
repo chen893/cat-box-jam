@@ -2,7 +2,15 @@ import { LEVEL_CHAPTERS, MAIN_LEVELS } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
 import type { GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
-import { drawModalCardFrame, type HitRect } from './wx-ui-types.ts';
+import {
+  drawGameModalFrame,
+  drawIconLockGold,
+  drawTactilePill,
+  WX_INK,
+  WX_INK_DEEP,
+  wxFont,
+  type HitRect,
+} from './wx-ui-types.ts';
 
 export interface WxLevelSelectParams {
   ctx: CanvasRenderingContext2D;
@@ -30,64 +38,60 @@ export function renderWxLevelSelectModal(
     onClose,
   } = params;
 
-  const cardW = Math.min(344, metrics.windowWidth - 20);
-  const cardH = Math.min(448, metrics.windowHeight - metrics.topSafePx - 28);
-  const cardX = (metrics.windowWidth - cardW) * 0.5;
-  const cardY = Math.max(metrics.topSafePx + 6, (metrics.windowHeight - cardH) * 0.5);
+  const cardW = Math.min(346, metrics.windowWidth - 20);
+  const cardH = Math.min(
+    356,
+    metrics.windowHeight - metrics.topSafePx - Math.max(16, metrics.bottomSafePx + 8) - 24
+  );
+  const cardX = Math.round((metrics.windowWidth - cardW) * 0.5);
+  const cardY = Math.max(
+    metrics.topSafePx + 22,
+    Math.round((metrics.windowHeight - cardH) * 0.5)
+  );
 
-  drawModalCardFrame(ctx, metrics.windowWidth, metrics.windowHeight, cardX, cardY, cardW, cardH);
-
-  ctx.fillStyle = '#2B211B';
-  ctx.font = '900 18px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('选择关卡（60 关）', cardX + cardW * 0.5, cardY + 26);
-
-  const closeRect = { x: cardX + cardW - 38, y: cardY + 12, w: 26, h: 26 };
-  buttons.push({ ...closeRect, action: onClose });
-  ctx.fillStyle = '#EFE4D1';
-  roundRectPath(ctx, closeRect.x, closeRect.y, closeRect.w, closeRect.h, 8);
-  ctx.fill();
-  ctx.fillStyle = '#4A3624';
-  ctx.font = '800 13px sans-serif';
-  ctx.fillText('×', closeRect.x + 13, closeRect.y + 13.5);
+  drawGameModalFrame(
+    ctx,
+    metrics.windowWidth,
+    metrics.windowHeight,
+    cardX,
+    cardY,
+    cardW,
+    cardH,
+    '选择关卡',
+    buttons,
+    onClose
+  );
 
   // 每日残局快捷条
-  const padX = 14;
-  const dailyY = cardY + 48;
-  const dailyH = 38;
-  ctx.fillStyle = '#FFF2D6';
-  ctx.strokeStyle = '#E6A856';
-  ctx.lineWidth = 1.2;
-  roundRectPath(ctx, cardX + padX, dailyY, cardW - padX * 2, dailyH, 11);
-  ctx.fill();
-  ctx.stroke();
+  const padX = 16;
+  const dailyY = cardY + 34;
+  const dailyH = 44;
+  drawTactilePill(ctx, cardX + padX, dailyY, cardW - padX * 2, dailyH, 14, 'sunny', false);
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = '#5C3A1C';
-  ctx.font = '800 12.5px sans-serif';
-  ctx.fillText('今日每日残局（全机关混搭）', cardX + padX + 12, dailyY + dailyH * 0.5);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = WX_INK_DEEP;
+  ctx.font = wxFont(900, 13.5);
+  ctx.fillText('今日每日残局', cardX + padX + 14, dailyY + dailyH * 0.5 + 0.5);
 
   const dailyBtn = {
-    x: cardX + cardW - padX - 70,
-    y: dailyY + 6,
-    w: 62,
-    h: 26,
+    x: cardX + cardW - padX - 76,
+    y: dailyY + 7,
+    w: 66,
+    h: 30,
   };
   buttons.push({ ...dailyBtn, action: onLaunchDaily });
-  ctx.fillStyle = '#E06D1B';
-  roundRectPath(ctx, dailyBtn.x, dailyBtn.y, dailyBtn.w, dailyBtn.h, 8);
-  ctx.fill();
+  drawTactilePill(ctx, dailyBtn.x, dailyBtn.y, dailyBtn.w, dailyBtn.h, 12, 'primary', false);
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 11.5px sans-serif';
+  ctx.font = wxFont(900, 12);
   ctx.textAlign = 'center';
-  ctx.fillText('去挑战', dailyBtn.x + dailyBtn.w * 0.5, dailyBtn.y + dailyBtn.h * 0.5);
+  ctx.fillText('挑战', dailyBtn.x + dailyBtn.w * 0.5, dailyBtn.y + dailyBtn.h * 0.5 + 0.5);
 
-  // 6 章节 3x2 切换标签
-  const tabY = dailyY + dailyH + 10;
+  // 6 章节 3×2 标签
+  const tabY = dailyY + dailyH + 12;
   const tabGap = 6;
   const tabW = (cardW - padX * 2 - tabGap * 2) / 3;
-  const tabH = 34;
+  const tabH = 38;
 
   LEVEL_CHAPTERS.forEach((ch, idx) => {
     const col = idx % 3;
@@ -104,23 +108,18 @@ export function renderWxLevelSelectModal(
       action: () => onSelectChapter(ch.id),
     });
 
-    ctx.fillStyle = active ? '#E06D1B' : '#F6ECDC';
-    ctx.strokeStyle = active ? '#B84D05' : '#D9C5A6';
-    ctx.lineWidth = 1.1;
-    roundRectPath(ctx, tx, ty, tabW, tabH, 9);
-    ctx.fill();
-    ctx.stroke();
+    drawTactilePill(ctx, tx, ty, tabW, tabH, 11, active ? 'primary' : 'cream', false);
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = active ? '#FFFFFF' : '#5C4430';
-    ctx.font = '800 11px sans-serif';
-    ctx.fillText(ch.name, tx + tabW * 0.5, ty + 12);
-    ctx.font = '600 9.5px sans-serif';
-    ctx.fillStyle = active ? 'rgba(255,255,255,0.88)' : '#8E7358';
-    ctx.fillText(`${ch.startLevel}-${ch.endLevel}`, tx + tabW * 0.5, ty + 25);
+    ctx.fillStyle = active ? '#FFFFFF' : WX_INK_DEEP;
+    ctx.font = wxFont(900, 11.5);
+    ctx.fillText(ch.name, tx + tabW * 0.5, ty + 14);
+    ctx.font = wxFont(700, 9.5);
+    ctx.fillStyle = active ? 'rgba(255,255,255,0.9)' : '#8E7358';
+    ctx.fillText(`${ch.startLevel}-${ch.endLevel}`, tx + tabW * 0.5, ty + 28);
   });
 
-  // 10 关 5x2 网格（显示加急标识与最佳步数）
+  // 10 关 5×2 网格（红漆急章 + 金色小锁图标，彻底去除「待解锁」文字墙）
   const activeChapter =
     LEVEL_CHAPTERS.find((c) => c.id === selectedChapterId) ?? LEVEL_CHAPTERS[0]!;
   const chapterLevels = MAIN_LEVELS.filter(
@@ -131,10 +130,10 @@ export function renderWxLevelSelectModal(
   const completedIds = session.getSave().completedLevelIds;
   const currentLevel = session.getLevel();
 
-  const gridY = tabY + (tabH + tabGap) * 2 + 10;
+  const gridY = tabY + (tabH + tabGap) * 2 + 12;
   const cellGap = 7;
   const cellW = (cardW - padX * 2 - cellGap * 4) / 5;
-  const cellH = Math.min(62, Math.floor((cardY + cardH - 54 - gridY - cellGap) / 2));
+  const cellH = Math.min(68, Math.floor((cardY + cardH - 18 - gridY - cellGap) / 2));
 
   chapterLevels.forEach((lv, idx) => {
     const col = idx % 5;
@@ -158,72 +157,71 @@ export function renderWxLevelSelectModal(
     }
 
     ctx.fillStyle = !isUnlocked
-      ? '#EFE6D6'
+      ? '#CBB89D'
       : isCurrent
-        ? '#FFE8C5'
+        ? '#B35A08'
         : isDone
-          ? '#EAF7EC'
+          ? '#38874B'
           : isCrux
-            ? '#FDEEE6'
+            ? '#BF4D2C'
+            : '#B5946D';
+    roundRectPath(ctx, gx, gy + 2.5, cellW, cellH, 12);
+    ctx.fill();
+
+    ctx.fillStyle = !isUnlocked
+      ? '#EFE5D5'
+      : isCurrent
+        ? '#FFD37A'
+        : isDone
+          ? '#E3F7E8'
+          : isCrux
+            ? '#FDEAE0'
             : '#FFFDF8';
     ctx.strokeStyle = !isUnlocked
-      ? '#D6C5AB'
+      ? '#CBB89D'
       : isCurrent
-        ? '#E06D1B'
+        ? WX_INK
         : isDone
-          ? '#66BB6A'
+          ? '#46A35C'
           : isCrux
-            ? '#D97A54'
-            : '#CBB799';
-    ctx.lineWidth = isCurrent ? 2 : 1.2;
-    roundRectPath(ctx, gx, gy, cellW, cellH, 10);
+            ? '#D95D39'
+            : '#BFA17C';
+    ctx.lineWidth = isCurrent ? 2.2 : 1.7;
+    roundRectPath(ctx, gx, gy, cellW, cellH, 12);
     ctx.fill();
     ctx.stroke();
 
     if (isCrux && isUnlocked) {
-      ctx.fillStyle = '#FFF0D6';
-      ctx.strokeStyle = '#D9822B';
-      ctx.lineWidth = 0.8;
-      roundRectPath(ctx, gx + cellW - 18, gy + 3, 15, 13, 4);
+      ctx.fillStyle = '#D93B3B';
+      ctx.strokeStyle = '#FFFAF0';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(gx + cellW - 5, gy + 5, 8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#B54C09';
-      ctx.font = '900 8.5px sans-serif';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = wxFont(900, 8.5);
       ctx.textAlign = 'center';
-      ctx.fillText('急', gx + cellW - 10.5, gy + 9.5);
+      ctx.textBaseline = 'middle';
+      ctx.fillText('急', gx + cellW - 5, gy + 5.5);
     }
 
     ctx.textAlign = 'center';
-    ctx.fillStyle = isUnlocked ? '#2B211B' : '#9B8A78';
-    ctx.font = '900 15px sans-serif';
-    ctx.fillText(String(lv.levelNumber), gx + cellW * 0.5, gy + cellH * 0.42);
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isUnlocked ? WX_INK_DEEP : '#9B8A78';
+    ctx.font = wxFont(900, 16);
+    ctx.fillText(String(lv.levelNumber), gx + cellW * 0.5, gy + cellH * 0.4);
 
-    ctx.font = '800 9.5px sans-serif';
     if (isDone) {
-      ctx.fillStyle = '#2E7D32';
-      ctx.fillText(bestMoves !== null ? `${bestMoves}步` : '已通', gx + cellW * 0.5, gy + cellH * 0.76);
+      ctx.fillStyle = '#24783C';
+      ctx.font = wxFont(900, 9.5);
+      ctx.fillText(
+        bestMoves !== null ? `${bestMoves}步` : '已通',
+        gx + cellW * 0.5,
+        gy + cellH * 0.77
+      );
     } else if (!isUnlocked) {
-      ctx.fillStyle = '#9E8D7B';
-      ctx.fillText('未锁', gx + cellW * 0.5, gy + cellH * 0.76);
-    } else {
-      ctx.fillStyle = isCurrent ? '#C65300' : '#8C7560';
-      ctx.fillText(isCurrent ? '当前' : '可玩', gx + cellW * 0.5, gy + cellH * 0.76);
+      drawIconLockGold(ctx, gx + cellW * 0.5, gy + cellH * 0.76, 13, '#8B7762');
     }
   });
-
-  // 底部关闭按钮
-  const closeBtn = {
-    x: cardX + 24,
-    y: cardY + cardH - 46,
-    w: cardW - 48,
-    h: 34,
-  };
-  buttons.push({ ...closeBtn, action: onClose });
-  ctx.fillStyle = '#EFE4D1';
-  roundRectPath(ctx, closeBtn.x, closeBtn.y, closeBtn.w, closeBtn.h, 10);
-  ctx.fill();
-  ctx.fillStyle = '#2B211B';
-  ctx.font = '800 13px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('返回', closeBtn.x + closeBtn.w * 0.5, closeBtn.y + closeBtn.h * 0.5);
 }

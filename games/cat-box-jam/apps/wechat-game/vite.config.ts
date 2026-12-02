@@ -30,18 +30,31 @@ function copyWechatManifestPlugin(): Plugin {
         fs.copyFileSync(src, dest);
       }
 
-      // 复制离线预压缩媒体资源（透明底猫咪立绘 + 治愈 BGM + 软萌短喵）至微信包 media/ 目录
+      // 微信代码包会过滤 WebP。猫咪图和背景使用微信端的 PNG/JPEG 版本。
       const mediaSrcDir = path.join(repoRoot, 'assets/media');
       const mediaDestDir = path.join(outDir, 'media');
-      if (fs.existsSync(mediaSrcDir)) {
-        fs.mkdirSync(mediaDestDir, { recursive: true });
-        for (const file of fs.readdirSync(mediaSrcDir)) {
-          if (file.startsWith('.')) continue;
-          const srcFile = path.join(mediaSrcDir, file);
-          if (fs.statSync(srcFile).isFile()) {
-            fs.copyFileSync(srcFile, path.join(mediaDestDir, file));
-          }
+      fs.mkdirSync(mediaDestDir, { recursive: true });
+      for (const file of fs.readdirSync(mediaSrcDir, { withFileTypes: true })) {
+        if (file.isFile() && !file.name.startsWith('.') && !file.name.endsWith('.webp')) {
+          fs.copyFileSync(path.join(mediaSrcDir, file.name), path.join(mediaDestDir, file.name));
         }
+      }
+      const wechatMediaDir = path.join(__dirname, 'media');
+      for (const file of fs.readdirSync(wechatMediaDir, { withFileTypes: true })) {
+        if (file.isFile() && /\.(png|jpe?g)$/.test(file.name)) {
+          fs.copyFileSync(path.join(wechatMediaDir, file.name), path.join(mediaDestDir, file.name));
+        }
+      }
+
+      const mainPackageBytes = ['game.js', 'game.json'].reduce(
+        (bytes, file) => bytes + fs.statSync(path.join(outDir, file)).size,
+        0,
+      ) + fs.readdirSync(mediaDestDir).reduce(
+        (bytes, file) => bytes + fs.statSync(path.join(mediaDestDir, file)).size,
+        0,
+      );
+      if (mainPackageBytes > 4 * 1024 * 1024) {
+        throw new Error(`微信小游戏主包超过 4 MiB（${mainPackageBytes} 字节）`);
       }
     },
   };

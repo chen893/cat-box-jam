@@ -378,7 +378,7 @@ export function drawCatExpressReceipt(
   ctx.font = `700 20px ${sansFont}`;
   ctx.fillStyle = '#4E433B';
   ctx.fillText(
-    `装载规格：${input.level.cols}×${input.level.rows} 盘面  |  共封 ${input.level.boxes.length} 箱 (${totalCats} 只真猫)`,
+    `共封 ${input.level.boxes.length} 箱 · ${totalCats} 只真猫`,
     innerX + 22,
     infoY + 54,
     infoTextMaxW

@@ -2,7 +2,6 @@ import {
   encodeChallengeToken,
   getLevelChapter,
   getLoungeCatSpec,
-  MAIN_LEVELS,
   parseChallengeToken,
   type AdPlacement,
   type ContainerSkinId,
@@ -11,13 +10,10 @@ import {
 import {
   BoardRenderer,
   CatLoungeRenderer,
-  drawCatContainerBox,
   drawCatExpressReceipt,
-  drawLoungeCatAvatar,
   PetCatRenderer,
   RECEIPT_HEIGHT,
   RECEIPT_WIDTH,
-  roundRectPath,
   type BoardCanvasHost,
   type PetArtAssets,
 } from '@cat-box-jam/render';
@@ -48,6 +44,7 @@ import {
 } from './wx-adapter.ts';
 import { renderWxCheckInModal } from './wx-checkin.ts';
 import { renderWxArchiveModal, renderWxGiftsModal } from './wx-gifts.ts';
+import { computeWxHomeHubLayout, renderWxHomeHub } from './wx-home-hub.ts';
 import { renderWxBottomPropDock, renderWxTopHud } from './wx-hud.ts';
 import { renderWxLevelSelectModal } from './wx-level-select.ts';
 import {
@@ -55,23 +52,15 @@ import {
   renderWxDeadEndModal,
   renderWxVictoryModal,
 } from './wx-modals.ts';
+import { renderWxPetRoom } from './wx-pet-room.ts';
 import type { WxCanvas, WxGameGlobal } from './wx-types.ts';
-import { drawFlameIcon, drawHeartIcon, type HitRect } from './wx-ui-types.ts';
+import { drawWarmStudioBg, type HitRect } from './wx-ui-types.ts';
 
 /**
  * 游戏主标题：需与微信公众平台最终注册的小程序名称保持 100% 一致
- * （若启用备选名，需同步修改 packages/session/src/policy.ts 的 receiptFooterBrandText）
  */
 const GAME_TITLE = '猫猫钻纸箱';
 
-const HEALTH_ADVICE_LINE_1 = '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。';
-const HEALTH_ADVICE_LINE_2 = '适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。';
-
-/**
- * 微信流量主激励视频位 ID：
- * 提审打包时通过环境变量 VITE_WX_REWARDED_AD_UNIT_ID=adunit-xxx 注入；
- * 首版未配置时优雅回退每日限免额度（3 次/日）并展示明确余量与耗尽提示，杜绝静默无响应按钮。
- */
 declare const __WX_REWARDED_AD_UNIT_ID__: string;
 const REWARDED_AD_UNIT_ID =
   typeof __WX_REWARDED_AD_UNIT_ID__ === 'string' ? __WX_REWARDED_AD_UNIT_ID__.trim() : '';
@@ -111,7 +100,7 @@ export interface WechatGameBootstrapHandle {
 }
 
 /**
- * 微信小游戏交付壳（零 DOM、主画布由壳首次 wx.createCanvas() 创建并传入共享渲染层）
+ * 微信小游戏交付壳（零 DOM、直入无框暖绘本主页、全模块化纯 Canvas UI）
  */
 export async function bootstrapWechatGame(
   api: WxGameGlobal
@@ -120,12 +109,13 @@ export async function bootstrapWechatGame(
   const screenCanvas = api.createCanvas();
   const metrics = readWxHostMetrics(api);
   const hudBarH = 44;
-  const boardOffsetY = metrics.topSafePx + hudBarH + 6;
+  const boardOffsetY = metrics.topSafePx + hudBarH + 4;
   const propDockLayout = computeWechatPropDockLayout(
     metrics.windowWidth,
     metrics.windowHeight,
     metrics.bottomSafePx
   );
+  const homeLayout = computeWxHomeHubLayout(metrics);
 
   screenCanvas.width = Math.round(metrics.windowWidth * metrics.pixelRatio);
   screenCanvas.height = Math.round(metrics.windowHeight * metrics.pixelRatio);
@@ -134,7 +124,6 @@ export async function bootstrapWechatGame(
     throw new Error('WeChat Game 2D context unavailable');
   }
 
-  // 共享棋盘渲染在子离屏画布中完成（若创建失败自动回退）再合成到主屏，底部精准预留静默道具栏与安全区
   let onForegroundQueryHandler: ((query?: Record<string, string>) => void) | null = null;
   const boardCanvas = api.createCanvas();
   const boardHost = createWxBoardHost(
@@ -150,7 +139,13 @@ export async function bootstrapWechatGame(
 
   const session = new GameSessionController({
     storage: new WxStorageAdapter(api),
-    policy: WECHAT_GAME_PLATFORM_POLICY,
+    policy: REWARDED_AD_UNIT_ID
+      ? WECHAT_GAME_PLATFORM_POLICY
+      : {
+          ...WECHAT_GAME_PLATFORM_POLICY,
+          reviveGateMode: 'daily_quota',
+          dailyFreeReviveQuota: 3,
+        },
   });
   const sound = new WxMinimalSoundBridge(api);
   const mediaAudio = new WxMediaAudioBridge(api);
@@ -171,21 +166,17 @@ export async function bootstrapWechatGame(
   renderer.setState(session.getState(), { resetFx: true });
   renderer.setTutorialTarget(session.computeTutorialGuide());
 
-  // 共享主页透明底「正面探头纸箱萌猫」离屏画布
-  const loungeBoxW = Math.min(300, metrics.windowWidth - 32);
-  const loungeBoxH = Math.min(
-    236,
-    Math.max(176, metrics.windowHeight - metrics.topSafePx - metrics.bottomSafePx - 326)
-  );
-  const loungeBoxX = (metrics.windowWidth - loungeBoxW) * 0.5;
-  const loungeBoxY = metrics.topSafePx + 132;
+  // 主页透明底「正面探头纸箱萌猫」离屏画布
   const loungeCanvas = api.createCanvas();
   const loungeHost: BoardCanvasHost = {
-    getLogicalSize: () => ({ width: loungeBoxW, height: loungeBoxH }),
+    getLogicalSize: () => ({
+      width: homeLayout.loungeBoxW,
+      height: homeLayout.loungeBoxH,
+    }),
     getDevicePixelRatio: () => metrics.pixelRatio,
     clientToCanvasLogical: (clientX, clientY) => ({
-      x: clientX - loungeBoxX,
-      y: clientY - loungeBoxY,
+      x: clientX - homeLayout.loungeBoxX,
+      y: clientY - homeLayout.loungeBoxY,
     }),
     createOffscreenCanvas: () => null,
     now: () => Date.now(),
@@ -205,12 +196,13 @@ export async function bootstrapWechatGame(
   loungeRenderer.setCat(selectedLoungeCatId);
   loungeRenderer.setContainerSkin(session.getSelectedContainer());
 
-  // 独立无纸箱「厚涂毛绒横撸」全屏离屏画布
-  const petBoxW = metrics.windowWidth;
-  const petBoxH = metrics.windowHeight;
+  // 独立全屏撸猫室画布
   const petCanvas = api.createCanvas();
   const petHost: BoardCanvasHost = {
-    getLogicalSize: () => ({ width: petBoxW, height: petBoxH }),
+    getLogicalSize: () => ({
+      width: metrics.windowWidth,
+      height: metrics.windowHeight,
+    }),
     getDevicePixelRatio: () => metrics.pixelRatio,
     clientToCanvasLogical: (clientX, clientY) => ({ x: clientX, y: clientY }),
     createOffscreenCanvas: (w, h) => {
@@ -251,10 +243,54 @@ export async function bootstrapWechatGame(
   });
   petRenderer.setCat(selectedLoungeCatId);
 
-  // 按需加载微信包内的厚涂猫咪贴图与可选小程序太阳码
+  let activeButtons: HitRect[] = [];
+  // 打开小游戏直接落点在无框绘本主页（零冗余 8+ 开屏页），点主钮进入关卡
+  let loungeOpen = true;
+  let petRoomOpen = false;
+  let petRailPage = 0;
+  let activeModal: ActiveModalKind = 'none';
+  let selectedChapterId = 1;
+  let archiveStampPage = 0;
+  let restartArmedUntilMs = 0;
+  let deadEndRetryArmed = false;
+  let lastCompositeMs = Date.now();
+  let cachedReceiptSessionId = -1;
+  let cachedReceiptModel: SessionReceiptModel | null = null;
+  let cachedReceiptCanvas: WxCanvas | null = null;
+
+  // 启动即预热小程序太阳码 + 按需加载厚涂撸猫位图
   const wxPetAssets: PetArtAssets = { bg: null, hand: null, cats: {} };
   let wxMiniProgramCodeImg: CanvasImageSource | null = null;
   let wxPetArtStarted = false;
+
+  const preloadWxMiniProgramCode = (): void => {
+    if (typeof api.createImage !== 'function') return;
+    const tryLoadCode = (src: string, fallbackSrc?: string): void => {
+      try {
+        const img = api.createImage?.();
+        if (!img) return;
+        img.onload = () => {
+          wxMiniProgramCodeImg = img as unknown as CanvasImageSource;
+          if (cachedReceiptModel) {
+            cachedReceiptCanvas = buildReceiptPreviewCanvas(
+              api,
+              cachedReceiptModel,
+              wxMiniProgramCodeImg
+            );
+          }
+        };
+        img.onerror = () => {
+          if (fallbackSrc) tryLoadCode(fallbackSrc);
+        };
+        img.src = src;
+      } catch {
+        // 静默回退预留章
+      }
+    };
+    tryLoadCode('media/wx_miniprogram_code.jpg', 'media/wx_miniprogram_code.png');
+  };
+  preloadWxMiniProgramCode();
+
   const ensureWxPetArtLoaded = (): void => {
     if (wxPetArtStarted || typeof api.createImage !== 'function') return;
     wxPetArtStarted = true;
@@ -281,9 +317,6 @@ export async function bootstrapWechatGame(
     loadWxImg('media/pet_hand_knit.png', (img) => {
       wxPetAssets.hand = img;
     });
-    loadWxImg('media/wx_miniprogram_code.png', (img) => {
-      wxMiniProgramCodeImg = img;
-    });
     const wxCatFiles: Array<[LoungeCatId, string]> = [
       ['orange_tabby', 'media/pet_cat_orange.png'],
       ['cow_cat', 'media/pet_cat_cow.png'],
@@ -300,21 +333,8 @@ export async function bootstrapWechatGame(
       });
     }
   };
-
-  let activeButtons: HitRect[] = [];
-  let splashVisible = true;
-  let loungeOpen = false;
-  let petRoomOpen = false;
-  let petRailPage = 0;
-  let activeModal: ActiveModalKind = 'none';
-  let selectedChapterId = 1;
-  let archiveStampPage = 0;
-  let restartArmedUntilMs = 0;
-  let deadEndRetryArmed = false;
-  let lastCompositeMs = Date.now();
-  let cachedReceiptSessionId = -1;
-  let cachedReceiptModel: SessionReceiptModel | null = null;
-  let cachedReceiptCanvas: WxCanvas | null = null;
+  // 主页静默预热撸猫素材，切进撸猫室瞬间零闪烁
+  ensureWxPetArtLoaded();
 
   const refreshCachedReceipt = (receipt: SessionReceiptModel): void => {
     cachedReceiptModel = receipt;
@@ -352,15 +372,21 @@ export async function bootstrapWechatGame(
     renderer.setTutorialTarget(session.computeTutorialGuide());
   };
 
-  // 合规分享卡片：奖励仅在接收方通过 onShow/getLaunchOptionsSync 打开卡片时发放，绝不在分享者回调发奖
-  const triggerWxShareCard = (opts: {
-    mode: 'gift' | 'versus' | 'help';
-  }): void => {
+  const toggleMasterMute = (): void => {
+    const nextMuted = !session.isMuted();
+    session.setMuted(nextMuted);
+    sound.setMuted(nextMuted);
+    mediaAudio.setMasterMuted(nextMuted);
+    if (!nextMuted) {
+      sound.unlock();
+      mediaAudio.unlock();
+      sound.playTone(540, 680, 0.07, 0.1);
+    }
+  };
+
+  const triggerWxShareCard = (opts: { mode: 'gift' | 'versus' | 'help' }): void => {
     if (typeof api.shareAppMessage !== 'function') {
-      api.showToast?.({
-        title: '请点击右上角“···”转发给好友',
-        icon: 'none',
-      });
+      api.showToast?.({ title: '请点击右上角“···”转发给好友', icon: 'none' });
       return;
     }
     const payload =
@@ -400,7 +426,6 @@ export async function bootstrapWechatGame(
 
     if (parsed.catId) {
       ensureWxPetArtLoaded();
-      splashVisible = false;
       activeModal = 'none';
       loungeOpen = false;
       if (session.isLoungeCatUnlockedNow(parsed.catId)) {
@@ -433,7 +458,6 @@ export async function bootstrapWechatGame(
         encodeChallengeToken(incomingPayload) === encodeChallengeToken(currentChallenge) &&
         session.getState().status === 'playing'
       ) {
-        splashVisible = false;
         if (petRoomOpen) {
           wxGuestPreviewCatId = null;
           petRoomOpen = false;
@@ -446,7 +470,6 @@ export async function bootstrapWechatGame(
 
       const res = session.startChallengeFromToken(parsed.challenge);
       if (res.ok && res.payload) {
-        splashVisible = false;
         wxGuestPreviewCatId = null;
         petRoomOpen = false;
         loungeOpen = false;
@@ -526,12 +549,7 @@ export async function bootstrapWechatGame(
     if (out.deadEndTriggered) {
       reviveCache.clear();
       deadEndRetryArmed = false;
-      terminalOverlay.schedule(
-        'lost',
-        session.getSessionId(),
-        nowMs,
-        finishingAnimEndMs
-      );
+      terminalOverlay.schedule('lost', session.getSessionId(), nowMs, finishingAnimEndMs);
       if (REWARDED_AD_UNIT_ID) {
         rewardedVideo.preload(REWARDED_AD_UNIT_ID);
       }
@@ -541,12 +559,7 @@ export async function bootstrapWechatGame(
       renderer.triggerVictoryCelebration(out.victorySnapshot.fishTreatsEarned);
       cachedReceiptSessionId = session.getSessionId();
       refreshCachedReceipt(out.victorySnapshot.receipt);
-      terminalOverlay.schedule(
-        'won',
-        session.getSessionId(),
-        nowMs,
-        finishingAnimEndMs
-      );
+      terminalOverlay.schedule('won', session.getSessionId(), nowMs, finishingAnimEndMs);
     }
 
     if (out.vibratePattern) {
@@ -588,11 +601,6 @@ export async function bootstrapWechatGame(
     }
   };
 
-  /**
-   * 微信端纯 IAA 激励位执行器：
-   * - 已配置流量主广告位时：拉起真实 wx.createRewardedVideoAd（严格仅 isEnded === true 结算）
-   * - 未配置流量主广告位时（如预览期/提审前）：优雅走每日限免额度（3 次/日），耗尽给出清晰提示，绝不无响应
-   */
   const executeWxPureIaaPlacement = (
     placement: AdPlacement,
     notEndedToast: string,
@@ -642,622 +650,6 @@ export async function bootstrapWechatGame(
         api.showToast?.({ title: '当前方案暂不可用，请重玩', icon: 'none' });
       }
     });
-  };
-
-  const renderSplashScreen = (nowMs: number): void => {
-    const w = metrics.windowWidth;
-    const h = metrics.windowHeight;
-    screenCtx.fillStyle = '#EFE6D5';
-    screenCtx.fillRect(0, 0, w, h);
-
-    const cardW = Math.min(332, w - 32);
-    const cardH = Math.min(420, Math.max(350, h - metrics.topSafePx - metrics.bottomSafePx - 104));
-    const cardX = (w - cardW) * 0.5;
-    const cardY = Math.max(metrics.topSafePx + 14, (h - cardH - 56) * 0.5);
-
-    screenCtx.fillStyle = '#FBF6EC';
-    screenCtx.strokeStyle = '#CBB799';
-    screenCtx.lineWidth = 2;
-    roundRectPath(screenCtx, cardX, cardY, cardW, cardH, 24);
-    screenCtx.fill();
-    screenCtx.stroke();
-
-    // 8+ 适龄提示徽章
-    const badgeX = cardX + 16;
-    const badgeY = cardY + 16;
-    screenCtx.fillStyle = '#2E9E5B';
-    roundRectPath(screenCtx, badgeX, badgeY, 46, 52, 8);
-    screenCtx.fill();
-    screenCtx.fillStyle = '#FFFFFF';
-    screenCtx.textAlign = 'center';
-    screenCtx.textBaseline = 'middle';
-    screenCtx.font = '800 10px sans-serif';
-    screenCtx.fillText('适龄提示', badgeX + 23, badgeY + 13);
-    screenCtx.font = '900 20px sans-serif';
-    screenCtx.fillText('8+', badgeX + 23, badgeY + 35);
-
-    const boxW = 136;
-    const boxH = 84;
-    const boxX = cardX + (cardW - boxW) * 0.5;
-    const boxY = cardY + 72;
-    drawCatContainerBox(screenCtx, {
-      x: boxX,
-      y: boxY,
-      w: boxW,
-      h: boxH,
-      color: 'orange',
-      capacity: 3,
-      filled: 1,
-      isActive: true,
-      sealProgress01: 0,
-      skin: session.getSelectedContainer(),
-      timeSec: nowMs * 0.001,
-    });
-
-    screenCtx.fillStyle = '#2B211B';
-    screenCtx.font = '900 28px sans-serif';
-    screenCtx.fillText(GAME_TITLE, cardX + cardW * 0.5, boxY + boxH + 40);
-
-    screenCtx.fillStyle = '#735B46';
-    screenCtx.font = '600 13px sans-serif';
-    screenCtx.fillText(
-      '单手轻点解谜 · 真猫按序钻箱发车',
-      cardX + cardW * 0.5,
-      boxY + boxH + 72
-    );
-
-    const completed = session.getCompletedMainCount();
-    const progressText =
-      completed > 0
-        ? `已通关 ${completed}/${MAIN_LEVELS.length} 关 · 点击继续旅程`
-        : `${MAIN_LEVELS.length} 关趣味道具机关 + 每日残局挑战`;
-    screenCtx.fillStyle = '#9C7E63';
-    screenCtx.font = '600 12px sans-serif';
-    screenCtx.fillText(progressText, cardX + cardW * 0.5, boxY + boxH + 98);
-
-    const btnW = Math.min(220, cardW - 56);
-    const btnH = 48;
-    const btnX = cardX + (cardW - btnW) * 0.5;
-    const btnY = cardY + cardH - 72;
-    activeButtons = [
-      {
-        x: btnX,
-        y: btnY,
-        w: btnW,
-        h: btnH,
-        action: () => {
-          splashVisible = false;
-          if (REWARDED_AD_UNIT_ID) {
-            rewardedVideo.preload(REWARDED_AD_UNIT_ID);
-          }
-          if (session.shouldStartAtHomeHub()) {
-            selectedLoungeCatId = session.getFeaturedCatId();
-            loungeRenderer.setCat(selectedLoungeCatId);
-            loungeOpen = true;
-          } else {
-            const dispatch = session.getDispatchBannerInfo();
-            renderer.triggerDispatchBanner(
-              dispatch.title,
-              dispatch.badgeLabel,
-              dispatch.accentHex
-            );
-          }
-        },
-      },
-    ];
-
-    screenCtx.fillStyle = '#E06D1B';
-    roundRectPath(screenCtx, btnX, btnY, btnW, btnH, 14);
-    screenCtx.fill();
-    screenCtx.fillStyle = '#FFFFFF';
-    screenCtx.font = '900 17px sans-serif';
-    screenCtx.fillText('开始游戏', btnX + btnW * 0.5, btnY + btnH * 0.5);
-
-    const adviceBaseY = Math.min(h - Math.max(22, metrics.bottomSafePx + 14), cardY + cardH + 30);
-    screenCtx.fillStyle = '#7A6756';
-    screenCtx.font = '500 11px sans-serif';
-    screenCtx.fillText(HEALTH_ADVICE_LINE_1, w * 0.5, adviceBaseY - 8);
-    screenCtx.fillText(HEALTH_ADVICE_LINE_2, w * 0.5, adviceBaseY + 10);
-  };
-
-  const renderLoungeScreen = (dtSec: number): void => {
-    const w = metrics.windowWidth;
-    const h = metrics.windowHeight;
-    screenCtx.fillStyle = '#EFE6D5';
-    screenCtx.fillRect(0, 0, w, h);
-
-    const topY = metrics.topSafePx + 10;
-    const summary = session.getStationArchiveSummary();
-    const streak = session.getWinStreak();
-    const canCheckIn = session.getCheckInStatus().canClaimToday;
-    const giftsPending = session.getShareGiftStatus().claimedCount < 3;
-
-    // 左上轻字档案入口（点击打开驿站档案与印章）
-    const archivePill = { x: 14, y: topY, w: 148, h: 30 };
-    activeButtons.push({
-      ...archivePill,
-      action: () => {
-        archiveStampPage = 0;
-        activeModal = 'archive';
-      },
-    });
-    screenCtx.fillStyle = 'rgba(255, 252, 246, 0.72)';
-    screenCtx.strokeStyle = 'rgba(178, 150, 114, 0.44)';
-    screenCtx.lineWidth = 1;
-    roundRectPath(screenCtx, archivePill.x, archivePill.y, archivePill.w, archivePill.h, 15);
-    screenCtx.fill();
-    screenCtx.stroke();
-    screenCtx.fillStyle = '#6B492A';
-    screenCtx.font = '800 11.5px sans-serif';
-    screenCtx.textAlign = 'left';
-    screenCtx.textBaseline = 'middle';
-    screenCtx.fillText(
-      `${summary.rank.title} · ${summary.completedMainCount}/${MAIN_LEVELS.length}`,
-      archivePill.x + 10,
-      archivePill.y + 15
-    );
-
-    // 紧邻档案右侧的签到与礼盒轻胶囊（避开微信右上胶囊安全区，都在 topSafePx 下方）
-    const topBtnH = 30;
-    const drawTopMiniPill = (
-      x: number,
-      bw: number,
-      label: string,
-      dot: boolean,
-      action: () => void
-    ): void => {
-      activeButtons.push({ x, y: topY, w: bw, h: topBtnH, action });
-      screenCtx.fillStyle = 'rgba(255, 252, 246, 0.8)';
-      screenCtx.strokeStyle = 'rgba(178, 150, 114, 0.48)';
-      screenCtx.lineWidth = 1;
-      roundRectPath(screenCtx, x, topY, bw, topBtnH, 15);
-      screenCtx.fill();
-      screenCtx.stroke();
-      screenCtx.fillStyle = '#5C4430';
-      screenCtx.font = '800 11.5px sans-serif';
-      screenCtx.textAlign = 'center';
-      screenCtx.fillText(label, x + bw * 0.5, topY + 15);
-      if (dot) {
-        screenCtx.fillStyle = '#E06D1B';
-        screenCtx.beginPath();
-        screenCtx.arc(x + bw - 6, topY + 6, 3.5, 0, Math.PI * 2);
-        screenCtx.fill();
-      }
-    };
-    drawTopMiniPill(w - 116, 48, '签到', canCheckIn, () => {
-      activeModal = 'checkin';
-    });
-    drawTopMiniPill(w - 62, 48, '礼盒', giftsPending, () => {
-      activeModal = 'gifts';
-    });
-
-    // 居中无框手绘大字标题
-    screenCtx.fillStyle = '#9B7D5C';
-    screenCtx.font = '700 11px sans-serif';
-    screenCtx.textAlign = 'center';
-    screenCtx.fillText('喵急送驿站', w * 0.5, topY + 50);
-
-    screenCtx.fillStyle = '#3A281E';
-    screenCtx.font = '900 30px sans-serif';
-    screenCtx.fillText(GAME_TITLE, w * 0.5, topY + 80);
-
-    if (streak >= 2) {
-      drawFlameIcon(screenCtx, w * 0.5 - 48, topY + 106, 0.9);
-      screenCtx.fillStyle = '#B84D05';
-      screenCtx.font = '800 12px sans-serif';
-      screenCtx.fillText(`当前 ${streak} 连胜中 · 保持手感`, w * 0.5 + 8, topY + 106);
-    } else {
-      screenCtx.fillStyle = '#8B6F54';
-      screenCtx.font = '600 12px sans-serif';
-      screenCtx.fillText('单手轻点解谜 · 按序封箱发车', w * 0.5, topY + 106);
-    }
-
-    // 中央透明底正面探头纸箱萌猫
-    loungeRenderer.setContainerSkin(session.getSelectedContainer());
-    loungeRenderer.renderFrame(dtSec);
-    screenCtx.drawImage(
-      loungeCanvas as unknown as CanvasImageSource,
-      loungeBoxX,
-      loungeBoxY,
-      loungeBoxW,
-      loungeBoxH
-    );
-
-    const lv = session.getLevel();
-    const playW = Math.min(256, Math.round(w * 0.68));
-    const playX = (w - playW) * 0.5;
-    const playY = Math.min(
-      h - Math.max(108, metrics.bottomSafePx + 100),
-      loungeBoxY + loungeBoxH + 18
-    );
-    activeButtons.push({
-      x: playX,
-      y: playY,
-      w: playW,
-      h: 48,
-      action: () => {
-        loungeOpen = false;
-        activeModal = 'none';
-      },
-    });
-    screenCtx.fillStyle = '#E06D1B';
-    roundRectPath(screenCtx, playX, playY, playW, 48, 24);
-    screenCtx.fill();
-    screenCtx.fillStyle = '#FFFFFF';
-    screenCtx.font = '900 16px sans-serif';
-    screenCtx.textAlign = 'center';
-    screenCtx.textBaseline = 'middle';
-    screenCtx.fillText(
-      session.isDaily() ? '继续今日残局' : `继续打包 Lv.${lv.levelNumber}`,
-      w * 0.5,
-      playY + 24
-    );
-
-    // 底部 4 个轻盈圆角入口（选关 / 每日 / 容器 / 撸猫）
-    const navY = playY + 60;
-    const navGap = 8;
-    const navW = Math.min(76, Math.floor((w - 28 - navGap * 3) / 4));
-    const navStartX = (w - (navW * 4 + navGap * 3)) * 0.5;
-    const drawSoftNav = (
-      idx: number,
-      label: string,
-      dot: boolean,
-      action: () => void
-    ): void => {
-      const x = navStartX + idx * (navW + navGap);
-      activeButtons.push({ x, y: navY, w: navW, h: 36, action });
-      screenCtx.fillStyle = 'rgba(255, 252, 246, 0.8)';
-      screenCtx.strokeStyle = 'rgba(178, 150, 114, 0.48)';
-      screenCtx.lineWidth = 1;
-      roundRectPath(screenCtx, x, navY, navW, 36, 18);
-      screenCtx.fill();
-      screenCtx.stroke();
-      screenCtx.fillStyle = '#5C4633';
-      screenCtx.font = '800 12px sans-serif';
-      screenCtx.textAlign = 'center';
-      screenCtx.fillText(label, x + navW * 0.5, navY + 18);
-      if (dot) {
-        screenCtx.fillStyle = '#E06D1B';
-        screenCtx.beginPath();
-        screenCtx.arc(x + navW - 6, navY + 6, 3.5, 0, Math.PI * 2);
-        screenCtx.fill();
-      }
-    };
-
-    drawSoftNav(0, '选关', false, () => {
-      const curLv = session.getLevel();
-      if (!session.isDaily() && curLv.levelNumber > 0) {
-        selectedChapterId = getLevelChapter(curLv.levelNumber).id;
-      }
-      activeModal = 'levels';
-    });
-    drawSoftNav(1, '每日', false, () => {
-      loungeOpen = false;
-      activeModal = 'none';
-      session.loadDailyEndgame();
-      resetStageView();
-    });
-    drawSoftNav(2, '容器', session.hasUnseenUnlockedSkins(), () => {
-      session.markUnlockedSkinsSeen();
-      activeModal = 'containers';
-    });
-    drawSoftNav(3, '撸猫', session.hasUnseenUnlockedCats(), () => {
-      session.markUnlockedCatsSeen();
-      ensureWxPetArtLoaded();
-      mediaAudio.setPetRoomAmbience(true);
-      petRenderer.setCat(selectedLoungeCatId);
-      const unlockedList = session.getUnlockedLoungeCats();
-      const activeIdx = unlockedList.findIndex((c) => c.id === selectedLoungeCatId);
-      petRailPage = activeIdx >= 0 && unlockedList.length > 6 ? Math.floor(activeIdx / 5) : 0;
-      petRoomOpen = true;
-    });
-  };
-
-  const renderPetRoomScreen = (dtSec: number): void => {
-    const w = metrics.windowWidth;
-    const h = metrics.windowHeight;
-    ensureWxPetArtLoaded();
-
-    screenCtx.fillStyle = '#EFE6D5';
-    screenCtx.fillRect(0, 0, w, h);
-
-    petRenderer.renderFrame(dtSec);
-    screenCtx.drawImage(
-      petCanvas as unknown as CanvasImageSource,
-      0,
-      0,
-      petBoxW,
-      petBoxH
-    );
-
-    const topY = metrics.topSafePx + 8;
-    const isGuestPreview = wxGuestPreviewCatId !== null;
-    const currentCatId = wxGuestPreviewCatId ?? selectedLoungeCatId;
-
-    activeButtons.push({
-      x: 14,
-      y: topY,
-      w: 72,
-      h: 34,
-      action: () => {
-        wxGuestPreviewCatId = null;
-        petRoomOpen = false;
-        mediaAudio.setPetRoomAmbience(false);
-        petRenderer.setCat(selectedLoungeCatId);
-        loungeRenderer.setCat(selectedLoungeCatId);
-      },
-    });
-    screenCtx.fillStyle = 'rgba(255, 251, 244, 0.82)';
-    roundRectPath(screenCtx, 14, topY, 72, 34, 17);
-    screenCtx.fill();
-    screenCtx.fillStyle = '#3A281E';
-    screenCtx.font = '800 14px sans-serif';
-    screenCtx.textAlign = 'center';
-    screenCtx.textBaseline = 'middle';
-    screenCtx.fillText('< 返回', 50, topY + 17);
-
-    // 暖棕半透明顶栏底衬（彻底解决雪球白猫反白不可读）+ 3-5 爱心亲密进度
-    const activeCat = getLoungeCatSpec(currentCatId);
-    const heartStatus = session.getCatHeartStatus(currentCatId);
-    const panelW = Math.min(310, w - 28);
-    const panelH = isGuestPreview ? 54 : 74;
-    const panelX = (w - panelW) * 0.5;
-    const panelY = topY + 40;
-    screenCtx.fillStyle = 'rgba(52, 34, 22, 0.58)';
-    screenCtx.strokeStyle = 'rgba(255, 244, 226, 0.28)';
-    screenCtx.lineWidth = 1;
-    roundRectPath(screenCtx, panelX, panelY, panelW, panelH, 16);
-    screenCtx.fill();
-    screenCtx.stroke();
-
-    screenCtx.fillStyle = '#FFFAF0';
-    screenCtx.font = '900 19px sans-serif';
-    screenCtx.fillText(activeCat.name, w * 0.5, panelY + 19);
-
-    screenCtx.fillStyle = 'rgba(255, 242, 222, 0.92)';
-    screenCtx.font = '600 11.5px sans-serif';
-    const previewSub =
-      activeCat.exclusiveSource === 'checkin_day7'
-        ? '好友特邀云吸猫试撸 · 7 日签到第 7 天永久领养'
-        : activeCat.unlockWithShareFriends
-          ? `好友特邀云吸猫试撸 · 拆满 ${activeCat.unlockWithShareFriends} 好友礼盒领养`
-          : `好友特邀云吸猫试撸 · 通第 ${activeCat.unlockCompletedLevels} 关领养`;
-    screenCtx.fillText(
-      isGuestPreview ? previewSub : activeCat.tagline,
-      w * 0.5,
-      panelY + 39
-    );
-
-    if (!isGuestPreview) {
-      const heartY = panelY + 59;
-      const heartGap = 18;
-      const heartsW = (heartStatus.required - 1) * heartGap;
-      const firstHeartX = w * 0.5 - heartsW * 0.5 - 38;
-      for (let i = 0; i < heartStatus.required; i++) {
-        drawHeartIcon(
-          screenCtx,
-          firstHeartX + i * heartGap,
-          heartY,
-          6.2,
-          i < heartStatus.current
-        );
-      }
-      screenCtx.textAlign = 'left';
-      screenCtx.fillStyle = heartStatus.maxed ? '#FFE89A' : '#FFE8C8';
-      screenCtx.font = '800 10.5px sans-serif';
-      screenCtx.fillText(
-        heartStatus.maxed ? '满心 · 已解锁印章' : `亲密 ${heartStatus.current}/${heartStatus.required}`,
-        firstHeartX + heartsW + 14,
-        heartY + 0.5
-      );
-      screenCtx.textAlign = 'center';
-    }
-
-    // 底部操作条（紧贴 bottomSafePx 上方）
-    const bottomPad = Math.max(10, metrics.bottomSafePx + 6);
-    const rowY = h - bottomPad - 26;
-    const actionBtnY = rowY - 62;
-    const shareBtnX = 16;
-    const shareBtnW = 112;
-    const shareBtnH = 34;
-
-    activeButtons.push({
-      x: shareBtnX,
-      y: actionBtnY,
-      w: shareBtnW,
-      h: shareBtnH,
-      action: () => {
-        const summary = session.getStationArchiveSummary();
-        const giftStatus = session.getShareGiftStatus();
-        const art = petRenderer.getPosterArtForCat(currentCatId);
-        const now = new Date();
-        const dateText = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-        const query = `cat=${encodeURIComponent(currentCatId)}&gift=${encodeURIComponent(giftStatus.stationCode)}`;
-        void shareOrSaveWxCatPolaroid(
-          api,
-          {
-            catId: currentCatId,
-            catImage: art.catImage,
-            bgImage: art.bgImage,
-            miniProgramCodeImage: wxMiniProgramCodeImg,
-            stationRankTitle: summary.rank.title,
-            completedMainCount: summary.completedMainCount,
-            stationCode: giftStatus.stationCode,
-            dateText,
-            platform: 'wechat-game',
-          },
-          query
-        ).then((outcome) => {
-          if (outcome === 'failed') {
-            api.showToast?.({
-              title: '生成分享卡失败，请稍后重试',
-              icon: 'none',
-            });
-          }
-        });
-      },
-    });
-    screenCtx.fillStyle = 'rgba(255, 251, 244, 0.94)';
-    screenCtx.strokeStyle = '#C9A882';
-    screenCtx.lineWidth = 1.5;
-    roundRectPath(screenCtx, shareBtnX, actionBtnY, shareBtnW, shareBtnH, 17);
-    screenCtx.fill();
-    screenCtx.stroke();
-    screenCtx.fillStyle = '#4A311D';
-    screenCtx.font = '800 12px sans-serif';
-    screenCtx.fillText('拍立得晒猫', shareBtnX + shareBtnW * 0.5, actionBtnY + shareBtnH * 0.5);
-
-    if (isGuestPreview) {
-      const adoptW = 132;
-      const adoptX = w - adoptW - 16;
-      activeButtons.push({
-        x: adoptX,
-        y: actionBtnY,
-        w: adoptW,
-        h: shareBtnH,
-        action: () => {
-          wxGuestPreviewCatId = null;
-          petRoomOpen = false;
-          loungeOpen = false;
-          mediaAudio.setPetRoomAmbience(false);
-          petRenderer.setCat(selectedLoungeCatId);
-        },
-      });
-      screenCtx.fillStyle = '#E06D1B';
-      roundRectPath(screenCtx, adoptX, actionBtnY, adoptW, shareBtnH, 17);
-      screenCtx.fill();
-      screenCtx.fillStyle = '#FFFFFF';
-      screenCtx.font = '800 12px sans-serif';
-      screenCtx.fillText('去闯关领养同款', adoptX + adoptW * 0.5, actionBtnY + shareBtnH * 0.5);
-    } else {
-      const fishTreats = session.getFishTreats();
-      const treatBtnW = 126;
-      const treatBtnH = 34;
-      const treatBtnX = w - treatBtnW - 16;
-      activeButtons.push({
-        x: treatBtnX,
-        y: actionBtnY,
-        w: treatBtnW,
-        h: treatBtnH,
-        action: () => {
-          const res = session.feedCatWithFishTreat(selectedLoungeCatId);
-          if (res.consumed) {
-            petRenderer.feedFishTreat();
-            mediaAudio.playHappyMeow('normal');
-            api.vibrateShort?.({ type: 'light' });
-            if (res.triggeredMilestone) {
-              api.showToast?.({
-                title: `满心里程碑！额外赠小鱼干 ×${res.triggeredMilestone.fishTreats}`,
-                icon: 'success',
-              });
-            } else if (res.justMaxedHeart) {
-              api.showToast?.({
-                title: `「${activeCat.name}」满心解锁金边印章！`,
-                icon: 'success',
-              });
-            }
-          } else {
-            api.showToast?.({
-              title: '小鱼干吃光啦，闯关/签到/礼盒均可领',
-              icon: 'none',
-            });
-          }
-        },
-      });
-      screenCtx.fillStyle = fishTreats > 0 ? 'rgba(255, 250, 239, 0.94)' : 'rgba(245, 237, 224, 0.88)';
-      screenCtx.strokeStyle = fishTreats > 0 ? '#D4A564' : '#CBB699';
-      screenCtx.lineWidth = 1.5;
-      roundRectPath(screenCtx, treatBtnX, actionBtnY, treatBtnW, treatBtnH, 17);
-      screenCtx.fill();
-      screenCtx.stroke();
-      screenCtx.fillStyle = fishTreats > 0 ? '#5C3A21' : '#7C6650';
-      screenCtx.font = '800 12px sans-serif';
-      screenCtx.fillText(
-        fishTreats > 0 ? `喂小鱼干 ×${fishTreats}` : '小鱼干 ×0',
-        treatBtnX + treatBtnW * 0.5,
-        actionBtnY + treatBtnH * 0.5
-      );
-    }
-
-    // 底部已解锁小猫圆头像栏（超过 6 只分页，完整覆盖全 15 只猫含招财锦鲤与蜜桃奶酥）
-    const unlockedCats = session.getUnlockedLoungeCats();
-    const usePaging = unlockedCats.length > 6;
-    const pageSize = usePaging ? 5 : 6;
-    const pageCount = Math.max(1, Math.ceil(unlockedCats.length / pageSize));
-    if (petRailPage >= pageCount) petRailPage = pageCount - 1;
-    if (petRailPage < 0) petRailPage = 0;
-    const pageSlice = usePaging
-      ? unlockedCats.slice(petRailPage * pageSize, (petRailPage + 1) * pageSize)
-      : unlockedCats;
-
-    const avatarR = 21;
-    const gap = usePaging ? 10 : 14;
-    const totalW = pageSlice.length * (avatarR * 2) + Math.max(0, pageSlice.length - 1) * gap;
-    const startX = (w - totalW) * 0.5 + avatarR;
-
-    if (usePaging) {
-      const prevX = Math.max(12, startX - avatarR - 34);
-      const nextX = Math.min(w - 40, startX + totalW - avatarR + 6);
-      activeButtons.push({
-        x: prevX,
-        y: rowY - 14,
-        w: 28,
-        h: 28,
-        action: () => {
-          petRailPage = (petRailPage - 1 + pageCount) % pageCount;
-        },
-      });
-      activeButtons.push({
-        x: nextX,
-        y: rowY - 14,
-        w: 28,
-        h: 28,
-        action: () => {
-          petRailPage = (petRailPage + 1) % pageCount;
-        },
-      });
-      screenCtx.fillStyle = 'rgba(255, 251, 244, 0.88)';
-      screenCtx.strokeStyle = '#CBB699';
-      screenCtx.lineWidth = 1.2;
-      roundRectPath(screenCtx, prevX, rowY - 14, 28, 28, 14);
-      screenCtx.fill();
-      screenCtx.stroke();
-      roundRectPath(screenCtx, nextX, rowY - 14, 28, 28, 14);
-      screenCtx.fill();
-      screenCtx.stroke();
-      screenCtx.fillStyle = '#5C4633';
-      screenCtx.font = '900 13px sans-serif';
-      screenCtx.fillText('<', prevX + 14, rowY);
-      screenCtx.fillText('>', nextX + 14, rowY);
-    }
-
-    for (let i = 0; i < pageSlice.length; i++) {
-      const cat = pageSlice[i]!;
-      const cx = startX + i * (avatarR * 2 + gap);
-      const isAct = cat.id === currentCatId;
-      activeButtons.push({
-        x: cx - avatarR - 3,
-        y: rowY - avatarR - 3,
-        w: avatarR * 2 + 6,
-        h: avatarR * 2 + 6,
-        action: () => {
-          wxGuestPreviewCatId = null;
-          selectedLoungeCatId = cat.id;
-          session.setFeaturedCat(cat.id);
-          petRenderer.setCat(cat.id);
-          loungeRenderer.setCat(cat.id);
-          mediaAudio.playHappyMeow('normal');
-        },
-      });
-      if (isAct) {
-        screenCtx.strokeStyle = '#E06D1B';
-        screenCtx.lineWidth = 3;
-        screenCtx.beginPath();
-        screenCtx.arc(cx, rowY, avatarR + 4, 0, Math.PI * 2);
-        screenCtx.stroke();
-      }
-      drawLoungeCatAvatar(screenCtx, cat.id, cx, rowY, avatarR);
-    }
   };
 
   const renderActiveAuxModal = (): void => {
@@ -1339,6 +731,17 @@ export async function bootstrapWechatGame(
           session,
           onShareGiftCard: () => {
             triggerWxShareCard({ mode: 'gift' });
+            const claimRes = session.claimDirectShareGift();
+            if (claimRes.ok) {
+              mediaAudio.playVictoryChime();
+              api.vibrateShort?.({ type: 'light' });
+              const shortTitle = claimRes.unlockedCat
+                ? `分享成功！获得「${claimRes.unlockedCat.name}」`
+                : claimRes.unlockedSkin
+                  ? `分享成功！获得「${claimRes.unlockedSkin.name}」`
+                  : `分享成功！小鱼干 +${claimRes.fishTreatsAdded ?? 0}`;
+              api.showToast?.({ title: shortTitle, icon: 'success' });
+            }
           },
           onClose: () => {
             activeModal = 'none';
@@ -1382,20 +785,169 @@ export async function bootstrapWechatGame(
     screenCtx.setTransform(metrics.pixelRatio, 0, 0, metrics.pixelRatio, 0, 0);
     activeButtons = [];
 
-    if (splashVisible) {
-      renderSplashScreen(now);
-      screenCtx.restore();
-      return;
-    }
-
     if (petRoomOpen) {
-      renderPetRoomScreen(dtSec);
+      ensureWxPetArtLoaded();
+      petRenderer.renderFrame(dtSec);
+      renderWxPetRoom(
+        {
+          ctx: screenCtx,
+          metrics,
+          session,
+          petCanvas,
+          selectedLoungeCatId,
+          guestPreviewCatId: wxGuestPreviewCatId,
+          petRailPage,
+          onBack: () => {
+            wxGuestPreviewCatId = null;
+            petRoomOpen = false;
+            loungeOpen = true;
+            mediaAudio.setPetRoomAmbience(false);
+            petRenderer.setCat(selectedLoungeCatId);
+            loungeRenderer.setCat(selectedLoungeCatId);
+          },
+          onToggleMute: toggleMasterMute,
+          onSharePolaroid: (catId) => {
+            const summary = session.getStationArchiveSummary();
+            const giftStatus = session.getShareGiftStatus();
+            const art = petRenderer.getPosterArtForCat(catId);
+            const d = new Date();
+            const dateText = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            const query = `cat=${encodeURIComponent(catId)}&gift=${encodeURIComponent(giftStatus.stationCode)}`;
+            void shareOrSaveWxCatPolaroid(
+              api,
+              {
+                catId,
+                catImage: art.catImage,
+                bgImage: art.bgImage,
+                miniProgramCodeImage: wxMiniProgramCodeImg,
+                stationRankTitle: summary.rank.title,
+                completedMainCount: summary.completedMainCount,
+                stationCode: giftStatus.stationCode,
+                dateText,
+                platform: 'wechat-game',
+              },
+              query
+            ).then((outcome) => {
+              if (outcome === 'failed') {
+                api.showToast?.({ title: '生成分享卡失败，请稍后重试', icon: 'none' });
+              }
+            });
+          },
+          onAdoptAndPlay: () => {
+            wxGuestPreviewCatId = null;
+            petRoomOpen = false;
+            loungeOpen = false;
+            mediaAudio.setPetRoomAmbience(false);
+            petRenderer.setCat(selectedLoungeCatId);
+          },
+          onFeedTreat: (catId) => {
+            const res = session.feedCatWithFishTreat(catId);
+            const spec = getLoungeCatSpec(catId);
+            if (res.consumed) {
+              petRenderer.feedFishTreat();
+              mediaAudio.playHappyMeow('normal');
+              api.vibrateShort?.({ type: 'light' });
+              if (res.triggeredMilestone) {
+                api.showToast?.({
+                  title: `满心里程碑！额外赠小鱼干 ×${res.triggeredMilestone.fishTreats}`,
+                  icon: 'success',
+                });
+              } else if (res.justMaxedHeart) {
+                api.showToast?.({
+                  title: `「${spec.name}」满心解锁金边印章！`,
+                  icon: 'success',
+                });
+              }
+            } else {
+              api.showToast?.({
+                title: '小鱼干吃光啦，闯关或签到即可领取',
+                icon: 'none',
+              });
+            }
+          },
+          onSelectCat: (catId) => {
+            wxGuestPreviewCatId = null;
+            selectedLoungeCatId = catId;
+            session.setFeaturedCat(catId);
+            petRenderer.setCat(catId);
+            loungeRenderer.setCat(catId);
+            mediaAudio.playHappyMeow('normal');
+          },
+          onChangePage: (page) => {
+            petRailPage = page;
+          },
+        },
+        activeButtons
+      );
       screenCtx.restore();
       return;
     }
 
     if (loungeOpen) {
-      renderLoungeScreen(dtSec);
+      loungeRenderer.setContainerSkin(session.getSelectedContainer());
+      loungeRenderer.renderFrame(dtSec);
+      renderWxHomeHub(
+        {
+          ctx: screenCtx,
+          metrics,
+          layout: homeLayout,
+          gameTitle: GAME_TITLE,
+          session,
+          loungeCanvas,
+          onOpenArchive: () => {
+            archiveStampPage = 0;
+            activeModal = 'archive';
+          },
+          onOpenCheckIn: () => {
+            activeModal = 'checkin';
+          },
+          onOpenGifts: () => {
+            activeModal = 'gifts';
+          },
+          onToggleMute: toggleMasterMute,
+          onStartPlay: () => {
+            loungeOpen = false;
+            activeModal = 'none';
+            if (REWARDED_AD_UNIT_ID) {
+              rewardedVideo.preload(REWARDED_AD_UNIT_ID);
+            }
+            const dispatch = session.getDispatchBannerInfo();
+            renderer.triggerDispatchBanner(
+              dispatch.title,
+              dispatch.badgeLabel,
+              dispatch.accentHex
+            );
+          },
+          onOpenLevels: () => {
+            const curLv = session.getLevel();
+            if (!session.isDaily() && curLv.levelNumber > 0) {
+              selectedChapterId = getLevelChapter(curLv.levelNumber).id;
+            }
+            activeModal = 'levels';
+          },
+          onStartDaily: () => {
+            loungeOpen = false;
+            activeModal = 'none';
+            session.loadDailyEndgame();
+            resetStageView();
+          },
+          onOpenContainers: () => {
+            session.markUnlockedSkinsSeen();
+            activeModal = 'containers';
+          },
+          onOpenPetRoom: () => {
+            session.markUnlockedCatsSeen();
+            ensureWxPetArtLoaded();
+            mediaAudio.setPetRoomAmbience(true);
+            petRenderer.setCat(selectedLoungeCatId);
+            const unlockedList = session.getUnlockedLoungeCats();
+            const activeIdx = unlockedList.findIndex((c) => c.id === selectedLoungeCatId);
+            petRailPage = activeIdx >= 0 && unlockedList.length > 5 ? Math.floor(activeIdx / 4) : 0;
+            petRoomOpen = true;
+          },
+        },
+        activeButtons
+      );
       if (activeModal !== 'none') {
         renderActiveAuxModal();
       }
@@ -1403,10 +955,9 @@ export async function bootstrapWechatGame(
       return;
     }
 
+    // 局内棋盘画面：统一暖工作室纸面背景 + 透明感无框顶栏 + 棋盘 + 克制底部 3 键道具胶囊
     renderer.renderFrame(now);
-
-    screenCtx.fillStyle = '#EFE6D5';
-    screenCtx.fillRect(0, 0, metrics.windowWidth, metrics.windowHeight);
+    drawWarmStudioBg(screenCtx, metrics.windowWidth, metrics.windowHeight);
 
     screenCtx.drawImage(
       boardCanvas as unknown as CanvasImageSource,
@@ -1423,37 +974,16 @@ export async function bootstrapWechatGame(
       session,
       loungeOpen,
       restartArmed: restartArmedUntilMs > now,
+      restartWarnStreak: session.shouldWarnWinStreakBreak(),
       hasRewardedAdUnit: Boolean(REWARDED_AD_UNIT_ID),
       nowMs: now,
-      onToggleMute: () => {
-        const nextMuted = !session.isMuted();
-        session.setMuted(nextMuted);
-        sound.setMuted(nextMuted);
-        mediaAudio.setMasterMuted(nextMuted);
-        if (!nextMuted) {
-          sound.unlock();
-          mediaAudio.unlock();
-          sound.playTone(540, 680, 0.07, 0.1);
-        }
-      },
+      onToggleMute: toggleMasterMute,
       onOpenHome: () => {
         if (session.getState().status !== 'playing') return;
         selectedLoungeCatId = session.getFeaturedCatId();
         loungeRenderer.setCat(selectedLoungeCatId);
         activeModal = 'none';
         loungeOpen = true;
-      },
-      onOpenLevelsOrMode: () => {
-        if (session.isDaily()) {
-          session.loadMainLevel(session.getSave().currentLevelNumber);
-          resetStageView();
-        } else {
-          const curLv = session.getLevel();
-          if (curLv.levelNumber > 0) {
-            selectedChapterId = getLevelChapter(curLv.levelNumber).id;
-          }
-          activeModal = 'levels';
-        }
       },
       onRestartTap: () => {
         const st = session.getState();
@@ -1463,12 +993,6 @@ export async function bootstrapWechatGame(
           restartArmedUntilMs <= Date.now()
         ) {
           restartArmedUntilMs = Date.now() + 2600;
-          renderer.triggerTransientPill(
-            warnStreak
-              ? `再点「确认」重开（将断掉 ${session.getWinStreak()} 连胜！）`
-              : '再点一次「确认」重开本关',
-            2400
-          );
           return;
         }
         restartArmedUntilMs = 0;
@@ -1534,7 +1058,6 @@ export async function bootstrapWechatGame(
     renderWxTopHud(hudParams, activeButtons);
     renderWxBottomPropDock(hudParams, activeButtons);
 
-    // 终局浮层按延迟节奏展示（死局 ~260ms、胜利 1300ms 庆祝收尾后），且与辅助弹窗互斥
     const st = session.getState();
     const terminalVisible = terminalOverlay.isOverlayVisible(
       session.getSessionId(),
@@ -1699,7 +1222,7 @@ export async function bootstrapWechatGame(
       return;
     }
 
-    if (splashVisible || activeModal !== 'none') return;
+    if (activeModal !== 'none') return;
     const st = session.getState();
     if (st.status !== 'playing') return;
 

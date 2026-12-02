@@ -775,4 +775,40 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     expect(solo.getFishTreats()).toBe(treatsBeforeFeed - 3 + 4);
     expect(solo.getMaxedHeartCatsCount()).toBe(1);
   });
+
+  it('一键直接分享礼盒：点击即按 1/3 -> 2/3 -> 3/3 依次领奖并持久化，满 3 次后幂等封顶', async () => {
+    const storage = new MemoryStorageAdapter();
+    const ctrl = new GameSessionController({ storage });
+    await ctrl.init();
+
+    const treatsStart = ctrl.getFishTreats();
+    const r1 = ctrl.claimDirectShareGift();
+    expect(r1.ok).toBe(true);
+    expect(r1.claimedTier).toBe(1);
+    expect(r1.fishTreatsAdded).toBe(4);
+    expect(ctrl.getFishTreats()).toBe(treatsStart + 4);
+
+    const r2 = ctrl.claimDirectShareGift();
+    expect(r2.ok).toBe(true);
+    expect(r2.claimedTier).toBe(2);
+    expect(r2.unlockedSkin?.id).toBe('lucky_pouch');
+
+    const r3 = ctrl.claimDirectShareGift();
+    expect(r3.ok).toBe(true);
+    expect(r3.claimedTier).toBe(3);
+    expect(r3.unlockedCat?.id).toBe('lucky_koi');
+
+    const r4 = ctrl.claimDirectShareGift();
+    expect(r4.ok).toBe(false);
+    expect(r4.alreadyMaxed).toBe(true);
+
+    await ctrl.flushPersist();
+    const reloaded = new GameSessionController({ storage });
+    await reloaded.init();
+    const status = reloaded.getShareGiftStatus();
+    expect(status.claimedCount).toBe(3);
+    expect(status.bonusUnlockedSkins).toContain('lucky_pouch');
+    expect(status.bonusUnlockedCats).toContain('lucky_koi');
+    expect(reloaded.getFishTreats()).toBe(treatsStart + 4 + 6 + 8);
+  });
 });
