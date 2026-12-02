@@ -4,6 +4,7 @@ import {
   cloneGameState,
   createGameState,
   getCatCells,
+  tapBufferCat,
   tapCat,
 } from './engine.ts';
 import { createRng } from './rng.ts';
@@ -46,8 +47,24 @@ export function hasBoardTopologicalDeadlock(initialState: GameState): boolean {
     guard += 1;
     progress = false;
 
-    // 优先找可以直接溜出的醒着且未贴胶带的猫咪（优先匹配当前打开纸箱以尽早触发首箱撕胶带）
     const activeColor = state.boxes[state.activeBoxIndex]?.color;
+
+    // 优先找可以直接从缓冲槽点入当前打开纸箱的同色猫
+    const buf = state.bufferSlots ?? [];
+    if (activeColor) {
+      const matchBufIdx = buf.findIndex((b) => b.color === activeColor);
+      if (matchBufIdx !== -1) {
+        (state as { maxSlots: number }).maxSlots = 999;
+        const res = tapBufferCat(state, matchBufIdx);
+        if (res.changed) {
+          Object.assign(state, res.state);
+          progress = true;
+          continue;
+        }
+      }
+    }
+
+    // 优先找可以直接溜出的醒着且未贴胶带的猫咪（优先匹配当前打开纸箱以尽早触发首箱撕胶带）
     const clearCats = state.cats.filter(
       (c) => !c.sleeping && !c.taped && checkForwardRayBlock(state, c).clear
     );
@@ -81,7 +98,7 @@ export function hasBoardTopologicalDeadlock(initialState: GameState): boolean {
   }
 
   const remainingTunnel = state.tunnels.reduce((s, t) => s + t.queue.length, 0);
-  return state.cats.length > 0 || remainingTunnel > 0;
+  return state.cats.length > 0 || remainingTunnel > 0 || (state.bufferSlots?.length ?? 0) > 0;
 }
 
 function serializeStateKey(state: GameState): string {
@@ -95,7 +112,11 @@ function serializeStateKey(state: GameState): string {
     .map((s) => s.color)
     .sort()
     .join(',');
-  return `${state.activeBoxIndex}:${activeFilled}#${slotsPart}#${catsPart}#${tunnelsPart}`;
+  const bufferPart = (state.bufferSlots ?? [])
+    .map((s) => s.color)
+    .sort()
+    .join(',');
+  return `${state.activeBoxIndex}:${activeFilled}#${slotsPart}#${bufferPart}#${catsPart}#${tunnelsPart}`;
 }
 
 interface SearchNode {
@@ -224,7 +245,9 @@ export function solveStateAStar(
 
   const computeF = (st: GameState, peak: number, steps: number): number => {
     const remainingCats =
-      st.cats.length + st.tunnels.reduce((acc, t) => acc + t.queue.length, 0);
+      st.cats.length +
+      (st.bufferSlots?.length ?? 0) +
+      st.tunnels.reduce((acc, t) => acc + t.queue.length, 0);
     // 主目标：压低 peakSlots；次目标：更快装完纸箱
     return peak * 1000 + st.slots.length * 40 + remainingCats * 12 + steps;
   };
@@ -255,6 +278,33 @@ export function solveStateAStar(
     }
 
     const activeColor = current.state.boxes[current.state.activeBoxIndex]?.color;
+
+    // 优先尝试点按缓冲槽中与当前打开纸箱同色的猫（动作编码为 buffer:<catId>，不占猫垫直接入箱）
+    const curBuf = current.state.bufferSlots ?? [];
+    for (let bi = 0; bi < curBuf.length; bi++) {
+      const bCat = curBuf[bi]!;
+      if (!activeColor || bCat.color !== activeColor) continue;
+      const res = tapBufferCat(current.state, bi);
+      if (!res.changed || res.state.status === 'lost') continue;
+      const nextPeak = Math.max(current.peakSlots, res.state.slots.length);
+      if (nextPeak > maxAllowedPeak) continue;
+
+      const key = serializeStateKey(res.state);
+      const prevBestPeak = bestSeenPeak.get(key);
+      if (prevBestPeak !== undefined && prevBestPeak <= nextPeak) {
+        continue;
+      }
+      bestSeenPeak.set(key, nextPeak);
+
+      const nextMoves = [...current.moves, `buffer:${bCat.id}`];
+      heap.push({
+        state: res.state,
+        peakSlots: nextPeak,
+        moves: nextMoves,
+        fScore: computeF(res.state, nextPeak, nextMoves.length),
+      });
+    }
+
     const actions = getLegalProgressActions(current.state);
 
     // 贪心剪枝加速：若有可直接飞入当前纸箱且无需占垫的同色无挡猫，且不会错过唤醒邻格睡猫，优先尝试；
@@ -325,7 +375,7 @@ export function applyVerifiedRevive(
   option: ReviveOptionType
 ): ReturnType<typeof applyRevive> {
   // 统一采用真实合法峰值上限（state.maxSlots），A* 内部天然优先寻找更低峰值路径且耗时可控
-  return applyRevive(state, option, (cand) => isStateSolvable(cand, 4500));
+  return applyRevive(state, option, (cand) => isStateSolvable(cand, 9000));
 }
 
 /**

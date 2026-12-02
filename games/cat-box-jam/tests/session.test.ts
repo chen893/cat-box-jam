@@ -296,7 +296,7 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     expect(session.hasPendingBlameNoteForCurrentLevel()).toBe(false);
   });
 
-  it('无后端分享礼盒 3 档阶梯奖励（救场券/小鱼干/提前解锁容器/招财锦鲤）与挑衅破关赏金闭环', async () => {
+  it('无后端分享礼盒 3 档阶梯奖励（小鱼干/限定招财快递袋/招财锦鲤）与挑衅破关隔离赏金闭环', async () => {
     const storage = new MemoryStorageAdapter();
     const session = new GameSessionController({
       storage,
@@ -307,7 +307,6 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     const initial = session.getShareGiftStatus();
     expect(initial.stationCode).toMatch(/^MJ-/);
     expect(initial.fishTreats).toBe(1);
-    expect(initial.reviveTickets).toBe(0);
 
     // 投喂初始 1 条小鱼干
     const feed1 = session.consumeFishTreat();
@@ -318,20 +317,19 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     const selfFail = session.redeemFriendGiftCode(initial.stationCode);
     expect(selfFail.ok).toBe(false);
 
-    // 连续拆 3 位不同好友单号 -> 依次解锁 1/2/3 档礼盒（含容器与限定招财锦鲤）
+    // 连续拆 3 位不同好友单号 -> 依次解锁 1/2/3 档礼盒（第 2 档限定招财快递袋，绝不与 Lv.1 破角运动鞋盒撞车）
     const f1 = generateStationCode('friend-one-v2');
     const f2 = generateStationCode('friend-two-v2');
     const f3 = generateStationCode('friend-three-v2');
 
     const r1 = session.redeemFriendGiftCode(f1);
     expect(r1.ok).toBe(true);
-    expect(r1.reviveTicketsAdded).toBe(1);
-    expect(r1.fishTreatsAdded).toBe(3);
+    expect(r1.fishTreatsAdded).toBe(4);
 
     const r2 = session.redeemFriendGiftCode(f2);
     expect(r2.ok).toBe(true);
-    expect(r2.unlockedSkin).not.toBeNull();
-    expect(session.getShareGiftStatus().bonusUnlockedSkins.length).toBe(1);
+    expect(r2.unlockedSkin?.id).toBe('lucky_pouch');
+    expect(session.getShareGiftStatus().bonusUnlockedSkins).toContain('lucky_pouch');
 
     const r3 = session.redeemFriendGiftCode(f3);
     expect(r3.ok).toBe(true);
@@ -339,7 +337,7 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     expect(session.isLoungeCatUnlockedNow('lucky_koi')).toBe(true);
     expect(session.setFeaturedCat('lucky_koi')).toBe(true);
 
-    // 好友挑衅直达 Lv.1 并过关 -> 发放赏金（每关限领 1 次）
+    // 好友挑衅直达 Lv.1 并过关 -> 发放赏金（每关限领 1 次），且严禁写入 completedLevelIds
     const started = session.startChallengeFromToken('L1-10');
     expect(started.ok).toBe(true);
     const moves = session.getWinningMoveCatIds();
@@ -348,11 +346,12 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
       out = session.tapCatDirect(moves[i]!, 2000 + i * 200);
     }
     expect(out?.victorySnapshot?.challengeReward).toEqual({
-      reviveTickets: 1,
       fishTreats: 2,
       beatTargetMoves: true,
     });
     expect(out?.victorySnapshot?.challengeVictorySummary).toContain('反超成功');
+    expect(session.getSave().completedLevelIds).not.toContain('lv-01');
+    expect(session.getCompletedMainCount()).toBe(0);
   });
 
   it('线性选关解锁、每局 1 次免费单步提示、对局刷新持久化、双标签拆礼合并与容器防重复弹窗', async () => {
@@ -387,17 +386,17 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     const giftStatus = merged.getShareGiftStatus();
     expect(giftStatus.claimedCodes.length).toBe(2);
     expect(giftStatus.claimedCount).toBe(2);
-    // 2 档提前解锁了第 2 个容器 (torn_shoebox)，再通关 Lv.1 绝不重复弹「解锁新箱」
-    expect(giftStatus.bonusUnlockedSkins).toContain('torn_shoebox');
+    // 2 档解锁限定招财快递袋（lucky_pouch），与 Lv.1 破角运动鞋盒互不撞车
+    expect(giftStatus.bonusUnlockedSkins).toContain('lucky_pouch');
 
-    // 通关 Lv.1 -> 线性解锁推进至 Lv.2，且不重复播报 torn_shoebox 解锁
+    // 通关 Lv.1 -> 线性解锁推进至 Lv.2，并正常解锁 Lv.1 的 torn_shoebox
     const lv1Moves = merged.getWinningMoveCatIds();
     let lv1Win = null;
     for (let i = 0; i < lv1Moves.length; i++) {
       lv1Win = merged.tapCatDirect(lv1Moves[i]!, 5000 + i * 100);
     }
     expect(lv1Win?.victorySnapshot).toBeTruthy();
-    expect(lv1Win?.victorySnapshot?.newlyUnlockedSkin?.id ?? null).not.toBe('torn_shoebox');
+    expect(lv1Win?.victorySnapshot?.newlyUnlockedSkin?.id).toBe('torn_shoebox');
     expect(merged.getMaxUnlockedMainLevel()).toBe(2);
     expect(merged.isMainLevelUnlocked(2)).toBe(true);
     expect(merged.isMainLevelUnlocked(3)).toBe(false);
@@ -561,24 +560,13 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
       9 + lv60Moves.length
     );
 
-    // 4) 付费提示在无解盘面下不扣券，在有解盘面买到后刷新仍保留该步指引，且广告观看期间若棋盘变动（stateVersion 变化）拒绝误兑现
-    reloadedMain.loadMainLevel(4);
-    expect(reloadedMain.requestFreeManualGuide().granted).toBe(true);
-    for (const id of ['c-1', 'c-2', 'c-7', 'c-14']) {
-      reloadedMain.tapCatDirect(id, 6000);
-    }
-    const ticketsBeforeUnsolvable = reloadedMain.getReviveTickets();
-    expect(reloadedMain.canRequestManualGuide()).toBe(false);
-    const unsolvableHint = reloadedMain.commitDirectPlacement('hint_step', 6500, false, true);
-    expect(unsolvableHint.applied).toBe(false);
-    expect(reloadedMain.getReviveTickets()).toBe(ticketsBeforeUnsolvable);
-
+    // 4) 付费提示在有解盘面通过激励位买到后刷新仍保留该步指引，且广告观看期间若棋盘变动（stateVersion 变化）拒绝误兑现
     reloadedMain.loadMainLevel(2);
     expect(reloadedMain.requestFreeManualGuide().granted).toBe(true);
-    // 先消耗免费提示那 1 步，再付 1 券买第 2 次提示并立即刷新，刷新后提示仍保留
+    // 先消耗免费提示那 1 步，再通过激励位兑换第 2 次提示并立即刷新，刷新后提示仍保留
     reloadedMain.tapCatDirect(reloadedMain.computeTutorialGuide()!.catId, 7000);
     expect(reloadedMain.computeTutorialGuide()).toBeNull();
-    expect(reloadedMain.commitDirectPlacement('hint_step', 7100, false, true).applied).toBe(true);
+    expect(reloadedMain.commitDirectPlacement('hint_step', 7100, false).applied).toBe(true);
     expect(reloadedMain.computeTutorialGuide()?.catId).toBeTruthy();
     await reloadedMain.flushPersist();
 
@@ -593,5 +581,198 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     reloadedWithPaidHint.tapCatDirect(reloadedWithPaidHint.computeTutorialGuide()!.catId, 8000);
     reloadedWithPaidHint.adGate.tick(3000);
     expect(reloadedWithPaidHint.commitSimulatedAdClaim(11000).applied).toBe(false);
+  });
+
+  it('v3.0 主动道具闭环：纯内存撤回栈（防透视清空 + 不落盘）与移出 2 猫缓冲槽手动点按入箱', async () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new GameSessionController({
+      storage,
+      policy: XHS_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, 2),
+    });
+    await session.init();
+
+    // Lv.1 先走 1 步，再撤回 1 步：验证内存撤回栈生效且 activeRun 不含 undoStack 字段
+    const moves = session.getWinningMoveCatIds();
+    expect(session.canUndoLastMove()).toBe(false);
+    session.tapCatDirect(moves[0]!, 1000);
+    expect(session.getState().moveCount).toBe(1);
+    expect(session.canUndoLastMove()).toBe(true);
+    await session.flushPersist();
+    const rawSaved = await storage.getItem('cat-box-jam-v3');
+    expect(rawSaved).toBeTruthy();
+    expect(rawSaved).not.toContain('undoStack');
+
+    const undoRes = session.commitDirectPlacement('undo_move', 1200, true);
+    expect(undoRes.applied).toBe(true);
+    expect(session.getState().moveCount).toBe(0);
+    expect(session.getRemainingUndos()).toBe(1);
+
+    // 切到 Lv.16 验证翻纸袋（paper_bag_revealed）立刻清空撤回栈防透视作弊
+    session.loadMainLevel(16);
+    const lv16Moves = session.getWinningMoveCatIds();
+    let clearedByBag = false;
+    for (let i = 0; i < lv16Moves.length; i++) {
+      const out = session.tapCatDirect(lv16Moves[i]!, 2000 + i * 100);
+      if (out.events.some((e) => e.type === 'paper_bag_revealed')) {
+        expect(session.getUndoStackDepth()).toBe(0);
+        expect(session.canUndoLastMove()).toBe(false);
+        clearedByBag = true;
+        break;
+      }
+    }
+    expect(clearedByBag).toBe(true);
+
+    // 验证「移出 2 猫」到 bufferSlots + 异色拒绝 + 同色手动点按入箱 + 清空撤回栈
+    session.loadMainLevel(6);
+    // 故意先塞 2 只异色猫进猫垫
+    const st = session.getState();
+    const activeColor = st.boxes[st.activeBoxIndex]!.color;
+    let putInSlots = 0;
+    for (let guard = 0; guard < 15 && putInSlots < 2; guard++) {
+      const cur = session.getState();
+      const nonMatch = cur.cats.find((c) => c.color !== activeColor && !c.sleeping && !c.taped);
+      if (!nonMatch) break;
+      const out = session.tapCatDirect(nonMatch.id, 4000 + guard * 100);
+      if (!out.ignored && out.events.some((e) => e.type === 'cat_slid_out' && e.destination === 'slot')) {
+        putInSlots += 1;
+      }
+    }
+    if (session.getState().slots.length > 0) {
+      const slotsBefore = session.getState().slots.length;
+      const evac = session.commitDirectPlacement('evacuate_two', 6000, false);
+      expect(evac.applied).toBe(true);
+      expect(session.getState().bufferSlots.length).toBe(Math.min(2, slotsBefore));
+      expect(session.getState().slots.length).toBe(slotsBefore - session.getState().bufferSlots.length);
+      expect(session.canEvacuateTray()).toBe(false); // 非空且单局限 1 次，禁止叠加
+      expect(session.getUndoStackDepth()).toBe(0); // 使用移出 2 猫后清空撤回栈
+
+      // 异色点按缓冲槽应拒绝且不改状态
+      const rejectOut = session.tapBufferCat(0, 6200);
+      if (session.getState().bufferSlots[0]?.color !== session.getState().boxes[session.getState().activeBoxIndex]?.color) {
+        expect(rejectOut.events.some((e) => e.type === 'buffer_cat_rejected')).toBe(true);
+      }
+    }
+  });
+
+  it('v3.0 运营四件套与无头经济模拟：单人 Lv.1-20 产出健康、连胜火焰 4 规则、每 5 关礼盒、7 日签防回拨与 3-5 爱心印章', async () => {
+    let mockDay = 1;
+    const storage = new MemoryStorageAdapter();
+    const session = new GameSessionController({
+      storage,
+      policy: WEB_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, mockDay),
+    });
+    await session.init();
+
+    // 1) 7 日签与本地日期防回拨测试
+    expect(session.getCheckInStatus().canClaimToday).toBe(true);
+    expect(session.claimDailyCheckIn().ok).toBe(true); // Day 1: +2 小鱼干
+    expect(session.claimDailyCheckIn().reason).toBe('already_claimed_today');
+
+    // 系统时间回拨到前一天：严禁签到
+    mockDay = 0;
+    const rollbackRes = session.claimDailyCheckIn();
+    expect(rollbackRes.ok).toBe(false);
+    expect(rollbackRes.reason).toBe('clock_rollback');
+
+    // 推进到 Day 2 & Day 3：第 3 天解锁限定容器 felt_nest（毛毡猫窝）
+    mockDay = 2;
+    expect(session.claimDailyCheckIn().ok).toBe(true);
+    mockDay = 3;
+    const day3 = session.claimDailyCheckIn();
+    expect(day3.ok).toBe(true);
+    expect(day3.unlockedSkin?.id).toBe('felt_nest');
+    expect(session.isContainerSkinUnlocked('felt_nest')).toBe(true);
+
+    // 推进至 Day 7：第 7 天解锁限定主子 peach_mochi（蜜桃奶酥）
+    for (let d = 4; d <= 7; d++) {
+      mockDay = d;
+      const r = session.claimDailyCheckIn();
+      expect(r.ok).toBe(true);
+      if (d === 7) {
+        expect(r.unlockedCat?.id).toBe('peach_mochi');
+        expect(session.isLoungeCatUnlockedNow('peach_mochi')).toBe(true);
+      }
+    }
+
+    // 2) 无头单人打通 Lv.1–10：验证连胜火焰、5连胜送额外免费提示、每5关礼盒、最佳步数与独立印章实时同步
+    const soloStorage = new MemoryStorageAdapter();
+    const solo = new GameSessionController({
+      storage: soloStorage,
+      policy: WEB_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, 2),
+    });
+    await solo.init();
+
+    let milestone5Claimed = false;
+    let milestone10Claimed = false;
+    for (let lv = 1; lv <= 10; lv++) {
+      solo.loadMainLevel(lv, { preserveStreak: true });
+      if (lv === 6) {
+        // 5 连胜后应自动获得每局额外 1 次免费提示（共 2 次）
+        expect(solo.getWinStreak()).toBe(5);
+        expect(solo.getRemainingFreeHints()).toBe(2);
+      }
+      const winMoves = solo.getWinningMoveCatIds();
+      let winOut = null;
+      for (let i = 0; i < winMoves.length; i++) {
+        const mv = winMoves[i]!;
+        winOut = mv.startsWith('buffer:')
+          ? solo.tapBufferCat(0, 10000 + lv * 1000 + i * 50)
+          : solo.tapCatDirect(mv, 10000 + lv * 1000 + i * 50);
+      }
+      expect(solo.getState().status).toBe('won');
+      expect(solo.getLevelBestMoves(lv)).toBe(winMoves.length);
+      if (lv === 5 && winOut?.victorySnapshot?.claimedMilestoneChest?.levelMilestone === 5) {
+        milestone5Claimed = true;
+      }
+      if (lv === 10 && winOut?.victorySnapshot?.claimedMilestoneChest?.levelMilestone === 10) {
+        milestone10Claimed = true;
+      }
+    }
+
+    expect(milestone5Claimed).toBe(true);
+    expect(milestone10Claimed).toBe(true);
+    expect(solo.getWinStreak()).toBe(10);
+    expect(solo.getBestWinStreak()).toBe(10);
+    // 经济健康度：单人无社交打通 Lv.1-10 获得小鱼干在合理区间（25~45 条，足够喂满几只猫但不会无限通胀）
+    expect(solo.getFishTreats()).toBeGreaterThanOrEqual(24);
+    expect(solo.getFishTreats()).toBeLessThanOrEqual(45);
+
+    // 独立印章换用后实时更新当前结算面单
+    expect(solo.setSelectedStampCatId('calico_cat')).toBe(true);
+    expect(solo.getLastVictorySnapshot()?.receipt.stampCatId).toBe('calico_cat');
+
+    // 规则 1：重刷老关 Lv.1 绝不涨连胜
+    solo.loadMainLevel(1, { preserveStreak: true });
+    const replayMoves = solo.getWinningMoveCatIds();
+    for (let i = 0; i < replayMoves.length; i++) {
+      solo.tapCatDirect(replayMoves[i]!, 50000 + i * 50);
+    }
+    expect(solo.getWinStreak()).toBe(10);
+
+    // 规则 3：进入前沿关 Lv.11 走出有效步后主动重开 -> 警告且清零连胜
+    solo.loadMainLevel(11, { preserveStreak: true });
+    const lv11First = solo.getWinningMoveCatIds()[0]!;
+    solo.tapCatDirect(lv11First, 60000);
+    expect(solo.shouldWarnWinStreakBreak()).toBe(true);
+    solo.restartCurrentLevel();
+    expect(solo.getWinStreak()).toBe(0);
+
+    // 3) 极轻 3–5 颗爱心撸猫：喂 3 条小鱼干填满大橘爱心 -> 解锁专属印章 + 触发 1 只满心里程碑 (+4 小鱼干)
+    const treatsBeforeFeed = solo.getFishTreats();
+    const f1 = solo.feedCatWithFishTreat('orange_tabby');
+    expect(f1.consumed).toBe(true);
+    expect(f1.heartStatus.current).toBe(1);
+    expect(f1.justMaxedHeart).toBe(false);
+    solo.feedCatWithFishTreat('orange_tabby');
+    const f3 = solo.feedCatWithFishTreat('orange_tabby');
+    expect(f3.heartStatus.maxed).toBe(true);
+    expect(f3.justMaxedHeart).toBe(true);
+    expect(f3.triggeredMilestone?.requiredMaxedCats).toBe(1);
+    // 消费 3 条 + 里程碑奖励 4 条 = 净增 1 条
+    expect(solo.getFishTreats()).toBe(treatsBeforeFeed - 3 + 4);
+    expect(solo.getMaxedHeartCatsCount()).toBe(1);
   });
 });

@@ -6,6 +6,7 @@ export * from './daily-pool.ts';
 export * from './engine.ts';
 export * from './generator.ts';
 export * from './levels.ts';
+export * from './progression.ts';
 export * from './rng.ts';
 export * from './share-gifts.ts';
 export * from './solver.ts';

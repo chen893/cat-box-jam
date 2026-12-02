@@ -1,15 +1,21 @@
 import type { ContainerSkinId } from './types.ts';
 
+export type ContainerExclusiveSource = 'checkin_day3' | 'share_gift_tier2';
+
 export interface ContainerSkinSpec {
   id: ContainerSkinId;
   name: string;
   tagline: string;
   unlockCompletedLevels: number;
+  /** 若设置，表示该容器为运营/活动限定皮肤，仅能通过对应渠道（存入 bonusUnlockedSkins）解锁 */
+  exclusiveSource?: ContainerExclusiveSource;
   sealSoundStyle: 'tape' | 'shoebox_lid' | 'keycap_clack' | 'fryer_ding' | 'bag_rustle';
 }
 
 /**
- * 「万物长猫」奇葩容器图鉴（随通关进度解锁至少 4 种奇葩容器，可在局内替换标准纸箱）
+ * 「万物长猫」奇葩容器图鉴（5 款主线进度容器 + 2 款限定运营容器，零冲突）：
+ * - 7 日迎客签第 3 天：毛毡猫窝（felt_nest）
+ * - 好友互助第 2 档：招财快递袋（lucky_pouch）
  */
 export const CONTAINER_SKINS: readonly ContainerSkinSpec[] = [
   {
@@ -47,6 +53,22 @@ export const CONTAINER_SKINS: readonly ContainerSkinSpec[] = [
     unlockCompletedLevels: 25,
     sealSoundStyle: 'bag_rustle',
   },
+  {
+    id: 'felt_nest',
+    name: '毛毡猫窝',
+    tagline: '7日签限定 · 暖绒绒一坐就不想出窝',
+    unlockCompletedLevels: 0,
+    exclusiveSource: 'checkin_day3',
+    sealSoundStyle: 'shoebox_lid',
+  },
+  {
+    id: 'lucky_pouch',
+    name: '招财快递袋',
+    tagline: '好友礼盒限定 · 金绳束口旺运特快',
+    unlockCompletedLevels: 0,
+    exclusiveSource: 'share_gift_tier2',
+    sealSoundStyle: 'bag_rustle',
+  },
 ] as const;
 
 export function isContainerUnlocked(
@@ -57,5 +79,6 @@ export function isContainerUnlocked(
   if (bonusUnlockedSkins.indexOf(skinId) !== -1) return true;
   const spec = CONTAINER_SKINS.find((s) => s.id === skinId);
   if (!spec) return false;
+  if (spec.exclusiveSource) return false;
   return completedLevelsCount >= spec.unlockCompletedLevels;
 }

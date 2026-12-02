@@ -16,6 +16,8 @@ import type {
 } from './types.ts';
 
 export const MAX_REVIVES_PER_LEVEL = 2;
+export const MAX_BUFFER_SLOTS = 2;
+export const MAX_EVACUATE_PER_LEVEL = 1;
 
 export function getDirectionDelta(direction: Direction): { dx: number; dy: number } {
   switch (direction) {
@@ -99,6 +101,9 @@ export function cloneGameState(state: GameState): GameState {
     })),
     boxes: state.boxes.map((b) => ({ ...b })),
     slots: state.slots.map((s) => ({ ...s })),
+    bufferSlots: (state.bufferSlots ?? []).map((s) => ({ ...s })),
+    evacuateUsed: state.evacuateUsed ?? 0,
+    maxEvacuate: state.maxEvacuate ?? MAX_EVACUATE_PER_LEVEL,
     moveHistory: [...state.moveHistory],
     blockedTapCoords: state.blockedTapCoords.map((p) => ({ ...p })),
   };
@@ -138,6 +143,9 @@ export function createGameState(
     activeBoxIndex: 0,
     slots: [],
     maxSlots: 5,
+    bufferSlots: [],
+    evacuateUsed: 0,
+    maxEvacuate: MAX_EVACUATE_PER_LEVEL,
     status: 'playing',
     revivesUsed: 0,
     maxRevives: MAX_REVIVES_PER_LEVEL,
@@ -433,11 +441,18 @@ export function advanceAndDrainBoxes(state: GameState, events: GameEvent[]): voi
 }
 
 /**
- * 判定当前盘面是否仍有「可直接飞入当前打开纸箱」的合法同色猫（不经过猫垫，允许 5 垫满格绝境反杀）
+ * 判定当前盘面（含 2 格临时缓冲槽）是否仍有「可直接飞入当前打开纸箱」的合法同色猫
+ * （不经过猫垫，允许 5 垫满格绝境反杀）
  */
 export function hasDirectBoxMove(state: GameState): boolean {
   const activeBox = state.boxes[state.activeBoxIndex];
   if (!activeBox || activeBox.sealed) return false;
+  const buf = state.bufferSlots ?? [];
+  for (let i = 0; i < buf.length; i++) {
+    if (buf[i]!.color === activeBox.color) {
+      return true;
+    }
+  }
   for (let i = 0; i < state.cats.length; i++) {
     const c = state.cats[i]!;
     if (c.sleeping || c.taped || c.paperBag) continue;
@@ -447,6 +462,145 @@ export function hasDirectBoxMove(state: GameState): boolean {
     }
   }
   return false;
+}
+
+export function canEvacuateTrayCats(state: GameState): boolean {
+  return (
+    state.status === 'playing' &&
+    state.slots.length > 0 &&
+    (state.bufferSlots?.length ?? 0) === 0 &&
+    (state.evacuateUsed ?? 0) < (state.maxEvacuate ?? MAX_EVACUATE_PER_LEVEL)
+  );
+}
+
+/**
+ * 主动道具「移出 2 猫」：
+ * - 硬上限 2 格缓冲槽，非空时禁止叠加使用，单局限用 1 次（独立于死局复活额度）；
+ * - 优先移出离当前/后续箱需求最远的猫到 bufferSlots；
+ * - 缓冲槽内猫咪绝不自动吸入纸箱，必须由玩家手动点按同色入箱。
+ */
+export function evacuateTrayCats(state: GameState, count = 2): TransitionResult {
+  if (!canEvacuateTrayCats(state)) {
+    return { state, changed: false, events: [] };
+  }
+  const moveCount = Math.min(
+    Math.max(1, Math.floor(count)),
+    MAX_BUFFER_SLOTS,
+    state.slots.length
+  );
+  const nextState = cloneGameState(state);
+
+  const nextBoxRank = (color: CatBreedId): number => {
+    const idx = nextState.boxes.findIndex(
+      (b, i) => i >= nextState.activeBoxIndex && b.color === color
+    );
+    return idx === -1 ? 999 : idx;
+  };
+
+  // 按距离当前需求的远近排序（最不急需的优先移入缓冲槽，给暂存垫腾出周转空间）
+  const ranked = nextState.slots
+    .map((s, idx) => ({ idx, rank: nextBoxRank(s.color) }))
+    .sort((a, b) => b.rank - a.rank || b.idx - a.idx);
+
+  const pickIndices = ranked
+    .slice(0, moveCount)
+    .map((item) => item.idx)
+    .sort((a, b) => b - a);
+
+  const movedCats: SlotCat[] = [];
+  for (let i = 0; i < pickIndices.length; i++) {
+    const [removed] = nextState.slots.splice(pickIndices[i]!, 1);
+    if (removed) {
+      movedCats.push(removed);
+    }
+  }
+  movedCats.reverse();
+  nextState.bufferSlots.push(...movedCats);
+  nextState.evacuateUsed += 1;
+
+  return {
+    state: nextState,
+    changed: true,
+    events: [{ type: 'tray_evacuated', movedCats: movedCats.map((c) => ({ ...c })) }],
+  };
+}
+
+/**
+ * 手动点按临时缓冲槽中的猫咪：
+ * - 仅当与当前打开纸箱同色时直飞入箱（并可触发连消与封箱）；
+ * - 异色点按返回 buffer_cat_rejected（轻震拒绝，不改变状态）。
+ */
+export function tapBufferCat(state: GameState, bufferIndex: number): TransitionResult {
+  if (state.status !== 'playing') {
+    return { state, changed: false, events: [] };
+  }
+  const buf = state.bufferSlots ?? [];
+  if (bufferIndex < 0 || bufferIndex >= buf.length) {
+    return { state, changed: false, events: [] };
+  }
+  const target = buf[bufferIndex]!;
+  const activeBox = state.boxes[state.activeBoxIndex];
+  if (!activeBox || activeBox.sealed || activeBox.color !== target.color) {
+    return {
+      state,
+      changed: false,
+      events: [
+        {
+          type: 'buffer_cat_rejected',
+          catId: target.id,
+          bufferIndex,
+          color: target.color,
+        },
+      ],
+    };
+  }
+
+  const nextState = cloneGameState(state);
+  const events: GameEvent[] = [];
+  const [moved] = nextState.bufferSlots.splice(bufferIndex, 1);
+  if (!moved) {
+    return { state, changed: false, events: [] };
+  }
+
+  nextState.moveCount += 1;
+  nextState.moveHistory.push(`buffer:${moved.id}`);
+  const box = nextState.boxes[nextState.activeBoxIndex]!;
+  box.filled += 1;
+  nextState.packedCatsCount += 1;
+
+  events.push({
+    type: 'buffer_cat_entered_box',
+    catId: moved.id,
+    bufferIndex,
+    boxId: box.id,
+    color: moved.color,
+  });
+  events.push({
+    type: 'cat_entered_box',
+    catId: moved.id,
+    boxId: box.id,
+    color: moved.color,
+    filled: box.filled,
+    capacity: box.capacity,
+  });
+
+  if (box.filled >= box.capacity) {
+    advanceAndDrainBoxes(nextState, events);
+  }
+
+  if (nextState.activeBoxIndex >= nextState.boxes.length) {
+    nextState.status = 'won';
+    events.push({ type: 'game_won' });
+  } else if (
+    nextState.slots.length >= nextState.maxSlots &&
+    nextState.status === 'playing' &&
+    !hasDirectBoxMove(nextState)
+  ) {
+    nextState.status = 'lost';
+    events.push({ type: 'game_lost' });
+  }
+
+  return { state: nextState, changed: true, events };
 }
 
 export function tapGridCell(state: GameState, x: number, y: number): TransitionResult {
@@ -713,11 +867,19 @@ export function getAvailableReviveOptions(state: GameState): ReviveOption[] {
   }
 
   const activeBox = state.boxes[state.activeBoxIndex];
-  if (activeBox && activeBox.capacity - activeBox.filled === 1) {
+  const hasVisibleBoardMatch = Boolean(
+    activeBox &&
+      state.cats.some((c) => !c.paperBag && c.color === activeBox.color)
+  );
+  if (
+    activeBox &&
+    activeBox.capacity - activeBox.filled === 1 &&
+    hasVisibleBoardMatch
+  ) {
     options.push({
       type: 'magnet',
       label: '精准吸猫',
-      description: '直接吸走盘面 1 只同色猫立即封箱，触发下一箱连消',
+      description: '直接吸走盘面 1 只明牌同色猫立即封箱，触发下一箱连消',
       isFreeOnce,
     });
   }
@@ -921,21 +1083,21 @@ export function applyRevive(
 
   if (option === 'magnet') {
     const activeBox = state.boxes[state.activeBoxIndex]!;
-    // 收集候选目标猫（优先吸走被挡最深的同色盘面猫；若盘面无则从猫隧道队列吸取）
+    // 严格仅吸取盘面明牌可见同色猫（严禁透视吸取 paperBag 盲袋猫与 tunnels.queue 未出洞隐藏猫）
     const boardMatches = state.cats
-      .filter((c) => c.color === activeBox.color)
+      .filter((c) => !c.paperBag && c.color === activeBox.color)
       .map((c) => {
         const ray = getForwardRay(state.cols, state.rows, c.head, c.direction);
         let blockers = 0;
         for (const r of ray) {
           if (findCatAtCell(state, r.x, r.y)) blockers += 1;
         }
-        return { cat: c, score: blockers * 10 + (c.sleeping ? 5 : 0) + (c.paperBag ? 3 : 0) };
+        return { cat: c, score: blockers * 10 + (c.sleeping ? 5 : 0) };
       })
       .sort((a, b) => b.score - a.score);
 
     const buildMagnetCandidate = (
-      targetSource: { kind: 'board'; catId: string } | { kind: 'tunnel'; tunnelId: string; qIndex: number },
+      catId: string,
       reorderUpcoming: boolean
     ): { candidate: GameState; events: GameEvent[]; magnetCatId: string } => {
       const cand = cloneGameState(state);
@@ -944,17 +1106,10 @@ export function applyRevive(
       cand.revivesUsed += 1;
       if (usedFreeRescue) cand.freeReviveConsumed = true;
 
-      let magnetCatId = '';
-      if (targetSource.kind === 'board') {
-        const idx = cand.cats.findIndex((c) => c.id === targetSource.catId);
-        const [removed] = cand.cats.splice(idx, 1);
-        magnetCatId = removed!.id;
-        resolveBoardReactions(cand, events);
-      } else {
-        const tunnel = cand.tunnels.find((t) => t.id === targetSource.tunnelId)!;
-        const [removed] = tunnel.queue.splice(targetSource.qIndex, 1);
-        magnetCatId = removed!.id;
-      }
+      const idx = cand.cats.findIndex((c) => c.id === catId);
+      const [removed] = cand.cats.splice(idx, 1);
+      const magnetCatId = removed!.id;
+      resolveBoardReactions(cand, events);
 
       if (reorderUpcoming) {
         prioritizeUpcomingBoxesForSlots(cand);
@@ -978,7 +1133,7 @@ export function applyRevive(
       if (cand.slots.length >= cand.maxSlots && cand.activeBoxIndex < cand.boxes.length) {
         const slotColors = new Set(cand.slots.map((s) => s.color));
         const matchBoxIdx = cand.boxes.findIndex(
-          (b, idx) => idx > cand.activeBoxIndex && slotColors.has(b.color)
+          (b, idx2) => idx2 > cand.activeBoxIndex && slotColors.has(b.color)
         );
         if (matchBoxIdx !== -1 && cand.boxes[cand.activeBoxIndex]!.filled === 0) {
           const [matchedBox] = cand.boxes.splice(matchBoxIdx, 1);
@@ -1003,21 +1158,11 @@ export function applyRevive(
       return { candidate: cand, events, magnetCatId };
     };
 
-    const sources: Array<
-      { kind: 'board'; catId: string } | { kind: 'tunnel'; tunnelId: string; qIndex: number }
-    > = boardMatches.map((m) => ({ kind: 'board', catId: m.cat.id }));
-
-    for (const t of state.tunnels) {
-      t.queue.forEach((q, qIndex) => {
-        if (q.color === activeBox.color) {
-          sources.push({ kind: 'tunnel', tunnelId: t.id, qIndex });
-        }
-      });
-    }
+    const candidateCatIds: string[] = boardMatches.map((m) => m.cat.id);
 
     for (const reorder of [false, true]) {
-      for (const src of sources) {
-        const built = buildMagnetCandidate(src, reorder);
+      for (const catId of candidateCatIds) {
+        const built = buildMagnetCandidate(catId, reorder);
         if (built.candidate.status === 'won') {
           return { state: built.candidate, changed: true, events: built.events };
         }
@@ -1030,10 +1175,10 @@ export function applyRevive(
       }
     }
 
-    // 二级保底：同时开启第 6 垫后再对所有磁铁候选逐一复验可解性，未通过验解绝不放行死盘面
+    // 二级保底：同时开启第 6 垫后再对所有明牌候选逐一复验可解性，未通过验解绝不放行死盘面
     for (const reorder of [false, true]) {
-      for (const src of sources) {
-        const built = buildMagnetCandidate(src, reorder);
+      for (const catId of candidateCatIds) {
+        const built = buildMagnetCandidate(catId, reorder);
         built.candidate.maxSlots = 6;
         if (
           built.candidate.status === 'won' ||
@@ -1200,23 +1345,37 @@ export function applyRevive(
         }
 
         if (!placedAll) continue;
+        const events: GameEvent[] = [];
         if (reorder) {
           prioritizeUpcomingBoxesForSlots(cand);
+          if (
+            cand.slots.length > 0 &&
+            cand.boxes[cand.activeBoxIndex]?.filled === 0
+          ) {
+            const slotColors = new Set(cand.slots.map((s) => s.color));
+            const matchIdx = cand.boxes.findIndex(
+              (b, k) => k > cand.activeBoxIndex && slotColors.has(b.color)
+            );
+            if (matchIdx !== -1) {
+              const [mBox] = cand.boxes.splice(matchIdx, 1);
+              cand.boxes.splice(cand.activeBoxIndex, 0, mBox!);
+              advanceAndDrainBoxes(cand, events);
+            }
+          }
         }
 
         if (isSolvableVerifier(cand)) {
+          events.unshift({
+            type: 'revived',
+            option: 'return_two',
+            revivesUsed: cand.revivesUsed,
+            usedFreeRescue,
+            returnedCats,
+          });
           return {
             state: cand,
             changed: true,
-            events: [
-              {
-                type: 'revived',
-                option: 'return_two',
-                revivesUsed: cand.revivesUsed,
-                usedFreeRescue,
-                returnedCats,
-              },
-            ],
+            events,
           };
         }
       }

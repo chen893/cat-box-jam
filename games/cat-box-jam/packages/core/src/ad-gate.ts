@@ -2,7 +2,9 @@ export type AdPlacement =
   | 'revive_return_two'
   | 'revive_magnet'
   | 'preunlock_sixth_slot'
-  | 'hint_step';
+  | 'hint_step'
+  | 'undo_move'
+  | 'evacuate_two';
 
 export type AdSessionStatus = 'idle' | 'playing' | 'completed' | 'aborted';
 

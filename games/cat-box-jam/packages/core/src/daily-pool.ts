@@ -6,7 +6,7 @@ export interface VerifiedDailyPoolEntry {
 }
 
 /**
- * 构建期预验的 12 道每日残局题池（全部通过 A* 精确求解与 320 局拟人贪心胜率检验）
+ * 构建期预验的 12 道每日残局题池（全部通过 A* 精确求解与双 Bot 胜率检验）
  * 运行时 0ms 确定性按日期选题，彻底消除主线程同步生关卡顿与抛错风险。
  */
 export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
@@ -2377,9 +2377,9 @@ export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
       "cats": [
         {
           "id": "c-1",
-          "color": "void",
+          "color": "orange",
           "head": {
-            "x": 1,
+            "x": 2,
             "y": 3
           },
           "direction": "up",
@@ -2389,24 +2389,24 @@ export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
         },
         {
           "id": "c-2",
-          "color": "void",
+          "color": "orange",
           "head": {
-            "x": 1,
-            "y": 6
+            "x": 5,
+            "y": 0
           },
-          "direction": "right",
+          "direction": "left",
           "length": 2,
           "sleeping": false,
           "paperBag": false
         },
         {
           "id": "c-3",
-          "color": "void",
+          "color": "orange",
           "head": {
             "x": 6,
-            "y": 3
+            "y": 5
           },
-          "direction": "down",
+          "direction": "up",
           "length": 3,
           "sleeping": false,
           "paperBag": false
@@ -2415,58 +2415,58 @@ export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
           "id": "c-4",
           "color": "cow",
           "head": {
-            "x": 5,
-            "y": 4
+            "x": 4,
+            "y": 5
           },
           "direction": "right",
-          "length": 3,
+          "length": 2,
           "sleeping": false,
-          "paperBag": false
+          "paperBag": true
         },
         {
           "id": "c-5",
-          "color": "orange",
+          "color": "siamese",
           "head": {
-            "x": 2,
-            "y": 0
+            "x": 1,
+            "y": 4
           },
-          "direction": "up",
-          "length": 3,
+          "direction": "right",
+          "length": 2,
           "sleeping": false,
           "paperBag": false
         },
         {
           "id": "c-6",
-          "color": "calico",
+          "color": "siamese",
           "head": {
-            "x": 3,
-            "y": 0
+            "x": 0,
+            "y": 1
           },
-          "direction": "up",
-          "length": 3,
-          "sleeping": false,
+          "direction": "left",
+          "length": 2,
+          "sleeping": true,
           "paperBag": false
         },
         {
           "id": "c-7",
           "color": "orange",
           "head": {
-            "x": 2,
-            "y": 3
+            "x": 1,
+            "y": 6
           },
-          "direction": "up",
+          "direction": "left",
           "length": 2,
-          "sleeping": true,
+          "sleeping": false,
           "paperBag": false
         },
         {
           "id": "c-8",
-          "color": "calico",
+          "color": "void",
           "head": {
-            "x": 4,
+            "x": 0,
             "y": 2
           },
-          "direction": "down",
+          "direction": "left",
           "length": 2,
           "sleeping": false,
           "paperBag": false
@@ -2475,61 +2475,49 @@ export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
           "id": "c-9",
           "color": "orange",
           "head": {
-            "x": 0,
-            "y": 0
-          },
-          "direction": "up",
-          "length": 3,
-          "sleeping": false,
-          "paperBag": false
-        },
-        {
-          "id": "c-10",
-          "color": "cow",
-          "head": {
-            "x": 4,
-            "y": 0
+            "x": 3,
+            "y": 6
           },
           "direction": "left",
-          "length": 2,
-          "sleeping": false,
-          "paperBag": true
-        },
-        {
-          "id": "c-11",
-          "color": "calico",
-          "head": {
-            "x": 5,
-            "y": 2
-          },
-          "direction": "down",
-          "length": 2,
-          "sleeping": false,
-          "paperBag": true
-        },
-        {
-          "id": "c-12",
-          "color": "calico",
-          "head": {
-            "x": 0,
-            "y": 3
-          },
-          "direction": "up",
-          "length": 2,
+          "length": 3,
           "sleeping": true,
           "paperBag": false
         },
         {
-          "id": "c-13",
-          "color": "calico",
+          "id": "c-10",
+          "color": "void",
           "head": {
-            "x": 2,
+            "x": 5,
             "y": 7
           },
           "direction": "right",
           "length": 2,
           "sleeping": false,
           "paperBag": false
+        },
+        {
+          "id": "c-11",
+          "color": "void",
+          "head": {
+            "x": 1,
+            "y": 7
+          },
+          "direction": "right",
+          "length": 2,
+          "sleeping": false,
+          "paperBag": false
+        },
+        {
+          "id": "c-12",
+          "color": "siamese",
+          "head": {
+            "x": 3,
+            "y": 1
+          },
+          "direction": "left",
+          "length": 2,
+          "sleeping": false,
+          "paperBag": true
         }
       ],
       "tunnels": [
@@ -2537,13 +2525,18 @@ export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
           "id": "tunnel-1",
           "pos": {
             "x": 0,
-            "y": 5
+            "y": 3
           },
           "direction": "right",
           "queue": [
             {
               "id": "tc-1-1",
-              "color": "calico",
+              "color": "cow",
+              "length": 2
+            },
+            {
+              "id": "tc-1-2",
+              "color": "cow",
               "length": 2
             }
           ]
@@ -2552,30 +2545,31 @@ export const VERIFIED_DAILY_POOL: readonly VerifiedDailyPoolEntry[] = [
       "boxes": [
         {
           "id": "box-1",
-          "color": "void",
+          "color": "orange",
           "capacity": 3
         },
         {
           "id": "box-2",
           "color": "cow",
-          "capacity": 2
+          "capacity": 3
         },
         {
           "id": "box-3",
-          "color": "calico",
-          "capacity": 4
+          "color": "siamese",
+          "capacity": 3
         },
         {
           "id": "box-4",
-          "color": "orange",
+          "color": "void",
           "capacity": 3
         },
         {
           "id": "box-5",
-          "color": "calico",
+          "color": "orange",
           "capacity": 2
         }
-      ]
+      ],
+      "blindConveyor": false
     }
   }
 ];

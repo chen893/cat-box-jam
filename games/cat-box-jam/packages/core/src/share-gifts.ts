@@ -1,4 +1,5 @@
 import type { LoungeCatId } from './cat-collection.ts';
+import type { ContainerSkinId } from './types.ts';
 import { hashSeed } from './rng.ts';
 
 /** 避开 0/O/1/I 易混字符的 32 进制字母表 */
@@ -8,38 +9,38 @@ export interface ShareGiftMilestone {
   readonly requiredFriends: number;
   readonly title: string;
   readonly rewardSummary: string;
-  readonly reviveTickets: number;
   readonly fishTreats: number;
-  readonly unlockBonusContainer: boolean;
+  readonly unlockContainerId: ContainerSkinId | null;
   readonly unlockCatId: LoungeCatId | null;
 }
 
+/**
+ * 好友互助礼盒 3 档（纯小鱼干 + 限定容器 + 限定主子，零免广券概念负担）：
+ * - 第 2 档锁定为好友限定容器 `lucky_pouch`（招财快递袋），绝不与 Lv.1 破角运动鞋盒撞车
+ */
 export const SHARE_GIFT_MILESTONES: readonly ShareGiftMilestone[] = [
   {
     requiredFriends: 1,
     title: '首单互助盲盒',
-    rewardSummary: '免广救场券 ×1 · 小鱼干 ×3',
-    reviveTickets: 1,
-    fishTreats: 3,
-    unlockBonusContainer: false,
+    rewardSummary: '小鱼干 ×4',
+    fishTreats: 4,
+    unlockContainerId: null,
     unlockCatId: null,
   },
   {
     requiredFriends: 2,
-    title: '双倍惊喜快递箱',
-    rewardSummary: '救场券 ×2 · 小鱼干 ×5 · 提前解锁 1 款容器',
-    reviveTickets: 2,
-    fishTreats: 5,
-    unlockBonusContainer: true,
+    title: '招财快递礼盒',
+    rewardSummary: '限定容器「招财快递袋」· 小鱼干 ×6',
+    fishTreats: 6,
+    unlockContainerId: 'lucky_pouch',
     unlockCatId: null,
   },
   {
     requiredFriends: 3,
     title: '限定招财锦鲤礼盒',
-    rewardSummary: '限定主子「招财锦鲤」· 救场券 ×2 · 小鱼干 ×8',
-    reviveTickets: 2,
+    rewardSummary: '限定主子「招财锦鲤」· 小鱼干 ×8',
     fishTreats: 8,
-    unlockBonusContainer: false,
+    unlockContainerId: null,
     unlockCatId: 'lucky_koi',
   },
 ] as const;
@@ -139,9 +140,8 @@ export function validateFriendGiftRedemption(
 
 export function getRewardForFriendCount(newFriendCount: number): {
   title: string;
-  reviveTickets: number;
   fishTreats: number;
-  unlockBonusContainer: boolean;
+  unlockContainerId: ContainerSkinId | null;
   unlockCatId: LoungeCatId | null;
 } {
   for (let i = 0; i < SHARE_GIFT_MILESTONES.length; i++) {
@@ -149,18 +149,16 @@ export function getRewardForFriendCount(newFriendCount: number): {
     if (m.requiredFriends === newFriendCount) {
       return {
         title: m.title,
-        reviveTickets: m.reviveTickets,
         fishTreats: m.fishTreats,
-        unlockBonusContainer: m.unlockBonusContainer,
+        unlockContainerId: m.unlockContainerId,
         unlockCatId: m.unlockCatId,
       };
     }
   }
   return {
     title: '好友补给盲盒',
-    reviveTickets: 1,
     fishTreats: 3,
-    unlockBonusContainer: false,
+    unlockContainerId: null,
     unlockCatId: null,
   };
 }
@@ -232,7 +230,7 @@ export function parseChallengeToken(raw: string): ChallengePayload | null {
 
 export function buildGiftInviteCopy(stationCode: string, shareUrl?: string): string {
   const tail = shareUrl ? `\n直达拆盒：${shareUrl}` : '';
-  return `【猫猫钻纸箱】送你一份喵急送好友盲盒！输入我的驿站单号「${stationCode}」领免广救场券 + 撸猫小鱼干，集满 3 位好友解锁限定「招财锦鲤猫」${tail}`;
+  return `【猫猫钻纸箱】送你一份喵急送好友盲盒！单号「${stationCode}」领小鱼干，集满 2 位好友得限定「招财快递袋」、3 位解锁「招财锦鲤猫」${tail}`;
 }
 
 export function buildChallengeShareCopy(

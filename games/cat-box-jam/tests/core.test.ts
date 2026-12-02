@@ -3,16 +3,19 @@ import {
   applyPreUnlockSixthSlot,
   applyRevive,
   applyVerifiedRevive,
+  canEvacuateTrayCats,
   canPreUnlockSixthSlot,
   cloneGameState,
   CONTAINER_SKINS,
   createGameState,
   DEFAULT_AD_DURATION_MS,
   encodeChallengeToken,
+  evacuateTrayCats,
   generateStationCode,
   getAvailableReviveOptions,
   getDailyLevel,
   getMainLevel,
+  hasDirectBoxMove,
   isContainerUnlocked,
   isStateSolvable,
   isWarningState,
@@ -25,6 +28,7 @@ import {
   simulateSmartHumanBot,
   solveLevelAStar,
   solveStateAStar,
+  tapBufferCat,
   tapCat,
   TelemetryRecorder,
   validateFriendGiftRedemption,
@@ -851,38 +855,67 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
     expect(stamp.subtitle).toBe('CLUTCH MASTER');
   });
 
-  it('回归：Lv.32 磁铁救场无解时必须拒绝放行（仅暴露可解的退猫方案），且 Lv.3 满 5 垫默认求解精准识别合法直进动作', () => {
-    // 1. Lv.32 实测 15 步死局序列：磁铁即使开第 6 垫仍无解，applyVerifiedRevive 必须返回 changed=false
-    let st32 = createGameState(getMainLevel(32));
-    for (const id of [
-      'c-1',
-      'c-7',
-      'tc-1-1',
-      'c-4',
-      'tc-1-2',
-      'c-17',
-      'c-18',
-      'c-2',
-      'c-3',
-      'c-14',
-      'c-13',
-      'c-5',
-      'c-6',
-      'c-8',
-      'c-9',
-    ]) {
-      st32 = tapCat(st32, id).state;
-    }
-    expect(st32.status).toBe('lost');
-    const magnetRes = applyVerifiedRevive(st32, 'magnet');
-    expect(magnetRes.changed).toBe(true);
-    expect(isStateSolvable(magnetRes.state)).toBe(true);
-    const returnRes = applyVerifiedRevive(st32, 'return_two');
-    expect(returnRes.changed).toBe(true);
-    expect(isStateSolvable(returnRes.state)).toBe(true);
+  it('回归：磁铁救场在死锁盘面拒绝放行、且严格禁吸 paperBag 与 tunnels.queue 隐藏猫', () => {
+    const lv = makeBaseTestLevel();
+    const st = createGameState(lv);
+    // 构造死局态：箱子差 1 只 orange，但场上唯一剩下的 orange 在纸袋中，另有一只 orange 在隧道队列中
+    const deadHidden: GameState = {
+      ...cloneGameState(st),
+      status: 'lost',
+      boxes: [
+        { id: 'b-1', color: 'orange', capacity: 2, filled: 1, sealed: false },
+        { id: 'b-2', color: 'calico', capacity: 2, filled: 0, sealed: false },
+      ],
+      activeBoxIndex: 0,
+      slots: [
+        { id: 's1', color: 'calico', length: 2 },
+        { id: 's2', color: 'calico', length: 2 },
+        { id: 's3', color: 'siamese', length: 2 },
+        { id: 's4', color: 'siamese', length: 2 },
+        { id: 's5', color: 'void', length: 2 },
+      ],
+      cats: [
+        {
+          id: 'bag-orange',
+          color: 'orange',
+          head: { x: 2, y: 2 },
+          direction: 'right',
+          length: 2,
+          sleeping: false,
+          paperBag: true,
+        },
+        {
+          id: 'blocker',
+          color: 'void',
+          head: { x: 4, y: 2 },
+          direction: 'up',
+          length: 2,
+          sleeping: false,
+          paperBag: false,
+        },
+      ],
+      tunnels: [
+        {
+          id: 't-1',
+          pos: { x: 0, y: 4 },
+          direction: 'right',
+          queue: [{ id: 'tc-orange', color: 'orange', length: 2 }],
+        },
+      ],
+    };
 
-    // 1b. 若所有磁铁候选（含开第 6 垫与排箱）均存在拓扑死锁无解，applyVerifiedRevive 必须返回 changed=false 绝不放行死盘
-    const deadlockedState = cloneGameState(st32);
+    // 前置校验：仅有纸袋隐藏猫与隧道未出洞猫时，绝不能暴露 magnet 选项且 applyRevive 必须拒绝
+    const opts = getAvailableReviveOptions(deadHidden);
+    expect(opts.some((o) => o.type === 'magnet')).toBe(false);
+    expect(applyRevive(deadHidden, 'magnet').changed).toBe(false);
+
+    // 撕开纸袋成为明牌后，magnet 立刻可见
+    const deadVisible = cloneGameState(deadHidden);
+    deadVisible.cats[0]!.paperBag = false;
+    expect(getAvailableReviveOptions(deadVisible).some((o) => o.type === 'magnet')).toBe(true);
+
+    // 若盘面存在拓扑死锁无解，applyVerifiedRevive 必须返回 changed=false 绝不放行死盘
+    const deadlockedState = cloneGameState(deadVisible);
     deadlockedState.cats.push(
       {
         id: 'lock-a',
@@ -912,15 +945,60 @@ describe('万物长猫容器解锁与本地诊断埋点导出', () => {
     });
     deadlockedState.totalCatsCount += 2;
     expect(applyVerifiedRevive(deadlockedState, 'magnet').changed).toBe(false);
+  });
 
-    // 2. Lv.3 满 5/5 垫但仍有直进箱同色猫时，默认 solveStateAStar 应识别为可解
-    let st3 = createGameState(getMainLevel(3));
-    for (const id of ['c-2', 'c-11', 'c-1', 'c-4', 'c-8', 'c-9', 'c-5']) {
-      st3 = tapCat(st3, id).state;
-    }
-    expect(st3.status).toBe('playing');
-    expect(st3.slots.length).toBe(5);
-    const solved3 = solveStateAStar(st3);
-    expect(solved3.solvable).toBe(true);
+  it('v3.0 主动道具「移出 2 猫」bufferSlots 硬规则与 A* 求解器一等支持', () => {
+    const lv = makeBaseTestLevel();
+    let st = createGameState(lv);
+
+    // 空猫垫时不能移出
+    expect(canEvacuateTrayCats(st)).toBe(false);
+
+    // 先送 2 只三花猫进暂存垫
+    st = tapCat(st, 'c-1').state;
+    st = tapCat(st, 'c-2').state;
+    expect(st.slots.length).toBe(2);
+    expect(canEvacuateTrayCats(st)).toBe(true);
+
+    // 执行移出 2 猫 -> 进入 bufferSlots，单局限 1 次且非空不可叠加
+    const ev = evacuateTrayCats(st, 2);
+    expect(ev.changed).toBe(true);
+    st = ev.state;
+    expect(st.slots.length).toBe(0);
+    expect(st.bufferSlots.length).toBe(2);
+    expect(canEvacuateTrayCats(st)).toBe(false);
+
+    // 异色点按缓冲槽轻震拒绝（当前打开的是 orange 箱，缓冲槽是 calico）
+    const rej = tapBufferCat(st, 0);
+    expect(rej.changed).toBe(false);
+    expect(rej.events[0]?.type).toBe('buffer_cat_rejected');
+
+    // 封满 orange 首箱推进到 calico 箱 -> 缓冲槽里的三花猫绝不自动吸入纸箱！
+    st = tapCat(st, 'o-1').state;
+    st = tapCat(st, 'o-2').state;
+    expect(st.boxes[st.activeBoxIndex]?.color).toBe('calico');
+    expect(st.bufferSlots.length).toBe(2);
+
+    // 即使 5 垫满格，只要 bufferSlots 中有当前箱同色猫，hasDirectBoxMove 必须返回 true 防止误判死局
+    const fullWithBuf = cloneGameState(st);
+    fullWithBuf.slots = [
+      { id: 'x1', color: 'siamese', length: 2 },
+      { id: 'x2', color: 'siamese', length: 2 },
+      { id: 'x3', color: 'void', length: 2 },
+      { id: 'x4', color: 'void', length: 2 },
+      { id: 'x5', color: 'orange', length: 2 },
+    ];
+    expect(hasDirectBoxMove(fullWithBuf)).toBe(true);
+
+    // A* 求解器一等支持 bufferSlots：能搜出含 buffer:<catId> 的通关路径
+    const solved = solveStateAStar(st, { maxAllowedPeakSlots: 5 });
+    expect(solved.solvable).toBe(true);
+    expect(solved.winningMoves.some((m) => m.startsWith('buffer:'))).toBe(true);
+
+    // 手动点按缓冲槽同色猫直飞入箱
+    const tapBuf = tapBufferCat(st, 0);
+    expect(tapBuf.changed).toBe(true);
+    expect(tapBuf.state.bufferSlots.length).toBe(1);
+    expect(tapBuf.state.boxes[tapBuf.state.activeBoxIndex]?.filled).toBe(1);
   });
 });

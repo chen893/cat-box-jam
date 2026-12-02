@@ -1,30 +1,41 @@
 import {
   applyPreUnlockSixthSlot,
   applyVerifiedRevive,
+  canEvacuateTrayCats,
+  CHECKIN_DAY_REWARDS,
   cloneGameState,
   cloneLevelDefinition,
   CONTAINER_SKINS,
   createClutchConfession,
   createGameState,
   DEFAULT_AD_DURATION_MS,
+  encodeChallengeToken,
+  evacuateTrayCats,
   extractMoveConfession,
   formatLocalDateSeed,
   getAvailableReviveOptions,
+  getCatHeartsRequired,
+  getCheckInRewardForDay,
   getDailyLevel,
   getMainLevel,
+  getNextMilestoneChest,
   getRewardForFriendCount,
   getUnlockedLoungeCats,
+  HEART_MILESTONE_REWARDS,
   isContainerUnlocked,
   isLoungeCatUnlocked,
   isWarningState,
   LOUNGE_CATS,
   MAIN_LEVELS,
-  encodeChallengeToken,
   parseChallengeToken,
   pickBetterConfession,
+  PROGRESS_MILESTONE_CHESTS,
+  resolveFirstClearFishTreats,
+  resolveWinStreakBonus,
   RewardedAdGate,
   SHARE_GIFT_MILESTONES,
   solveStateAStar,
+  tapBufferCat,
   tapCat,
   tapGridCell,
   TelemetryRecorder,
@@ -32,25 +43,30 @@ import {
   type AdPlacement,
   type CatBreedId,
   type ChallengePayload,
+  type CheckInDayReward,
   type ContainerSkinId,
   type ContainerSkinSpec,
   type GameEvent,
   type GameState,
+  type HeartMilestoneReward,
   type LevelDefinition,
   type LoungeCatId,
   type LoungeCatSpec,
   type LoungeChonkLevel,
   type MatchConfession,
+  type ProgressMilestoneChest,
   type ReviveOption,
   type ReviveOptionType,
   type ShareGiftMilestone,
   type TransitionResult,
+  type WinStreakBonusInfo,
 } from '@cat-box-jam/core';
 import { WEB_PLATFORM_POLICY, type PlatformPolicy } from './policy.ts';
 import {
   createDefaultSave,
   createLedgerOpId,
   DEFAULT_STORAGE_KEY,
+  getCatHeartProgressFromSave,
   getUnseenUnlockedCats,
   getUnseenUnlockedSkins,
   MemoryStorageAdapter,
@@ -64,8 +80,21 @@ import {
   type StorageAdapter,
 } from './storage.ts';
 
-const COMBO_WINDOW_MS = 2000;
+export const COMBO_WINDOW_MS = 2800;
+export const MAX_UNDO_STACK_DEPTH = 3;
+export const MAX_UNDO_PER_LEVEL = 2;
+
 const storageWriteQueues = new WeakMap<StorageAdapter, Promise<void>>();
+
+interface UndoSnapshot {
+  state: GameState;
+  manualGuideRemainingSteps: number;
+  levelBlockedCount: number;
+  reachedWarningInLevel: boolean;
+  revivesAtWarningInLevel: number;
+  clutchEscapedInLevel: boolean;
+  bestConfessionInLevel: MatchConfession | null;
+}
 
 export interface PendingTerminalModal {
   sessionId: number;
@@ -79,13 +108,11 @@ export interface RewardClaimToken {
 }
 
 export interface ExecutableReviveChoice extends ReviveOption {
-  /** 是否可通过本地免费额度直接兑现（含 Lv.4 首死限免、好友礼盒救场券或小红书每日救场券） */
+  /** 是否可通过本地免费额度直接兑现（含 Lv.4 首死限免或小红书/无广告位端每日免费额度） */
   directFree: boolean;
-  /** 若为 true 表示优先消耗好友分享礼盒赢得的免广救场券 */
-  usesReviveTicket?: boolean;
   /** 实际退回场边的猫数量（如保底退 3 猫时如实展示为 3） */
   returnedCount?: number;
-  /** 本地救场券文案标签 */
+  /** 按钮角标文案（首次免费 / 免费 N / 看视频） */
   directBadgeText: string;
 }
 
@@ -94,7 +121,6 @@ export interface FriendGiftRedeemResult {
   message: string;
   code?: string;
   rewardTitle?: string;
-  reviveTicketsAdded?: number;
   fishTreatsAdded?: number;
   unlockedSkin?: ContainerSkinSpec | null;
   unlockedCat?: LoungeCatSpec | null;
@@ -104,15 +130,53 @@ export interface ShareGiftStatus {
   stationCode: string;
   claimedCount: number;
   claimedCodes: readonly string[];
-  reviveTickets: number;
   fishTreats: number;
   bonusUnlockedSkins: readonly ContainerSkinId[];
   bonusUnlockedCats: readonly LoungeCatId[];
   milestones: readonly ShareGiftMilestone[];
 }
 
+export interface CheckInStatus {
+  claimedDays: readonly number[];
+  nextDay: number | null;
+  canClaimToday: boolean;
+  lastCheckInDate: string | null;
+  rewards: readonly CheckInDayReward[];
+}
+
+export interface CheckInClaimResult {
+  ok: boolean;
+  reason?: 'already_claimed_today' | 'clock_rollback' | 'all_claimed';
+  message: string;
+  reward?: CheckInDayReward;
+  unlockedSkin?: ContainerSkinSpec | null;
+  unlockedCat?: LoungeCatSpec | null;
+}
+
+export interface CatHeartStatus {
+  catId: LoungeCatId;
+  current: number;
+  required: number;
+  maxed: boolean;
+  stampUnlocked: boolean;
+}
+
+export interface FeedCatResult {
+  consumed: boolean;
+  remainingTreats: number;
+  heartStatus: CatHeartStatus;
+  justMaxedHeart: boolean;
+  triggeredMilestone: HeartMilestoneReward | null;
+}
+
+export interface ProgressChestStatus {
+  completedMainCount: number;
+  nextChest: ProgressMilestoneChest | null;
+  stepInCycle: number;
+  cycleLength: number;
+}
+
 export interface ChallengeVictoryReward {
-  reviveTickets: number;
   fishTreats: number;
   beatTargetMoves: boolean;
 }
@@ -138,8 +202,11 @@ export interface SessionReceiptModel {
   footerBrandText: string;
   confession?: MatchConfession | null;
   featuredCatId?: LoungeCatId;
+  stampCatId?: LoungeCatId;
+  stampMaxedHeart?: boolean;
   blameNoteCleared?: boolean;
   allMainCleared?: boolean;
+  winStreak?: number;
 }
 
 export interface VictorySnapshot {
@@ -152,6 +219,12 @@ export interface VictorySnapshot {
   nextButtonLabel: string;
   challengeReward?: ChallengeVictoryReward | null;
   challengeVictorySummary?: string | null;
+  fishTreatsEarned: number;
+  streakBonusTreats: number;
+  winStreak: number;
+  winStreakBonus: WinStreakBonusInfo;
+  claimedMilestoneChest: ProgressMilestoneChest | null;
+  progressChestStatus: ProgressChestStatus;
 }
 
 export interface SessionTransitionOutput {
@@ -172,6 +245,7 @@ export interface TutorialGuidePlan {
   catId: string;
   destination: 'box' | 'slot';
   slotIndex?: number;
+  bufferIndex?: number;
   badgeText: string;
 }
 
@@ -182,7 +256,7 @@ export interface DispatchBannerInfo {
 }
 
 export interface MechanicHintInfo {
-  kind: 'sleep' | 'tunnel' | 'paper_bag' | 'taped' | 'blind_conveyor';
+  kind: 'sleep' | 'tunnel' | 'paper_bag' | 'taped' | 'blind_conveyor' | 'crux';
   text: string;
 }
 
@@ -190,6 +264,9 @@ export interface StationArchiveSummary {
   completedMainCount: number;
   totalMoves: number;
   totalRevives: number;
+  winStreak: number;
+  bestWinStreak: number;
+  maxedHeartCatsCount: number;
   rank: StationRankInfo;
   telemetryJson: string;
 }
@@ -202,8 +279,9 @@ export interface SessionOptions {
 }
 
 /**
- * 纯血无 DOM 的游戏会话业务控制器：
- * 统一管理跨端存档、局次版本、连击与绝境反杀、救场预验与兑现、终局待办与面单快照。
+ * 纯血无 DOM 的游戏会话业务控制器（v3.0 纯 IAA 单货币架构）：
+ * 统一管理跨端存档、局次版本、纯内存撤回栈、移出2猫、连胜火焰、每5关礼盒、
+ * 7日迎客签、撸猫3-5爱心、救场预验与兑现、终局待办与面单快照。
  */
 export class GameSessionController {
   readonly policy: PlatformPolicy;
@@ -225,6 +303,10 @@ export class GameSessionController {
   private pendingRewardToken: RewardClaimToken | null = null;
   private verifiedReviveCache = new Map<ReviveOptionType, TransitionResult>();
   private verifiedReviveStateVersion = -1;
+
+  /** 纯内存撤回快照栈（最多保留 3 步，严禁写入 GameState 或持久化存储） */
+  private undoStack: UndoSnapshot[] = [];
+  private undoUsedInRun = 0;
 
   private comboCount = 0;
   private lastComboAtMs = 0;
@@ -268,11 +350,13 @@ export class GameSessionController {
     this.lastVictorySnapshot = null;
     this.verifiedReviveCache.clear();
     this.verifiedReviveStateVersion = -1;
+    this.undoStack = [];
     this.resetLevelMetrics();
     this.isDailyMode = savedRun.isDaily;
     this.currentLevel = restoredLevel;
     this.state = cloneGameState(savedRun.state);
     this.manualHintsUsedInRun = savedRun.manualHintsUsed;
+    this.undoUsedInRun = savedRun.undoUsed ?? 0;
     this.manualGuideRemainingSteps = savedRun.manualGuideRemainingSteps ?? 0;
     this.levelBlockedCount = savedRun.blockedCount ?? 0;
     this.reachedWarningInLevel =
@@ -289,7 +373,7 @@ export class GameSessionController {
   }
 
   /**
-   * 异步启动：先读取并迁移存储，再装载玩家当前主线关卡。
+   * 异步启动：先读取存档，再装载玩家当前主线关卡。
    * 若底层存储读取失败（非“键不存在”），自动开启写保护，防止将默认 Lv.1 写回覆盖老存档。
    */
   async init(): Promise<void> {
@@ -305,7 +389,6 @@ export class GameSessionController {
     this.telemetry = new TelemetryRecorder(this.save.telemetry);
     this.ensureDailyQuotaFresh();
 
-    // 优先无损恢复刷新前正在进行的局内盘面（真正兑现「继续打包」承诺）
     const savedRun = this.save.activeRun;
     if (savedRun && savedRun.state && savedRun.state.status === 'playing') {
       this.restoreFromSavedRun(savedRun);
@@ -322,14 +405,10 @@ export class GameSessionController {
     }
   }
 
-  /**
-   * 线性解锁进度：从 Lv.1 起的连续已通关主线前缀 + 1（初始为 Lv.1，封顶 60 关）。
-   * 这样好友越级挑战（如 ?challenge=L25）即使获胜也不会一次性跳开中间未通关卡。
-   */
   getMaxUnlockedMainLevel(): number {
     let contiguousCleared = 0;
     for (let i = 0; i < MAIN_LEVELS.length; i++) {
-      if (this.save.completedLevelIds.includes(MAIN_LEVELS[i]!.id)) {
+      if (this.save.completedLevelIds.indexOf(MAIN_LEVELS[i]!.id) !== -1) {
         contiguousCleared = i + 1;
       } else {
         break;
@@ -343,13 +422,122 @@ export class GameSessionController {
     return n >= 1 && n <= this.getMaxUnlockedMainLevel();
   }
 
+  getLevelBestMoves(levelNumber: number): number | null {
+    const id = `lv-${String(Math.floor(levelNumber)).padStart(2, '0')}`;
+    const v = this.save.levelBestMoves[id];
+    return typeof v === 'number' && v > 0 ? v : null;
+  }
+
+  // =========================================================================
+  // 连胜火焰状态机（4 条硬规则）
+  // =========================================================================
+
+  getWinStreak(): number {
+    return this.save.winStreak;
+  }
+
+  getBestWinStreak(): number {
+    return this.save.bestWinStreak;
+  }
+
+  getWinStreakBonus(): WinStreakBonusInfo {
+    return resolveWinStreakBonus(this.save.winStreak);
+  }
+
+  /** 是否正在挑战当前最高未通关主线前沿关 */
+  isPlayingMainFrontier(): boolean {
+    if (this.isDailyMode || this.activeChallenge !== null) return false;
+    if (!this.currentLevel) return false;
+    const id = this.currentLevel.id;
+    return (
+      this.save.completedLevelIds.indexOf(id) === -1 &&
+      this.currentLevel.levelNumber === this.getMaxUnlockedMainLevel()
+    );
+  }
+
+  /**
+   * 规则 3：死局放弃或局内走出有效步后主动重开/换关，若 winStreak >= 2 须先弹二次确认警告
+   */
+  wouldActionBreakWinStreak(): boolean {
+    if (this.save.winStreak <= 0 || !this.isPlayingMainFrontier() || !this.state) {
+      return false;
+    }
+    if (this.state.status === 'won') return false;
+    return this.state.status === 'lost' || this.state.moveCount > 0;
+  }
+
+  shouldWarnWinStreakBreak(): boolean {
+    return this.save.winStreak >= 2 && this.wouldActionBreakWinStreak();
+  }
+
+  private breakWinStreakIfAbandoningFrontier(): void {
+    if (this.wouldActionBreakWinStreak()) {
+      this.save.winStreak = 0;
+    }
+  }
+
+  // =========================================================================
+  // 主动道具查询（单步提示 / 撤回 1 步 / 移出 2 猫）
+  // =========================================================================
+
+  getFreeHintsQuotaPerRun(): number {
+    return 1 + resolveWinStreakBonus(this.save.winStreak).extraFreeHints;
+  }
+
   getRemainingFreeHints(): number {
-    return Math.max(0, 1 - this.manualHintsUsedInRun);
+    return Math.max(0, this.getFreeHintsQuotaPerRun() - this.manualHintsUsedInRun);
   }
 
   canUseFreeHint(): boolean {
-    return this.state.status === 'playing' && this.manualHintsUsedInRun < 1;
+    return this.state.status === 'playing' && this.getRemainingFreeHints() > 0;
   }
+
+  getRemainingUndos(): number {
+    return Math.max(0, MAX_UNDO_PER_LEVEL - this.undoUsedInRun);
+  }
+
+  getUndoStackDepth(): number {
+    return this.undoStack.length;
+  }
+
+  canUndoLastMove(): boolean {
+    return (
+      Boolean(this.state) &&
+      this.state.status === 'playing' &&
+      this.undoStack.length > 0 &&
+      this.undoUsedInRun < MAX_UNDO_PER_LEVEL
+    );
+  }
+
+  canEvacuateTray(): boolean {
+    return Boolean(this.state) && canEvacuateTrayCats(this.state);
+  }
+
+  canExecutePlacement(placement: AdPlacement): boolean {
+    if (!this.state) return false;
+    switch (placement) {
+      case 'hint_step':
+        return this.canRequestManualGuide();
+      case 'undo_move':
+        return this.canUndoLastMove();
+      case 'evacuate_two':
+        return this.canEvacuateTray();
+      case 'preunlock_sixth_slot':
+        return (
+          this.state.status === 'playing' &&
+          this.state.maxSlots === 5 &&
+          this.state.slots.length >= 4
+        );
+      case 'revive_return_two':
+        return this.getExecutableReviveOptions().some((o) => o.type === 'return_two');
+      case 'revive_magnet':
+        return this.getExecutableReviveOptions().some((o) => o.type === 'magnet');
+    }
+  }
+
+  // =========================================================================
+  // 存档同步与持久化
+  // =========================================================================
 
   private syncExternalSaveFromStorage(): void {
     if (this.storageWriteLocked || typeof this.storage.getItemSync !== 'function') {
@@ -375,6 +563,7 @@ export class GameSessionController {
         : undefined,
       state: cloneGameState(this.state),
       manualHintsUsed: this.manualHintsUsedInRun,
+      undoUsed: this.undoUsedInRun,
       manualGuideRemainingSteps: this.manualGuideRemainingSteps,
       blockedCount: this.levelBlockedCount,
       reachedWarning: this.reachedWarningInLevel,
@@ -441,11 +630,26 @@ export class GameSessionController {
   }
 
   getCompletedMainCount(): number {
-    return this.save.completedLevelIds.filter((id) => id.startsWith('lv-')).length;
+    return this.save.completedLevelIds.filter((id) => id.indexOf('lv-') === 0).length;
   }
 
   getCompletedDailyCount(): number {
-    return this.save.completedLevelIds.filter((id) => id.startsWith('daily-')).length;
+    return this.save.completedLevelIds.filter((id) => id.indexOf('daily-') === 0).length;
+  }
+
+  getProgressChestStatus(): ProgressChestStatus {
+    const completedMainCount = this.getCompletedMainCount();
+    const nextChest = getNextMilestoneChest(completedMainCount);
+    const cycleLength = 5;
+    const stepInCycle = nextChest
+      ? completedMainCount - (nextChest.levelMilestone - cycleLength)
+      : cycleLength;
+    return {
+      completedMainCount,
+      nextChest,
+      stepInCycle: Math.max(0, Math.min(cycleLength, stepInCycle)),
+      cycleLength,
+    };
   }
 
   hasUnseenUnlockedSkins(): boolean {
@@ -575,6 +779,9 @@ export class GameSessionController {
     if (level.levelNumber === 26) {
       return { kind: 'blind_conveyor', text: '盲盒带：仅预告当前与下 1 箱' };
     }
+    if (level.tier === 'crux') {
+      return { kind: 'crux', text: '加急大箱 · 留足空垫' };
+    }
     return null;
   }
 
@@ -611,6 +818,8 @@ export class GameSessionController {
     this.lastVictorySnapshot = null;
     this.verifiedReviveCache.clear();
     this.verifiedReviveStateVersion = -1;
+    this.undoStack = [];
+    this.undoUsedInRun = 0;
     if (this.adGate.getSnapshot().status === 'playing') {
       this.adGate.abort();
     }
@@ -632,8 +841,22 @@ export class GameSessionController {
       skipPersist?: boolean;
       keepChallenge?: boolean;
       fromChallengeOrDaily?: boolean;
+      preserveStreak?: boolean;
     }
   ): LevelDefinition {
+    const targetNum = Math.max(
+      1,
+      Math.min(MAIN_LEVELS.length, Math.floor(levelNumber))
+    );
+    const switchingAwayFromFrontier =
+      !options?.preserveStreak &&
+      !options?.keepChallenge &&
+      this.currentLevel &&
+      (this.currentLevel.levelNumber !== targetNum || this.state?.status === 'lost');
+    if (switchingAwayFromFrontier) {
+      this.breakWinStreakIfAbandoningFrontier();
+    }
+
     const wasInChallengeOrDaily =
       Boolean(options?.fromChallengeOrDaily) ||
       this.isDailyMode ||
@@ -642,11 +865,7 @@ export class GameSessionController {
     if (!options?.keepChallenge) {
       this.activeChallenge = null;
     }
-    const targetNum = Math.max(
-      1,
-      Math.min(MAIN_LEVELS.length, Math.floor(levelNumber))
-    );
-    // 好友越级挑战仅临时装载目标盘面，不篡改玩家自身主线当前关进度
+
     if (!options?.keepChallenge || this.isMainLevelUnlocked(targetNum)) {
       this.save.currentLevelNumber = targetNum;
     } else {
@@ -656,7 +875,6 @@ export class GameSessionController {
       );
     }
 
-    // 从好友挑战或每日残局切回主线时，若该主线关有未完成残局则无损恢复
     if (
       !options?.keepChallenge &&
       wasInChallengeOrDaily &&
@@ -690,6 +908,7 @@ export class GameSessionController {
   }
 
   restartCurrentLevel(): LevelDefinition {
+    this.breakWinStreakIfAbandoningFrontier();
     const level = cloneLevelDefinition(this.currentLevel);
     this.startLevelSession(level);
     return level;
@@ -702,6 +921,7 @@ export class GameSessionController {
     if (wasDaily) {
       return this.loadMainLevel(this.save.currentLevelNumber, {
         fromChallengeOrDaily: true,
+        preserveStreak: true,
       });
     }
     if (wasChallenge) {
@@ -709,36 +929,21 @@ export class GameSessionController {
       if (savedMain && savedMain.state.status === 'playing') {
         return this.loadMainLevel(savedMain.levelNumber, {
           fromChallengeOrDaily: true,
+          preserveStreak: true,
         });
       }
-      if (this.currentLevel.levelNumber >= MAIN_LEVELS.length) {
-        const allCleared = this.getCompletedMainCount() >= MAIN_LEVELS.length;
-        return this.loadMainLevel(
-          allCleared
-            ? 1
-            : Math.min(this.save.currentLevelNumber, this.getMaxUnlockedMainLevel()),
-          { fromChallengeOrDaily: true }
-        );
-      }
-      const nextChallengeNum = this.currentLevel.levelNumber + 1;
-      if (!this.isMainLevelUnlocked(nextChallengeNum)) {
-        return this.loadMainLevel(
-          Math.min(this.save.currentLevelNumber, this.getMaxUnlockedMainLevel()),
-          { fromChallengeOrDaily: true }
-        );
-      }
-      return this.loadMainLevel(nextChallengeNum, { fromChallengeOrDaily: true });
+      return this.loadMainLevel(
+        Math.min(this.save.currentLevelNumber, this.getMaxUnlockedMainLevel()),
+        { fromChallengeOrDaily: true, preserveStreak: true }
+      );
     }
     const nextNum =
       this.currentLevel.levelNumber < MAIN_LEVELS.length
         ? this.currentLevel.levelNumber + 1
         : 1;
-    return this.loadMainLevel(nextNum);
+    return this.loadMainLevel(nextNum, { preserveStreak: true });
   }
 
-  /**
-   * 预检当前盘面是否存在可推荐的下一步，避免无解盘面空扣礼盒券、每日额度或播放广告
-   */
   canRequestManualGuide(): boolean {
     return this.findRecommendedGuidePlan() !== null;
   }
@@ -751,11 +956,26 @@ export class GameSessionController {
       maxExpandedStates: 25000,
       maxAllowedPeakSlots: this.state.maxSlots,
     });
-    const nextCatId = solved.winningMoves[0];
-    const targetCat = nextCatId
-      ? this.state.cats.find((c) => c.id === nextCatId)
-      : undefined;
+    const firstMove = solved.winningMoves[0];
+    if (!firstMove) {
+      return null;
+    }
 
+    if (firstMove.indexOf('buffer:') === 0) {
+      const bufCatId = firstMove.slice('buffer:'.length);
+      const bufIdx = (this.state.bufferSlots ?? []).findIndex((c) => c.id === bufCatId);
+      if (bufIdx !== -1) {
+        return {
+          catId: bufCatId,
+          destination: 'box',
+          bufferIndex: bufIdx,
+          badgeText: '点缓冲进箱',
+        };
+      }
+      return null;
+    }
+
+    const targetCat = this.state.cats.find((c) => c.id === firstMove);
     if (!targetCat) {
       return null;
     }
@@ -782,10 +1002,6 @@ export class GameSessionController {
     };
   }
 
-  /**
-   * 申请单步提示（默认仅提示 1 步，绝不自动续步代打）：
-   * 每局享有 1 次免费单步提示；超出后需通过礼盒券 / 激励视频 / 今日额度（placement: 'hint_step'）兑换。
-   */
   requestFreeManualGuide(): {
     granted: boolean;
     guide: TutorialGuidePlan | null;
@@ -794,7 +1010,7 @@ export class GameSessionController {
     if (this.state.status !== 'playing') {
       return { granted: false, guide: null, reason: 'no_move' };
     }
-    if (this.manualHintsUsedInRun >= 1) {
+    if (this.getRemainingFreeHints() <= 0) {
       return { granted: false, guide: null, reason: 'no_free_left' };
     }
     const guide = this.findRecommendedGuidePlan();
@@ -848,50 +1064,99 @@ export class GameSessionController {
     return this.comboCount;
   }
 
+  private captureUndoSnapshot(): UndoSnapshot {
+    return {
+      state: cloneGameState(this.state),
+      manualGuideRemainingSteps: this.manualGuideRemainingSteps,
+      levelBlockedCount: this.levelBlockedCount,
+      reachedWarningInLevel: this.reachedWarningInLevel,
+      revivesAtWarningInLevel: this.revivesAtWarningInLevel,
+      clutchEscapedInLevel: this.clutchEscapedInLevel,
+      bestConfessionInLevel: this.bestConfessionInLevel
+        ? { ...this.bestConfessionInLevel }
+        : null,
+    };
+  }
+
+  private recordOrPurgeUndoAfterMove(
+    preSnapshot: UndoSnapshot,
+    events: readonly GameEvent[]
+  ): void {
+    const revealedPaperBag = events.some((e) => e.type === 'paper_bag_revealed');
+    const advancedBlindConveyor =
+      Boolean(this.state.blindConveyor) && events.some((e) => e.type === 'box_sealed');
+
+    if (revealedPaperBag || advancedBlindConveyor) {
+      // 防透视作弊铁律：翻盲袋或推进盲盒带立即清空撤回栈
+      this.undoStack = [];
+      return;
+    }
+    this.undoStack.push(preSnapshot);
+    if (this.undoStack.length > MAX_UNDO_STACK_DEPTH) {
+      this.undoStack.shift();
+    }
+  }
+
+  private makeIgnoredTransition(prevState: GameState): SessionTransitionOutput {
+    return {
+      ignored: true,
+      prevState,
+      nextState: prevState,
+      events: [],
+      enteredPlops: [],
+      maxComboInBatch: 0,
+      clutchJustTriggered: false,
+      vibratePattern: null,
+      mechanicHintCleared: false,
+      victorySnapshot: null,
+      deadEndTriggered: false,
+    };
+  }
+
   tapGridCell(x: number, y: number, nowMs: number): SessionTransitionOutput {
     const prevState = this.state;
+    const preSnap = this.captureUndoSnapshot();
     const res = tapGridCell(this.state, x, y);
     if (!res.changed && res.events.length === 0) {
-      return {
-        ignored: true,
-        prevState,
-        nextState: prevState,
-        events: [],
-        enteredPlops: [],
-        maxComboInBatch: 0,
-        clutchJustTriggered: false,
-        vibratePattern: null,
-        mechanicHintCleared: false,
-        victorySnapshot: null,
-        deadEndTriggered: false,
-      };
+      return this.makeIgnoredTransition(prevState);
     }
-    if (res.changed && this.manualGuideRemainingSteps > 0) {
-      this.manualGuideRemainingSteps -= 1;
+    if (res.changed) {
+      this.recordOrPurgeUndoAfterMove(preSnap, res.events);
+      if (this.manualGuideRemainingSteps > 0) {
+        this.manualGuideRemainingSteps -= 1;
+      }
     }
     return this.applyTransition(prevState, res.state, res.events, nowMs);
   }
 
   tapCatDirect(catId: string, nowMs: number): SessionTransitionOutput {
     const prevState = this.state;
+    const preSnap = this.captureUndoSnapshot();
     const res = tapCat(this.state, catId);
     if (!res.changed && res.events.length === 0) {
-      return {
-        ignored: true,
-        prevState,
-        nextState: prevState,
-        events: [],
-        enteredPlops: [],
-        maxComboInBatch: 0,
-        clutchJustTriggered: false,
-        vibratePattern: null,
-        mechanicHintCleared: false,
-        victorySnapshot: null,
-        deadEndTriggered: false,
-      };
+      return this.makeIgnoredTransition(prevState);
     }
-    if (res.changed && this.manualGuideRemainingSteps > 0) {
-      this.manualGuideRemainingSteps -= 1;
+    if (res.changed) {
+      this.recordOrPurgeUndoAfterMove(preSnap, res.events);
+      if (this.manualGuideRemainingSteps > 0) {
+        this.manualGuideRemainingSteps -= 1;
+      }
+    }
+    return this.applyTransition(prevState, res.state, res.events, nowMs);
+  }
+
+  tapBufferCat(bufferIndex: number, nowMs: number): SessionTransitionOutput {
+    const prevState = this.state;
+    const preSnap = this.captureUndoSnapshot();
+    const res = tapBufferCat(this.state, bufferIndex);
+    if (!res.changed && res.events.length === 0) {
+      return this.makeIgnoredTransition(prevState);
+    }
+    if (res.changed) {
+      this.recordOrPurgeUndoAfterMove(preSnap, res.events);
+      if (this.manualGuideRemainingSteps > 0) {
+        this.manualGuideRemainingSteps -= 1;
+      }
     }
     return this.applyTransition(prevState, res.state, res.events, nowMs);
   }
@@ -908,6 +1173,10 @@ export class GameSessionController {
     this.verifiedReviveStateVersion = -1;
 
     let mechanicHintCleared = false;
+    if (this.activeMechanicHint?.kind === 'crux' && nextState.moveCount > 0) {
+      this.activeMechanicHint = null;
+      mechanicHintCleared = true;
+    }
     for (const ev of events) {
       if (
         (ev.type === 'cat_woke_up' && this.activeMechanicHint?.kind === 'sleep') ||
@@ -923,7 +1192,6 @@ export class GameSessionController {
       }
     }
 
-    // 先结算绝境反杀与撞臀，保证 game_won 快照取到最新状态
     const hasWarningEvent = events.some((ev) => ev.type === 'warning_triggered');
     if (
       !this.reachedWarningInLevel &&
@@ -974,6 +1242,10 @@ export class GameSessionController {
           this.levelBlockedCount += 1;
           if (!vibratePattern) vibratePattern = [18];
           this.telemetry.recordBlockedTap(ev.hitCell);
+          break;
+        }
+        case 'buffer_cat_rejected': {
+          if (!vibratePattern) vibratePattern = [14];
           break;
         }
         case 'cat_sleeping_tapped':
@@ -1043,16 +1315,16 @@ export class GameSessionController {
   private resolveDominantBreedInLevel(): CatBreedId {
     const counts: Partial<Record<CatBreedId, number>> = {};
     for (let i = 0; i < this.currentLevel.boxes.length; i++) {
-      const b = this.currentLevel.boxes[i];
+      const b = this.currentLevel.boxes[i]!;
       counts[b.color] = (counts[b.color] ?? 0) + b.capacity;
     }
     let best: CatBreedId = 'orange';
     let bestCount = -1;
     const breeds: CatBreedId[] = ['orange', 'calico', 'siamese', 'cow', 'void'];
     for (let i = 0; i < breeds.length; i++) {
-      const c = counts[breeds[i]] ?? 0;
+      const c = counts[breeds[i]!] ?? 0;
       if (c > bestCount) {
-        best = breeds[i];
+        best = breeds[i]!;
         bestCount = c;
       }
     }
@@ -1062,50 +1334,15 @@ export class GameSessionController {
   private buildVictorySnapshot(): VictorySnapshot {
     const prevCompletedCount = this.getCompletedMainCount();
     const prevRank = resolveStationRank(prevCompletedCount);
+    const wasFrontierMain = this.isPlayingMainFrontier();
 
-    if (!this.save.completedLevelIds.includes(this.currentLevel.id)) {
-      this.save.completedLevelIds.push(this.currentLevel.id);
-    }
-    const newCompletedCount = this.getCompletedMainCount();
-    const rankInfo = resolveStationRank(newCompletedCount);
-    const rankPromoted = rankInfo.title !== prevRank.title;
-    this.telemetry.finishAttempt('won', this.state.moveCount);
-
-    const newlyUnlockedSkin =
-      CONTAINER_SKINS.find(
-        (s) =>
-          s.unlockCompletedLevels > 0 &&
-          isContainerUnlocked(s.id, newCompletedCount, this.save.bonusUnlockedSkins) &&
-          !this.save.notifiedUnlockedSkins.includes(s.id)
-      ) ?? null;
-
-    if (newlyUnlockedSkin) {
-      this.save.notifiedUnlockedSkins.push(newlyUnlockedSkin.id);
-    }
-
-    const notifiedCats = this.save.notifiedUnlockedCats ?? [];
-    const completedDailyCount = this.getCompletedDailyCount();
-    const newlyUnlockedCat =
-      LOUNGE_CATS.find(
-        (c) =>
-          c.unlockCompletedLevels > 0 &&
-          isLoungeCatUnlocked(
-            c.id,
-            newCompletedCount,
-            completedDailyCount,
-            this.save.bonusUnlockedCats
-          ) &&
-          !notifiedCats.includes(c.id)
-      ) ?? null;
-
-    if (newlyUnlockedCat) {
-      notifiedCats.push(newlyUnlockedCat.id);
-      this.save.notifiedUnlockedCats = notifiedCats;
-    }
-
-    // 好友残局挑衅 / 求助破局首胜礼盒（每关限领 1 次防刷）+ 胜负对比文案
+    let fishTreatsEarned = 0;
+    let streakBonusTreats = 0;
+    let claimedMilestoneChest: ProgressMilestoneChest | null = null;
     let challengeReward: ChallengeVictoryReward | null = null;
     let challengeVictorySummary: string | null = null;
+
+    // 严格隔离 activeChallenge：好友挑战严禁写入 completedLevelIds、严禁推进主线与连胜
     if (this.activeChallenge) {
       const challengeKey = this.currentLevel.id;
       const targetMoves = this.activeChallenge.targetMoves;
@@ -1127,15 +1364,107 @@ export class GameSessionController {
         }
       }
 
-      if (!this.save.claimedChallengeIds.includes(challengeKey)) {
+      if (this.save.claimedChallengeIds.indexOf(challengeKey) === -1) {
         this.save.claimedChallengeIds.push(challengeKey);
-        recomputeCurrencyBalances(this.save);
+        fishTreatsEarned += 2;
         challengeReward = {
-          reviveTickets: 1,
           fishTreats: 2,
           beatTargetMoves: beatTarget,
         };
       }
+    } else {
+      const levelId = this.currentLevel.id;
+      const isFirstCompletion = this.save.completedLevelIds.indexOf(levelId) === -1;
+      if (isFirstCompletion) {
+        this.save.completedLevelIds.push(levelId);
+      }
+
+      // 记录主线每关最佳步数
+      if (!this.isDailyMode) {
+        const prevBest = this.save.levelBestMoves[levelId];
+        if (!prevBest || this.state.moveCount < prevBest) {
+          this.save.levelBestMoves[levelId] = this.state.moveCount;
+        }
+      }
+
+      // 首通小鱼干 G-Set
+      if (this.save.firstClearRewardedLevels.indexOf(levelId) === -1) {
+        this.save.firstClearRewardedLevels.push(levelId);
+        fishTreatsEarned += resolveFirstClearFishTreats(
+          this.currentLevel.levelNumber,
+          this.currentLevel.tier,
+          this.isDailyMode
+        );
+      }
+
+      // 连胜火焰规则 1 & 2：仅推进最高未通关主线前沿关计连胜（复活通关保连胜！）
+      if (wasFrontierMain) {
+        this.save.winStreak += 1;
+        if (this.save.winStreak > this.save.bestWinStreak) {
+          this.save.bestWinStreak = this.save.winStreak;
+        }
+        const streakBonus = resolveWinStreakBonus(this.save.winStreak);
+        if (streakBonus.bonusFishTreats > 0) {
+          streakBonusTreats = streakBonus.bonusFishTreats;
+          this.save.streakBonusTreatsOps.push(
+            `${levelId}-s${this.save.winStreak}:${streakBonusTreats}`
+          );
+          fishTreatsEarned += streakBonusTreats;
+        }
+      }
+
+      // 每 5 关进度礼盒（按主线通关总数触发，G-Set 幂等）
+      const newMainAfterClear = this.getCompletedMainCount();
+      for (let i = 0; i < PROGRESS_MILESTONE_CHESTS.length; i++) {
+        const chest = PROGRESS_MILESTONE_CHESTS[i]!;
+        if (
+          newMainAfterClear >= chest.levelMilestone &&
+          this.save.claimedMilestoneChests.indexOf(chest.levelMilestone) === -1
+        ) {
+          this.save.claimedMilestoneChests.push(chest.levelMilestone);
+          fishTreatsEarned += chest.fishTreats;
+          claimedMilestoneChest = chest;
+        }
+      }
+    }
+
+    recomputeCurrencyBalances(this.save);
+
+    const newCompletedCount = this.getCompletedMainCount();
+    const rankInfo = resolveStationRank(newCompletedCount);
+    const rankPromoted = rankInfo.title !== prevRank.title;
+    this.telemetry.finishAttempt('won', this.state.moveCount);
+
+    const newlyUnlockedSkin =
+      CONTAINER_SKINS.find(
+        (s) =>
+          s.unlockCompletedLevels > 0 &&
+          isContainerUnlocked(s.id, newCompletedCount, this.save.bonusUnlockedSkins) &&
+          this.save.notifiedUnlockedSkins.indexOf(s.id) === -1
+      ) ?? null;
+
+    if (newlyUnlockedSkin) {
+      this.save.notifiedUnlockedSkins.push(newlyUnlockedSkin.id);
+    }
+
+    const notifiedCats = this.save.notifiedUnlockedCats ?? [];
+    const completedDailyCount = this.getCompletedDailyCount();
+    const newlyUnlockedCat =
+      LOUNGE_CATS.find(
+        (c) =>
+          c.unlockCompletedLevels > 0 &&
+          isLoungeCatUnlocked(
+            c.id,
+            newCompletedCount,
+            completedDailyCount,
+            this.save.bonusUnlockedCats
+          ) &&
+          notifiedCats.indexOf(c.id) === -1
+      ) ?? null;
+
+    if (newlyUnlockedCat) {
+      notifiedCats.push(newlyUnlockedCat.id);
+      this.save.notifiedUnlockedCats = notifiedCats;
     }
 
     const blameNoteCleared =
@@ -1152,6 +1481,9 @@ export class GameSessionController {
       );
     }
 
+    const stampCatId = this.getSelectedStampCatId();
+    const stampMaxedHeart = this.save.claimedCatHeartRewards.indexOf(stampCatId) !== -1;
+
     const receipt: SessionReceiptModel = {
       level: cloneLevelDefinition(this.currentLevel),
       moveCount: this.state.moveCount,
@@ -1165,15 +1497,20 @@ export class GameSessionController {
       footerBrandText: this.policy.receiptFooterBrandText,
       confession: finalConfession,
       featuredCatId: this.getFeaturedCatId(),
+      stampCatId,
+      stampMaxedHeart,
       blameNoteCleared,
       allMainCleared: newCompletedCount >= MAIN_LEVELS.length,
+      winStreak: this.save.winStreak,
     };
 
     const nextButtonLabel = this.isDailyMode
       ? '返回主线'
-      : this.currentLevel.levelNumber < MAIN_LEVELS.length
-        ? '下一关'
-        : '再玩首关';
+      : this.activeChallenge
+        ? '返回我的关卡'
+        : this.currentLevel.levelNumber < MAIN_LEVELS.length
+          ? '下一关'
+          : '再玩首关';
 
     return {
       newlyUnlockedSkin,
@@ -1185,8 +1522,18 @@ export class GameSessionController {
       nextButtonLabel,
       challengeReward,
       challengeVictorySummary,
+      fishTreatsEarned,
+      streakBonusTreats,
+      winStreak: this.save.winStreak,
+      winStreakBonus: resolveWinStreakBonus(this.save.winStreak),
+      claimedMilestoneChest,
+      progressChestStatus: this.getProgressChestStatus(),
     };
   }
+
+  // =========================================================================
+  // 复活与激励视频 / 每日额度兑现（极简纯 IAA，零免广券）
+  // =========================================================================
 
   getExecutableReviveOptions(): ExecutableReviveChoice[] {
     if (this.state.status !== 'lost') {
@@ -1229,19 +1576,12 @@ export class GameSessionController {
           directFree: true,
           directBadgeText: '限免',
         });
-      } else if (this.save.reviveTickets > 0) {
-        result.push({
-          ...enrichedOpt,
-          directFree: true,
-          usesReviveTicket: true,
-          directBadgeText: `礼盒券 ×${this.save.reviveTickets}`,
-        });
       } else if (this.policy.reviveGateMode === 'daily_quota') {
         if (dailyQuotaLeft > 0) {
           result.push({
             ...enrichedOpt,
             directFree: true,
-            directBadgeText: `救场券 ${dailyQuotaLeft}`,
+            directBadgeText: `免费 ${dailyQuotaLeft}`,
           });
         }
       } else {
@@ -1301,37 +1641,25 @@ export class GameSessionController {
   }
 
   /**
-   * 供微信真实激励视频（onClose isEnded === true）、好友礼盒免广救场券或小红书本地免费额度直接兑现
+   * 供微信真实激励视频（onClose isEnded === true）或小红书/无广告位端本地每日免费额度直接兑现
    */
   commitDirectPlacement(
     placement: AdPlacement,
     nowMs: number,
-    useDailyQuota: boolean,
-    useReviveTicket = false
+    useDailyQuota: boolean
   ): { applied: boolean; transition: SessionTransitionOutput | null; restoreDeadEnd: boolean } {
     const token: RewardClaimToken = {
       sessionId: this.sessionId,
       stateVersion: this.stateVersion,
       placement,
     };
-    return this.commitPlacementReward(token, nowMs, useDailyQuota, useReviveTicket);
-  }
-
-  private trySpendReviveTicket(): boolean {
-    this.syncExternalSaveFromStorage();
-    if (this.save.reviveTickets <= 0) {
-      return false;
-    }
-    this.save.spentTicketOps.push(createLedgerOpId('tk'));
-    recomputeCurrencyBalances(this.save);
-    return true;
+    return this.commitPlacementReward(token, nowMs, useDailyQuota);
   }
 
   private commitPlacementReward(
     token: RewardClaimToken,
     nowMs: number,
-    useDailyQuota: boolean,
-    useReviveTicket = false
+    useDailyQuota: boolean
   ): { applied: boolean; transition: SessionTransitionOutput | null; restoreDeadEnd: boolean } {
     if (
       token.sessionId !== this.sessionId ||
@@ -1348,11 +1676,7 @@ export class GameSessionController {
       if (!guide) {
         return { applied: false, transition: null, restoreDeadEnd: false };
       }
-      if (useReviveTicket) {
-        if (!this.trySpendReviveTicket()) {
-          return { applied: false, transition: null, restoreDeadEnd: false };
-        }
-      } else if (useDailyQuota && !this.consumeDailyQuota()) {
+      if (useDailyQuota && !this.consumeDailyQuota()) {
         return { applied: false, transition: null, restoreDeadEnd: false };
       }
       this.manualGuideRemainingSteps = 1;
@@ -1361,17 +1685,53 @@ export class GameSessionController {
       return { applied: true, transition: null, restoreDeadEnd: false };
     }
 
+    if (token.placement === 'undo_move') {
+      if (!this.canUndoLastMove()) {
+        return { applied: false, transition: null, restoreDeadEnd: false };
+      }
+      if (useDailyQuota && !this.consumeDailyQuota()) {
+        return { applied: false, transition: null, restoreDeadEnd: false };
+      }
+      const prev = this.state;
+      const snap = this.undoStack.pop()!;
+      this.undoUsedInRun += 1;
+      this.manualGuideRemainingSteps = snap.manualGuideRemainingSteps;
+      this.levelBlockedCount = snap.levelBlockedCount;
+      this.reachedWarningInLevel = snap.reachedWarningInLevel;
+      this.revivesAtWarningInLevel = snap.revivesAtWarningInLevel;
+      this.clutchEscapedInLevel = snap.clutchEscapedInLevel;
+      this.bestConfessionInLevel = snap.bestConfessionInLevel;
+      const transition = this.applyTransition(
+        prev,
+        cloneGameState(snap.state),
+        [{ type: 'move_undone' }],
+        nowMs
+      );
+      return { applied: true, transition, restoreDeadEnd: false };
+    }
+
+    if (token.placement === 'evacuate_two') {
+      const prev = this.state;
+      const res = evacuateTrayCats(this.state, 2);
+      if (!res.changed) {
+        return { applied: false, transition: null, restoreDeadEnd: false };
+      }
+      if (useDailyQuota && !this.consumeDailyQuota()) {
+        return { applied: false, transition: null, restoreDeadEnd: false };
+      }
+      // 使用移出 2 猫后清空撤回栈
+      this.undoStack = [];
+      const transition = this.applyTransition(prev, res.state, res.events, nowMs);
+      return { applied: true, transition, restoreDeadEnd: false };
+    }
+
     if (token.placement === 'preunlock_sixth_slot') {
       const prev = this.state;
       const res = applyPreUnlockSixthSlot(this.state);
       if (!res.changed) {
         return { applied: false, transition: null, restoreDeadEnd: false };
       }
-      if (useReviveTicket) {
-        if (!this.trySpendReviveTicket()) {
-          return { applied: false, transition: null, restoreDeadEnd: false };
-        }
-      } else if (useDailyQuota && !this.consumeDailyQuota()) {
+      if (useDailyQuota && !this.consumeDailyQuota()) {
         return { applied: false, transition: null, restoreDeadEnd: false };
       }
       const transition = this.applyTransition(prev, res.state, res.events, nowMs);
@@ -1395,15 +1755,7 @@ export class GameSessionController {
       };
     }
 
-    if (useReviveTicket) {
-      if (!this.trySpendReviveTicket()) {
-        return {
-          applied: false,
-          transition: null,
-          restoreDeadEnd: this.state.status === 'lost',
-        };
-      }
-    } else if (useDailyQuota && !this.consumeDailyQuota()) {
+    if (useDailyQuota && !this.consumeDailyQuota()) {
       return {
         applied: false,
         transition: null,
@@ -1413,19 +1765,25 @@ export class GameSessionController {
 
     this.pendingTerminalModal = null;
     this.verifiedReviveCache.clear();
+    // 死局复活后清空撤回栈
+    this.undoStack = [];
     this.telemetry.recordRevive(option);
     const transition = this.applyTransition(prev, revived.state, revived.events, nowMs);
     return { applied: true, transition, restoreDeadEnd: false };
   }
+
+  // =========================================================================
+  // 皮肤 / 猫窝 / 独立印章 / 极轻 3–5 颗爱心撸猫
+  // =========================================================================
 
   markUnlockedSkinsSeen(): void {
     const completedCount = this.getCompletedMainCount();
     let changed = false;
     for (const skin of CONTAINER_SKINS) {
       if (
-        skin.unlockCompletedLevels > 0 &&
+        (skin.unlockCompletedLevels > 0 || Boolean(skin.exclusiveSource)) &&
         isContainerUnlocked(skin.id, completedCount, this.save.bonusUnlockedSkins) &&
-        !this.save.seenUnlockedSkins.includes(skin.id)
+        this.save.seenUnlockedSkins.indexOf(skin.id) === -1
       ) {
         this.save.seenUnlockedSkins.push(skin.id);
         changed = true;
@@ -1447,7 +1805,7 @@ export class GameSessionController {
       return false;
     }
     this.save.selectedContainer = skinId;
-    if (!this.save.seenUnlockedSkins.includes(skinId)) {
+    if (this.save.seenUnlockedSkins.indexOf(skinId) === -1) {
       this.save.seenUnlockedSkins.push(skinId);
     }
     this.persist();
@@ -1476,9 +1834,6 @@ export class GameSessionController {
     this.persist();
   }
 
-  /**
-   * 隐形双态路由：新玩家（0 通关）直接进 Lv.1 盘面零阻断；老玩家复访落驿站主页直撸主子。
-   */
   shouldStartAtHomeHub(): boolean {
     return this.getCompletedMainCount() > 0;
   }
@@ -1521,14 +1876,14 @@ export class GameSessionController {
     for (let i = 0; i < LOUNGE_CATS.length; i++) {
       const cat = LOUNGE_CATS[i]!;
       if (
-        cat.unlockCompletedLevels > 0 &&
+        (cat.unlockCompletedLevels > 0 || Boolean(cat.exclusiveSource)) &&
         isLoungeCatUnlocked(
           cat.id,
           completedCount,
           dailyCount,
           this.save.bonusUnlockedCats
         ) &&
-        !seen.includes(cat.id)
+        seen.indexOf(cat.id) === -1
       ) {
         seen.push(cat.id);
         changed = true;
@@ -1554,12 +1909,231 @@ export class GameSessionController {
     }
     this.save.featuredCatId = catId;
     const seen = this.save.seenUnlockedCats ?? [];
-    if (!seen.includes(catId)) {
+    if (seen.indexOf(catId) === -1) {
       seen.push(catId);
       this.save.seenUnlockedCats = seen;
     }
     this.persist();
     return true;
+  }
+
+  /** 独立猫猫印章管理（换用后实时同步当前结算面单） */
+  getSelectedStampCatId(): LoungeCatId {
+    const id = this.save.selectedStampCatId ?? this.getFeaturedCatId();
+    if (this.isLoungeCatUnlockedNow(id)) {
+      return id;
+    }
+    return this.getFeaturedCatId();
+  }
+
+  setSelectedStampCatId(catId: LoungeCatId): boolean {
+    if (!this.isLoungeCatUnlockedNow(catId)) {
+      return false;
+    }
+    this.save.selectedStampCatId = catId;
+    if (this.lastVictorySnapshot) {
+      this.lastVictorySnapshot.receipt.stampCatId = catId;
+      this.lastVictorySnapshot.receipt.stampMaxedHeart =
+        this.save.claimedCatHeartRewards.indexOf(catId) !== -1;
+    }
+    this.persist();
+    return true;
+  }
+
+  getCatHeartStatus(catId: LoungeCatId): CatHeartStatus {
+    const prog = getCatHeartProgressFromSave(this.save, catId);
+    return {
+      catId,
+      current: prog.current,
+      required: prog.required,
+      maxed: prog.maxed,
+      stampUnlocked: this.save.claimedCatHeartRewards.indexOf(catId) !== -1,
+    };
+  }
+
+  getMaxedHeartCatsCount(): number {
+    return this.save.claimedCatHeartRewards.length;
+  }
+
+  getNextHeartMilestone(): HeartMilestoneReward | null {
+    const maxed = this.getMaxedHeartCatsCount();
+    for (let i = 0; i < HEART_MILESTONE_REWARDS.length; i++) {
+      if (HEART_MILESTONE_REWARDS[i]!.requiredMaxedCats > maxed) {
+        return HEART_MILESTONE_REWARDS[i]!;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * 撸猫房喂鱼干：1 小鱼干 = 1 颗爱心（抚摸不涨心）；
+   * 每只猫终身首次填满解锁该猫专属满心印章，并检查 1 / 3 / 6 / 10 / 14 满心猫数里程碑。
+   */
+  feedCatWithFishTreat(catId: LoungeCatId): FeedCatResult {
+    this.syncExternalSaveFromStorage();
+    if (this.save.fishTreats <= 0 || !this.isLoungeCatUnlockedNow(catId)) {
+      return {
+        consumed: false,
+        remainingTreats: this.save.fishTreats,
+        heartStatus: this.getCatHeartStatus(catId),
+        justMaxedHeart: false,
+        triggeredMilestone: null,
+      };
+    }
+
+    const opId = createLedgerOpId('tr');
+    this.save.spentTreatOps.push(opId);
+
+    const required = getCatHeartsRequired(catId);
+    const ops = this.save.catHeartFeedOps[catId] ?? [];
+    const wasMaxed = ops.length >= required;
+    if (!wasMaxed) {
+      ops.push(opId);
+      this.save.catHeartFeedOps[catId] = ops;
+    }
+
+    let justMaxedHeart = false;
+    let triggeredMilestone: HeartMilestoneReward | null = null;
+
+    if (
+      ops.length >= required &&
+      this.save.claimedCatHeartRewards.indexOf(catId) === -1
+    ) {
+      this.save.claimedCatHeartRewards.push(catId);
+      justMaxedHeart = true;
+
+      const maxedCount = this.save.claimedCatHeartRewards.length;
+      for (let i = 0; i < HEART_MILESTONE_REWARDS.length; i++) {
+        const ms = HEART_MILESTONE_REWARDS[i]!;
+        if (
+          maxedCount >= ms.requiredMaxedCats &&
+          this.save.claimedHeartMilestones.indexOf(ms.requiredMaxedCats) === -1
+        ) {
+          this.save.claimedHeartMilestones.push(ms.requiredMaxedCats);
+          triggeredMilestone = ms;
+        }
+      }
+    }
+
+    recomputeCurrencyBalances(this.save);
+    this.persist();
+
+    return {
+      consumed: true,
+      remainingTreats: this.save.fishTreats,
+      heartStatus: this.getCatHeartStatus(catId),
+      justMaxedHeart,
+      triggeredMilestone,
+    };
+  }
+
+  consumeFishTreat(catId?: LoungeCatId): { consumed: boolean; remaining: number } {
+    const res = this.feedCatWithFishTreat(catId ?? this.getFeaturedCatId());
+    return { consumed: res.consumed, remaining: res.remainingTreats };
+  }
+
+  // =========================================================================
+  // 7 日驿站迎客签（纯本地日期防回拨：today > lastCheckInDate）
+  // =========================================================================
+
+  getCheckInStatus(): CheckInStatus {
+    const today = formatLocalDateSeed(this.nowDate());
+    const claimedDays = [...this.save.claimedCheckInDays].sort((a, b) => a - b);
+    const nextDay =
+      claimedDays.length < CHECKIN_DAY_REWARDS.length ? claimedDays.length + 1 : null;
+    const last = this.save.lastCheckInDate;
+    const canClaimToday =
+      nextDay !== null && (!last || today > last);
+
+    return {
+      claimedDays,
+      nextDay,
+      canClaimToday,
+      lastCheckInDate: last,
+      rewards: CHECKIN_DAY_REWARDS,
+    };
+  }
+
+  claimDailyCheckIn(): CheckInClaimResult {
+    this.syncExternalSaveFromStorage();
+    const today = formatLocalDateSeed(this.nowDate());
+    const claimed = this.save.claimedCheckInDays;
+
+    if (claimed.length >= CHECKIN_DAY_REWARDS.length) {
+      return {
+        ok: false,
+        reason: 'all_claimed',
+        message: '7 日迎客签已全部领完啦！',
+      };
+    }
+
+    const last = this.save.lastCheckInDate;
+    if (last) {
+      if (today === last) {
+        return {
+          ok: false,
+          reason: 'already_claimed_today',
+          message: '今日已签到，明天再来领下一份迎客礼吧',
+        };
+      }
+      if (today < last) {
+        return {
+          ok: false,
+          reason: 'clock_rollback',
+          message: '检测到系统日期早于上次签到记录，请校准时间后再试',
+        };
+      }
+    }
+
+    const nextDay = claimed.length + 1;
+    const reward = getCheckInRewardForDay(nextDay);
+    if (!reward) {
+      return {
+        ok: false,
+        reason: 'all_claimed',
+        message: '7 日迎客签已全部领完啦！',
+      };
+    }
+
+    this.save.claimedCheckInDays.push(nextDay);
+    this.save.lastCheckInDate = today;
+
+    let unlockedSkin: ContainerSkinSpec | null = null;
+    if (reward.unlockContainerId) {
+      if (this.save.bonusUnlockedSkins.indexOf(reward.unlockContainerId) === -1) {
+        this.save.bonusUnlockedSkins.push(reward.unlockContainerId);
+      }
+      if (this.save.notifiedUnlockedSkins.indexOf(reward.unlockContainerId) === -1) {
+        this.save.notifiedUnlockedSkins.push(reward.unlockContainerId);
+      }
+      unlockedSkin = CONTAINER_SKINS.find((s) => s.id === reward.unlockContainerId) ?? null;
+    }
+
+    let unlockedCat: LoungeCatSpec | null = null;
+    if (reward.unlockCatId) {
+      if (this.save.bonusUnlockedCats.indexOf(reward.unlockCatId) === -1) {
+        this.save.bonusUnlockedCats.push(reward.unlockCatId);
+      }
+      if (this.save.notifiedUnlockedCats.indexOf(reward.unlockCatId) === -1) {
+        this.save.notifiedUnlockedCats.push(reward.unlockCatId);
+      }
+      unlockedCat = LOUNGE_CATS.find((c) => c.id === reward.unlockCatId) ?? null;
+    }
+
+    recomputeCurrencyBalances(this.save);
+    this.persist();
+
+    const parts: string[] = [`小鱼干 +${reward.fishTreats}`];
+    if (unlockedSkin) parts.push(`限定容器【${unlockedSkin.name}】`);
+    if (unlockedCat) parts.push(`限定主子【${unlockedCat.name}】`);
+
+    return {
+      ok: true,
+      message: `签到第 ${nextDay} 天成功：获得 ${parts.join('、')}！`,
+      reward,
+      unlockedSkin,
+      unlockedCat,
+    };
   }
 
   getLoungeChonk(): LoungeChonkLevel {
@@ -1614,6 +2188,9 @@ export class GameSessionController {
       completedMainCount,
       totalMoves,
       totalRevives,
+      winStreak: this.save.winStreak,
+      bestWinStreak: this.save.bestWinStreak,
+      maxedHeartCatsCount: this.getMaxedHeartCatsCount(),
       rank: resolveStationRank(completedMainCount),
       telemetryJson: this.telemetry.exportJson(),
     };
@@ -1635,10 +2212,6 @@ export class GameSessionController {
     return this.save.stationCode;
   }
 
-  getReviveTickets(): number {
-    return this.save.reviveTickets;
-  }
-
   getFishTreats(): number {
     return this.save.fishTreats;
   }
@@ -1648,7 +2221,6 @@ export class GameSessionController {
       stationCode: this.save.stationCode,
       claimedCount: this.save.claimedFriendCodes.length,
       claimedCodes: [...this.save.claimedFriendCodes],
-      reviveTickets: this.save.reviveTickets,
       fishTreats: this.save.fishTreats,
       bonusUnlockedSkins: [...this.save.bonusUnlockedSkins],
       bonusUnlockedCats: [...this.save.bonusUnlockedCats],
@@ -1657,7 +2229,6 @@ export class GameSessionController {
   }
 
   redeemFriendGiftCode(rawInput: string): FriendGiftRedeemResult {
-    // 先与同源其他标签页的最新存档合并，防止双标签并发拆礼盒互相覆盖
     this.syncExternalSaveFromStorage();
 
     const check = validateFriendGiftRedemption(
@@ -1674,30 +2245,23 @@ export class GameSessionController {
     const reward = getRewardForFriendCount(newCount);
 
     let unlockedSkin: ContainerSkinSpec | null = null;
-    if (reward.unlockBonusContainer) {
-      const completed = this.getCompletedMainCount();
-      const locked = CONTAINER_SKINS.find(
-        (s) => !isContainerUnlocked(s.id, completed, this.save.bonusUnlockedSkins)
-      );
-      if (locked) {
-        this.save.giftSkinOps.push(check.code);
-        this.save.bonusUnlockedSkins.push(locked.id);
-        if (!this.save.notifiedUnlockedSkins.includes(locked.id)) {
-          this.save.notifiedUnlockedSkins.push(locked.id);
-        }
-        unlockedSkin = locked;
-      } else {
-        // 容器已全解锁则改赠双倍小鱼干
-        this.save.extraBonusTreatsOps.push(check.code);
+    if (reward.unlockContainerId) {
+      if (this.save.bonusUnlockedSkins.indexOf(reward.unlockContainerId) === -1) {
+        this.save.bonusUnlockedSkins.push(reward.unlockContainerId);
       }
+      if (this.save.notifiedUnlockedSkins.indexOf(reward.unlockContainerId) === -1) {
+        this.save.notifiedUnlockedSkins.push(reward.unlockContainerId);
+      }
+      unlockedSkin =
+        CONTAINER_SKINS.find((s) => s.id === reward.unlockContainerId) ?? null;
     }
 
     let unlockedCat: LoungeCatSpec | null = null;
     if (reward.unlockCatId) {
-      if (!this.save.bonusUnlockedCats.includes(reward.unlockCatId)) {
+      if (this.save.bonusUnlockedCats.indexOf(reward.unlockCatId) === -1) {
         this.save.bonusUnlockedCats.push(reward.unlockCatId);
       }
-      if (!this.save.notifiedUnlockedCats.includes(reward.unlockCatId)) {
+      if (this.save.notifiedUnlockedCats.indexOf(reward.unlockCatId) === -1) {
         this.save.notifiedUnlockedCats.push(reward.unlockCatId);
       }
       unlockedCat = LOUNGE_CATS.find((c) => c.id === reward.unlockCatId) ?? null;
@@ -1706,34 +2270,19 @@ export class GameSessionController {
     recomputeCurrencyBalances(this.save);
     this.persist();
 
-    const parts: string[] = [
-      `免广救场券 +${reward.reviveTickets}`,
-      `小鱼干 +${reward.fishTreats}`,
-    ];
-    if (unlockedSkin) parts.push(`提前解锁【${unlockedSkin.name}】`);
-    if (unlockedCat) parts.push(`解锁限定主子【${unlockedCat.name}】`);
+    const parts: string[] = [`小鱼干 +${reward.fishTreats}`];
+    if (unlockedSkin) parts.push(`限定容器【${unlockedSkin.name}】`);
+    if (unlockedCat) parts.push(`限定主子【${unlockedCat.name}】`);
 
     return {
       ok: true,
       code: check.code,
       rewardTitle: reward.title,
-      reviveTicketsAdded: reward.reviveTickets,
       fishTreatsAdded: reward.fishTreats,
       unlockedSkin,
       unlockedCat,
       message: `已拆开「${reward.title}」：${parts.join('、')}！`,
     };
-  }
-
-  consumeFishTreat(): { consumed: boolean; remaining: number } {
-    this.syncExternalSaveFromStorage();
-    if (this.save.fishTreats <= 0) {
-      return { consumed: false, remaining: 0 };
-    }
-    this.save.spentTreatOps.push(createLedgerOpId('tr'));
-    recomputeCurrencyBalances(this.save);
-    this.persist();
-    return { consumed: true, remaining: this.save.fishTreats };
   }
 
   getActiveChallenge(): ChallengePayload | null {
@@ -1765,7 +2314,10 @@ export class GameSessionController {
     if (payload.kind === 'daily' && payload.dateSeed) {
       this.loadDailyEndgame(payload.dateSeed, { keepChallenge: true });
     } else {
-      this.loadMainLevel(payload.levelNumber ?? 1, { keepChallenge: true });
+      this.loadMainLevel(payload.levelNumber ?? 1, {
+        keepChallenge: true,
+        preserveStreak: true,
+      });
     }
     return { ok: true, payload };
   }

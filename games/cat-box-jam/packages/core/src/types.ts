@@ -95,7 +95,9 @@ export type ContainerSkinId =
   | 'torn_shoebox'
   | 'open_laptop'
   | 'air_fryer'
-  | 'supermarket_bag';
+  | 'supermarket_bag'
+  | 'felt_nest'
+  | 'lucky_pouch';
 
 export interface GameState {
   levelId: string;
@@ -108,6 +110,11 @@ export interface GameState {
   activeBoxIndex: number;
   slots: SlotCat[];
   maxSlots: 5 | 6;
+  /** 零额外纵高临时缓冲槽（上限 2 格，仅主动道具「移出 2 猫」写入；不自动入箱，需玩家手动点击同色直飞入箱） */
+  bufferSlots: SlotCat[];
+  /** 本局已使用「移出 2 猫」次数（单局限用 1 次，独立于死局复活额度） */
+  evacuateUsed: number;
+  maxEvacuate: number;
   status: GameStatus;
   revivesUsed: number;
   maxRevives: number;
@@ -201,6 +208,26 @@ export type GameEvent =
     }
   | {
       type: 'sixth_slot_preunlocked';
+    }
+  | {
+      type: 'tray_evacuated';
+      movedCats: SlotCat[];
+    }
+  | {
+      type: 'buffer_cat_entered_box';
+      catId: string;
+      bufferIndex: number;
+      boxId: string;
+      color: CatBreedId;
+    }
+  | {
+      type: 'buffer_cat_rejected';
+      catId: string;
+      bufferIndex: number;
+      color: CatBreedId;
+    }
+  | {
+      type: 'move_undone';
     }
   | {
       type: 'revived';

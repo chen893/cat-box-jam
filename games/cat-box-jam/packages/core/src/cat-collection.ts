@@ -14,7 +14,8 @@ export type LoungeCatId =
   | 'tortie_cat'
   | 'cream_puff'
   | 'snow_oddeye'
-  | 'lucky_koi';
+  | 'lucky_koi'
+  | 'peach_mochi';
 
 export type LoungeChonkLevel = 'slim' | 'normal' | 'chonk';
 
@@ -32,7 +33,8 @@ export type CoatPatternKind =
   | 'tortie'
   | 'cream'
   | 'white_oddeye'
-  | 'lucky_koi';
+  | 'lucky_koi'
+  | 'peach_mochi';
 
 export interface LoungeCatSpec {
   id: LoungeCatId;
@@ -42,10 +44,14 @@ export interface LoungeCatSpec {
   breed: CatBreedId;
   pattern: CoatPatternKind;
   unlockCompletedLevels: number;
+  /** 7 日驿站迎客签第 7 天限定解锁，不与主线进度冲突 */
+  exclusiveSource?: 'checkin_day7';
   /** 支持通过完成任意每日残局解锁的替代路径 */
   unlockWithDaily?: boolean;
   /** 支持通过好友互助礼盒提前解锁（如 3 位好友解锁限定招财锦鲤） */
   unlockWithShareFriends?: number;
+  /** 撸猫房极轻爱心满心上限（3–5 颗，1 小鱼干 = 1 颗爱心，满心解锁专属印章） */
+  heartsRequired?: number;
   furBaseHex: string;
   furShadowHex: string;
   furAccentHex: string;
@@ -343,8 +349,46 @@ export const LOUNGE_CATS: readonly LoungeCatSpec[] = [
     gagBubbleText: '锦鲤附体，今天把把零翻车！',
     knockBubbleText: '摸一下好运直达 60 关！',
     receiptRemark: '招财锦鲤亲签：鸿运当头特快专递',
+    heartsRequired: 5,
+  },
+  {
+    id: 'peach_mochi',
+    name: '蜜桃奶酥',
+    tagline: '7日签限定 · 粉扑扑的草莓奶盖大福',
+    breed: 'calico',
+    pattern: 'peach_mochi',
+    unlockCompletedLevels: 0,
+    exclusiveSource: 'checkin_day7',
+    heartsRequired: 5,
+    furBaseHex: '#FFF5EE',
+    furShadowHex: '#F3DFD3',
+    furAccentHex: '#F29C8E',
+    furSecondaryHex: '#F7C99E',
+    earInnerHex: '#FF98B0',
+    eyeLeftHex: '#F7B955',
+    eyeRightHex: '#F7B955',
+    swatchPrimaryHex: '#FFF5EE',
+    swatchSecondaryHex: '#F29C8E',
+    swatchTertiaryHex: '#F7C99E',
+    gagBubbleText: '连签 7 天，本喵已熟透成蜜桃大福',
+    knockBubbleText: '轻轻敲，桃味奶盖要晃出来啦！',
+    receiptRemark: '蜜桃奶酥亲签：连签七日甜蜜特快',
   },
 ] as const;
+
+export function getCatHeartsRequired(catId: LoungeCatId): number {
+  const spec = getLoungeCatSpec(catId);
+  if (typeof spec.heartsRequired === 'number') {
+    return spec.heartsRequired;
+  }
+  if (spec.unlockCompletedLevels >= 30 || spec.exclusiveSource) {
+    return 5;
+  }
+  if (spec.unlockCompletedLevels >= 10) {
+    return 4;
+  }
+  return 3;
+}
 
 export const LOUNGE_CHONK_OPTIONS: readonly {
   id: LoungeChonkLevel;
@@ -391,6 +435,7 @@ export function isLoungeCatUnlocked(
 ): boolean {
   if (bonusUnlockedCats.indexOf(catId) !== -1) return true;
   const spec = getLoungeCatSpec(catId);
+  if (spec.exclusiveSource) return false;
   if (completedMainCount >= spec.unlockCompletedLevels) return true;
   if (spec.unlockWithDaily && completedDailyCount > 0) return true;
   return false;
