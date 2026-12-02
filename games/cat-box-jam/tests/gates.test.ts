@@ -66,6 +66,7 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
       /今日每日/,
       /主子/,
       /站长口供/,
+      /步数|几步/,
       /PURR-FECT/i,
       /CLUTCH MASTER/i,
       /[\p{Extended_Pictographic}\u2600-\u27BF]/u,

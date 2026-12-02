@@ -526,6 +526,128 @@ export function renderWxVictoryModal(
   }
 }
 
+export interface WxReceiptModalParams {
+  ctx: CanvasRenderingContext2D;
+  metrics: WxHostMetrics;
+  receiptImage: CanvasImageSource | null;
+  busy: boolean;
+  onShare: () => void;
+  onSaveAlbum: () => void;
+  onClose: () => void;
+}
+
+/**
+ * 微信小游戏局内《猫快递面单》预览弹窗：
+ * 居中完整呈现 3:4 热敏面单（含底部二维码推广回执联），底部配「保存相册」+「分享面单」双操作。
+ */
+export function renderWxReceiptModal(
+  params: WxReceiptModalParams,
+  buttons: HitRect[]
+): void {
+  const { ctx, metrics, receiptImage, busy, onShare, onSaveAlbum, onClose } = params;
+  const w = metrics.windowWidth;
+  const h = metrics.windowHeight;
+  const topBound = metrics.topSafePx + 22;
+  const bottomBound = Math.max(16, metrics.bottomSafePx + 10);
+  const availH = h - topBound - bottomBound;
+  const cardW = Math.min(348, w - 24);
+
+  const headerPad = 30;
+  const sidePad = 14;
+  const footerGap = 12;
+  const btnH = 46;
+  const bottomPad = 14;
+  const chromeH = headerPad + footerGap + btnH + bottomPad;
+
+  const maxPosterW = cardW - sidePad * 2;
+  const maxPosterH = Math.max(220, availH - chromeH);
+  const posterW = Math.floor(Math.min(maxPosterW, maxPosterH * 0.75));
+  const posterH = Math.floor(posterW * (4 / 3));
+
+  const cardH = chromeH + posterH;
+  const cardX = Math.round((w - cardW) * 0.5);
+  const cardY = Math.max(topBound, Math.round((h - cardH) * 0.5));
+
+  drawGameModalFrame(
+    ctx,
+    w,
+    h,
+    cardX,
+    cardY,
+    cardW,
+    cardH,
+    GAME_COPY.modalReceiptTitle,
+    buttons,
+    onClose
+  );
+
+  // 居中 3:4 面单预览画框
+  const posterX = Math.round(cardX + (cardW - posterW) * 0.5);
+  const posterY = cardY + headerPad;
+
+  ctx.save();
+  ctx.fillStyle = '#E5D5BC';
+  ctx.strokeStyle = '#C5AA84';
+  ctx.lineWidth = 1.6;
+  roundRectPath(ctx, posterX, posterY, posterW, posterH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  if (receiptImage) {
+    ctx.save();
+    roundRectPath(ctx, posterX + 1, posterY + 1, posterW - 2, posterH - 2, 11);
+    ctx.clip();
+    ctx.drawImage(receiptImage, posterX + 1, posterY + 1, posterW - 2, posterH - 2);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // 底部双操作行：左「保存相册」(42%) + 右「分享面单」(58% 主视觉)
+  const btnY = posterY + posterH + footerGap;
+  const btnGap = 10;
+  const innerBtnW = cardW - sidePad * 2;
+  const saveW = Math.round((innerBtnW - btnGap) * 0.42);
+  const shareW = innerBtnW - btnGap - saveW;
+
+  const saveBtn: HitRect = {
+    x: cardX + sidePad,
+    y: btnY,
+    w: saveW,
+    h: btnH,
+    action: onSaveAlbum,
+  };
+  const shareBtn: HitRect = {
+    x: saveBtn.x + saveW + btnGap,
+    y: btnY,
+    w: shareW,
+    h: btnH,
+    action: onShare,
+  };
+  if (!busy) {
+    buttons.push(saveBtn, shareBtn);
+  }
+
+  drawTactilePill(ctx, saveBtn.x, saveBtn.y, saveBtn.w, saveBtn.h, 15, 'cream', busy);
+  ctx.fillStyle = WX_INK_DEEP;
+  ctx.font = wxFont(900, 14);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    GAME_COPY.wxSaveReceiptBtn,
+    saveBtn.x + saveBtn.w * 0.5,
+    saveBtn.y + saveBtn.h * 0.5 + 0.5
+  );
+
+  drawTactilePill(ctx, shareBtn.x, shareBtn.y, shareBtn.w, shareBtn.h, 15, 'primary', busy);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = wxFont(900, 15);
+  ctx.fillText(
+    GAME_COPY.wxShareReceiptBtn,
+    shareBtn.x + shareBtn.w * 0.5,
+    shareBtn.y + shareBtn.h * 0.5 + 0.5
+  );
+}
+
 export interface WxDeadEndModalParams {
   ctx: CanvasRenderingContext2D;
   metrics: WxHostMetrics;

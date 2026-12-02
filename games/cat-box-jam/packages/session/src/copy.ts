@@ -57,6 +57,8 @@ export const GAME_COPY = {
   victoryAllClearNext: '玩今日残局',
   victoryCopyChallenge: '复制挑战',
   victorySaveReceipt: '保存面单',
+  wxShareReceiptBtn: '分享面单',
+  wxSaveReceiptBtn: '保存相册',
   victoryCopyChallengeOk: '已复制，发给好友试试这关',
   victoryHelpCopiedOk: '已复制，发给好友帮忙过这关',
   victoryShareFallback: '点右上角转发给好友吧',

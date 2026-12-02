@@ -11,7 +11,10 @@ import {
 import {
   BoardRenderer,
   CatLoungeRenderer,
+  drawCatExpressReceipt,
   PetCatRenderer,
+  RECEIPT_HEIGHT,
+  RECEIPT_WIDTH,
   type BoardCanvasHost,
   type PetArtAssets,
 } from '@cat-box-jam/render';
@@ -32,6 +35,7 @@ import {
 } from './wechat-runtime.ts';
 import {
   createWxBoardHost,
+  exportAndSaveWxReceipt,
   readWxHostMetrics,
   setupWxShareMenu,
   shareOrSaveWxCatPolaroid,
@@ -49,6 +53,7 @@ import { renderWxLevelSelectModal } from './wx-level-select.ts';
 import {
   renderWxContainerModal,
   renderWxDeadEndModal,
+  renderWxReceiptModal,
   renderWxVictoryModal,
 } from './wx-modals.ts';
 import { renderWxPetRoom } from './wx-pet-room.ts';
@@ -229,7 +234,10 @@ export async function bootstrapWechatGame(
   let lastCompositeMs = Date.now();
   let cachedReceiptSessionId = -1;
   let cachedReceiptModel: SessionReceiptModel | null = null;
+  let receiptPreviewOpen = false;
   let receiptShareBusy = false;
+  let receiptPreviewCanvas: ReturnType<WxGameGlobal['createCanvas']> | null = null;
+  let receiptPreviewCacheKey = '';
 
   // 启动即预热小程序太阳码 + 厚涂毛绒撸猫位图
   const wxPetAssets: PetArtAssets = { bg: null, hand: null, cats: {} };
@@ -244,6 +252,7 @@ export async function bootstrapWechatGame(
         if (!img) return;
         img.onload = () => {
           wxMiniProgramCodeImg = img as unknown as CanvasImageSource;
+          receiptPreviewCacheKey = '';
         };
         img.onerror = () => {
           if (fallbackSrc) tryLoadCode(fallbackSrc);
@@ -253,9 +262,43 @@ export async function bootstrapWechatGame(
         // 静默回退预留章
       }
     };
-    tryLoadCode('media/wx_miniprogram_code.png', 'media/wx_miniprogram_code.jpg');
+    tryLoadCode('media/wx_miniprogram_code.jpg', 'media/wx_miniprogram_code.png');
   };
   preloadWxMiniProgramCode();
+
+  const ensureReceiptPreviewImage = (
+    receipt: SessionReceiptModel
+  ): CanvasImageSource | null => {
+    const key = [
+      cachedReceiptSessionId,
+      receipt.level.id,
+      receipt.containerSkin,
+      receipt.stampCatId ?? receipt.featuredCatId ?? '',
+      receipt.stampMaxedHeart ? '1' : '0',
+      wxMiniProgramCodeImg ? 'qr' : 'noqr',
+    ].join('|');
+    if (receiptPreviewCanvas && receiptPreviewCacheKey === key) {
+      return receiptPreviewCanvas as unknown as CanvasImageSource;
+    }
+    try {
+      if (!receiptPreviewCanvas) {
+        receiptPreviewCanvas = api.createCanvas();
+        receiptPreviewCanvas.width = RECEIPT_WIDTH;
+        receiptPreviewCanvas.height = RECEIPT_HEIGHT;
+      }
+      const pCtx = receiptPreviewCanvas.getContext('2d');
+      if (!pCtx) return null;
+      drawCatExpressReceipt(pCtx, {
+        ...receipt,
+        platform: 'wechat-game',
+        miniProgramCodeImage: wxMiniProgramCodeImg,
+      });
+      receiptPreviewCacheKey = key;
+      return receiptPreviewCanvas as unknown as CanvasImageSource;
+    } catch {
+      return null;
+    }
+  };
 
   const ensureWxPetArtLoaded = (): void => {
     if (wxPetArtStarted || typeof api.createImage !== 'function') return;
@@ -309,6 +352,8 @@ export async function bootstrapWechatGame(
     deadEndRetryArmed = false;
     cachedReceiptSessionId = -1;
     cachedReceiptModel = null;
+    receiptPreviewOpen = false;
+    receiptPreviewCacheKey = '';
     receiptShareBusy = false;
     reviveCache.clear();
     terminalOverlay.reset();
@@ -1019,80 +1064,118 @@ export async function bootstrapWechatGame(
         if (snapshot && cachedReceiptSessionId !== session.getSessionId()) {
           cachedReceiptSessionId = session.getSessionId();
           cachedReceiptModel = snapshot.receipt;
+          receiptPreviewCacheKey = '';
         }
-        renderWxVictoryModal(
-          {
-            ctx: screenCtx,
-            metrics,
-            snapshot,
-            activeStampCatId: session.getSelectedStampCatId(),
-            onEquipSkin: (skinId: ContainerSkinId) => {
-              if (session.selectContainerSkin(skinId)) {
-                renderer.setContainerSkin(skinId);
-                loungeRenderer.setContainerSkin(skinId);
-                if (cachedReceiptModel) {
-                  cachedReceiptModel = { ...cachedReceiptModel, containerSkin: skinId };
-                }
-                api.showToast?.({ title: '已换上新容器', icon: 'success' });
-              }
-            },
-            onEquipStampCat: (catId: LoungeCatId) => {
-              if (session.setSelectedStampCatId(catId)) {
-                session.setFeaturedCat(catId);
-                selectedLoungeCatId = catId;
-                loungeRenderer.setCat(catId);
-                if (cachedReceiptModel) {
-                  const heart = session.getCatHeartStatus(catId);
-                  cachedReceiptModel = {
-                    ...cachedReceiptModel,
-                    featuredCatId: catId,
-                    stampCatId: catId,
-                    stampMaxedHeart: heart.maxed,
-                  };
-                }
-                api.showToast?.({ title: '已换上新猫猫印章', icon: 'success' });
-              }
-            },
-            onShareReceipt: () => {
-              if (receiptShareBusy) return;
-              const receiptToShare = cachedReceiptModel ?? snapshot?.receipt;
-              if (!receiptToShare) return;
-              receiptShareBusy = true;
-              const challengeToken = session.buildCurrentChallengeToken('versus');
-              const entranceQuery = challengeToken
-                ? `challenge=${encodeURIComponent(challengeToken)}`
-                : undefined;
-              void shareOrSaveWxReceipt(
-                api,
-                {
-                  ...receiptToShare,
+        const activeReceipt = cachedReceiptModel ?? snapshot?.receipt ?? null;
+
+        if (receiptPreviewOpen && activeReceipt) {
+          renderWxReceiptModal(
+            {
+              ctx: screenCtx,
+              metrics,
+              receiptImage: ensureReceiptPreviewImage(activeReceipt),
+              busy: receiptShareBusy,
+              onShare: () => {
+                if (receiptShareBusy) return;
+                receiptShareBusy = true;
+                const challengeToken = session.buildCurrentChallengeToken('versus');
+                const entranceQuery = challengeToken
+                  ? `challenge=${encodeURIComponent(challengeToken)}`
+                  : undefined;
+                void shareOrSaveWxReceipt(
+                  api,
+                  {
+                    ...activeReceipt,
+                    platform: 'wechat-game',
+                    miniProgramCodeImage: wxMiniProgramCodeImg,
+                  },
+                  entranceQuery
+                ).then(
+                  (outcome) => {
+                    receiptShareBusy = false;
+                    if (outcome === 'failed') {
+                      api.showToast?.({
+                        title: '晒单暂不可用，可点右上角转发战绩',
+                        icon: 'none',
+                      });
+                    }
+                  },
+                  () => {
+                    receiptShareBusy = false;
+                  }
+                );
+              },
+              onSaveAlbum: () => {
+                if (receiptShareBusy) return;
+                receiptShareBusy = true;
+                void exportAndSaveWxReceipt(api, {
+                  ...activeReceipt,
                   platform: 'wechat-game',
                   miniProgramCodeImage: wxMiniProgramCodeImg,
-                },
-                entranceQuery
-              ).then(
-                (outcome) => {
-                  receiptShareBusy = false;
-                  if (outcome === 'failed') {
-                    api.showToast?.({
-                      title: '晒单暂不可用，可点右上角转发战绩',
-                      icon: 'none',
-                    });
+                }).then(
+                  () => {
+                    receiptShareBusy = false;
+                  },
+                  () => {
+                    receiptShareBusy = false;
                   }
-                },
-                () => {
-                  receiptShareBusy = false;
+                );
+              },
+              onClose: () => {
+                receiptPreviewOpen = false;
+              },
+            },
+            activeButtons
+          );
+        } else {
+          renderWxVictoryModal(
+            {
+              ctx: screenCtx,
+              metrics,
+              snapshot,
+              activeStampCatId: session.getSelectedStampCatId(),
+              onEquipSkin: (skinId: ContainerSkinId) => {
+                if (session.selectContainerSkin(skinId)) {
+                  renderer.setContainerSkin(skinId);
+                  loungeRenderer.setContainerSkin(skinId);
+                  if (cachedReceiptModel) {
+                    cachedReceiptModel = { ...cachedReceiptModel, containerSkin: skinId };
+                    receiptPreviewCacheKey = '';
+                  }
+                  api.showToast?.({ title: '已换上新容器', icon: 'success' });
                 }
-              );
+              },
+              onEquipStampCat: (catId: LoungeCatId) => {
+                if (session.setSelectedStampCatId(catId)) {
+                  session.setFeaturedCat(catId);
+                  selectedLoungeCatId = catId;
+                  loungeRenderer.setCat(catId);
+                  if (cachedReceiptModel) {
+                    const heart = session.getCatHeartStatus(catId);
+                    cachedReceiptModel = {
+                      ...cachedReceiptModel,
+                      featuredCatId: catId,
+                      stampCatId: catId,
+                      stampMaxedHeart: heart.maxed,
+                    };
+                    receiptPreviewCacheKey = '';
+                  }
+                  api.showToast?.({ title: '已换上新猫猫印章', icon: 'success' });
+                }
+              },
+              onShareReceipt: () => {
+                if (!activeReceipt) return;
+                receiptPreviewOpen = true;
+              },
+              onNextLevel: () => {
+                session.advanceAfterVictory();
+                resetStageView();
+              },
             },
-            onNextLevel: () => {
-              session.advanceAfterVictory();
-              resetStageView();
-            },
-          },
-          activeButtons
-        );
-        renderer.drawConfettiOverlay(screenCtx, 0, boardOffsetY);
+            activeButtons
+          );
+          renderer.drawConfettiOverlay(screenCtx, 0, boardOffsetY);
+        }
       } else {
         const allChoices = reviveCache.getChoices(
           session.getSessionId(),

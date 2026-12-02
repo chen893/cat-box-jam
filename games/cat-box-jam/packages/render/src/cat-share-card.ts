@@ -111,10 +111,34 @@ function drawSunCodeSlot(
   platform: 'web' | 'xhs' | 'wechat-game',
   mpCodeImg?: CanvasImageSource | null
 ): void {
-  const outerR = 54;
   ctx.save();
 
-  // 外层暖金底托圆盘
+  const codeDim = platform !== 'xhs' ? getSourceDim(mpCodeImg) : null;
+  if (codeDim && mpCodeImg) {
+    // 方形纯白静区托底（同时兼容太阳码与方形二维码，绝不裁切四角定位点）
+    const boxSize = 116;
+    const pad = 6;
+    const bx = Math.round(cx - boxSize * 0.5);
+    const by = Math.round(cy - boxSize * 0.5);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = '#D5BC99';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, bx, by, boxSize, boxSize, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.drawImage(
+      mpCodeImg,
+      bx + pad,
+      by + pad,
+      boxSize - pad * 2,
+      boxSize - pad * 2
+    );
+    ctx.restore();
+    return;
+  }
+
+  // 未配置真实太阳码时画简洁猫头像印记（不画误导扫码的假码）
+  const outerR = 50;
   ctx.fillStyle = '#FFFDF9';
   ctx.strokeStyle = '#D5BC99';
   ctx.lineWidth = 2;
@@ -122,21 +146,6 @@ function drawSunCodeSlot(
   ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-
-  const codeDim = platform !== 'xhs' ? getSourceDim(mpCodeImg) : null;
-  if (codeDim && mpCodeImg) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, outerR - 5, 0, Math.PI * 2);
-    ctx.clip();
-    const size = (outerR - 5) * 2;
-    ctx.drawImage(mpCodeImg, cx - size * 0.5, cy - size * 0.5, size, size);
-    ctx.restore();
-    ctx.restore();
-    return;
-  }
-
-  // 未配置真实太阳码时画简洁猫头像印记（不画误导扫码的放射虚线圈）
   drawLoungeCatAvatar(ctx, catId, cx, cy - 2, 34);
 
   ctx.restore();
