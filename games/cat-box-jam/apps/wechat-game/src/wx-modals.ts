@@ -500,19 +500,14 @@ export interface WxReceiptModalParams {
   receiptImage: CanvasImageSource | null;
   busy: boolean;
   onShare: () => void;
-  onSaveAlbum: () => void;
   onClose: () => void;
 }
 
-/**
- * 微信小游戏局内《猫快递面单》预览弹窗：
- * 居中完整呈现 3:4 热敏面单（含底部二维码推广回执联），底部配「保存相册」+「分享面单」双操作。
- */
 export function renderWxReceiptModal(
   params: WxReceiptModalParams,
   buttons: HitRect[]
 ): void {
-  const { ctx, metrics, receiptImage, busy, onShare, onSaveAlbum, onClose } = params;
+  const { ctx, metrics, receiptImage, busy, onShare, onClose } = params;
   const w = metrics.windowWidth;
   const h = metrics.windowHeight;
   const topBound = metrics.topSafePx + 22;
@@ -570,47 +565,25 @@ export function renderWxReceiptModal(
   }
   ctx.restore();
 
-  // 底部双操作行：左「保存相册」(42%) + 右「分享面单」(58% 主视觉)
   const btnY = posterY + posterH + footerGap;
-  const btnGap = 10;
-  const innerBtnW = cardW - sidePad * 2;
-  const saveW = Math.round((innerBtnW - btnGap) * 0.42);
-  const shareW = innerBtnW - btnGap - saveW;
-
-  const saveBtn: HitRect = {
+  const shareBtn: HitRect = {
     x: cardX + sidePad,
     y: btnY,
-    w: saveW,
-    h: btnH,
-    action: onSaveAlbum,
-  };
-  const shareBtn: HitRect = {
-    x: saveBtn.x + saveW + btnGap,
-    y: btnY,
-    w: shareW,
+    w: cardW - sidePad * 2,
     h: btnH,
     action: onShare,
   };
   if (!busy) {
-    buttons.push(saveBtn, shareBtn);
+    buttons.push(shareBtn);
   }
-
-  drawTactilePill(ctx, saveBtn.x, saveBtn.y, saveBtn.w, saveBtn.h, 15, 'cream', busy);
-  ctx.fillStyle = WX_INK_DEEP;
-  ctx.font = wxFont(900, 14);
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(
-    GAME_COPY.wxSaveReceiptBtn,
-    saveBtn.x + saveBtn.w * 0.5,
-    saveBtn.y + saveBtn.h * 0.5 + 0.5
-  );
 
   drawTactilePill(ctx, shareBtn.x, shareBtn.y, shareBtn.w, shareBtn.h, 15, 'primary', busy);
   ctx.fillStyle = '#FFFFFF';
   ctx.font = wxFont(900, 15);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   ctx.fillText(
-    GAME_COPY.wxShareReceiptBtn,
+    '分享 / 保存面单',
     shareBtn.x + shareBtn.w * 0.5,
     shareBtn.y + shareBtn.h * 0.5 + 0.5
   );

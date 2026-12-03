@@ -310,21 +310,23 @@ export class WxRewardedVideoManager {
   }
 }
 
-/**
- * 启用微信右上角“…”原生转发好友菜单并注册默认分享回调（合规无诱导、基础库缺失时静默降级）
- */
 export function setupWxShareMenu(
   api: WxGameGlobal,
   getSharePayload: () => WxShareAppMessagePayload
-): { menuEnabled: boolean; callbackRegistered: boolean } {
+): {
+  menuEnabled: boolean;
+  callbackRegistered: boolean;
+  timelineRegistered: boolean;
+} {
   let menuEnabled = false;
   let callbackRegistered = false;
+  let timelineRegistered = false;
 
   if (typeof api.showShareMenu === 'function') {
     try {
       api.showShareMenu({
         withShareTicket: false,
-        menus: ['shareAppMessage'],
+        menus: ['shareAppMessage', 'shareTimeline'],
       });
       menuEnabled = true;
     } catch {
@@ -341,7 +343,16 @@ export function setupWxShareMenu(
     }
   }
 
-  return { menuEnabled, callbackRegistered };
+  if (typeof api.onShareTimeline === 'function') {
+    try {
+      api.onShareTimeline(() => getSharePayload());
+      timelineRegistered = true;
+    } catch {
+      timelineRegistered = false;
+    }
+  }
+
+  return { menuEnabled, callbackRegistered, timelineRegistered };
 }
 
 export interface WxRuntimeGuardsHandle {
@@ -481,222 +492,146 @@ export function setupWxRuntimeGuards(
   };
 }
 
-/**
- * 微信小游戏面单导出：在离屏 Canvas 绘制后导出临时 PNG 并保存相册（拒权/失败绝不阻断继续游戏）
- */
-export function exportAndSaveWxReceipt(
+export type WxCatPolaroidShareOutcome =
+  | 'shared'
+  | 'previewed'
+  | 'cancelled'
+  | 'failed';
+export type WxReceiptShareOutcome = WxCatPolaroidShareOutcome;
+
+const posterCanvasCache = new WeakMap<WxGameGlobal, Map<string, WxCanvas>>();
+
+function getOrCreatePosterCanvas(
   api: WxGameGlobal,
-  receipt: ReceiptPosterInput
-): Promise<boolean> {
+  width: number,
+  height: number
+): WxCanvas {
+  let bySize = posterCanvasCache.get(api);
+  if (!bySize) {
+    bySize = new Map<string, WxCanvas>();
+    posterCanvasCache.set(api, bySize);
+  }
+  const key = `${width}x${height}`;
+  let canvas = bySize.get(key);
+  if (!canvas) {
+    canvas = api.createCanvas();
+    bySize.set(key, canvas);
+  }
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  return canvas;
+}
+
+function exportAndSharePoster(
+  api: WxGameGlobal,
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D) => void,
+  entranceQuery?: string
+): Promise<WxCatPolaroidShareOutcome> {
   return new Promise((resolve) => {
     try {
-      const off: WxCanvas = api.createCanvas();
-      off.width = RECEIPT_WIDTH;
-      off.height = RECEIPT_HEIGHT;
+      const off = getOrCreatePosterCanvas(api, width, height);
       const ctx = off.getContext('2d');
       if (!ctx || typeof off.toTempFilePath !== 'function') {
-        resolve(false);
+        resolve('failed');
         return;
       }
-      drawCatExpressReceipt(ctx, receipt);
+      ctx.setTransform?.(1, 0, 0, 1, 0, 0);
+      ctx.clearRect?.(0, 0, width, height);
+      draw(ctx);
       off.toTempFilePath({
         fileType: 'png',
-        destWidth: RECEIPT_WIDTH,
-        destHeight: RECEIPT_HEIGHT,
+        destWidth: width,
+        destHeight: height,
         success: ({ tempFilePath }) => {
-          if (typeof api.saveImageToPhotosAlbum !== 'function') {
-            resolve(false);
-            return;
+          const fallbackPreview = () => {
+            if (typeof api.previewImage !== 'function') {
+              resolve('failed');
+              return;
+            }
+            try {
+              let syncFailed = false;
+              api.previewImage({
+                urls: [tempFilePath],
+                current: tempFilePath,
+                fail: () => {
+                  syncFailed = true;
+                },
+              });
+              if (syncFailed) {
+                resolve('failed');
+                return;
+              }
+              api.showToast?.({ title: '长按图片可保存或转发', icon: 'none' });
+              resolve('previewed');
+            } catch {
+              resolve('failed');
+            }
+          };
+
+          if (typeof api.showShareImageMenu === 'function') {
+            try {
+              api.showShareImageMenu({
+                path: tempFilePath,
+                needShowEntrance: true,
+                ...(entranceQuery ? { entrancePath: `?${entranceQuery}` } : {}),
+                success: () => resolve('shared'),
+                fail: (err) => {
+                  const msg =
+                    typeof (err as { errMsg?: unknown })?.errMsg === 'string'
+                      ? String((err as { errMsg: string }).errMsg)
+                      : '';
+                  if (/cancel/i.test(msg)) {
+                    resolve('cancelled');
+                    return;
+                  }
+                  fallbackPreview();
+                },
+              });
+              return;
+            } catch {
+              fallbackPreview();
+              return;
+            }
           }
-          api.saveImageToPhotosAlbum({
-            filePath: tempFilePath,
-            success: () => {
-              api.showToast?.({ title: '面单已存相册', icon: 'success' });
-              resolve(true);
-            },
-            fail: () => {
-              api.showToast?.({ title: '未获相册权限，可继续下一关', icon: 'none' });
-              resolve(false);
-            },
-          });
+
+          fallbackPreview();
         },
-        fail: () => resolve(false),
+        fail: () => resolve('failed'),
       });
     } catch {
-      resolve(false);
+      resolve('failed');
     }
   });
 }
 
-export type WxCatPolaroidShareOutcome = 'shared' | 'saved' | 'cancelled' | 'failed';
-export type WxReceiptShareOutcome = WxCatPolaroidShareOutcome;
-
-/**
- * 微信小游戏《猫快递面单》三合一晒单/存图：
- * 优先拉起微信官方 wx.showShareImageMenu（一键转发好友附带 ?challenge= 战书入口 / 发朋友圈 / 存相册），
- * 若旧版基础库不支持或原生调用异常则优雅回退至 wx.saveImageToPhotosAlbum，用户主动取消不报失败。
- */
 export function shareOrSaveWxReceipt(
   api: WxGameGlobal,
   receipt: ReceiptPosterInput,
   entranceQuery?: string
 ): Promise<WxReceiptShareOutcome> {
-  return new Promise((resolve) => {
-    try {
-      const off: WxCanvas = api.createCanvas();
-      off.width = RECEIPT_WIDTH;
-      off.height = RECEIPT_HEIGHT;
-      const ctx = off.getContext('2d');
-      if (!ctx || typeof off.toTempFilePath !== 'function') {
-        resolve('failed');
-        return;
-      }
-      drawCatExpressReceipt(ctx, receipt);
-      off.toTempFilePath({
-        fileType: 'png',
-        destWidth: RECEIPT_WIDTH,
-        destHeight: RECEIPT_HEIGHT,
-        success: ({ tempFilePath }) => {
-          const fallbackSave = () => {
-            if (typeof api.saveImageToPhotosAlbum !== 'function') {
-              resolve('failed');
-              return;
-            }
-            try {
-              api.saveImageToPhotosAlbum({
-                filePath: tempFilePath,
-                success: () => {
-                  api.showToast?.({ title: '面单已存相册', icon: 'success' });
-                  resolve('saved');
-                },
-                fail: () => {
-                  api.showToast?.({ title: '未获相册权限，可在右上角转发战绩', icon: 'none' });
-                  resolve('failed');
-                },
-              });
-            } catch {
-              resolve('failed');
-            }
-          };
-
-          if (typeof api.showShareImageMenu === 'function') {
-            try {
-              api.showShareImageMenu({
-                path: tempFilePath,
-                needShowEntrance: true,
-                ...(entranceQuery ? { entrancePath: `?${entranceQuery}` } : {}),
-                success: () => resolve('shared'),
-                fail: (err) => {
-                  const msg =
-                    typeof (err as { errMsg?: unknown })?.errMsg === 'string'
-                      ? String((err as { errMsg: string }).errMsg)
-                      : '';
-                  if (/cancel/i.test(msg)) {
-                    resolve('cancelled');
-                    return;
-                  }
-                  fallbackSave();
-                },
-              });
-              return;
-            } catch {
-              fallbackSave();
-              return;
-            }
-          }
-
-          fallbackSave();
-        },
-        fail: () => resolve('failed'),
-      });
-    } catch {
-      resolve('failed');
-    }
-  });
+  return exportAndSharePoster(
+    api,
+    RECEIPT_WIDTH,
+    RECEIPT_HEIGHT,
+    (ctx) => drawCatExpressReceipt(ctx, receipt),
+    entranceQuery
+  );
 }
 
-/**
- * 微信小游戏《云吸猫拍立得》分享/保存：
- * 优先拉起微信官方 wx.showShareImageMenu（支持一键转发微信好友附带 ?cat= 直达入口、发朋友圈或存相册）；
- * 若旧版基础库不支持或原生调用异常则优雅回退至 wx.saveImageToPhotosAlbum，取消不报失败。
- */
 export function shareOrSaveWxCatPolaroid(
   api: WxGameGlobal,
   cardInput: CatPolaroidCardInput,
   entranceQuery?: string
 ): Promise<WxCatPolaroidShareOutcome> {
-  return new Promise((resolve) => {
-    try {
-      const off: WxCanvas = api.createCanvas();
-      off.width = CAT_CARD_WIDTH;
-      off.height = CAT_CARD_HEIGHT;
-      const ctx = off.getContext('2d');
-      if (!ctx || typeof off.toTempFilePath !== 'function') {
-        resolve('failed');
-        return;
-      }
-      drawCatPolaroidCard(ctx, cardInput);
-      off.toTempFilePath({
-        fileType: 'png',
-        destWidth: CAT_CARD_WIDTH,
-        destHeight: CAT_CARD_HEIGHT,
-        success: ({ tempFilePath }) => {
-          const fallbackSave = () => {
-            if (typeof api.saveImageToPhotosAlbum !== 'function') {
-              resolve('failed');
-              return;
-            }
-            try {
-              api.saveImageToPhotosAlbum({
-                filePath: tempFilePath,
-                success: () => {
-                  api.showToast?.({ title: '拍立得已存相册', icon: 'success' });
-                  resolve('saved');
-                },
-                fail: () => {
-                  api.showToast?.({ title: '未获相册权限，可在右上角转发分享', icon: 'none' });
-                  resolve('failed');
-                },
-              });
-            } catch {
-              resolve('failed');
-            }
-          };
-
-          if (typeof api.showShareImageMenu === 'function') {
-            try {
-              api.showShareImageMenu({
-                path: tempFilePath,
-                needShowEntrance: true,
-                ...(entranceQuery ? { entrancePath: `?${entranceQuery}` } : {}),
-                success: () => resolve('shared'),
-                fail: (err) => {
-                  const msg =
-                    typeof (err as { errMsg?: unknown })?.errMsg === 'string'
-                      ? String((err as { errMsg: string }).errMsg)
-                      : '';
-                  if (/cancel/i.test(msg)) {
-                    resolve('cancelled');
-                    return;
-                  }
-                  fallbackSave();
-                },
-              });
-              return;
-            } catch {
-              fallbackSave();
-              return;
-            }
-          }
-
-          fallbackSave();
-        },
-        fail: () => resolve('failed'),
-      });
-    } catch {
-      resolve('failed');
-    }
-  });
+  return exportAndSharePoster(
+    api,
+    CAT_CARD_WIDTH,
+    CAT_CARD_HEIGHT,
+    (ctx) => drawCatPolaroidCard(ctx, cardInput),
+    entranceQuery
+  );
 }
 
 /**

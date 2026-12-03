@@ -37,7 +37,6 @@ import {
 } from './wechat-runtime.ts';
 import {
   createWxBoardHost,
-  exportAndSaveWxReceipt,
   logWxRuntimeError,
   readWxHostMetrics,
   setupWxRuntimeGuards,
@@ -1180,22 +1179,6 @@ export async function bootstrapWechatGame(
                         icon: 'none',
                       });
                     }
-                  },
-                  () => {
-                    receiptShareBusy = false;
-                  }
-                );
-              },
-              onSaveAlbum: () => {
-                if (receiptShareBusy) return;
-                receiptShareBusy = true;
-                void exportAndSaveWxReceipt(api, {
-                  ...activeReceipt,
-                  platform: 'wechat-game',
-                  miniProgramCodeImage: wxMiniProgramCodeImg,
-                }).then(
-                  () => {
-                    receiptShareBusy = false;
                   },
                   () => {
                     receiptShareBusy = false;

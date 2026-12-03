@@ -174,8 +174,9 @@ export interface WxGameGlobal {
   offAudioInterruptionEnd?(cb: () => void): void;
   createRewardedVideoAd?(opts: { adUnitId: string }): WxRewardedVideoAd;
   createWebAudioContext?(): WxWebAudioContext;
-  saveImageToPhotosAlbum?(opts: {
-    filePath: string;
+  previewImage?(opts: {
+    urls: string[];
+    current?: string;
     success?: () => void;
     fail?: (err: unknown) => void;
   }): void;
@@ -190,6 +191,7 @@ export interface WxGameGlobal {
   showModal?(opts: WxShowModalOptions): void;
   showShareMenu?(opts?: WxShowShareMenuOptions): void;
   onShareAppMessage?(cb: () => WxShareAppMessagePayload): void;
+  onShareTimeline?(cb: () => WxShareAppMessagePayload): void;
   shareAppMessage?(opts: WxShareAppMessagePayload): void;
   getLaunchOptionsSync?(): { query?: Record<string, string> };
   getUpdateManager?(): WxUpdateManager;
