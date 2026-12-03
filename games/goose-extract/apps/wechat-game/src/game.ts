@@ -7,9 +7,15 @@ import {
   createRollingOpIdGenerator,
 } from '@goose-extract/session';
 import {
+  WxRuntimeMonitors,
   createWxAudioPlatform,
   createWxRenderPlatform,
   createWxStorageAdapter,
+  ensureWxCanvasEventShim,
+  ensureWxGlobalAnimationShim,
+  logWxRuntimeError,
+  readWxEnvInfo,
+  resolveWxGlobalRoot,
   type WxMinigameApi,
   type WxTouch,
   type WxTouchEvent,
@@ -64,6 +70,7 @@ export interface WechatGameRuntime {
   readonly session: GooseSessionController;
   readonly audio: GooseAudioEngine;
   readonly hud: WxHudCanvas;
+  readonly monitors: WxRuntimeMonitors;
   stepFrame(dt: number): void;
   handleTouchStart(touches: readonly WxTouch[], changedTouches?: readonly WxTouch[]): void;
   handleTouchMove(touches: readonly WxTouch[], changedTouches?: readonly WxTouch[]): void;
@@ -272,7 +279,8 @@ export function createWechatGameRuntime(
       ? wxApi.getMenuButtonBoundingClientRect()
       : null;
 
-  const mainCanvas = wxApi.createCanvas();
+  ensureWxGlobalAnimationShim(wxApi);
+  const mainCanvas = ensureWxCanvasEventShim(wxApi.createCanvas());
   mainCanvas.width = Math.floor(metrics.width * metrics.dpr);
   mainCanvas.height = Math.floor(metrics.height * metrics.dpr);
 
@@ -299,6 +307,9 @@ export function createWechatGameRuntime(
     menuRect,
   );
   renderer.setHudOverlayCanvas(hud.getCanvas());
+  const monitors = new WxRuntimeMonitors(wxApi, {
+    isInRaid: () => session.getScreen() === 'raid',
+  });
 
   let disposed = false;
   let rafId: number | null = null;
@@ -871,6 +882,7 @@ export function createWechatGameRuntime(
       renderer.sync(session.getWorld().getSnapshot(), [], 0);
     }
     renderHud(true);
+    monitors.tryApplyIfSafe(session.getScreen() === 'raid');
   }
 
   function handleTouchStart(
@@ -1394,9 +1406,9 @@ export function createWechatGameRuntime(
     renderer.sync(snapAfter, events, safeDt);
     renderHud();
     renderer.render();
+    monitors.tryApplyIfSafe(session.getScreen() === 'raid');
   }
 
-  // Bind WeChat native touch & lifecycle listeners
   const onTouchStartListener = (ev: WxTouchEvent): void => {
     handleTouchStart(ev.touches ?? [], ev.changedTouches ?? ev.touches ?? []);
   };
@@ -1418,12 +1430,16 @@ export function createWechatGameRuntime(
     syncOverlayGeneration();
     renderHud(true);
   };
+  const onShowListener = (): void => {
+    if (disposed) return;
+    monitors.tryApplyIfSafe(session.getScreen() === 'raid');
+  };
   const onWindowResizeListener = (res: WxWindowResizeEvent): void => {
     if (disposed) return;
-    const nextMetrics = renderPlatform.getViewportMetrics();
-    const nextW = Math.max(320, Math.floor(res.windowWidth || nextMetrics.width));
-    const nextH = Math.max(240, Math.floor(res.windowHeight || nextMetrics.height));
-    const nextDpr = nextMetrics.dpr;
+    const nextEnv = readWxEnvInfo(wxApi);
+    const nextW = Math.max(320, Math.floor(res.windowWidth || nextEnv.windowWidth));
+    const nextH = Math.max(240, Math.floor(res.windowHeight || nextEnv.windowHeight));
+    const nextDpr = Math.max(1, Math.min(nextEnv.pixelRatio || 1, 2));
     const nextMenuRect =
       typeof wxApi.getMenuButtonBoundingClientRect === 'function'
         ? wxApi.getMenuButtonBoundingClientRect()
@@ -1441,51 +1457,69 @@ export function createWechatGameRuntime(
   wxApi.onTouchEnd(onTouchEndListener);
   wxApi.onTouchCancel(onTouchCancelListener);
   wxApi.onHide(onHideListener);
+  wxApi.onShow(onShowListener);
   wxApi.onWindowResize?.(onWindowResizeListener);
 
-  // Cold-start first frame draw (M4: HUD offscreen canvas & WebGL frame ready immediately; R-P0-1: zero 2D emblem PNG)
   const initialSnap = session.getWorld().getSnapshot();
   renderer.sync(initialSnap, [], 0);
   renderHud(true);
   renderer.render();
 
-  // Start rAF loop on real MiniGame host unless explicitly disabled
   const shouldStartLoop = options.autoStartLoop ?? !headless;
-  const globalRaf = (globalThis as Record<string, unknown>)['requestAnimationFrame'] as
-    | ((cb: (t: number) => void) => number)
-    | undefined;
+  const globalRoot = resolveWxGlobalRoot();
+  const globalRaf = globalRoot
+    ? (globalRoot['requestAnimationFrame'] as ((cb: (t: number) => void) => number) | undefined)
+    : undefined;
+  const globalCancelRaf = globalRoot
+    ? (globalRoot['cancelAnimationFrame'] as ((id: number) => void) | undefined)
+    : undefined;
   const reqAnim =
     typeof wxApi.requestAnimationFrame === 'function'
       ? (cb: (t: number) => void) => wxApi.requestAnimationFrame!(cb)
       : typeof globalRaf === 'function'
         ? (cb: (t: number) => void) => globalRaf(cb)
         : null;
+  const cancelAnim =
+    typeof wxApi.cancelAnimationFrame === 'function'
+      ? (id: number) => wxApi.cancelAnimationFrame!(id)
+      : typeof globalCancelRaf === 'function'
+        ? (id: number) => globalCancelRaf(id)
+        : null;
 
   if (shouldStartLoop && reqAnim !== null) {
     const tick = (now: number): void => {
       if (disposed) return;
+      rafId = reqAnim(tick);
       const dtSec = Math.max(0, Math.min(0.05, (now - lastFrameMs) / 1000));
       lastFrameMs = now;
-      stepFrame(dtSec);
-      rafId = reqAnim(tick);
+      try {
+        stepFrame(dtSec);
+      } catch (err) {
+        monitors.reportError('raf.stepFrame', err);
+      }
     };
     rafId = reqAnim(tick);
   }
 
+  let runtimeRef: WechatGameRuntime | null = null;
+
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    if (activeRuntime !== null && activeRuntime === runtimeRef) {
+      activeRuntime = null;
+    }
     if (rafId !== null) {
-      if (typeof wxApi.cancelAnimationFrame === 'function') {
-        wxApi.cancelAnimationFrame(rafId);
-      }
+      cancelAnim?.(rafId);
       rafId = null;
     }
+    monitors.dispose();
     wxApi.offTouchStart?.(onTouchStartListener);
     wxApi.offTouchMove?.(onTouchMoveListener);
     wxApi.offTouchEnd?.(onTouchEndListener);
     wxApi.offTouchCancel?.(onTouchCancelListener);
     wxApi.offHide?.(onHideListener);
+    wxApi.offShow?.(onShowListener);
     wxApi.offWindowResize?.(onWindowResizeListener);
     renderer.setHudOverlayCanvas(null);
     hud.dispose();
@@ -1493,10 +1527,11 @@ export function createWechatGameRuntime(
     renderer.dispose();
   }
 
-  return {
+  runtimeRef = {
     session,
     audio,
     hud,
+    monitors,
     stepFrame,
     handleTouchStart,
     handleTouchMove,
@@ -1506,6 +1541,7 @@ export function createWechatGameRuntime(
     isMinimapOpen: () => minimapOpen,
     dispose,
   };
+  return runtimeRef;
 }
 
 let activeRuntime: WechatGameRuntime | null = null;
@@ -1514,25 +1550,37 @@ export function bootWechatGame(): WechatGameRuntime | null {
   if (activeRuntime !== null) {
     return activeRuntime;
   }
-  const g = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
+  const g = resolveWxGlobalRoot();
   const maybeWx = g ? (g['wx'] as WxMinigameApi | undefined) : undefined;
   if (
     maybeWx &&
     typeof maybeWx.createCanvas === 'function' &&
-    typeof maybeWx.getSystemInfoSync === 'function'
+    (typeof maybeWx.getWindowInfo === 'function' ||
+      typeof maybeWx.getSystemInfoSync === 'function')
   ) {
-    activeRuntime = createWechatGameRuntime(maybeWx);
-    return activeRuntime;
+    try {
+      activeRuntime = createWechatGameRuntime(maybeWx);
+      return activeRuntime;
+    } catch (err) {
+      logWxRuntimeError(maybeWx, 'bootWechatGame', err);
+      return null;
+    }
   }
   return null;
 }
 
-// Auto-boot ONLY inside a live WeChat MiniGame runtime (zero DOM references)
 (() => {
-  const g = typeof globalThis !== 'undefined' ? (globalThis as Record<string, unknown>) : null;
-  const proc = g ? (g['process'] as { env?: Record<string, unknown> } | undefined) : undefined;
-  const isTestEnv = Boolean(proc && proc.env && (proc.env['VITEST'] || proc.env['NODE_ENV'] === 'test'));
-  if (!isTestEnv) {
-    bootWechatGame();
+  const g = resolveWxGlobalRoot();
+  const maybeWx = g ? (g['wx'] as WxMinigameApi | undefined) : undefined;
+  try {
+    const proc = g ? (g['process'] as { env?: Record<string, unknown> } | undefined) : undefined;
+    const isTestEnv = Boolean(
+      proc && proc.env && (proc.env['VITEST'] || proc.env['NODE_ENV'] === 'test'),
+    );
+    if (!isTestEnv) {
+      bootWechatGame();
+    }
+  } catch (err) {
+    logWxRuntimeError(maybeWx, 'autoBoot', err);
   }
 })();
