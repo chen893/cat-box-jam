@@ -1575,4 +1575,96 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
   });
+
+  it('冷启动按需懒加载撸猫位图：启动仅预载太阳码，进入撸猫房时才解码 9 张撸猫图层', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const loadedSrcs: string[] = [];
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 40 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      createImage: () => {
+        let currentSrc = '';
+        return {
+          width: 480,
+          height: 480,
+          get src() {
+            return currentSrc;
+          },
+          set src(val: string) {
+            currentSrc = val;
+            loadedSrcs.push(val);
+          },
+        };
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+    });
+
+    const flushFrame = (now = 4000) => {
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi);
+      flushFrame(4016);
+      expect(loadedSrcs).toEqual(['media/wx_miniprogram_code.jpg']);
+
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      const navSpan = Math.min(316, metrics.windowWidth - 28);
+      const slotW = navSpan / 4;
+      const navLeft = (metrics.windowWidth - navSpan) * 0.5;
+      const petRoomCx = navLeft + slotW * 3.5;
+
+      onTouchStartCb!({
+        touches: [{ clientX: petRoomCx, clientY: homeLayout.navY + 24 }],
+      });
+      flushFrame(4032);
+      expect(loadedSrcs.filter((s) => s.startsWith('media/pet_'))).toHaveLength(9);
+
+      handle.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
 });

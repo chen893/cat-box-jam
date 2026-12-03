@@ -267,7 +267,6 @@ export async function bootstrapWechatGame(
   let receiptPreviewCanvas: ReturnType<WxGameGlobal['createCanvas']> | null = null;
   let receiptPreviewCacheKey = '';
 
-  // 启动即预热小程序太阳码 + 厚涂毛绒撸猫位图
   const wxPetAssets: PetArtAssets = { bg: null, hand: null, cats: {} };
   let wxMiniProgramCodeImg: CanvasImageSource | null = null;
   let wxPetArtStarted = false;
@@ -363,7 +362,6 @@ export async function bootstrapWechatGame(
       });
     }
   };
-  ensureWxPetArtLoaded();
 
   const resetStageView = (): void => {
     activeModal = 'none';
