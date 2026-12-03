@@ -1,11 +1,11 @@
 import {
   BREED_META,
-  canPreUnlockSixthSlot,
   checkForwardRayBlock,
+  findMatchingDockIndex,
   getCatCells,
   getDirectionDelta,
+  getDockInspectInfo,
   hashSeed,
-  isWarningState,
   type CatBreedId,
   type CatLength,
   type ContainerSkinId,
@@ -19,9 +19,8 @@ import {
   drawCatContainerBox,
   drawComicVectorFx,
   drawDivingCatButtWithPinkPaws,
-  drawMysteryBlindBox,
   drawOrientedTrueCat,
-  drawVectorGuideHand,
+  drawVestIcon,
   roundRectPath,
 } from './cat-art.ts';
 import type { BoardCanvasHost, CanvasLike } from './host-types.ts';
@@ -32,7 +31,7 @@ function createDomBoardHost(canvas: HTMLCanvasElement): BoardCanvasHost {
       const rect = canvas.getBoundingClientRect();
       return {
         width: rect.width || 375,
-        height: rect.height || 580,
+        height: rect.height || 560,
       };
     },
     getDevicePixelRatio: () =>
@@ -68,8 +67,6 @@ function createDomBoardHost(canvas: HTMLCanvasElement): BoardCanvasHost {
 }
 
 const MAX_PARTICLES = 64;
-const MAX_SEALING_ANIMS = 4;
-const ROLLER_TICK_STEP_PX = 18;
 const CONFETTI_COLORS = [
   '#F59E0B',
   '#F97316',
@@ -96,14 +93,19 @@ interface Particle {
   vrot: number;
 }
 
+interface RectBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const BLOCKER_HIGHLIGHT_MS = 1_100;
+
 interface BumpAnim {
   catId: string;
   direction: Direction;
-  startTimeMs: number;
-  durationMs: number;
-}
-
-interface PulseFxTimer {
+  blockerCatId?: string;
   startTimeMs: number;
   durationMs: number;
 }
@@ -117,9 +119,9 @@ interface FlyingCatAnim {
   fromY: number;
   toX: number;
   toY: number;
+  dockIndex: number;
   startTimeMs: number;
   durationMs: number;
-  skipWiggle?: boolean;
 }
 
 interface DivingButtAnim {
@@ -131,282 +133,216 @@ interface DivingButtAnim {
 }
 
 interface SealingBoxAnim {
-  color: CatBreedId;
-  capacity: number;
+  breed: CatBreedId;
+  capacity: 2 | 4;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
   startTimeMs: number;
   durationMs: number;
 }
 
-interface ConveyorSlideAnim {
-  startTimeMs: number;
-  durationMs: number;
-  lastProgress: number;
-}
-
-interface BoardShakeAnim {
-  dx: number;
-  dy: number;
-  amplitudePx: number;
-  startTimeMs: number;
-  durationMs: number;
-}
-
-interface ComboPopupAnim {
-  comboCount: number;
-  startTimeMs: number;
-  durationMs: number;
-}
-
-interface DispatchBannerAnim {
-  title: string;
-  badgeLabel: string;
-  accentHex: string;
-  startTimeMs: number;
-  fadeOutStartMs: number;
-  endTimeMs: number;
-}
-
-interface ClutchBadgeAnim {
-  startTimeMs: number;
-  durationMs: number;
-}
-
-interface ComicFxAnim {
-  kind: 'anger_vein' | 'wake_spark' | 'peek_star';
+interface StartleRingAnim {
+  catId: string;
   x: number;
   y: number;
   startTimeMs: number;
   durationMs: number;
 }
 
+interface DockBounceAnim {
+  dockIndex: number;
+  startTimeMs: number;
+  durationMs: number;
+}
+
+interface VictoryCelebrationAnim {
+  startTimeMs: number;
+  durationMs: number;
+  fishTreatsEarned: number | null;
+}
+
 export interface TutorialGuideTarget {
-  catId: string;
-  destination: 'box' | 'slot';
-  slotIndex?: number;
-  bufferIndex?: number;
-  badgeText?: string;
+  source?: 'lv1_onboarding' | 'manual_hint';
+  moveType: 'box' | 'cat';
+  candidateIndex?: number;
+  boxId?: string;
+  catId?: string;
+  targetDockIndex?: number;
+  targetSeatIndex?: number;
+  startledTimidCatIds?: string[];
+  spotlightAlpha?: number;
+  badgeText: string;
 }
 
 export interface MechanicHintBanner {
-  kind: 'sleep' | 'tunnel' | 'paper_bag' | 'taped' | 'blind_conveyor' | 'crux';
+  kind: 'two_docks' | 'two_docks_last_slot' | 'timid' | 'crux';
   text: string;
 }
 
 export interface StageLayoutMetrics {
-  cssWidth: number;
-  cssHeight: number;
-  dpr: number;
-  conveyorRect: { x: number; y: number; w: number; h: number };
-  activeBoxRect: { x: number; y: number; w: number; h: number };
-  /** 传送带右侧零额外纵高 2 格临时缓冲槽热区（仅 bufferSlots 非空时亮起响应点击） */
-  bufferRects: Array<{ x: number; y: number; w: number; h: number }>;
-  slotsRect: { x: number; y: number; w: number; h: number };
-  slotBoxes: Array<{ x: number; y: number; w: number; h: number }>;
-  boardRect: { x: number; y: number; w: number; h: number };
+  width: number;
+  height: number;
+  shelfRect: RectBox;
+  candidateRects: RectBox[];
+  reserveBtnRect: RectBox | null;
+  docksRect: RectBox;
+  dockRects: RectBox[];
+  gapCenterY: number;
+  boardRect: RectBox;
   cellSize: number;
   gridOriginX: number;
   gridOriginY: number;
 }
 
-function easeOutBack(t: number): number {
-  const c1 = 1.15;
-  const c3 = c1 + 1;
-  const x = t - 1;
-  return 1 + c3 * x * x * x + c1 * x * x;
-}
-
-function easeOutCubic(t: number): number {
-  const inv = 1 - t;
-  return 1 - inv * inv * inv;
-}
-
-function createEmptyParticle(): Particle {
-  return {
-    active: false,
-    kind: 'puff',
-    x: 0,
-    y: 0,
-    vx: 0,
-    vy: 0,
-    size: 4,
-    color: '#FFF8EC',
-    life: 0,
-    maxLife: 0.2,
-    rot: 0,
-    vrot: 0,
-  };
-}
-
+/**
+ * 《猫猫钻纸箱》2.0 跨端 Canvas 2D 渲染器：
+ * 顶部三选箱货架（带圆孔座位数与余箱堆叠）+ 中间双/三打包台（探头猫与封箱贴胶带）+ 满屏手绘真猫盘面。
+ */
 export class BoardRenderer {
   private readonly canvas: CanvasLike;
   private readonly host: BoardCanvasHost;
   private readonly ctx: CanvasRenderingContext2D;
   private state: GameState | null = null;
   private containerSkin: ContainerSkinId = 'standard_carton';
+  private layout: StageLayoutMetrics | null = null;
+  private dpr = 1;
+
+  private bgCache: CanvasLike | null = null;
+  private bgCacheKey = '';
+
+  private readonly particles: Particle[] = [];
+  private readonly bumpAnims: BumpAnim[] = [];
+  private readonly flyingAnims: FlyingCatAnim[] = [];
+  private readonly divingButtAnims: DivingButtAnim[] = [];
+  private readonly sealingAnims: SealingBoxAnim[] = [];
+  private readonly startleRings: StartleRingAnim[] = [];
+  private readonly dockBounces: DockBounceAnim[] = [];
+  private victoryCelebration: VictoryCelebrationAnim | null = null;
+
+  private readyPlayableCatIds = new Set<string>();
   private tutorialTarget: TutorialGuideTarget | null = null;
   private mechanicBanner: MechanicHintBanner | null = null;
   private challengeBannerText: string | null = null;
-  private layout: StageLayoutMetrics | null = null;
-  private rafId = 0;
-
-  // 普通离屏画布静态底盘缓存（禁 OffscreenCanvas；若宿主创建失败自动回退主屏直绘）
-  private staticBgCanvas: CanvasLike | null = null;
-  private staticBgCacheKey = '';
-
-  private lastLevelId: string | null = null;
-  private lastFrameTimeMs = 0;
-  private unsubscribeVisibility: (() => void) | null = null;
-
-  private bumpAnims = new Map<string, BumpAnim>();
-  private sleepShakeAnims = new Map<string, PulseFxTimer>();
-  private tunnelTapAnims = new Map<string, PulseFxTimer>();
-  private sixthSlotShake: PulseFxTimer | null = null;
   private transientPill: { text: string; untilMs: number } | null = null;
-  private dispatchBanner: DispatchBannerAnim | null = null;
-  private clutchBadge: ClutchBadgeAnim | null = null;
-  private comboPopup: ComboPopupAnim | null = null;
+  private inspectedDockIndex: number | null = null;
+  private reserveDrawerOpen = false;
+  private rejectDockShakeUntilMs = 0;
 
-  private flyingAnims: FlyingCatAnim[] = [];
-  private divingAnims: DivingButtAnim[] = [];
-  private sealingAnims: SealingBoxAnim[] = [];
-  private conveyorSlideAnim: ConveyorSlideAnim | null = null;
-  private conveyorRollerPhasePx = 0;
-  private boxSquashAnim: PulseFxTimer | null = null;
-  private boardShakeAnim: BoardShakeAnim | null = null;
-  private comicFxAnims: ComicFxAnim[] = [];
-  private safeRescueCatIds = new Set<string>();
-  private clearPlayableCatIds = new Set<string>();
-  private bufferShakeAnims = new Map<number, PulseFxTimer>();
-  private victoryCelebration: {
-    startTimeMs: number;
-    durationMs: number;
-    fishTreatsEarned: number;
-  } | null = null;
-
-  // 零 GC 固定容量粒子池（64 槽位预分配）
-  private readonly particles: Particle[] = Array.from(
-    { length: MAX_PARTICLES },
-    createEmptyParticle
-  );
-  private particleCursor = 0;
-
-  private readonly handleVisibilityChange = (): void => {
-    if (!this.host.isHidden()) {
-      this.resetFrameClock();
-      if (this.state) {
-        this.renderFrame(this.host.now());
-      }
-    }
-  };
-
-  /**
-   * 重置内部帧时钟（供外层自管理渲染循环的宿主在切回前台时调用，避免首帧粒子时间步长跳变）
-   */
-  resetFrameClock(): void {
-    this.lastFrameTimeMs = 0;
-  }
-
-  /**
-   * 返回当前正在进行的收尾过渡动画（猫飞行、入箱翘臀、封箱）的最晚结束时间戳；无活动动画时返回 0。
-   */
-  getFinishingAnimEndTimeMs(nowMs = this.host.now()): number {
-    let maxEnd = 0;
-    for (let i = 0; i < this.flyingAnims.length; i++) {
-      const end = this.flyingAnims[i]!.startTimeMs + this.flyingAnims[i]!.durationMs;
-      if (end > nowMs && end > maxEnd) maxEnd = end;
-    }
-    for (let i = 0; i < this.divingAnims.length; i++) {
-      const end = this.divingAnims[i]!.startTimeMs + this.divingAnims[i]!.durationMs;
-      if (end > nowMs && end > maxEnd) maxEnd = end;
-    }
-    for (let i = 0; i < this.sealingAnims.length; i++) {
-      const end = this.sealingAnims[i]!.startTimeMs + this.sealingAnims[i]!.durationMs;
-      if (end > nowMs && end > maxEnd) maxEnd = end;
-    }
-    if (this.victoryCelebration) {
-      const end = this.victoryCelebration.startTimeMs + this.victoryCelebration.durationMs;
-      if (end > nowMs && end > maxEnd) maxEnd = end;
-    }
-    return maxEnd;
-  }
-
-  /**
-   * 将当前存活的胜利彩带粒子叠加绘制到指定画布（例如微信壳终局弹窗上方，避免彩带被遮罩压暗或遮挡）
-   */
-  drawConfettiOverlay(
-    targetCtx: CanvasRenderingContext2D,
-    offsetX = 0,
-    offsetY = 0
-  ): void {
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      const p = this.particles[i]!;
-      if (!p.active || p.kind !== 'confetti') continue;
-
-      const t = p.life / p.maxLife;
-      const alpha = t > 0.72 ? Math.max(0, 1 - (t - 0.72) / 0.28) : 1;
-      const flipY = Math.cos(p.rot * 1.4);
-      targetCtx.save();
-      targetCtx.globalAlpha = alpha;
-      targetCtx.translate(offsetX + p.x, offsetY + p.y);
-      targetCtx.rotate(p.rot);
-      targetCtx.scale(1, Math.abs(flipY) < 0.18 ? 0.18 : flipY);
-      targetCtx.fillStyle = p.color;
-      targetCtx.fillRect(-p.size, -p.size * 0.48, p.size * 2, p.size * 0.96);
-      targetCtx.restore();
-    }
-  }
+  private rafId: number | null = null;
+  private lastFrameTimeMs = 0;
+  private detachVisibilityListener: (() => void) | null = null;
 
   constructor(canvas: CanvasLike, host?: BoardCanvasHost) {
     this.canvas = canvas;
     this.host = host ?? createDomBoardHost(canvas as HTMLCanvasElement);
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('Canvas 2D context unavailable');
+      throw new Error('Failed to acquire 2D canvas context');
     }
     this.ctx = ctx;
+
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.particles.push({
+        active: false,
+        kind: 'puff',
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        size: 4,
+        color: '#FFFFFF',
+        life: 0,
+        maxLife: 1,
+        rot: 0,
+        vrot: 0,
+      });
+    }
+    this.resize();
+  }
+
+  resetFrameClock(): void {
+    this.lastFrameTimeMs = 0;
+  }
+
+  getFinishingAnimEndTimeMs(nowMs = this.host.now()): number {
+    let maxEnd = nowMs;
+    for (let i = 0; i < this.flyingAnims.length; i++) {
+      const a = this.flyingAnims[i]!;
+      const end = a.startTimeMs + a.durationMs;
+      if (end > maxEnd) maxEnd = end;
+    }
+    for (let i = 0; i < this.sealingAnims.length; i++) {
+      const a = this.sealingAnims[i]!;
+      const end = a.startTimeMs + a.durationMs;
+      if (end > maxEnd) maxEnd = end;
+    }
+    return maxEnd;
+  }
+
+  drawConfettiOverlay(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    if (this.lastFrameTimeMs <= 0) this.lastFrameTimeMs = nowMs;
+    const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTimeMs) / 1000));
+    this.lastFrameTimeMs = nowMs;
+    this.updateParticles(dtSec);
+    this.renderParticles(ctx, true);
   }
 
   setState(state: GameState, options?: { resetFx?: boolean }): void {
-    const isLevelSwitchOrReset =
-      Boolean(options?.resetFx) || this.lastLevelId !== state.levelId;
+    const prevLevelId = this.state?.levelId;
+    const prevMaxDocks = this.state?.maxDocks;
+    const prevReserveLen = this.state?.reserve.length ?? 0;
+    const prevCandLen = this.state?.candidates.length ?? 0;
+    this.state = state;
+    this.refreshReadyPlayableSet();
 
-    if (isLevelSwitchOrReset) {
-      this.resetTransientFx();
+    if (this.inspectedDockIndex !== null && !state.docks[this.inspectedDockIndex]) {
+      this.inspectedDockIndex = null;
     }
 
-    this.lastLevelId = state.levelId;
-    this.state = state;
-    this.recomputeSafeRescueCats(state);
-    this.recomputeLayout();
-    this.renderFrame(this.host.now(), true);
+    if (options?.resetFx || prevLevelId !== state.levelId) {
+      this.bumpAnims.length = 0;
+      this.flyingAnims.length = 0;
+      this.divingButtAnims.length = 0;
+      this.sealingAnims.length = 0;
+      this.startleRings.length = 0;
+      this.dockBounces.length = 0;
+      this.victoryCelebration = null;
+      this.inspectedDockIndex = null;
+      this.reserveDrawerOpen = false;
+      this.transientPill = null;
+      for (let i = 0; i < this.particles.length; i++) {
+        this.particles[i]!.active = false;
+      }
+      this.computeLayout();
+    } else if (
+      prevMaxDocks !== state.maxDocks ||
+      (prevReserveLen > 0) !== (state.reserve.length > 0) ||
+      prevCandLen !== state.candidates.length
+    ) {
+      this.computeLayout();
+    }
   }
 
-  private recomputeSafeRescueCats(state: GameState): void {
-    this.safeRescueCatIds.clear();
-    this.clearPlayableCatIds.clear();
-    const activeColor = state.boxes[state.activeBoxIndex]?.color;
-    const warn = isWarningState(state);
-    for (const cat of state.cats) {
-      if (cat.sleeping || cat.taped) continue;
-      if (checkForwardRayBlock(state, cat).clear) {
-        if (!cat.paperBag) {
-          this.clearPlayableCatIds.add(cat.id);
-        }
-        if (warn && activeColor && !cat.paperBag && cat.color === activeColor) {
-          this.safeRescueCatIds.add(cat.id);
-        }
+  private refreshReadyPlayableSet(): void {
+    this.readyPlayableCatIds.clear();
+    if (!this.state || this.state.status !== 'playing') return;
+    for (let i = 0; i < this.state.cats.length; i++) {
+      const cat = this.state.cats[i]!;
+      if (findMatchingDockIndex(this.state, cat.color) === -1) continue;
+      if (checkForwardRayBlock(this.state, cat).clear) {
+        this.readyPlayableCatIds.add(cat.id);
       }
     }
   }
 
   setContainerSkin(skin: ContainerSkinId): void {
     this.containerSkin = skin;
-    this.renderFrame(this.host.now(), true);
   }
 
   setTutorialTarget(target: TutorialGuideTarget | null): void {
     this.tutorialTarget = target;
-    this.renderFrame(this.host.now(), true);
   }
 
   getTutorialTarget(): TutorialGuideTarget | null {
@@ -415,94 +351,57 @@ export class BoardRenderer {
 
   setMechanicHintBanner(banner: MechanicHintBanner | null): void {
     this.mechanicBanner = banner;
-    this.renderFrame(this.host.now(), true);
   }
 
   setChallengeBanner(text: string | null): void {
     this.challengeBannerText = text;
-    this.renderFrame(this.host.now(), true);
   }
 
-  triggerTransientPill(text: string, durationMs = 1550): void {
-    const now = this.host.now();
-    this.transientPill = { text, untilMs: now + durationMs };
-    this.dismissDispatchBannerGracefully(now);
-    this.renderFrame(now);
+  setInspectedDock(dockIndex: number | null): void {
+    if (dockIndex !== null && (!this.state || !this.state.docks[dockIndex])) {
+      this.inspectedDockIndex = null;
+      return;
+    }
+    this.inspectedDockIndex = dockIndex;
   }
 
-  triggerTunnelTapFx(tunnelId: string, remaining: number): void {
-    const now = this.host.now();
-    this.tunnelTapAnims.set(tunnelId, { startTimeMs: now, durationMs: 360 });
+  getInspectedDock(): number | null {
+    return this.inspectedDockIndex;
+  }
+
+  setReserveOpen(open: boolean): void {
+    this.reserveDrawerOpen = open;
+  }
+
+  isReserveOpen(): boolean {
+    return this.reserveDrawerOpen;
+  }
+
+  triggerTransientPill(text: string, durationMs = 1750): void {
     this.transientPill = {
-      text: remaining > 0 ? '清空前方自动钻猫' : '洞口已空 · 仍挡路',
-      untilMs: now + 1500,
+      text,
+      untilMs: this.host.now() + durationMs,
     };
-    this.dismissDispatchBannerGracefully(now);
-    this.renderFrame(now);
-  }
-
-  triggerSixthSlotLockedHint(): void {
-    const now = this.host.now();
-    this.sixthSlotShake = { startTimeMs: now, durationMs: 300 };
-    this.transientPill = {
-      text: '猫垫 4/5 预警时可解锁第 6 垫',
-      untilMs: now + 1650,
-    };
-    this.dismissDispatchBannerGracefully(now);
-    this.renderFrame(now);
-  }
-
-  triggerComboPopup(comboCount: number): void {
-    if (comboCount < 2) return;
-    const now = this.host.now();
-    this.comboPopup = {
-      comboCount,
-      startTimeMs: now,
-      durationMs: 750,
-    };
-    this.renderFrame(now);
   }
 
   triggerVictoryConfetti(): void {
-    // 防止同局胜利二次触发覆写已有 +N 小鱼干庆贺演出
-    if (this.victoryCelebration) return;
-    this.triggerVictoryCelebration(0);
-  }
-
-  /**
-   * 1.2s 通关高潮演出：封箱合盖 → 朱砂红印章砸下 → 金色礼花炸开 → 有新鱼干时弹出 +N 计数胶囊
-   */
-  triggerVictoryCelebration(fishTreatsEarned: number | null): void {
-    if (!this.layout) this.recomputeLayout();
     const layout = this.layout;
-    if (!layout) return;
-
-    const now = this.host.now();
-    this.victoryCelebration = {
-      startTimeMs: now,
-      durationMs: 1240,
-      fishTreatsEarned: fishTreatsEarned ? Math.max(0, Math.floor(fishTreatsEarned)) : 0,
-    };
-
-    const boardCx = layout.boardRect.x + layout.boardRect.w * 0.5;
-    const boardCy = layout.boardRect.y + layout.boardRect.h * 0.42;
-    const boxCx = layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5;
-    const boxCy = layout.activeBoxRect.y + layout.activeBoxRect.h * 0.36;
-
-    this.spawnConfettiParticles(boardCx, boardCy, 24);
-    this.spawnConfettiParticles(boxCx, boxCy, 14);
-    this.spawnSparkParticles(boardCx, boardCy, 'orange', 14);
-    this.renderFrame(now);
+    if (layout) {
+      this.spawnConfettiBurst(layout.width * 0.5, layout.docksRect.y + 20, 28);
+      return;
+    }
+    const { width, height } = this.host.getLogicalSize();
+    this.spawnConfettiBurst(width * 0.5, height * 0.25, 28);
   }
 
-  triggerClutchBadge(): void {
-    const now = this.host.now();
-    this.clutchBadge = {
-      startTimeMs: now,
-      durationMs: 1500,
+  triggerVictoryCelebration(fishTreatsEarned: number | null): void {
+    const nowMs = this.host.now();
+    this.victoryCelebration = {
+      startTimeMs: nowMs,
+      durationMs: 920,
+      fishTreatsEarned,
     };
-    this.dispatchBanner = null;
-    this.renderFrame(now);
+    this.triggerVictoryConfetti();
   }
 
   getLayout(): StageLayoutMetrics | null {
@@ -510,2416 +409,2286 @@ export class BoardRenderer {
   }
 
   startLoop(): void {
-    if (this.rafId) return;
-    if (!this.unsubscribeVisibility) {
-      this.unsubscribeVisibility = this.host.onVisibilityChange(
-        this.handleVisibilityChange
-      );
+    if (this.rafId !== null) return;
+    this.lastFrameTimeMs = this.host.now();
+    if (!this.detachVisibilityListener && this.host.onVisibilityChange) {
+      this.detachVisibilityListener = this.host.onVisibilityChange(() => {
+        if (!this.host.isHidden?.()) {
+          this.lastFrameTimeMs = this.host.now();
+        }
+      });
     }
-    this.lastFrameTimeMs = 0;
-    this.renderFrame(this.host.now());
-    const tick = (): void => {
+    const tick = (nowMs: number) => {
+      this.renderFrame(nowMs);
       this.rafId = this.host.requestAnimationFrame(tick);
-      if (this.host.isHidden()) {
-        return;
-      }
-      this.renderFrame(this.host.now());
     };
     this.rafId = this.host.requestAnimationFrame(tick);
   }
 
   stopLoop(): void {
-    if (this.rafId) {
+    if (this.rafId !== null) {
       this.host.cancelAnimationFrame(this.rafId);
-      this.rafId = 0;
+      this.rafId = null;
     }
-    if (this.unsubscribeVisibility) {
-      this.unsubscribeVisibility();
-      this.unsubscribeVisibility = null;
+    if (this.detachVisibilityListener) {
+      this.detachVisibilityListener();
+      this.detachVisibilityListener = null;
     }
   }
 
   resize(): void {
-    this.recomputeLayout();
-    this.renderFrame(this.host.now(), true);
+    const { width, height } = this.host.getLogicalSize();
+    const cssWidth = Math.max(1, Math.round(width));
+    const cssHeight = Math.max(1, Math.round(height));
+    this.dpr = Math.min(2, Math.max(1, this.host.getDevicePixelRatio()));
+    this.canvas.width = Math.round(cssWidth * this.dpr);
+    this.canvas.height = Math.round(cssHeight * this.dpr);
+    this.computeLayout();
   }
 
-  private resetTransientFx(): void {
-    this.sealingAnims.length = 0;
-    this.conveyorSlideAnim = null;
-    this.boxSquashAnim = null;
-    this.boardShakeAnim = null;
-    this.comboPopup = null;
-    this.clutchBadge = null;
-    this.dispatchBanner = null;
-    this.transientPill = null;
-    this.victoryCelebration = null;
-    this.bufferShakeAnims.clear();
-    this.flyingAnims.length = 0;
-    this.divingAnims.length = 0;
-    this.comicFxAnims.length = 0;
-    this.bumpAnims.clear();
-    this.sleepShakeAnims.clear();
-    this.tunnelTapAnims.clear();
-    this.sixthSlotShake = null;
-    this.clearParticles();
-  }
-
-  private dismissDispatchBannerGracefully(nowMs: number): void {
-    if (!this.dispatchBanner) return;
-    this.dispatchBanner.fadeOutStartMs = Math.min(
-      this.dispatchBanner.fadeOutStartMs,
-      nowMs
-    );
-    this.dispatchBanner.endTimeMs = Math.min(
-      this.dispatchBanner.endTimeMs,
-      nowMs + 140
-    );
-  }
-
-  private clearParticles(): void {
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      this.particles[i]!.active = false;
+  private computeLayout(): void {
+    const { width: logicalW, height: logicalH } = this.host.getLogicalSize();
+    const cssWidth = Math.max(1, Math.round(logicalW));
+    const cssHeight = Math.max(1, Math.round(logicalH));
+    this.dpr = Math.min(2, Math.max(1, this.host.getDevicePixelRatio()));
+    const targetW = Math.round(cssWidth * this.dpr);
+    const targetH = Math.round(cssHeight * this.dpr);
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
-  }
-
-  private acquireParticle(): Particle {
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      const idx = (this.particleCursor + i) % MAX_PARTICLES;
-      const p = this.particles[idx]!;
-      if (!p.active) {
-        this.particleCursor = (idx + 1) % MAX_PARTICLES;
-        return p;
-      }
-    }
-    const recycled = this.particles[this.particleCursor]!;
-    this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
-    return recycled;
-  }
-
-  private spawnPuffParticles(x: number, y: number, count: number): void {
-    for (let i = 0; i < count; i++) {
-      const p = this.acquireParticle();
-      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.7;
-      const speed = 28 + Math.random() * 44;
-      p.active = true;
-      p.kind = 'puff';
-      p.x = x + (Math.random() - 0.5) * 10;
-      p.y = y + (Math.random() - 0.5) * 10;
-      p.vx = Math.cos(angle) * speed;
-      p.vy = Math.sin(angle) * speed;
-      p.size = 5 + Math.random() * 4;
-      p.color = i % 2 === 0 ? '#FFF9EE' : '#F3E7D3';
-      p.life = 0;
-      p.maxLife = 0.18;
-      p.rot = 0;
-      p.vrot = 0;
-    }
-  }
-
-  private spawnSparkParticles(
-    x: number,
-    y: number,
-    breed: CatBreedId,
-    count: number
-  ): void {
-    const vestHex = BREED_META[breed].vestHex;
-    for (let i = 0; i < count; i++) {
-      const p = this.acquireParticle();
-      const angle =
-        -Math.PI * 0.92 + (Math.PI * 0.84 * i) / Math.max(1, count - 1) + (Math.random() - 0.5) * 0.35;
-      const speed = 62 + Math.random() * 98;
-      p.active = true;
-      p.kind = 'spark';
-      p.x = x + (Math.random() - 0.5) * 24;
-      p.y = y + (Math.random() - 0.5) * 8;
-      p.vx = Math.cos(angle) * speed;
-      p.vy = Math.sin(angle) * speed - 22;
-      p.size = 3.8 + Math.random() * 3.0;
-      p.color = i % 3 === 0 ? vestHex : i % 3 === 1 ? '#FFD166' : '#FFF4C2';
-      p.life = 0;
-      p.maxLife = 0.34;
-      p.rot = Math.random() * Math.PI;
-      p.vrot = (Math.random() - 0.5) * 10;
-    }
-  }
-
-  private spawnConfettiParticles(x: number, y: number, count: number): void {
-    for (let i = 0; i < count; i++) {
-      const p = this.acquireParticle();
-      const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * Math.PI * 1.45;
-      const speed = 115 + Math.random() * 170;
-      p.active = true;
-      p.kind = 'confetti';
-      p.x = x + (Math.random() - 0.5) * 34;
-      p.y = y + (Math.random() - 0.5) * 18;
-      p.vx = Math.cos(angle) * speed;
-      p.vy = Math.sin(angle) * speed - 65;
-      p.size = 3.6 + Math.random() * 2.6;
-      p.color = CONFETTI_COLORS[i % CONFETTI_COLORS.length]!;
-      p.life = 0;
-      p.maxLife = 0.85 + Math.random() * 0.2;
-      p.rot = Math.random() * Math.PI * 2;
-      p.vrot = (Math.random() - 0.5) * 13;
-    }
-  }
-
-  private recomputeLayout(): void {
-    const logical = this.host.getLogicalSize();
-    const cssWidth = Math.max(300, Math.floor(logical.width || 375));
-    const cssHeight = Math.max(320, Math.floor(logical.height || 580));
-    const dpr = Math.min(this.host.getDevicePixelRatio() || 1, 2);
-
-    const targetPhysW = Math.round(cssWidth * dpr);
-    const targetPhysH = Math.round(cssHeight * dpr);
-    if (this.canvas.width !== targetPhysW || this.canvas.height !== targetPhysH) {
-      this.canvas.width = targetPhysW;
-      this.canvas.height = targetPhysH;
-    }
-
     const cols = this.state?.cols ?? 6;
-    const rows = this.state?.rows ?? 7;
+    const rows = this.state?.rows ?? 6;
+    const maxDocks = this.state?.maxDocks ?? 2;
+    const hasReserve = (this.state?.reserve.length ?? 0) > 0;
+    const candSlotCount =
+      this.state && this.state.levelNumber === 1 && !hasReserve
+        ? Math.max(2, this.state.candidates.length)
+        : 3;
 
-    const padX = Math.max(8, Math.round(cssWidth * 0.028));
-    const minTopPad = 4;
-    const bottomPad = 6;
-    const conveyorH = Math.min(82, Math.max(66, Math.round(cssHeight * 0.132)));
-    const slotsGapTop = 6;
-    const slotsH = Math.min(60, Math.max(48, Math.round(cssHeight * 0.094)));
-    const minSlotsToBoardGap = 16;
+    const sidePad = Math.max(14, Math.round(cssWidth * 0.038));
+    const innerW = cssWidth - sidePad * 2;
+    const isCompactH = cssHeight < 580;
 
-    const minBoardTop =
-      minTopPad + conveyorH + slotsGapTop + slotsH + minSlotsToBoardGap;
-    const availBoardH = Math.max(200, cssHeight - minBoardTop - bottomPad);
-    const availBoardW = cssWidth - padX * 2;
-    const boardInnerMargin = cssWidth < 340 ? 9 : 11;
+    // 1. 拉大货架与主工作台体量差：顶部轻货架 (44~50px) -> 中间厚实原木打包台 (62~72px) -> 前景大猫窝盘面
+    const isShortBoard = cssHeight < 400;
+    const shelfH = isShortBoard ? 36 : Math.min(50, Math.max(44, Math.round(cssHeight * 0.078)));
+    const dockH = isShortBoard ? 48 : Math.min(72, Math.max(62, Math.round(cssHeight * 0.118)));
+    const shelfToDockGap = isShortBoard ? 10 : isCompactH ? 14 : 17;
+    const dockPadY = isShortBoard ? 5 : 7;
+    const gapH = isCompactH ? 26 : 30;
+    const bottomPad = isShortBoard ? 7 : 12;
+    const boardFramePad = isShortBoard ? 6 : 8;
+    const baseTopPad = isShortBoard ? 6 : 10;
 
-    const cellSize = Math.floor(
-      Math.min(
-        (availBoardW - boardInnerMargin * 2) / cols,
-        (availBoardH - boardInnerMargin * 2) / rows
-      )
+    const baseBoardAreaTop =
+      baseTopPad + shelfH + shelfToDockGap + dockH + dockPadY + gapH;
+    const availBoardW = Math.max(0, cssWidth - sidePad * 2 - boardFramePad * 2);
+    const availBoardH = Math.max(
+      0,
+      cssHeight - baseBoardAreaTop - bottomPad - boardFramePad * 2
     );
-
-    const gridPixelW = cellSize * cols;
-    const gridPixelH = cellSize * rows;
-    const boardW = gridPixelW + boardInnerMargin * 2;
-    const boardH = gridPixelH + boardInnerMargin * 2;
-
-    // 将「传送带 + 猫垫 + 棋盘」视为一个紧凑视觉整体，严控中段间距（16~30px），
-    // 绝不把大屏/平板多余纵高倾倒在猫垫与棋盘之间造成视觉断层
-    const extraH = Math.max(0, availBoardH - boardH);
-    const slotsToBoardGap = Math.min(
-      30,
-      minSlotsToBoardGap + Math.round(extraH * 0.06)
+    const cellSize = Math.max(
+      1,
+      Math.floor(Math.min(availBoardW / cols, availBoardH / rows))
     );
-    const remainingAfterGap = Math.max(0, extraH - (slotsToBoardGap - minSlotsToBoardGap));
-    const topPad = minTopPad + Math.min(40, Math.round(remainingAfterGap * 0.24));
+    const gridW = cellSize * cols;
+    const gridH = cellSize * rows;
+    const slackY = Math.max(0, availBoardH - gridH);
+    const topPad = baseTopPad + Math.floor(slackY * 0.26);
 
-    const conveyorRect = {
-      x: padX,
-      y: topPad,
-      w: cssWidth - padX * 2,
-      h: conveyorH,
-    };
+    // 顶部三选箱货架
+    const reserveW = hasReserve ? 54 : 0;
+    const shelfAvailW = innerW - (hasReserve ? reserveW + 10 : 0);
+    const candGap = 10;
+    const candW = Math.min(
+      108,
+      Math.floor((shelfAvailW - candGap * (candSlotCount - 1)) / candSlotCount)
+    );
+    const totalCandW = candW * candSlotCount + candGap * (candSlotCount - 1);
+    const candStartX = hasReserve
+      ? sidePad
+      : Math.floor((cssWidth - totalCandW) * 0.5);
 
-    const activeBoxW = Math.min(138, Math.round(conveyorRect.w * 0.39));
-    const activeBoxRect = {
-      x: conveyorRect.x + 10,
-      y: conveyorRect.y + 8,
-      w: activeBoxW,
-      h: conveyorRect.h - 14,
-    };
-
-    // 零额外纵高 2 格临时缓冲槽：安置在传送带最右侧（每格热区 >= 44px，平时隐匿不抢视觉焦点）
-    const bufSingleW = cssWidth >= 360 ? 50 : 44;
-    const bufGap = 5;
-    const bufH = Math.max(44, conveyorRect.h - 14);
-    const bufTotalW = bufSingleW * 2 + bufGap;
-    const bufStartX = conveyorRect.x + conveyorRect.w - bufTotalW - 8;
-    const bufY = conveyorRect.y + Math.round((conveyorRect.h - bufH) * 0.5);
-    const bufferRects = [
-      { x: bufStartX, y: bufY, w: bufSingleW, h: bufH },
-      { x: bufStartX + bufSingleW + bufGap, y: bufY, w: bufSingleW, h: bufH },
-    ];
-
-    const slotsRect = {
-      x: padX,
-      y: conveyorRect.y + conveyorRect.h + slotsGapTop,
-      w: cssWidth - padX * 2,
-      h: slotsH,
-    };
-
-    const slotBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
-    const totalSlotCols = 6;
-    const slotGap = 5;
-    const slotInnerPad = 7;
-    const singleSlotW =
-      (slotsRect.w - slotInnerPad * 2 - slotGap * (totalSlotCols - 1)) / totalSlotCols;
-    const singleSlotH = slotsRect.h - 12;
-    for (let i = 0; i < totalSlotCols; i++) {
-      slotBoxes.push({
-        x: slotsRect.x + slotInnerPad + i * (singleSlotW + slotGap),
-        y: slotsRect.y + 6,
-        w: singleSlotW,
-        h: singleSlotH,
+    const candidateRects: RectBox[] = [];
+    for (let i = 0; i < candSlotCount; i++) {
+      candidateRects.push({
+        x: candStartX + i * (candW + candGap),
+        y: topPad,
+        w: candW,
+        h: shelfH,
       });
     }
 
-    const boardX = Math.round((cssWidth - boardW) * 0.5);
-    const boardY = Math.round(slotsRect.y + slotsRect.h + slotsToBoardGap);
+    const reserveBtnRect: RectBox | null = hasReserve
+      ? {
+          x: cssWidth - sidePad - reserveW,
+          y: topPad,
+          w: reserveW,
+          h: shelfH,
+        }
+      : null;
 
-    this.layout = {
-      cssWidth,
-      cssHeight,
-      dpr,
-      conveyorRect,
-      activeBoxRect,
-      bufferRects,
-      slotsRect,
-      slotBoxes,
-      boardRect: { x: boardX, y: boardY, w: boardW, h: boardH },
-      cellSize,
-      gridOriginX: boardX + boardInnerMargin,
-      gridOriginY: boardY + boardInnerMargin,
+    const shelfRect: RectBox = {
+      x: sidePad,
+      y: topPad,
+      w: innerW,
+      h: shelfH,
     };
 
-    this.ensureStaticBgCache(this.layout, cols, rows);
+    // 2. 中间打包台（默认 2 位，扩台救场后平滑变 3 位）
+    const dockTop = topPad + shelfH + shelfToDockGap;
+    const dockGap = maxDocks === 3 ? 8 : 12;
+    const dockMaxW = maxDocks === 3 ? 116 : 164;
+    const dockW = Math.min(
+      dockMaxW,
+      Math.floor((innerW - 12 - dockGap * (maxDocks - 1)) / maxDocks)
+    );
+    const totalDocksW = dockW * maxDocks + dockGap * (maxDocks - 1);
+    const dockStartX = Math.floor((cssWidth - totalDocksW) * 0.5);
+    const dockRects: RectBox[] = [];
+    for (let i = 0; i < maxDocks; i++) {
+      dockRects.push({
+        x: dockStartX + i * (dockW + dockGap),
+        y: dockTop,
+        w: dockW,
+        h: dockH,
+      });
+    }
+    const docksRect: RectBox = {
+      x: dockStartX - 8,
+      y: dockTop - dockPadY,
+      w: totalDocksW + 16,
+      h: dockH + dockPadY * 2,
+    };
+
+    // 3. 留白呼吸带（恒定 30px，用于浮现极简短气泡，绝不遮挡任何猫）
+    const boardAreaTop = docksRect.y + docksRect.h + gapH;
+    const gapCenterY = docksRect.y + docksRect.h + gapH * 0.5;
+
+    // 4. 满屏真猫盘面
+    const gridOriginX = Math.floor((cssWidth - gridW) * 0.5);
+    const gridOriginY = boardAreaTop + boardFramePad;
+    const boardRect: RectBox = {
+      x: gridOriginX - boardFramePad,
+      y: gridOriginY - boardFramePad,
+      w: gridW + boardFramePad * 2,
+      h: gridH + boardFramePad * 2,
+    };
+
+    this.layout = {
+      width: cssWidth,
+      height: cssHeight,
+      shelfRect,
+      candidateRects,
+      reserveBtnRect,
+      docksRect,
+      dockRects,
+      gapCenterY,
+      boardRect,
+      cellSize,
+      gridOriginX,
+      gridOriginY,
+    };
+    this.bgCacheKey = '';
   }
 
-  private ensureStaticBgCache(
-    layout: StageLayoutMetrics,
-    cols: number,
-    rows: number
-  ): void {
-    const key = `${layout.cssWidth}|${layout.cssHeight}|${layout.dpr}|${cols}|${rows}`;
-    if (this.staticBgCanvas && this.staticBgCacheKey === key) return;
+  private ensureBackgroundCache(): void {
+    const layout = this.layout;
+    if (!layout || !this.state) return;
+    const key = `${layout.width}x${layout.height}@${this.dpr}:${this.state.cols}x${this.state.rows}:${this.state.maxDocks}`;
+    if (this.bgCache && this.bgCacheKey === key) return;
 
-    const physW = Math.round(layout.cssWidth * layout.dpr);
-    const physH = Math.round(layout.cssHeight * layout.dpr);
-
-    if (!this.staticBgCanvas) {
-      try {
-        this.staticBgCanvas = this.host.createOffscreenCanvas(physW, physH);
-      } catch {
-        this.staticBgCanvas = null;
-      }
+    const off = this.host.createOffscreenCanvas(
+      Math.round(layout.width * this.dpr),
+      Math.round(layout.height * this.dpr)
+    );
+    if (!off) {
+      this.bgCache = null;
+      return;
     }
-    if (!this.staticBgCanvas) return;
-
-    if (this.staticBgCanvas.width !== physW || this.staticBgCanvas.height !== physH) {
-      this.staticBgCanvas.width = physW;
-      this.staticBgCanvas.height = physH;
-    }
-
-    const bgCtx = this.staticBgCanvas.getContext('2d');
+    const bgCtx = off.getContext('2d');
     if (!bgCtx) {
-      this.staticBgCanvas = null;
+      this.bgCache = null;
       return;
     }
 
     bgCtx.save();
-    bgCtx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
-    bgCtx.clearRect(0, 0, layout.cssWidth, layout.cssHeight);
-    this.paintStaticBackground(bgCtx, layout, cols, rows);
+    bgCtx.scale(this.dpr, this.dpr);
+    this.drawStaticBackground(bgCtx, layout, this.state.cols, this.state.rows);
     bgCtx.restore();
-    this.staticBgCacheKey = key;
+
+    this.bgCache = off;
+    this.bgCacheKey = key;
   }
 
-  private paintStaticBackground(
-    bgCtx: CanvasRenderingContext2D,
+  private drawStaticBackground(
+    ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
     cols: number,
     rows: number
   ): void {
-    const { conveyorRect, slotsRect, slotBoxes, boardRect, cellSize, gridOriginX, gridOriginY } =
-      layout;
+    // 透明画布底色：H5 透出 body 暖阳径向纸面、微信端透出 drawWarmStudioBg，彻底消除上下/左右矩形接缝
+    ctx.clearRect(0, 0, layout.width, layout.height);
 
-    // 1. 传送带底槽：温润木质分拣台边框 + 顶缘微高光 + 凹槽阴影（不含动态滚动刻度）
-    const conveyorGrad = bgCtx.createLinearGradient(
-      0,
-      conveyorRect.y,
-      0,
-      conveyorRect.y + conveyorRect.h
-    );
-    conveyorGrad.addColorStop(0, '#ECDBC2');
-    conveyorGrad.addColorStop(1, '#DFC9A8');
-    bgCtx.fillStyle = conveyorGrad;
-    roundRectPath(
-      bgCtx,
-      conveyorRect.x,
-      conveyorRect.y,
-      conveyorRect.w,
-      conveyorRect.h,
-      15
-    );
-    bgCtx.fill();
+    // 1. 顶部暖胡桃木挂墙层板（让 3 选箱稳稳坐在实体货架上）
+    const sr = layout.shelfRect;
+    const ledgeX = Math.max(8, sr.x - 4);
+    const ledgeW = Math.min(layout.width - 16, sr.w + 8);
+    const ledgeY = sr.y + sr.h - 2;
+    ctx.save();
+    roundRectPath(ctx, ledgeX + 2, ledgeY + 7, ledgeW - 4, 5, 3);
+    ctx.fillStyle = 'rgba(74, 46, 27, 0.14)';
+    ctx.fill();
 
-    // 传送带内凹顶部轻阴影与滚轴槽带
-    bgCtx.save();
-    roundRectPath(
-      bgCtx,
-      conveyorRect.x + 1,
-      conveyorRect.y + 1,
-      conveyorRect.w - 2,
-      conveyorRect.h - 2,
-      14
-    );
-    bgCtx.clip();
-
-    const grooveTopGrad = bgCtx.createLinearGradient(
-      0,
-      conveyorRect.y,
-      0,
-      conveyorRect.y + 12
-    );
-    grooveTopGrad.addColorStop(0, 'rgba(104, 72, 38, 0.14)');
-    grooveTopGrad.addColorStop(1, 'rgba(104, 72, 38, 0)');
-    bgCtx.fillStyle = grooveTopGrad;
-    bgCtx.fillRect(conveyorRect.x, conveyorRect.y, conveyorRect.w, 12);
-
-    bgCtx.fillStyle = 'rgba(116, 84, 48, 0.08)';
-    bgCtx.fillRect(
-      conveyorRect.x,
-      conveyorRect.y + conveyorRect.h - 13,
-      conveyorRect.w,
-      13
-    );
-
-    // 顶缘微高光
-    bgCtx.strokeStyle = 'rgba(255, 251, 242, 0.65)';
-    bgCtx.lineWidth = 1;
-    bgCtx.beginPath();
-    bgCtx.moveTo(conveyorRect.x + 14, conveyorRect.y + 1.5);
-    bgCtx.lineTo(conveyorRect.x + conveyorRect.w - 14, conveyorRect.y + 1.5);
-    bgCtx.stroke();
-    bgCtx.restore();
-
-    bgCtx.strokeStyle = '#C4AA85';
-    bgCtx.lineWidth = 1.6;
-    roundRectPath(
-      bgCtx,
-      conveyorRect.x,
-      conveyorRect.y,
-      conveyorRect.w,
-      conveyorRect.h,
-      15
-    );
-    bgCtx.stroke();
-
-    // 2. 非预警态猫垫底盘：柔和暖米框 + 5 个普通猫垫微内凹底色与细腻虚线毛毡压边
-    bgCtx.fillStyle = '#F5ECDD';
-    bgCtx.strokeStyle = '#D1BC9E';
-    bgCtx.lineWidth = 1.5;
-    roundRectPath(bgCtx, slotsRect.x, slotsRect.y, slotsRect.w, slotsRect.h, 13);
-    bgCtx.fill();
-    bgCtx.stroke();
-
-    bgCtx.strokeStyle = 'rgba(255, 253, 248, 0.72)';
-    bgCtx.lineWidth = 1;
-    bgCtx.beginPath();
-    bgCtx.moveTo(slotsRect.x + 12, slotsRect.y + 1.5);
-    bgCtx.lineTo(slotsRect.x + slotsRect.w - 12, slotsRect.y + 1.5);
-    bgCtx.stroke();
-
-    for (let i = 0; i < 5; i++) {
-      const sb = slotBoxes[i]!;
-      this.drawNormalMatCard(bgCtx, sb.x, sb.y, sb.w, sb.h);
+    // 左右圆角木托
+    for (const bx of [ledgeX + 18, ledgeX + ledgeW - 30]) {
+      roundRectPath(ctx, bx, ledgeY + 5, 12, 7, 3);
+      ctx.fillStyle = '#A87849';
+      ctx.fill();
     }
 
-    // 3. 温润微倒角棋盘托盘：柔和外投影仅在离屏烘焙一次（每帧零开销）+ 1px 顶缘内高光 + 极微弱内凹双色格子
-    bgCtx.save();
-    bgCtx.shadowColor = 'rgba(72, 48, 24, 0.14)';
-    bgCtx.shadowBlur = 12;
-    bgCtx.shadowOffsetX = 0;
-    bgCtx.shadowOffsetY = 4;
-    const trayGrad = bgCtx.createLinearGradient(
-      0,
-      boardRect.y,
-      0,
-      boardRect.y + boardRect.h
-    );
-    trayGrad.addColorStop(0, '#E4D4B8');
-    trayGrad.addColorStop(1, '#D9C5A3');
-    bgCtx.fillStyle = trayGrad;
-    roundRectPath(bgCtx, boardRect.x, boardRect.y, boardRect.w, boardRect.h, 16);
-    bgCtx.fill();
-    bgCtx.restore();
+    roundRectPath(ctx, ledgeX, ledgeY + 3, ledgeW, 6, 3);
+    ctx.fillStyle = '#BA8A57';
+    ctx.fill();
+    roundRectPath(ctx, ledgeX, ledgeY, ledgeW, 5.5, 2.8);
+    ctx.fillStyle = '#E8C99E';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(92, 59, 34, 0.35)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.restore();
 
-    bgCtx.strokeStyle = '#B89B72';
-    bgCtx.lineWidth = 2.0;
-    roundRectPath(bgCtx, boardRect.x, boardRect.y, boardRect.w, boardRect.h, 16);
-    bgCtx.stroke();
+    // 2. 中间厚实原木打包工作台（底部 4px 木沿 + 浅橡木台面 + 柔木纹）
+    const dr = layout.docksRect;
+    ctx.save();
+    roundRectPath(ctx, dr.x, dr.y + 6, dr.w, dr.h, 16);
+    ctx.fillStyle = 'rgba(72, 46, 22, 0.14)';
+    ctx.fill();
 
-    // 低饱和暖木「喵急送分拣台」微木纹纹理（离屏一次性烘焙，每帧零性能损耗）
-    bgCtx.save();
-    roundRectPath(bgCtx, boardRect.x + 2, boardRect.y + 2, boardRect.w - 4, boardRect.h - 4, 14);
-    bgCtx.clip();
-    bgCtx.strokeStyle = 'rgba(128, 92, 54, 0.065)';
-    bgCtx.lineWidth = 1.2;
-    for (let wy = boardRect.y + 8; wy < boardRect.y + boardRect.h; wy += 16) {
-      bgCtx.beginPath();
-      bgCtx.moveTo(boardRect.x, wy);
-      bgCtx.bezierCurveTo(
-        boardRect.x + boardRect.w * 0.35,
-        wy + ((wy % 32 === 0) ? 2.5 : -2.5),
-        boardRect.x + boardRect.w * 0.7,
-        wy + ((wy % 32 === 0) ? -2.0 : 2.0),
-        boardRect.x + boardRect.w,
-        wy
-      );
-      bgCtx.stroke();
-    }
-    bgCtx.restore();
+    roundRectPath(ctx, dr.x, dr.y + 3.5, dr.w, dr.h, 16);
+    ctx.fillStyle = '#C19462';
+    ctx.fill();
 
-    // 棋盘托盘 1px 顶缘内高光
-    bgCtx.strokeStyle = 'rgba(255, 251, 242, 0.62)';
-    bgCtx.lineWidth = 1;
-    bgCtx.beginPath();
-    bgCtx.moveTo(boardRect.x + 15, boardRect.y + 2);
-    bgCtx.lineTo(boardRect.x + boardRect.w - 15, boardRect.y + 2);
-    bgCtx.stroke();
+    const woodGrad = ctx.createLinearGradient(dr.x, dr.y, dr.x, dr.y + dr.h);
+    woodGrad.addColorStop(0, '#EFE2CA');
+    woodGrad.addColorStop(1, '#DFC7A0');
+    roundRectPath(ctx, dr.x, dr.y, dr.w, dr.h, 16);
+    ctx.fillStyle = woodGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(116, 74, 34, 0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-    // 极微弱内凹双色格子
-    for (let y = 0; y < rows; y++) {
-      for (let x = 0; x < cols; x++) {
-        const cx = gridOriginX + x * cellSize + 1.5;
-        const cy = gridOriginY + y * cellSize + 1.5;
-        const cw = cellSize - 3;
-        const ch = cellSize - 3;
+    // 极淡原木水平纹理与顶缘高光
+    ctx.strokeStyle = 'rgba(255, 253, 246, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(dr.x + 14, dr.y + 1.8);
+    ctx.lineTo(dr.x + dr.w - 14, dr.y + 1.8);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(138, 92, 48, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(dr.x + 12, dr.y + dr.h * 0.36);
+    ctx.lineTo(dr.x + dr.w - 12, dr.y + dr.h * 0.36);
+    ctx.moveTo(dr.x + 20, dr.y + dr.h * 0.74);
+    ctx.lineTo(dr.x + dr.w - 20, dr.y + dr.h * 0.74);
+    ctx.stroke();
+    ctx.restore();
 
-        bgCtx.fillStyle = (x + y) % 2 === 0 ? '#F7F0E2' : '#EFE5D2';
-        roundRectPath(bgCtx, cx, cy, cw, ch, 7);
-        bgCtx.fill();
+    // 3. 前景三层原木猫窝托盘（底部立体厚边 + 柔暖边框 + 内凹格子微光）
+    const br = layout.boardRect;
+    ctx.save();
+    roundRectPath(ctx, br.x, br.y + 7, br.w, br.h, 18);
+    ctx.fillStyle = 'rgba(72, 46, 22, 0.14)';
+    ctx.fill();
 
-        // 顶部微内凹暗缘
-        bgCtx.strokeStyle = 'rgba(138, 108, 72, 0.09)';
-        bgCtx.lineWidth = 1;
-        bgCtx.beginPath();
-        bgCtx.moveTo(cx + 6, cy + 0.75);
-        bgCtx.lineTo(cx + cw - 6, cy + 0.75);
-        bgCtx.stroke();
+    roundRectPath(ctx, br.x, br.y + 4, br.w, br.h, 18);
+    ctx.fillStyle = '#BA9366';
+    ctx.fill();
 
-        // 底部微高光边
-        bgCtx.strokeStyle = 'rgba(255, 252, 245, 0.45)';
-        bgCtx.beginPath();
-        bgCtx.moveTo(cx + 6, cy + ch - 0.75);
-        bgCtx.lineTo(cx + cw - 6, cy + ch - 0.75);
-        bgCtx.stroke();
+    const boardGrad = ctx.createLinearGradient(br.x, br.y, br.x, br.y + br.h);
+    boardGrad.addColorStop(0, '#EBD7B7');
+    boardGrad.addColorStop(1, '#D9BE94');
+    roundRectPath(ctx, br.x, br.y, br.w, br.h, 18);
+    ctx.fillStyle = boardGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(116, 74, 34, 0.44)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255, 252, 245, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(br.x + 18, br.y + 2);
+    ctx.lineTo(br.x + br.w - 18, br.y + 2);
+    ctx.stroke();
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const cx = layout.gridOriginX + c * layout.cellSize + 2;
+        const cy = layout.gridOriginY + r * layout.cellSize + 2;
+        const cw = layout.cellSize - 4;
+        const ch = layout.cellSize - 4;
+        roundRectPath(ctx, cx, cy, cw, ch, 8);
+        ctx.fillStyle = (r + c) % 2 === 0 ? '#F7EEE0' : '#F0E3CE';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 253, 246, 0.55)';
+        ctx.lineWidth = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(cx + 6, cy + 1);
+        ctx.lineTo(cx + cw - 6, cy + 1);
+        ctx.stroke();
       }
     }
-  }
-
-  private drawNormalMatCard(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number
-  ): void {
-    // 厚实软糯毛毡猫垫：底部实体暖棕垫厚 + 奶油毛毡渐变 + 顶缘高光 + 极细内缝线（彻底告别虚线上传框感）
-    ctx.save();
-    ctx.fillStyle = '#C9AE8B';
-    roundRectPath(ctx, x, y + 2.5, w, h, 12);
-    ctx.fill();
-
-    const cushionGrad = ctx.createLinearGradient(x, y, x, y + h);
-    cushionGrad.addColorStop(0, '#FFFBF2');
-    cushionGrad.addColorStop(0.55, '#F8ECD7');
-    cushionGrad.addColorStop(1, '#EFE0C4');
-    ctx.fillStyle = cushionGrad;
-    ctx.strokeStyle = '#7A5638';
-    ctx.lineWidth = 1.8;
-    roundRectPath(ctx, x, y, w, h - 1, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    // 顶部奶油高光弧
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(x + 9, y + 2.2);
-    ctx.lineTo(x + w - 9, y + 2.2);
-    ctx.stroke();
-
-    // 极柔和内缝线装饰
-    ctx.strokeStyle = 'rgba(154, 114, 72, 0.24)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2.5, 3.5]);
-    roundRectPath(ctx, x + 4.5, y + 4.5, w - 9, h - 10, 8.5);
-    ctx.stroke();
-    ctx.setLineDash([]);
     ctx.restore();
   }
 
-  private cellToCenterPx(cell: GridCell): { x: number; y: number } {
-    if (!this.layout) return { x: 0, y: 0 };
+  private cellCenter(cell: GridCell): { x: number; y: number } {
+    const layout = this.layout!;
     return {
-      x: this.layout.gridOriginX + (cell.x + 0.5) * this.layout.cellSize,
-      y: this.layout.gridOriginY + (cell.y + 0.5) * this.layout.cellSize,
+      x: layout.gridOriginX + (cell.x + 0.5) * layout.cellSize,
+      y: layout.gridOriginY + (cell.y + 0.5) * layout.cellSize,
+    };
+  }
+
+  private cellsCenter(cells: readonly GridCell[]): { x: number; y: number } {
+    const layout = this.layout!;
+    let sx = 0;
+    let sy = 0;
+    for (let i = 0; i < cells.length; i++) {
+      sx += cells[i]!.x;
+      sy += cells[i]!.y;
+    }
+    const n = Math.max(1, cells.length);
+    return {
+      x: layout.gridOriginX + (sx / n + 0.5) * layout.cellSize,
+      y: layout.gridOriginY + (sy / n + 0.5) * layout.cellSize,
     };
   }
 
   ingestEvents(events: readonly GameEvent[], prevState: GameState): void {
-    if (!this.layout) this.recomputeLayout();
+    if (!this.layout) this.computeLayout();
     const layout = this.layout;
     if (!layout) return;
-    const now = this.host.now();
+    const nowMs = this.host.now();
 
-    const sealedBoxIds = new Set<string>();
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
-      if (ev.type === 'box_sealed') {
-        sealedBoxIds.add(ev.boxId);
-      }
-    }
-    const hasBoxSealed = sealedBoxIds.size > 0;
-    const displaySlots = prevState.slots.map((s) => ({ ...s }));
-    let sealedIdx = 0;
-
-    for (const ev of events) {
       switch (ev.type) {
-        case 'cat_sleeping_tapped': {
-          this.sleepShakeAnims.set(ev.catId, {
-            startTimeMs: now,
-            durationMs: 340,
+        case 'box_opened': {
+          this.dockBounces.push({
+            dockIndex: ev.dockIndex,
+            startTimeMs: nowMs,
+            durationMs: 260,
           });
-          this.transientPill = {
-            text: '撞臀或移走邻猫即可唤醒',
-            untilMs: now + 1650,
-          };
-          this.dismissDispatchBannerGracefully(now);
+          break;
+        }
+        case 'docks_full_rejected': {
+          this.rejectDockShakeUntilMs = nowMs + 260;
+          break;
+        }
+        case 'cat_need_box': {
+          this.bumpAnims.push({
+            catId: ev.catId,
+            direction: 'right',
+            startTimeMs: nowMs,
+            durationMs: 220,
+          });
           break;
         }
         case 'cat_blocked_bump': {
-          this.bumpAnims.set(ev.catId, {
+          this.bumpAnims.push({
             catId: ev.catId,
             direction: ev.direction,
-            startTimeMs: now,
-            durationMs: 420,
+            blockerCatId: ev.blockerCatId,
+            startTimeMs: nowMs,
+            durationMs: 260,
           });
-          const { dx, dy } = getDirectionDelta(ev.direction);
-          this.boardShakeAnim = {
-            dx: -dx,
-            dy: -dy,
-            amplitudePx: 3.5,
-            startTimeMs: now,
-            durationMs: 140,
-          };
-          const bumpedCat = prevState.cats.find((c) => c.id === ev.catId);
-          if (bumpedCat) {
-            const p = this.cellToCenterPx(bumpedCat.head);
-            this.comicFxAnims.push({
-              kind: 'anger_vein',
-              x: p.x,
-              y: p.y - 12,
-              startTimeMs: now,
-              durationMs: 520,
-            });
-          }
-          break;
-        }
-        case 'cat_taped_tapped': {
-          this.sleepShakeAnims.set(ev.catId, {
-            startTimeMs: now,
-            durationMs: 360,
-          });
-          this.transientPill = {
-            text: '先封满 1 箱撕开封条',
-            untilMs: now + 1500,
-          };
-          this.dismissDispatchBannerGracefully(now);
-          break;
-        }
-        case 'slots_full_need_match': {
-          this.sleepShakeAnims.set(ev.catId, {
-            startTimeMs: now,
-            durationMs: 380,
-          });
-          this.transientPill = {
-            text: '猫垫已满！点绿框同色猫直飞进箱',
-            untilMs: now + 1700,
-          };
-          this.dismissDispatchBannerGracefully(now);
-          break;
-        }
-        case 'cat_tape_peeled': {
-          for (const catId of ev.catIds) {
-            const target = this.state?.cats.find((c) => c.id === catId);
-            if (target) {
-              const p = this.cellToCenterPx(target.head);
-              this.spawnSparkParticles(p.x, p.y, 'orange', 7);
-              this.comicFxAnims.push({
-                kind: 'wake_spark',
-                x: p.x,
-                y: p.y - 12,
-                startTimeMs: now,
-                durationMs: 560,
-              });
-            }
-          }
-          this.transientPill = {
-            text: '封箱成功 · 封印胶带全部撕开！',
-            untilMs: now + 1550,
-          };
-          this.dismissDispatchBannerGracefully(now);
-          break;
-        }
-        case 'cat_woke_up': {
-          const target =
-            this.state?.cats.find((c) => c.id === ev.catId) ??
-            prevState.cats.find((c) => c.id === ev.catId);
-          if (target) {
-            const p = this.cellToCenterPx(target.head);
-            this.comicFxAnims.push({
-              kind: 'wake_spark',
-              x: p.x,
-              y: p.y - 14,
-              startTimeMs: now,
-              durationMs: 560,
-            });
-          }
-          break;
-        }
-        case 'paper_bag_revealed': {
-          const target = this.state?.cats.find((c) => c.id === ev.catId);
-          if (target) {
-            const p = this.cellToCenterPx(target.head);
-            this.comicFxAnims.push({
-              kind: 'peek_star',
-              x: p.x,
-              y: p.y - 12,
-              startTimeMs: now,
-              durationMs: 620,
-            });
-          }
+          const p = this.cellCenter(ev.hitCell);
+          this.spawnPuffBurst(p.x, p.y, 4, '#FFE5B4');
           break;
         }
         case 'cat_slid_out': {
-          const first = ev.fromCells[0]!;
-          const last = ev.fromCells[ev.fromCells.length - 1]!;
-          const pHead = this.cellToCenterPx(first);
-          const pTail = this.cellToCenterPx(last);
-          const fromX = (pHead.x + pTail.x) * 0.5;
-          const fromY = (pHead.y + pTail.y) * 0.5;
-
-          this.spawnPuffParticles(fromX, fromY, 5);
-
-          let toX = layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5;
-          let toY = layout.activeBoxRect.y + layout.activeBoxRect.h * 0.36;
-          if (ev.destination === 'slot' && ev.slotIndex !== undefined) {
-            const sb = layout.slotBoxes[ev.slotIndex] ?? layout.slotBoxes[0]!;
-            toX = sb.x + sb.w * 0.5;
-            toY = sb.y + sb.h * 0.5;
-            displaySlots.push({
-              id: ev.catId,
-              color: ev.color,
-              length: ev.length,
-            });
-          }
-
+          const from = this.cellsCenter(ev.fromCells);
+          const dockRect = layout.dockRects[ev.dockIndex] ?? layout.dockRects[0];
+          const toX = dockRect ? dockRect.x + dockRect.w * 0.5 : layout.width * 0.5;
+          const toY = dockRect ? dockRect.y + dockRect.h * 0.5 : layout.docksRect.y + 30;
           this.flyingAnims.push({
             catId: ev.catId,
             breed: ev.color,
             length: ev.length,
             direction: ev.direction,
-            fromX,
-            fromY,
+            fromX: from.x,
+            fromY: from.y,
             toX,
             toY,
-            startTimeMs: now,
-            durationMs: 310,
+            dockIndex: ev.dockIndex,
+            startTimeMs: nowMs,
+            durationMs: 240,
           });
-          break;
-        }
-        case 'cat_entered_box': {
-          const boxMouthX = layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5;
-          const boxMouthY = layout.activeBoxRect.y + layout.activeBoxRect.h * 0.34;
-          const slotStaggerMs = Math.max(0, sealedIdx - 1) * 95;
-
-          if (ev.fromSlotIndex !== undefined) {
-            const removed = displaySlots.splice(ev.fromSlotIndex, 1)[0];
-            const sb = layout.slotBoxes[ev.fromSlotIndex] ?? layout.slotBoxes[0]!;
-            this.flyingAnims.push({
-              catId: ev.catId,
-              breed: ev.color,
-              length: removed?.length ?? 2,
-              direction: 'up',
-              fromX: sb.x + sb.w * 0.5,
-              fromY: sb.y + sb.h * 0.5,
-              toX: boxMouthX,
-              toY: boxMouthY,
-              startTimeMs: now + slotStaggerMs,
-              durationMs: 150,
-              skipWiggle: true,
-            });
-          }
-
-          const isClosingSealedBox = sealedBoxIds.has(ev.boxId);
-          this.divingAnims.push({
+          this.divingButtAnims.push({
             breed: ev.color,
-            x: boxMouthX,
-            y: boxMouthY,
-            startTimeMs: isClosingSealedBox
-              ? now + 70 + sealedIdx * 95
-              : now + (ev.fromSlotIndex !== undefined ? 120 + slotStaggerMs : 220),
-            durationMs: isClosingSealedBox ? 190 : 320,
+            x: toX,
+            y: toY - 6,
+            startTimeMs: nowMs + 165,
+            durationMs: 210,
           });
-
-          if (!hasBoxSealed) {
-            this.boxSquashAnim = {
-              startTimeMs: now,
-              durationMs: 190,
-            };
-            this.spawnSparkParticles(boxMouthX, boxMouthY, ev.color, 8);
-          }
+          this.dockBounces.push({
+            dockIndex: ev.dockIndex,
+            startTimeMs: nowMs + 170,
+            durationMs: 220,
+          });
+          this.spawnPuffBurst(from.x, from.y, 5, '#FFF5E1');
           break;
         }
         case 'box_sealed': {
-          const sealStartMs = now + sealedIdx * 95;
-          sealedIdx += 1;
-
-          if (this.sealingAnims.length >= MAX_SEALING_ANIMS) {
-            this.sealingAnims.shift();
-          }
-          this.sealingAnims.push({
-            color: ev.color,
-            capacity: ev.capacity,
-            startTimeMs: sealStartMs,
-            durationMs: 280,
-          });
-          this.conveyorSlideAnim = {
-            startTimeMs: sealStartMs,
-            durationMs: 240,
-            lastProgress: 0,
-          };
-          this.boardShakeAnim = {
-            dx: 0,
-            dy: 1,
-            amplitudePx: 2.2,
-            startTimeMs: sealStartMs,
-            durationMs: 110,
-          };
-          this.spawnSparkParticles(
-            layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5,
-            layout.activeBoxRect.y + layout.activeBoxRect.h * 0.32,
-            ev.color,
-            12
-          );
-          break;
-        }
-        case 'tray_evacuated': {
-          ev.movedCats.forEach((cat, idx) => {
-            const br = layout.bufferRects[idx];
-            const sb = layout.slotBoxes[Math.min(idx, layout.slotBoxes.length - 1)]!;
-            if (!br) return;
-            this.flyingAnims.push({
-              catId: cat.id,
-              breed: cat.color,
-              length: cat.length,
-              direction: 'up',
-              fromX: sb.x + sb.w * 0.5,
-              fromY: sb.y + sb.h * 0.5,
-              toX: br.x + br.w * 0.5,
-              toY: br.y + br.h * 0.5,
-              startTimeMs: now + idx * 60,
-              durationMs: 220,
-              skipWiggle: true,
-            });
-          });
-          this.transientPill = {
-            text: '已移至右上缓冲格 · 同色箱到时点它入箱',
-            untilMs: now + 2000,
-          };
-          this.dismissDispatchBannerGracefully(now);
-          break;
-        }
-        case 'buffer_cat_entered_box': {
-          const br = layout.bufferRects[ev.bufferIndex] ?? layout.bufferRects[0];
-          if (br) {
-            this.flyingAnims.push({
-              catId: ev.catId,
+          const dockRect =
+            layout.dockRects[ev.dockIndex] ??
+            layout.dockRects[Math.min(ev.dockIndex, Math.max(0, prevState.docks.length - 1))] ??
+            layout.dockRects[0];
+          if (dockRect) {
+            this.sealingAnims.push({
               breed: ev.color,
-              length: 2,
-              direction: 'left',
-              fromX: br.x + br.w * 0.5,
-              fromY: br.y + br.h * 0.5,
-              toX: layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5,
-              toY: layout.activeBoxRect.y + layout.activeBoxRect.h * 0.34,
-              startTimeMs: now,
-              durationMs: 170,
-              skipWiggle: true,
+              capacity: ev.capacity,
+              x: dockRect.x,
+              y: dockRect.y,
+              w: dockRect.w,
+              h: dockRect.h,
+              startTimeMs: nowMs + 170,
+              durationMs: 460,
             });
+            this.spawnConfettiBurst(
+              dockRect.x + dockRect.w * 0.5,
+              dockRect.y + dockRect.h * 0.45,
+              14
+            );
           }
           break;
         }
-        case 'buffer_cat_rejected': {
-          this.bufferShakeAnims.set(ev.bufferIndex, {
-            startTimeMs: now,
-            durationMs: 320,
+        case 'cat_startled_flip': {
+          const p = this.cellCenter(ev.newHead);
+          this.startleRings.push({
+            catId: ev.catId,
+            x: p.x,
+            y: p.y,
+            startTimeMs: nowMs,
+            durationMs: 520,
           });
-          this.transientPill = {
-            text: '仅与当前纸箱同色时可点入箱',
-            untilMs: now + 1500,
-          };
-          this.dismissDispatchBannerGracefully(now);
-          break;
-        }
-        case 'move_undone': {
-          this.transientPill = {
-            text: '已撤回上一步',
-            untilMs: now + 1200,
-          };
-          this.dismissDispatchBannerGracefully(now);
+          this.spawnPuffBurst(p.x, p.y, 6, '#FCD34D');
           break;
         }
       }
     }
   }
 
-  hitTestGridCell(clientX: number, clientY: number): GridCell | null {
-    if (!this.layout || !this.state) return null;
-    const { x, y } = this.host.clientToCanvasLogical(clientX, clientY);
-
-    const gx = Math.floor((x - this.layout.gridOriginX) / this.layout.cellSize);
-    const gy = Math.floor((y - this.layout.gridOriginY) / this.layout.cellSize);
-
-    if (gx >= 0 && gx < this.state.cols && gy >= 0 && gy < this.state.rows) {
-      return { x: gx, y: gy };
+  private spawnPuffBurst(x: number, y: number, count: number, color: string): void {
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < count; i++) {
+      const p = this.particles[i]!;
+      if (p.active) continue;
+      const angle = (Math.PI * 2 * spawned) / Math.max(1, count) + (i % 3) * 0.25;
+      const speed = 28 + (i % 5) * 14;
+      p.active = true;
+      p.kind = 'puff';
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(angle) * speed;
+      p.vy = Math.sin(angle) * speed - 12;
+      p.size = 4 + (i % 3) * 1.5;
+      p.color = color;
+      p.life = 0;
+      p.maxLife = 0.36;
+      p.rot = 0;
+      p.vrot = 0;
+      spawned += 1;
     }
-    return null;
   }
 
-  /**
-   * 检测是否点击了第 6 格锁定猫垫区域（无论是否处于 4/5 预警态）
-   */
-  hitTestSixthSlotBounds(clientX: number, clientY: number): boolean {
-    if (!this.layout || !this.state || this.state.maxSlots >= 6) return false;
-    const { x, y } = this.host.clientToCanvasLogical(clientX, clientY);
-    const sixth = this.layout.slotBoxes[5];
-    if (!sixth) return false;
-    const pad = 6;
-    return (
-      x >= sixth.x - pad &&
-      x <= sixth.x + sixth.w + pad &&
-      y >= sixth.y - pad &&
-      y <= sixth.y + sixth.h + pad
-    );
+  private spawnConfettiBurst(x: number, y: number, count: number): void {
+    let spawned = 0;
+    for (let i = 0; i < this.particles.length && spawned < count; i++) {
+      const p = this.particles[i]!;
+      if (p.active) continue;
+      const angle = -Math.PI * 0.85 + (Math.PI * 0.7 * spawned) / Math.max(1, count);
+      const speed = 75 + (i % 6) * 24;
+      p.active = true;
+      p.kind = 'confetti';
+      p.x = x;
+      p.y = y;
+      p.vx = Math.cos(angle) * speed;
+      p.vy = Math.sin(angle) * speed - 35;
+      p.size = 4.5 + (i % 3) * 1.6;
+      p.color = CONFETTI_COLORS[spawned % CONFETTI_COLORS.length]!;
+      p.life = 0;
+      p.maxLife = 0.85 + (i % 3) * 0.14;
+      p.rot = spawned * 0.7;
+      p.vrot = (spawned % 2 === 0 ? 1 : -1) * 7.5;
+      spawned += 1;
+    }
   }
 
-  hitTestSixthSlotUnlock(clientX: number, clientY: number): boolean {
-    if (!this.state || !canPreUnlockSixthSlot(this.state)) return false;
-    return this.hitTestSixthSlotBounds(clientX, clientY);
+  private updateParticles(dtSec: number): void {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i]!;
+      if (!p.active) continue;
+      p.life += dtSec;
+      if (p.life >= p.maxLife) {
+        p.active = false;
+        continue;
+      }
+      p.x += p.vx * dtSec;
+      p.y += p.vy * dtSec;
+      if (p.kind === 'confetti') {
+        p.vy += 220 * dtSec;
+        p.vx *= 0.985;
+        p.rot += p.vrot * dtSec;
+      } else {
+        p.vx *= 0.92;
+        p.vy *= 0.92;
+      }
+    }
   }
 
-  /**
-   * 检测是否点击了传送带右侧 2 格临时缓冲槽中的某只猫咪
-   */
-  hitTestBufferSlot(clientX: number, clientY: number): number | null {
+  private renderParticles(ctx: CanvasRenderingContext2D, confettiOnly = false): void {
+    for (let i = 0; i < this.particles.length; i++) {
+      const p = this.particles[i]!;
+      if (!p.active) continue;
+      if (confettiOnly && p.kind !== 'confetti') continue;
+      const alpha = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(p.x, p.y);
+      if (p.kind === 'confetti') {
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size * 0.5, -p.size * 0.35, p.size, p.size * 0.7);
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size * (0.6 + 0.5 * (p.life / p.maxLife)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // 命中测试（顶部候选箱 / 余箱抽屉按钮 / 打包台 / 网格猫）
+  // =========================================================================
+
+  private isInsideRect(x: number, y: number, rect: RectBox | null): boolean {
+    if (!rect) return false;
+    return x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+  }
+
+  hitTestReserveQueue(clientX: number, clientY: number): boolean {
+    if (!this.layout || !this.layout.reserveBtnRect) return false;
+    const pt = this.host.clientToCanvasLogical(clientX, clientY);
+    return this.isInsideRect(pt.x, pt.y, this.layout.reserveBtnRect);
+  }
+
+  hitTestCandidateBox(clientX: number, clientY: number): number | null {
     if (!this.layout || !this.state) return null;
-    const buf = this.state.bufferSlots ?? [];
-    if (buf.length === 0) return null;
-    const { x, y } = this.host.clientToCanvasLogical(clientX, clientY);
-    const pad = 4;
-    for (let i = 0; i < buf.length && i < this.layout.bufferRects.length; i++) {
-      const r = this.layout.bufferRects[i]!;
-      if (
-        x >= r.x - pad &&
-        x <= r.x + r.w + pad &&
-        y >= r.y - pad &&
-        y <= r.y + r.h + pad
-      ) {
+    const pt = this.host.clientToCanvasLogical(clientX, clientY);
+    for (let i = 0; i < this.layout.candidateRects.length; i++) {
+      if (i >= this.state.candidates.length) continue;
+      if (this.isInsideRect(pt.x, pt.y, this.layout.candidateRects[i]!)) {
         return i;
       }
     }
     return null;
   }
 
+  hitTestDock(clientX: number, clientY: number): number | null {
+    if (!this.layout || !this.state) return null;
+    const pt = this.host.clientToCanvasLogical(clientX, clientY);
+    for (let i = 0; i < this.layout.dockRects.length; i++) {
+      if (!this.state.docks[i]) continue;
+      if (this.isInsideRect(pt.x, pt.y, this.layout.dockRects[i]!)) {
+        return i;
+      }
+    }
+    return null;
+  }
+
+  hitTestGridCell(clientX: number, clientY: number): GridCell | null {
+    if (!this.layout || !this.state) return null;
+    const pt = this.host.clientToCanvasLogical(clientX, clientY);
+    const gx = Math.floor((pt.x - this.layout.gridOriginX) / this.layout.cellSize);
+    const gy = Math.floor((pt.y - this.layout.gridOriginY) / this.layout.cellSize);
+    if (gx < 0 || gx >= this.state.cols || gy < 0 || gy >= this.state.rows) {
+      return null;
+    }
+    return { x: gx, y: gy };
+  }
+
+  // =========================================================================
+  // 主帧绘制
+  // =========================================================================
+
   renderFrame(nowMs: number, force = false): void {
-    if (!force && this.host.isHidden()) return;
-    if (!this.layout) this.recomputeLayout();
+    if (!force && this.host.isHidden?.()) return;
+    if (!this.state) return;
+    if (!this.layout) this.computeLayout();
     const layout = this.layout;
-    const state = this.state;
-    if (!layout || !state) return;
+    if (!layout) return;
 
-    const rawDtSec =
-      this.lastFrameTimeMs > 0 ? (nowMs - this.lastFrameTimeMs) / 1000 : 1 / 60;
+    if (this.lastFrameTimeMs <= 0) this.lastFrameTimeMs = nowMs;
+    const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameTimeMs) / 1000));
     this.lastFrameTimeMs = nowMs;
-    const dtSec = Math.min(0.05, Math.max(0, rawDtSec));
+    const timeSec = nowMs * 0.001;
 
-    this.ensureStaticBgCache(layout, state.cols, state.rows);
-    this.stepParticles(dtSec);
+    this.updateParticles(dtSec);
+    this.pruneExpiredAnims(nowMs);
+    this.ensureBackgroundCache();
 
     const ctx = this.ctx;
-    const timeSec = nowMs / 1000;
-    const shake = this.computeBoardShake(nowMs);
-    const hasShake = Math.abs(shake.x) > 0.05 || Math.abs(shake.y) > 0.05;
-
     ctx.save();
-    ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
-    ctx.clearRect(0, 0, layout.cssWidth, layout.cssHeight);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, layout.width, layout.height);
 
-    // 首步仅 1 次 drawImage 绘制离屏烘焙静态底盘；若宿主离屏不可用则优雅降级主屏直绘
-    if (this.staticBgCanvas) {
-      const bgSource = this.staticBgCanvas as unknown as CanvasImageSource;
-      if (!hasShake) {
-        ctx.drawImage(bgSource, 0, 0, layout.cssWidth, layout.cssHeight);
-      } else {
-        const splitY = Math.max(
-          layout.slotsRect.y + layout.slotsRect.h + 2,
-          layout.boardRect.y - 12
-        );
-        const srcSplitY = Math.round(splitY * layout.dpr);
-        const srcW = this.staticBgCanvas.width;
-        const srcH = this.staticBgCanvas.height;
-        if (srcSplitY > 0 && srcSplitY < srcH) {
-          ctx.drawImage(
-            bgSource,
-            0,
-            0,
-            srcW,
-            srcSplitY,
-            0,
-            0,
-            layout.cssWidth,
-            srcSplitY / layout.dpr
-          );
-        }
-      }
+    if (this.bgCache) {
+      ctx.drawImage(this.bgCache as CanvasImageSource, 0, 0, layout.width, layout.height);
     } else {
-      this.paintStaticBackground(ctx, layout, state.cols, state.rows);
+      this.drawStaticBackground(ctx, layout, this.state.cols, this.state.rows);
     }
 
-    this.drawConveyorSection(ctx, state, layout, nowMs, timeSec);
-    this.drawCatMatsSection(ctx, state, layout, nowMs, timeSec);
-    this.drawBoardSection(ctx, state, layout, nowMs, timeSec, shake, hasShake);
-    this.drawMidGapBanner(ctx, layout, nowMs);
-    this.drawTutorialGuideOverlay(ctx, state, layout, timeSec);
-    this.drawFlyingCats(ctx, layout, nowMs, timeSec);
-    this.drawDivingButts(ctx, nowMs);
-    this.drawParticles(ctx);
-    this.drawComicFxLayer(ctx, nowMs);
-    this.drawVictoryCelebrationOverlay(ctx, layout, nowMs);
+    this.drawCandidateShelf(ctx, layout, this.state, timeSec, nowMs);
+    this.drawPackingDocks(ctx, layout, this.state, timeSec, nowMs);
+    this.drawBoardCats(ctx, layout, this.state, timeSec, nowMs);
+    this.drawFlyingCats(ctx, timeSec, nowMs);
+    this.drawStartleRings(ctx, nowMs);
+    this.drawGuideAndMechanicOverlay(ctx, layout, this.state, nowMs);
+    this.drawGapPill(ctx, layout, nowMs);
+    this.renderParticles(ctx, false);
+
+    if (this.reserveDrawerOpen) {
+      this.drawReservePopover(ctx, layout, this.state);
+    }
+    if (this.victoryCelebration) {
+      this.drawVictoryCelebrationBadge(ctx, layout, nowMs);
+    }
 
     ctx.restore();
   }
 
-  private computeBoardShake(nowMs: number): { x: number; y: number } {
-    if (!this.boardShakeAnim) return { x: 0, y: 0 };
-    const elapsed = nowMs - this.boardShakeAnim.startTimeMs;
-    if (elapsed >= this.boardShakeAnim.durationMs) {
-      this.boardShakeAnim = null;
-      return { x: 0, y: 0 };
-    }
-    if (elapsed < 0) return { x: 0, y: 0 };
-    const t = elapsed / this.boardShakeAnim.durationMs;
-    const wave = Math.sin(t * Math.PI * 2.5) * Math.pow(1 - t, 1.35);
-    return {
-      x: this.boardShakeAnim.dx * this.boardShakeAnim.amplitudePx * wave,
-      y: this.boardShakeAnim.dy * this.boardShakeAnim.amplitudePx * wave,
-    };
-  }
-
-  private computeBoxSquash(nowMs: number): { squashX: number; squashY: number } {
-    if (!this.boxSquashAnim) return { squashX: 1, squashY: 1 };
-    const elapsed = nowMs - this.boxSquashAnim.startTimeMs;
-    if (elapsed >= this.boxSquashAnim.durationMs) {
-      this.boxSquashAnim = null;
-      return { squashX: 1, squashY: 1 };
-    }
-    if (elapsed < 0) return { squashX: 1, squashY: 1 };
-    const t = elapsed / this.boxSquashAnim.durationMs;
-    // 阻尼果冻回弹：约 scaleX 1.07 -> 1.0, scaleY 0.91 -> 1.0
-    const spring = (Math.sin(t * Math.PI * 2.25) * Math.exp(-t * 3.1)) / 0.56;
-    return {
-      squashX: 1 + spring * 0.072,
-      squashY: 1 - spring * 0.09,
-    };
-  }
-
-  private drawConveyorSection(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    layout: StageLayoutMetrics,
-    nowMs: number,
-    timeSec: number
-  ): void {
-    const { conveyorRect, activeBoxRect } = layout;
-
-    // 补位平滑滑动进度（仅补位瞬间驱动滚轴刻度向左滚动）
-    let slideRemain = 0;
-    if (this.conveyorSlideAnim) {
-      const elapsed = nowMs - this.conveyorSlideAnim.startTimeMs;
-      if (elapsed >= this.conveyorSlideAnim.durationMs) {
-        const finalDelta = 1 - this.conveyorSlideAnim.lastProgress;
-        this.conveyorRollerPhasePx =
-          (this.conveyorRollerPhasePx + finalDelta * 54 + ROLLER_TICK_STEP_PX * 10) %
-          ROLLER_TICK_STEP_PX;
-        this.conveyorSlideAnim = null;
-        slideRemain = 0;
-      } else if (elapsed >= 0) {
-        const rawT = elapsed / this.conveyorSlideAnim.durationMs;
-        const eased = easeOutBack(rawT);
-        const delta = eased - this.conveyorSlideAnim.lastProgress;
-        this.conveyorSlideAnim.lastProgress = eased;
-        this.conveyorRollerPhasePx =
-          (this.conveyorRollerPhasePx + delta * 54 + ROLLER_TICK_STEP_PX * 10) %
-          ROLLER_TICK_STEP_PX;
-        slideRemain = 1 - eased;
+  private pruneExpiredAnims(nowMs: number): void {
+    for (let i = this.bumpAnims.length - 1; i >= 0; i--) {
+      const a = this.bumpAnims[i]!;
+      if (nowMs >= a.startTimeMs + (a.blockerCatId ? BLOCKER_HIGHLIGHT_MS : a.durationMs)) {
+        this.bumpAnims.splice(i, 1);
       }
     }
+    for (let i = this.flyingAnims.length - 1; i >= 0; i--) {
+      const a = this.flyingAnims[i]!;
+      if (nowMs >= a.startTimeMs + a.durationMs) this.flyingAnims.splice(i, 1);
+    }
+    for (let i = this.divingButtAnims.length - 1; i >= 0; i--) {
+      const a = this.divingButtAnims[i]!;
+      if (nowMs >= a.startTimeMs + a.durationMs) this.divingButtAnims.splice(i, 1);
+    }
+    for (let i = this.sealingAnims.length - 1; i >= 0; i--) {
+      const a = this.sealingAnims[i]!;
+      if (nowMs >= a.startTimeMs + a.durationMs) this.sealingAnims.splice(i, 1);
+    }
+    for (let i = this.startleRings.length - 1; i >= 0; i--) {
+      const a = this.startleRings[i]!;
+      if (nowMs >= a.startTimeMs + a.durationMs) this.startleRings.splice(i, 1);
+    }
+    for (let i = this.dockBounces.length - 1; i >= 0; i--) {
+      const a = this.dockBounces[i]!;
+      if (nowMs >= a.startTimeMs + a.durationMs) this.dockBounces.splice(i, 1);
+    }
+    if (
+      this.victoryCelebration &&
+      nowMs >= this.victoryCelebration.startTimeMs + this.victoryCelebration.durationMs
+    ) {
+      this.victoryCelebration = null;
+    }
+  }
 
-    const hasBufferCats = (state.bufferSlots?.length ?? 0) > 0;
-    const previewStartX = activeBoxRect.x + activeBoxRect.w + 10;
-    const previewRightEdge = hasBufferCats
-      ? (layout.bufferRects[0]?.x ?? conveyorRect.x + conveyorRect.w) - 8
-      : conveyorRect.x + conveyorRect.w - 8;
-    const availPreviewW = Math.max(44, previewRightEdge - previewStartX);
-    const upcoming = state.boxes.slice(state.activeBoxIndex + 1);
-    const remBoxes = Math.max(0, state.boxes.length - state.activeBoxIndex);
-    const maxPreview = hasBufferCats
-      ? 1
-      : availPreviewW >= 220
-        ? 3
-        : availPreviewW >= 146
-          ? 2
-          : 1;
-    const previewW = Math.min(
-      hasBufferCats ? 74 : 104,
-      Math.floor((availPreviewW - 8 * (maxPreview - 1)) / maxPreview)
-    );
-    const previewH = Math.max(44, activeBoxRect.h - 14);
+  private drawCandidateShelf(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    state: GameState,
+    timeSec: number,
+    nowMs: number
+  ): void {
+    const canOpen = state.docks.length < state.maxDocks && state.status === 'playing';
+    const guide = this.tutorialTarget;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(
-      conveyorRect.x + 2,
-      conveyorRect.y - 4,
-      conveyorRect.w - 4,
-      conveyorRect.h + 3
-    );
-    ctx.clip();
+    for (let i = 0; i < layout.candidateRects.length; i++) {
+      const rect = layout.candidateRects[i]!;
+      const box = state.candidates[i];
+      if (!box) {
+        roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 12);
+        ctx.strokeStyle = 'rgba(154, 118, 78, 0.24)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        continue;
+      }
 
-    // 底部滚轴刻度（静止轻绘，仅补位期间随 conveyorRollerPhasePx 向左滚动）
-    ctx.strokeStyle = 'rgba(130, 98, 62, 0.16)';
-    ctx.lineWidth = 2;
-    const firstTickX = conveyorRect.x + 12 - this.conveyorRollerPhasePx;
-    const maxTickX = conveyorRect.x + conveyorRect.w - 8;
-    for (let rx = firstTickX; rx < maxTickX; rx += ROLLER_TICK_STEP_PX) {
-      ctx.beginPath();
-      ctx.moveTo(rx, conveyorRect.y + conveyorRect.h - 10);
-      ctx.lineTo(rx + 8, conveyorRect.y + conveyorRect.h - 4);
-      ctx.stroke();
+      const meta = BREED_META[box.color];
+      const isFocus = Boolean(
+        guide &&
+          guide.moveType === 'box' &&
+          (guide.candidateIndex === i || (guide.boxId && guide.boxId === box.id))
+      );
+
+      ctx.save();
+      if (isFocus) {
+        const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.009);
+        roundRectPath(ctx, rect.x - 3.5, rect.y - 3.5, rect.w + 7, rect.h + 7, 15);
+        ctx.strokeStyle = `rgba(224, 109, 27, ${(0.55 + 0.45 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
+      if (!canOpen) {
+        ctx.globalAlpha = 0.68;
+      }
+
+      drawCatContainerBox(ctx, {
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        color: box.color,
+        capacity: box.capacity,
+        filled: 0,
+        isActive: canOpen,
+        sealProgress01: 0,
+        skin: this.containerSkin,
+        timeSec,
+        phaseOffset: i * 1.3,
+        variant: 'shelf',
+      });
+
+      // 货架顶部花色短标签贴（图标 + 品种名 + 座数）
+      const barH = 18;
+      roundRectPath(ctx, rect.x + 2, rect.y + 2, rect.w - 4, barH, 7);
+      ctx.fillStyle = meta.vestHex;
+      ctx.fill();
+      drawVestIcon(ctx, meta.vestIcon, rect.x + 13, rect.y + 2 + barH * 0.5, 4.9, '#FFFFFF');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(meta.name, rect.x + 21, rect.y + 2 + barH * 0.5 + 0.5);
+      ctx.font = '800 9.5px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${box.capacity}座`, rect.x + rect.w - 6, rect.y + 2 + barH * 0.5 + 0.5);
+
+      // 容量圆孔居中落在安全带内（零皮肤装饰撞车）
+      const dotR = box.capacity === 4 ? 4.4 : 5.4;
+      const dotGap = box.capacity === 4 ? 13.5 : 19;
+      const startDotX = rect.x + rect.w * 0.5 - ((box.capacity - 1) * dotGap) * 0.5;
+      const dotY = rect.y + barH + (rect.h - barH) * 0.5;
+      for (let k = 0; k < box.capacity; k++) {
+        ctx.beginPath();
+        ctx.arc(startDotX + k * dotGap, dotY, dotR, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 250, 240, 0.95)';
+        ctx.fill();
+        ctx.strokeStyle = meta.vestDarkHex;
+        ctx.lineWidth = 1.45;
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    // 新 activeBox 0ms 立即渲染，永不隐藏！补位时从右向左平滑滑入
-    const activeBox = state.boxes[state.activeBoxIndex];
-    if (activeBox) {
-      const { squashX, squashY } = this.computeBoxSquash(nowMs);
-      const activeSlideOffset = (previewStartX - activeBoxRect.x) * slideRemain;
+    // 立体可点击余箱堆叠小按钮（双层微错位纸箱 + +N + 展开小三角）
+    if (layout.reserveBtnRect && state.reserve.length > 0) {
+      const rb = layout.reserveBtnRect;
+      ctx.save();
+      roundRectPath(ctx, rb.x, rb.y + 2.5, rb.w, rb.h, 11);
+      ctx.fillStyle = this.reserveDrawerOpen ? '#9C5A24' : '#B99264';
+      ctx.fill();
+
+      roundRectPath(ctx, rb.x, rb.y, rb.w, rb.h, 11);
+      ctx.fillStyle = this.reserveDrawerOpen ? '#FFE7C2' : '#FAF0DF';
+      ctx.fill();
+      ctx.strokeStyle = this.reserveDrawerOpen ? '#B6500E' : '#8A5D30';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#6E4826';
+      ctx.font = '900 11px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('后备箱', rb.x + rb.w * 0.5, rb.y + rb.h * 0.33);
+
+      ctx.fillStyle = '#4A2E1B';
+      ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
+      ctx.fillText(`+${state.reserve.length}`, rb.x + rb.w * 0.5 - 4, rb.y + rb.h * 0.72);
+
+      const cx = rb.x + rb.w - 11;
+      const cy = rb.y + rb.h * 0.72;
+      ctx.fillStyle = '#8A5A2B';
+      ctx.beginPath();
+      if (this.reserveDrawerOpen) {
+        ctx.moveTo(cx - 3.2, cy + 1.8);
+        ctx.lineTo(cx + 3.2, cy + 1.8);
+        ctx.lineTo(cx, cy - 2.2);
+      } else {
+        ctx.moveTo(cx - 3.2, cy - 1.8);
+        ctx.lineTo(cx + 3.2, cy - 1.8);
+        ctx.lineTo(cx, cy + 2.2);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  private drawPackingDocks(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    state: GameState,
+    timeSec: number,
+    nowMs: number
+  ): void {
+    const shakeX =
+      nowMs < this.rejectDockShakeUntilMs
+        ? Math.sin(nowMs * 0.085) * 4
+        : 0;
+
+    for (let i = 0; i < layout.dockRects.length; i++) {
+      const baseRect = layout.dockRects[i]!;
+      const x = baseRect.x + shakeX;
+      const y = baseRect.y;
+      const w = baseRect.w;
+      const h = baseRect.h;
+      const dock = state.docks[i];
+
+      if (!dock) {
+        const isLastSlotHint =
+          this.mechanicBanner?.kind === 'two_docks_last_slot' && i === state.docks.length;
+        const isTwoDocksIntro = this.mechanicBanner?.kind === 'two_docks';
+        const isGuideDest = Boolean(
+          this.tutorialTarget?.moveType === 'box' &&
+            (this.tutorialTarget.targetDockIndex ?? state.docks.length) === i
+        );
+        ctx.save();
+        // 内凹暖木槽底
+        roundRectPath(ctx, x, y, w, h, 13);
+        ctx.fillStyle = isGuideDest
+          ? 'rgba(255, 244, 220, 0.85)'
+          : 'rgba(138, 96, 54, 0.09)';
+        ctx.fill();
+
+        const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
+        ctx.strokeStyle = isLastSlotHint || isGuideDest
+          ? `rgba(224, 109, 27, ${(0.55 + 0.4 * pulse).toFixed(2)})`
+          : 'rgba(146, 102, 58, 0.42)';
+        ctx.lineWidth = isLastSlotHint || isGuideDest ? 2.2 : 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 槽内极淡压印小纸箱图标（Lv.2 叠加柔和 1 / 2 台位水印）
+        const cx = x + w * 0.5;
+        const cy = y + h * 0.5;
+        ctx.strokeStyle = 'rgba(142, 98, 56, 0.28)';
+        ctx.lineWidth = 1.4;
+        roundRectPath(ctx, cx - 14, cy - 8, 28, 17, 4.5);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(cx - 14, cy - 5);
+        ctx.lineTo(cx - 18, cy - 11);
+        ctx.lineTo(cx - 5, cy - 11);
+        ctx.lineTo(cx - 4, cy - 8);
+        ctx.moveTo(cx + 14, cy - 5);
+        ctx.lineTo(cx + 18, cy - 11);
+        ctx.lineTo(cx + 5, cy - 11);
+        ctx.lineTo(cx + 4, cy - 8);
+        ctx.stroke();
+
+        if (isTwoDocksIntro || isLastSlotHint) {
+          ctx.fillStyle = isLastSlotHint ? 'rgba(198, 90, 16, 0.72)' : 'rgba(142, 98, 56, 0.42)';
+          ctx.font = '900 11px "PingFang SC", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(i + 1), cx, cy + 1);
+        }
+        ctx.restore();
+        continue;
+      }
+
+      let squashX = 1;
+      let squashY = 1;
+      for (let bi = 0; bi < this.dockBounces.length; bi++) {
+        const b = this.dockBounces[bi]!;
+        if (b.dockIndex !== i) continue;
+        const t = (nowMs - b.startTimeMs) / b.durationMs;
+        if (t >= 0 && t < 1) {
+          const amp = Math.sin(t * Math.PI) * (1 - t) * 0.14;
+          squashX = 1 + amp;
+          squashY = 1 - amp * 0.8;
+        }
+      }
+
+      const inspected = this.inspectedDockIndex === i;
+      const meta = BREED_META[dock.color];
+
+      ctx.save();
+      if (inspected) {
+        roundRectPath(ctx, x - 3.5, y - 3.5, w + 7, h + 7, 16);
+        ctx.strokeStyle = '#E06D1B';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+
       drawCatContainerBox(ctx, {
-        x: activeBoxRect.x + activeSlideOffset,
-        y: activeBoxRect.y,
-        w: activeBoxRect.w,
-        h: activeBoxRect.h,
-        color: activeBox.color,
-        capacity: activeBox.capacity,
-        filled: activeBox.filled,
+        x,
+        y,
+        w,
+        h,
+        color: dock.color,
+        capacity: dock.capacity,
+        filled: dock.filled,
         isActive: true,
         sealProgress01: 0,
         skin: this.containerSkin,
         timeSec,
-        phaseOffset: 0,
+        phaseOffset: i * 1.9,
         squashX,
         squashY,
+        variant: 'dock',
       });
-    }
 
-    // 预览箱随补位同步从右向左平滑滑动（盲盒传送带模式下仅亮出下一箱，第 3 箱起显示牛皮纸 ? 盲盒）
-    const previewSlideOffset = (previewW + 8) * slideRemain;
-    const visiblePreviewCount = slideRemain > 0.01 ? maxPreview + 1 : maxPreview;
-    upcoming.slice(0, visiblePreviewCount).forEach((box, idx) => {
-      const bx = previewStartX + idx * (previewW + 8) + previewSlideOffset;
-      const by = conveyorRect.y + 24;
-      ctx.save();
-      ctx.globalAlpha = idx === 0 ? 0.95 : idx === 1 ? 0.76 : 0.48;
-      if (state.blindConveyor && idx >= 1) {
-        drawMysteryBlindBox(ctx, bx, by, previewW, previewH);
-      } else {
-        drawCatContainerBox(ctx, {
-          x: bx,
-          y: by,
-          w: previewW,
-          h: previewH,
-          color: box.color,
-          capacity: box.capacity,
-          filled: 0,
-          isActive: false,
-          sealProgress01: 0,
-          skin: this.containerSkin,
-          timeSec,
-          phaseOffset: (idx + 1) * 2.15,
-        });
-      }
-      ctx.restore();
-    });
+      // 上半区 (52%) 暗盒腔内：已装入猫头自然探出盒口 + 前墙上沿小圆爪扒边；空位画萌趣猫耳剪影
+      const cavityTop = y + 3;
+      const cavityH = Math.max(24, h * 0.52);
+      const lipY = cavityTop + cavityH;
+      const seatGap = dock.capacity === 4 ? Math.min(25, (w - 22) / 3) : Math.min(42, w * 0.36);
+      const seatStartX = x + w * 0.5 - ((dock.capacity - 1) * seatGap) * 0.5;
+      const headR = dock.capacity === 4 ? 11 : 13.5;
+      const headCy = lipY - headR * 0.48;
 
-    // 封箱滑出队列（最多 4 个），旧箱封胶带盖章并向左滑出（280ms）
-    let writeIdx = 0;
-    for (let i = 0; i < this.sealingAnims.length; i++) {
-      const anim = this.sealingAnims[i]!;
-      const elapsed = nowMs - anim.startTimeMs;
-      if (elapsed >= anim.durationMs) continue;
-      this.sealingAnims[writeIdx++] = anim;
-      if (elapsed < 0) continue;
+      const guideTargetSeat =
+        this.tutorialTarget?.moveType === 'cat' &&
+        this.tutorialTarget.targetDockIndex === i
+          ? (this.tutorialTarget.targetSeatIndex ?? dock.filled)
+          : -1;
 
-      const p = elapsed / anim.durationMs;
-      const slideOutX = -(activeBoxRect.w + 24) * (1 - Math.pow(1 - p, 3.0));
-      const alpha = p < 0.55 ? 1 : Math.max(0, 1 - (p - 0.55) / 0.45);
-      ctx.save();
-      ctx.translate(slideOutX, 0);
-      ctx.globalAlpha = alpha;
-      drawCatContainerBox(ctx, {
-        x: activeBoxRect.x,
-        y: activeBoxRect.y,
-        w: activeBoxRect.w,
-        h: activeBoxRect.h,
-        color: anim.color,
-        capacity: anim.capacity,
-        filled: anim.capacity,
-        isActive: true,
-        sealProgress01: Math.min(1, 0.25 + p * 1.4),
-        skin: this.containerSkin,
-        timeSec,
-        phaseOffset: 0,
-      });
-      ctx.restore();
-    }
-    this.sealingAnims.length = writeIdx;
-
-    ctx.restore();
-
-    // 剩余箱数角标（缓冲槽激活时左移避让，永不重叠）
-    const badgeX = hasBufferCats
-      ? Math.max(previewStartX, (layout.bufferRects[0]?.x ?? conveyorRect.x + conveyorRect.w) - 46)
-      : conveyorRect.x + conveyorRect.w - 46;
-    const badgeY = conveyorRect.y + 5;
-    ctx.fillStyle = 'rgba(92, 63, 35, 0.14)';
-    roundRectPath(ctx, badgeX, badgeY, 38, 16, 8);
-    ctx.fill();
-
-    ctx.fillStyle = '#B8834B';
-    ctx.strokeStyle = '#5C3F23';
-    ctx.lineWidth = 1.2;
-    roundRectPath(ctx, badgeX + 6, badgeY + 4, 9, 8, 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#5C3F23';
-    ctx.font = '800 10px monospace';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`×${remBoxes}`, badgeX + 18, badgeY + 8.5);
-
-    // 零额外纵高 2 格临时缓冲槽：平时隐匿不抢视觉焦点，仅 bufferSlots 非空时亮起承接缓冲猫
-    if (hasBufferCats) {
-      this.drawActiveBufferSlots(ctx, state, layout, nowMs, timeSec);
-    }
-
-    // 主箱右上角暖金连击徽章（绝不遮挡棋盘）
-    this.drawComboPopup(ctx, layout, nowMs);
-  }
-
-  private drawActiveBufferSlots(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    layout: StageLayoutMetrics,
-    nowMs: number,
-    timeSec: number
-  ): void {
-    const buf = state.bufferSlots ?? [];
-    if (buf.length === 0 || layout.bufferRects.length < 2) return;
-    const activeColor = state.boxes[state.activeBoxIndex]?.color;
-
-    const r0 = layout.bufferRects[0]!;
-    const r1 = layout.bufferRects[1]!;
-    const trayX = r0.x - 4;
-    const trayY = r0.y - 3;
-    const trayW = r1.x + r1.w - r0.x + 8;
-    const trayH = r0.h + 6;
-
-    ctx.save();
-    ctx.fillStyle = 'rgba(255, 248, 234, 0.92)';
-    ctx.strokeStyle = '#D98C3E';
-    ctx.lineWidth = 1.5;
-    roundRectPath(ctx, trayX, trayY, trayW, trayH, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    for (let i = 0; i < 2; i++) {
-      const r = layout.bufferRects[i]!;
-      const cat = buf[i];
-      const matchesActive = Boolean(cat && activeColor && cat.color === activeColor);
-
-      let shakeX = 0;
-      const shakeAnim = this.bufferShakeAnims.get(i);
-      if (shakeAnim) {
-        const el = nowMs - shakeAnim.startTimeMs;
-        if (el >= shakeAnim.durationMs) {
-          this.bufferShakeAnims.delete(i);
-        } else if (el >= 0) {
-          const t = el / shakeAnim.durationMs;
-          shakeX = Math.sin(t * Math.PI * 5) * (1 - t) * 4;
-        }
-      }
-
-      ctx.save();
-      ctx.translate(shakeX, 0);
-      ctx.fillStyle = matchesActive ? '#F0FAF2' : '#FBF4E6';
-      ctx.strokeStyle = matchesActive
-        ? `rgba(43, 158, 90, ${(0.72 + 0.28 * Math.sin(timeSec * 7)).toFixed(2)})`
-        : '#D1B894';
-      ctx.lineWidth = matchesActive ? 2.2 : 1.3;
-      roundRectPath(ctx, r.x, r.y, r.w, r.h, 8);
-      ctx.fill();
-      ctx.stroke();
-
-      if (cat) {
-        const miniScale = (Math.min(r.w, r.h) / 52) * 0.86;
-        ctx.save();
-        ctx.translate(r.x + r.w * 0.5 + 1.5, r.y + r.h * 0.54);
-        ctx.scale(miniScale, miniScale);
-        drawOrientedTrueCat(ctx, {
-          breed: cat.color,
-          bodyLengthPx: 38,
-          bodyWidthPx: 32,
-          timeSec,
-          phaseSeed: hashSeed(cat.id) % 100,
-          sleeping: false,
-          paperBag: false,
-          airplaneEarsAmount: 0,
-          stretchScaleX: 1,
-          buttWiggleOffsetPx: 0,
-          pawTucked: true,
-          puffedUp: false,
-          rotationAngleRad: 0,
-          isClearPlayable: matchesActive,
-        });
-        ctx.restore();
-
-        if (matchesActive) {
-          ctx.fillStyle = '#2B9E5A';
-          ctx.beginPath();
-          ctx.arc(r.x + r.w - 6, r.y + 6, 3.6, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  private drawComboPopup(
-    ctx: CanvasRenderingContext2D,
-    layout: StageLayoutMetrics,
-    nowMs: number
-  ): void {
-    if (!this.comboPopup) return;
-    const elapsed = nowMs - this.comboPopup.startTimeMs;
-    if (elapsed >= this.comboPopup.durationMs) {
-      this.comboPopup = null;
-      return;
-    }
-    if (elapsed < 0) return;
-
-    const p = elapsed / this.comboPopup.durationMs;
-    const popScale =
-      p < 0.28
-        ? 0.56 + 0.44 * easeOutBack(p / 0.28)
-        : 1.0;
-    const alpha = p > 0.68 ? Math.max(0, 1 - (p - 0.68) / 0.32) : 1;
-    const floatY = -10 * easeOutCubic(p);
-
-    const { activeBoxRect, conveyorRect } = layout;
-    const cx = activeBoxRect.x + activeBoxRect.w - 4;
-    const cy = Math.max(conveyorRect.y + 11, activeBoxRect.y + 8 + floatY);
-    const label = `×${this.comboPopup.comboCount}`;
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(cx, cy);
-    ctx.scale(popScale, popScale);
-
-    ctx.font = '900 12px "PingFang SC", system-ui, sans-serif';
-    const textW = ctx.measureText(label).width;
-    const pillW = Math.max(30, textW + 14);
-    const pillH = 20;
-
-    ctx.fillStyle =
-      this.comboPopup.comboCount >= 4
-        ? '#D9531E'
-        : this.comboPopup.comboCount >= 3
-          ? '#EA760B'
-          : '#F59E0B';
-    ctx.strokeStyle = '#FFF8E7';
-    ctx.lineWidth = 2;
-    roundRectPath(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFFDF8';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 0, 0.5);
-    ctx.restore();
-  }
-
-  private drawCatMatsSection(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    layout: StageLayoutMetrics,
-    nowMs: number,
-    timeSec: number
-  ): void {
-    const { slotsRect, slotBoxes } = layout;
-    const isDangerSlots =
-      isWarningState(state) ||
-      (state.status === 'lost' && state.slots.length >= state.maxSlots);
-    const canPreUnlock = canPreUnlockSixthSlot(state);
-
-    // 非预警态猫垫底盘已烘焙在 staticBgCanvas；在 4/5 预警态与 5/5、6/6 爆仓死局态叠加动态红光脉动框
-    if (isDangerSlots) {
-      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 9);
-      ctx.save();
-      ctx.fillStyle = `rgba(229, 57, 53, ${0.14 + pulse * 0.16})`;
-      ctx.strokeStyle = `rgba(229, 57, 53, ${0.72 + pulse * 0.28})`;
-      ctx.lineWidth = 2.4;
-      roundRectPath(ctx, slotsRect.x, slotsRect.y, slotsRect.w, slotsRect.h, 13);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    for (let i = 0; i < 6; i++) {
-      const sb = slotBoxes[i]!;
-      const isSixthLocked = i === 5 && state.maxSlots === 5;
-
-      ctx.save();
-      if (isSixthLocked) {
-        let shakeAngle = 0;
-        if (canPreUnlock) {
-          shakeAngle = Math.sin(timeSec * 22) * 0.09;
-        } else if (this.sixthSlotShake) {
-          const el = nowMs - this.sixthSlotShake.startTimeMs;
-          if (el >= this.sixthSlotShake.durationMs) {
-            this.sixthSlotShake = null;
-          } else if (el >= 0) {
-            const t = el / this.sixthSlotShake.durationMs;
-            shakeAngle = Math.sin(t * Math.PI * 5) * (1 - t) * 0.14;
-          }
-        }
-        if (shakeAngle !== 0) {
-          ctx.translate(sb.x + sb.w * 0.5, sb.y + sb.h * 0.5);
-          ctx.rotate(shakeAngle);
-          ctx.translate(-(sb.x + sb.w * 0.5), -(sb.y + sb.h * 0.5));
-        }
-
-        // 第 6 格锁定垫：暖绒绑带锁盖（非虚线框）
-        ctx.fillStyle = canPreUnlock ? '#DF9245' : '#C3B198';
-        roundRectPath(ctx, sb.x, sb.y + 2.5, sb.w, sb.h, 12);
-        ctx.fill();
-
-        const lockGrad = ctx.createLinearGradient(sb.x, sb.y, sb.x, sb.y + sb.h);
-        if (canPreUnlock) {
-          lockGrad.addColorStop(0, '#FFF1D6');
-          lockGrad.addColorStop(1, '#FFD7A3');
+      for (let k = 0; k < dock.capacity; k++) {
+        const sx = seatStartX + k * seatGap;
+        if (k < dock.filled) {
+          this.drawMiniPeekingCatHead(ctx, sx, headCy, headR, dock.color, lipY);
         } else {
-          lockGrad.addColorStop(0, '#F1E7D8');
-          lockGrad.addColorStop(1, '#E2D4BF');
+          const isSeatLanding = k === guideTargetSeat;
+          ctx.save();
+          // 柔和带小猫耳的等待猫头剪影空位
+          const silR = headR * 0.64;
+          const silY = headCy + 1.5;
+          ctx.fillStyle = isSeatLanding
+            ? 'rgba(255, 240, 194, 0.46)'
+            : 'rgba(255, 244, 224, 0.24)';
+          ctx.beginPath();
+          ctx.arc(sx, silY, silR, 0, Math.PI * 2);
+          ctx.fill();
+          for (const side of [-1, 1] as const) {
+            ctx.beginPath();
+            ctx.moveTo(sx + side * silR * 0.22, silY - silR * 0.72);
+            ctx.quadraticCurveTo(
+              sx + side * silR * 0.88,
+              silY - silR * 1.42,
+              sx + side * silR * 0.94,
+              silY - silR * 0.28
+            );
+            ctx.closePath();
+            ctx.fill();
+          }
+          if (isSeatLanding) {
+            const p = 0.5 + 0.5 * Math.sin(nowMs * 0.01);
+            ctx.strokeStyle = `rgba(255, 232, 148, ${(0.65 + 0.35 * p).toFixed(2)})`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(sx, silY, silR * (1.16 + p * 0.16), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-        ctx.fillStyle = lockGrad;
-        ctx.strokeStyle = canPreUnlock ? '#C95A10' : '#7A5E45';
-        ctx.lineWidth = canPreUnlock ? 2.1 : 1.7;
-        roundRectPath(ctx, sb.x, sb.y, sb.w, sb.h - 1, 12);
+      }
+
+      // 下半区 (46%) 箱体前墙：清晰品种彩色面单条（左图腾 + 品种短名，右 filled/capacity）
+      const labelY = lipY + 3;
+      const labelH = Math.max(18, y + h - labelY - 4);
+      roundRectPath(ctx, x + 5, labelY, w - 10, labelH, 7);
+      ctx.fillStyle = meta.vestHex;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const labelMidY = labelY + labelH * 0.5;
+      drawVestIcon(ctx, meta.vestIcon, x + 15, labelMidY, 4.8, '#FFFFFF');
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(meta.name, x + 23, labelMidY + 0.5);
+
+      const showMagnifier =
+        dock.filled > 0 && dock.filled < dock.capacity && state.levelNumber >= 2;
+      const countRightX = showMagnifier ? x + w - 27 : x + w - 10;
+      ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${dock.filled}/${dock.capacity}`, countRightX, labelMidY + 0.5);
+
+      // 第 2 关起半满箱常驻小放大镜圆标（激活态切焦糖 ×）
+      if (showMagnifier) {
+        const bx = x + w - 14;
+        const by = labelMidY;
+        ctx.save();
+        ctx.fillStyle = inspected ? '#4A2E1B' : '#FFFDF8';
+        ctx.strokeStyle = inspected ? '#FFE08A' : 'rgba(74, 46, 27, 0.65)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(bx, by, 7.2, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // 中央水平浅色蝴蝶结丝带条
-        ctx.fillStyle = canPreUnlock ? 'rgba(232, 116, 36, 0.18)' : 'rgba(138, 108, 74, 0.14)';
-        ctx.fillRect(sb.x + 2, sb.y + sb.h * 0.42, sb.w - 4, 8);
-
-        const cx = sb.x + sb.w * 0.5;
-        const cy = sb.y + sb.h * 0.48;
-
-        if (canPreUnlock) {
-          ctx.strokeStyle = '#B84A00';
-          ctx.lineWidth = 2.6;
+        if (inspected) {
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.6;
           ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.moveTo(cx - 6, cy - 4);
-          ctx.lineTo(cx + 6, cy - 4);
-          ctx.moveTo(cx, cy - 10);
-          ctx.lineTo(cx, cy + 2);
+          ctx.moveTo(bx - 2.6, by - 2.6);
+          ctx.lineTo(bx + 2.6, by + 2.6);
+          ctx.moveTo(bx + 2.6, by - 2.6);
+          ctx.lineTo(bx - 2.6, by + 2.6);
           ctx.stroke();
-
-          const pillW = 24;
-          const pillH = 12;
-          const px = cx - pillW * 0.5;
-          const py = sb.y + sb.h - 15;
-          ctx.fillStyle = '#E06D1B';
-          ctx.strokeStyle = '#4A2E1B';
-          ctx.lineWidth = 1.2;
-          roundRectPath(ctx, px, py, pillW, pillH, 6);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.beginPath();
-          ctx.moveTo(cx - 2.5, py + 3.2);
-          ctx.lineTo(cx + 3.8, py + 6);
-          ctx.lineTo(cx - 2.5, py + 8.8);
-          ctx.closePath();
-          ctx.fill();
         } else {
-          ctx.strokeStyle = '#5A3E28';
-          ctx.fillStyle = '#F6C256';
-          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = '#5C3B22';
+          ctx.lineWidth = 1.4;
+          ctx.lineCap = 'round';
           ctx.beginPath();
-          ctx.arc(cx, cy - 4, 4.5, Math.PI, 0);
+          ctx.arc(bx - 1, by - 1, 2.7, 0, Math.PI * 2);
           ctx.stroke();
-          roundRectPath(ctx, cx - 6.8, cy - 3.5, 13.6, 10.5, 3);
-          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(bx + 1.1, by + 1.1);
+          ctx.lineTo(bx + 3.4, by + 3.4);
           ctx.stroke();
         }
-
         ctx.restore();
-        continue;
       }
-
-      // 第 6 格解锁后动态绘制底卡；前 5 格已在 staticBgCanvas 中烘焙
-      if (i === 5) {
-        this.drawNormalMatCard(ctx, sb.x, sb.y, sb.w, sb.h);
-      }
-
-      // 预警态与爆仓死局态在猫垫卡片描红框
-      if (isDangerSlots) {
-        ctx.strokeStyle = '#EF5350';
-        ctx.lineWidth = 1.8;
-        roundRectPath(ctx, sb.x, sb.y, sb.w, sb.h, 10);
-        ctx.stroke();
-      }
-
-      const occupant = state.slots[i];
-      if (occupant) {
-        // 预警/爆仓视觉收敛：炸毛与高频微颤集中在猫垫内的猫咪上
-        const tremorX = isDangerSlots ? Math.sin(timeSec * 38 + i * 2.1) * 1.15 : 0;
-        const tremorY = isDangerSlots ? Math.cos(timeSec * 34 + i * 1.7) * 0.7 : 0;
-        ctx.save();
-        ctx.translate(sb.x + sb.w * 0.5 + 2 + tremorX, sb.y + sb.h * 0.52 + tremorY);
-        const miniScale = (Math.min(sb.w, sb.h) / 54) * 0.88;
-        ctx.scale(miniScale, miniScale);
-        drawOrientedTrueCat(ctx, {
-          breed: occupant.color,
-          bodyLengthPx: 40,
-          bodyWidthPx: 34,
-          timeSec,
-          phaseSeed: hashSeed(occupant.id) % 100,
-          sleeping: false,
-          paperBag: false,
-          airplaneEarsAmount: isDangerSlots ? 0.55 : 0,
-          stretchScaleX: 1,
-          buttWiggleOffsetPx: isDangerSlots ? Math.sin(timeSec * 32 + i) * 1.6 : 0,
-          pawTucked: true,
-          puffedUp: isDangerSlots,
-          rotationAngleRad: 0,
-        });
-        ctx.restore();
-      } else {
-        ctx.fillStyle = 'rgba(186, 162, 132, 0.26)';
-        ctx.beginPath();
-        ctx.arc(sb.x + sb.w * 0.5, sb.y + sb.h * 0.52, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
       ctx.restore();
     }
+
+    // 钻箱肥臀微动效
+    for (let i = 0; i < this.divingButtAnims.length; i++) {
+      const a = this.divingButtAnims[i]!;
+      const t = (nowMs - a.startTimeMs) / a.durationMs;
+      if (t < 0 || t >= 1) continue;
+      drawDivingCatButtWithPinkPaws(ctx, a.breed, a.x, a.y, 18, t);
+    }
+
+    // 封满贴胶带盖「发货」章飞走动效
+    for (let i = 0; i < this.sealingAnims.length; i++) {
+      const a = this.sealingAnims[i]!;
+      const t = (nowMs - a.startTimeMs) / a.durationMs;
+      if (t < 0 || t >= 1) continue;
+      const lift = t * t * 52;
+      const sc = 1 + Math.sin(t * Math.PI) * 0.08;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - t * t);
+      ctx.translate(a.x + a.w * 0.5, a.y + a.h * 0.5 - lift);
+      ctx.scale(sc, sc);
+      drawCatContainerBox(ctx, {
+        x: -a.w * 0.5,
+        y: -a.h * 0.5,
+        w: a.w,
+        h: a.h,
+        color: a.breed,
+        capacity: a.capacity,
+        filled: a.capacity,
+        isActive: true,
+        sealProgress01: Math.min(1, t * 2.2),
+        skin: this.containerSkin,
+        timeSec,
+      });
+      ctx.restore();
+    }
+  }
+
+  private drawMiniPeekingCatHead(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    breed: CatBreedId,
+    lipY: number
+  ): void {
+    const meta = BREED_META[breed];
+    ctx.save();
+
+    // 先裁剪掉箱沿下方的下巴，营造真实钻在箱内探头的遮挡层次
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(cx - r * 1.4, cy - r * 1.5, r * 2.8, lipY - (cy - r * 1.5));
+    ctx.clip();
+
+    ctx.translate(cx, cy);
+    // 圆润贝塞尔猫耳 + 粉嫩内耳
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(side * r * 0.24, -r * 0.58);
+      ctx.quadraticCurveTo(side * r * 0.76, -r * 1.15, side * r * 0.86, -r * 0.22);
+      ctx.closePath();
+      ctx.fillStyle = meta.furBaseHex;
+      ctx.fill();
+      ctx.strokeStyle = '#3C291D';
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(side * r * 0.38, -r * 0.52);
+      ctx.quadraticCurveTo(side * r * 0.68, -r * 0.88, side * r * 0.72, -r * 0.34);
+      ctx.closePath();
+      ctx.fillStyle = '#FF9EBB';
+      ctx.fill();
+    }
+
+    // 饱满小圆脸
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 0.9, r * 0.82, 0, 0, Math.PI * 2);
+    ctx.fillStyle = meta.furBaseHex;
+    ctx.fill();
+    ctx.strokeStyle = '#3C291D';
+    ctx.lineWidth = 1.25;
+    ctx.stroke();
+
+    // 品种标志斑纹（裁在脸部轮廓内）
+    ctx.save();
+    ctx.clip();
+    if (breed === 'calico') {
+      ctx.fillStyle = '#E67A32';
+      ctx.beginPath();
+      ctx.arc(-r * 0.42, -r * 0.32, r * 0.44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#332C29';
+      ctx.beginPath();
+      ctx.arc(r * 0.52, -r * 0.3, r * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (breed === 'cow') {
+      ctx.fillStyle = meta.furAccentHex;
+      ctx.beginPath();
+      ctx.arc(-r * 0.45, -r * 0.38, r * 0.42, 0, Math.PI * 2);
+      ctx.arc(r * 0.45, -r * 0.38, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (breed === 'siamese') {
+      ctx.fillStyle = meta.furAccentHex;
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.08, r * 0.46, r * 0.32, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (breed === 'orange') {
+      ctx.strokeStyle = meta.furAccentHex;
+      ctx.lineWidth = 1.25;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.72);
+      ctx.lineTo(0, -r * 0.44);
+      ctx.moveTo(-r * 0.24, -r * 0.68);
+      ctx.lineTo(-r * 0.2, -r * 0.46);
+      ctx.moveTo(r * 0.24, -r * 0.68);
+      ctx.lineTo(r * 0.2, -r * 0.46);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 虹膜 + 纯白 catchlight 高光眼
+    for (const side of [-1, 1] as const) {
+      const ex = side * r * 0.32;
+      const ey = -r * 0.08;
+      ctx.fillStyle = breed === 'void' ? meta.eyeHex : '#2B1B12';
+      ctx.beginPath();
+      ctx.arc(ex, ey, r * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(ex - r * 0.05, ey - r * 0.05, r * 0.06, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 小粉鼻 + 极细短须
+    ctx.fillStyle = '#F28B9C';
+    ctx.beginPath();
+    ctx.arc(0, r * 0.12, r * 0.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(58, 40, 30, 0.45)';
+    ctx.lineWidth = 0.85;
+    for (const side of [-1, 1] as const) {
+      ctx.beginPath();
+      ctx.moveTo(side * r * 0.5, r * 0.06);
+      ctx.lineTo(side * r * 0.88, r * 0.02);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 扒在箱子前墙上沿的两只小圆爪（治愈点睛！）
+    for (const side of [-1, 1] as const) {
+      const px = cx + side * r * 0.48;
+      ctx.fillStyle = meta.furBaseHex;
+      ctx.strokeStyle = '#3C291D';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.ellipse(px, lipY + 0.4, r * 0.24, r * 0.17, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   /**
-   * 猫垫区与棋盘区之间的中段留白带：
-   * 优先级：transientPill > clutchBadge > mechanicBanner > dispatchBanner
-   * （任意时刻至多绘制 1 条横幅，零叠加重影；Lv.1 首玩引导生效时隐藏 dispatchBanner）
+   * 暖奶油瞬态反馈便签（仅用于瞬时报错与好友挑战横幅，彻底禁用生硬黑条）
    */
-  private drawMidGapBanner(
+  private drawGapPill(
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
     nowMs: number
   ): void {
-    const midY = (layout.slotsRect.y + layout.slotsRect.h + layout.boardRect.y) * 0.5;
+    let text: string | null = null;
+    let isTransientAlert = false;
+    if (this.transientPill && nowMs < this.transientPill.untilMs) {
+      text = this.transientPill.text;
+      isTransientAlert = true;
+    } else if (!this.tutorialTarget && !this.mechanicBanner && this.challengeBannerText) {
+      text = this.challengeBannerText;
+    }
+    if (!text) return;
 
-    if (this.transientPill && nowMs >= this.transientPill.untilMs) {
-      this.transientPill = null;
-    }
-    if (
-      this.clutchBadge &&
-      nowMs - this.clutchBadge.startTimeMs >= this.clutchBadge.durationMs
-    ) {
-      this.clutchBadge = null;
-    }
-    if (this.dispatchBanner && nowMs >= this.dispatchBanner.endTimeMs) {
-      this.dispatchBanner = null;
-    }
-
-    // 1. 最高优先级：transientPill
-    if (this.transientPill) {
-      this.drawSimpleMidPill(ctx, layout, midY, this.transientPill.text, '#FFB74D', 1);
-      return;
-    }
-
-    // 2. 4/5 绝境反杀暖绿高亮胶囊「极限走钢丝！」
-    if (this.clutchBadge) {
-      const elapsed = nowMs - this.clutchBadge.startTimeMs;
-      if (elapsed >= 0) {
-        const p = elapsed / this.clutchBadge.durationMs;
-        const popScale = p < 0.14 ? 0.84 + 0.16 * easeOutBack(p / 0.14) : 1;
-        const alpha = p > 0.8 ? Math.max(0, 1 - (p - 0.8) / 0.2) : 1;
-        this.drawClutchMidPill(ctx, layout, midY, popScale, alpha);
-        return;
-      }
-    }
-
-    // 3. 好友挑战 / 求助常驻目标条（存在时全程可见）
-    if (this.challengeBannerText) {
-      this.drawSimpleMidPill(ctx, layout, midY, this.challengeBannerText, '#F59E0B', 1);
-      return;
-    }
-
-    // 4. 机关首遇极简轻胶囊（暖奶油轻量提示，不压迫棋盘边沿；取消黑底开局派单条）
-    if (this.mechanicBanner) {
-      this.drawSimpleMidPill(
-        ctx,
-        layout,
-        midY,
-        this.mechanicBanner.text,
-        this.getMechanicAccentHex(this.mechanicBanner.kind),
-        1
-      );
-      return;
-    }
-  }
-
-  private getMechanicAccentHex(kind: MechanicHintBanner['kind']): string {
-    switch (kind) {
-      case 'sleep':
-        return '#9575CD';
-      case 'tunnel':
-        return '#FF8A65';
-      case 'paper_bag':
-        return '#FFD54F';
-      case 'taped':
-        return '#F57C00';
-      case 'blind_conveyor':
-        return '#D8A35D';
-      case 'crux':
-        return '#E06D1B';
-    }
-  }
-
-  private drawSimpleMidPill(
-    ctx: CanvasRenderingContext2D,
-    layout: StageLayoutMetrics,
-    midY: number,
-    text: string,
-    accentHex: string,
-    alpha: number
-  ): void {
     ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.font = '800 10.5px "PingFang SC", system-ui, sans-serif';
+    ctx.font = '900 11.5px "PingFang SC", system-ui, sans-serif';
     const textW = ctx.measureText(text).width;
-    const pillW = Math.min(layout.cssWidth - 20, textW + 26);
-    const pillH = 20;
-    const px = (layout.cssWidth - pillW) * 0.5;
-    const py = midY - pillH * 0.5;
+    const pillW = Math.min(layout.width - 28, Math.max(92, textW + 26));
+    const pillH = 23;
+    const px = (layout.width - pillW) * 0.5;
+    const py = layout.gapCenterY - pillH * 0.5;
 
-    ctx.fillStyle = '#FFF9EC';
-    ctx.strokeStyle = '#5A3A22';
+    roundRectPath(ctx, px, py + 2, pillW, pillH, 11.5);
+    ctx.fillStyle = isTransientAlert ? '#D8A286' : '#CFAF87';
+    ctx.fill();
+
+    roundRectPath(ctx, px, py, pillW, pillH, 11.5);
+    ctx.fillStyle = isTransientAlert ? '#FFF3EC' : '#FFFBF2';
+    ctx.fill();
+    ctx.strokeStyle = isTransientAlert ? '#C85A2B' : '#6E4826';
     ctx.lineWidth = 1.6;
-    roundRectPath(ctx, px, py, pillW, pillH, 10);
-    ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = accentHex;
-    ctx.beginPath();
-    ctx.arc(px + 10, midY, 3.6, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#4A2E1B';
-    ctx.textAlign = 'left';
+    ctx.fillStyle = isTransientAlert ? '#9E3814' : '#4A2E1B';
+    ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, px + 18, midY + 0.5);
+    ctx.fillText(text, layout.width * 0.5, py + pillH * 0.5 + 0.5, pillW - 14);
     ctx.restore();
   }
 
-  private drawClutchMidPill(
+  private drawBoardCats(
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
-    midY: number,
-    scale: number,
-    alpha: number
-  ): void {
-    const text = '极限走钢丝！';
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(layout.cssWidth * 0.5, midY);
-    ctx.scale(scale, scale);
-
-    ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
-    const textW = ctx.measureText(text).width;
-    const pillW = textW + 28;
-    const pillH = 22;
-
-    ctx.fillStyle = '#1F8A50';
-    ctx.strokeStyle = '#A7F3D0';
-    ctx.lineWidth = 1.2;
-    roundRectPath(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 11);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFE082';
-    ctx.beginPath();
-    ctx.arc(-pillW * 0.5 + 11, 0, 3.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, -pillW * 0.5 + 19, 0.5);
-    ctx.restore();
-  }
-
-  private drawBoardSection(
-    ctx: CanvasRenderingContext2D,
     state: GameState,
-    layout: StageLayoutMetrics,
-    nowMs: number,
     timeSec: number,
-    shake: { x: number; y: number },
-    hasShake: boolean
+    nowMs: number
   ): void {
-    const { cellSize, gridOriginX, gridOriginY } = layout;
-
-    ctx.save();
-    if (hasShake) {
-      // 局部棋盘微震动：仅在 Canvas 棋盘绘制层平移，零 DOM 偏移、零露白、不影响 hitTestGridCell
-      ctx.translate(shake.x, shake.y);
-      if (this.staticBgCanvas) {
-        const bgSource = this.staticBgCanvas as unknown as CanvasImageSource;
-        const splitY = Math.max(
-          layout.slotsRect.y + layout.slotsRect.h + 2,
-          layout.boardRect.y - 12
-        );
-        const srcSplitY = Math.round(splitY * layout.dpr);
-        const srcW = this.staticBgCanvas.width;
-        const srcH = this.staticBgCanvas.height;
-        if (srcSplitY >= 0 && srcSplitY < srcH) {
-          const destY = srcSplitY / layout.dpr;
-          ctx.drawImage(
-            bgSource,
-            0,
-            srcSplitY,
-            srcW,
-            srcH - srcSplitY,
-            0,
-            destY,
-            layout.cssWidth,
-            layout.cssHeight - destY
-          );
-        }
-      }
-    }
-
-    // 绘制猫隧道：出口方向脉动箭头 + ×0 木条封板态
-    for (const tunnel of state.tunnels) {
-      const tx = gridOriginX + tunnel.pos.x * cellSize;
-      const ty = gridOriginY + tunnel.pos.y * cellSize;
-      const center = this.cellToCenterPx(tunnel.pos);
-      const rem = tunnel.queue.length;
-
-      let tapShake = 0;
-      const tapAnim = this.tunnelTapAnims.get(tunnel.id);
-      if (tapAnim) {
-        const el = nowMs - tapAnim.startTimeMs;
-        if (el >= tapAnim.durationMs) {
-          this.tunnelTapAnims.delete(tunnel.id);
-        } else if (el >= 0) {
-          const t = el / tapAnim.durationMs;
-          tapShake = Math.sin(t * Math.PI * 5) * (1 - t) * 3.5;
-        }
-      }
-
-      const tunnelAngle = directionToAngle(tunnel.direction);
-      ctx.save();
-      ctx.translate(center.x + tapShake, center.y);
-      ctx.rotate(tunnelAngle);
-
-      const r = cellSize * 0.45;
-      ctx.fillStyle = rem > 0 ? '#5C4433' : '#7A6B5D';
-      ctx.strokeStyle = '#2E1F14';
-      ctx.lineWidth = 2.2;
-      roundRectPath(ctx, -r, -r * 0.88, r * 2, r * 1.76, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#1E140E';
-      ctx.beginPath();
-      ctx.arc(r * 0.14, 0, r * 0.56, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (rem > 0) {
-        // 洞口上方暖米半掀门帘折檐，配合亮金箭头一眼辨认猫咪钻出方向
-        ctx.fillStyle = '#F6E6CA';
-        ctx.strokeStyle = '#3B281B';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(r * 0.42, -r * 0.62);
-        ctx.quadraticCurveTo(r * 0.72, -r * 0.28, r * 0.48, 0);
-        ctx.quadraticCurveTo(r * 0.72, r * 0.28, r * 0.42, r * 0.62);
-        ctx.lineTo(r * 0.26, r * 0.54);
-        ctx.lineTo(r * 0.26, -r * 0.54);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // 洞内两只发光猫眼在世界水平坐标系左右并排绘制
-        ctx.save();
-        ctx.translate(r * 0.14, 0);
-        ctx.rotate(-tunnelAngle);
-        ctx.fillStyle = '#FFE082';
-        ctx.beginPath();
-        ctx.arc(-4, 0, 2.3, 0, Math.PI * 2);
-        ctx.arc(4, 0, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-
-        // 醒目四向出口发光指示箭（放大加粗高对比，确保 8×9 紧凑盘面四向出口 100% 一眼可辨）
-        const arrowPulse = Math.sin(timeSec * 5.2) * 1.5 + (tapAnim ? 0.9 : 0);
-        const tipX = Math.min(r + 3.2, r + 1.2 + arrowPulse);
-        ctx.strokeStyle = 'rgba(255, 224, 130, 0.92)';
-        ctx.lineWidth = 2.8;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(0, 0, r - 0.8, -0.58, 0.58);
-        ctx.stroke();
-
-        ctx.fillStyle = '#FFE066';
-        ctx.strokeStyle = '#3B2313';
-        ctx.lineWidth = 2.0;
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(tipX + 2.2, 0);
-        ctx.lineTo(tipX - 7.8, -6.4);
-        ctx.lineTo(tipX - 5.0, 0);
-        ctx.lineTo(tipX - 7.8, 6.4);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.strokeStyle = '#C9A87C';
-        ctx.lineWidth = 3.2;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.moveTo(-r * 0.42, -r * 0.42);
-        ctx.lineTo(r * 0.56, r * 0.42);
-        ctx.moveTo(-r * 0.42, r * 0.42);
-        ctx.lineTo(r * 0.56, -r * 0.42);
-        ctx.stroke();
-      }
-      ctx.restore();
-
-      // 朝上猫洞的出口箭头位于顶部，将 ×N 角标挪至左下/右下避让，确保出口方向 100% 清晰可见
-      const countBadgeX = tx + cellSize - 24;
-      const countBadgeY = tunnel.direction === 'up' ? ty + cellSize - 18 : ty + 2;
-      ctx.fillStyle = rem > 0 ? '#E65100' : '#78909C';
-      roundRectPath(ctx, countBadgeX, countBadgeY, 22, 16, 6);
-      ctx.fill();
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '800 10px monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`×${rem}`, countBadgeX + 11, countBadgeY + 8);
-    }
-
-    for (const cat of state.cats) {
+    // 1. 绘本化胆小闪电猫警戒格（暖琥珀微光底垫 + 缓流动琥珀细边 + 空格极淡闪电暗纹）
+    const timidAlertCells = new Set<string>();
+    const occupiedCells = new Set<string>();
+    for (let i = 0; i < state.cats.length; i++) {
+      const cat = state.cats[i]!;
       const cells = getCatCells(cat);
-      const headPx = this.cellToCenterPx(cells[0]!);
-      const tailPx = this.cellToCenterPx(cells[cells.length - 1]!);
-      let midX = (headPx.x + tailPx.x) * 0.5;
-      let midY = (headPx.y + tailPx.y) * 0.5;
-
-      let airplaneEarsAmount = 0;
-      let stretchScaleX = 1;
-      let sleepJiggle = 0;
-
-      const bump = this.bumpAnims.get(cat.id);
-      if (bump) {
-        const elapsed = nowMs - bump.startTimeMs;
-        if (elapsed >= bump.durationMs) {
-          this.bumpAnims.delete(cat.id);
-        } else if (elapsed >= 0) {
-          const t = elapsed / bump.durationMs;
-          const { dx, dy } = getDirectionDelta(bump.direction);
-          const lunge =
-            t < 0.28
-              ? Math.sin((t / 0.28) * (Math.PI * 0.5)) * (cellSize * 0.32)
-              : Math.sin(((t - 0.28) / 0.72) * Math.PI * 2.5) *
-                (1 - t) *
-                (-cellSize * 0.16);
-          midX += dx * lunge;
-          midY += dy * lunge;
-          airplaneEarsAmount = Math.min(1, (1 - t) * 1.4);
-          stretchScaleX = t < 0.3 ? 0.84 : 1;
-        }
+      for (let j = 0; j < cells.length; j++) {
+        occupiedCells.add(`${cells[j]!.x},${cells[j]!.y}`);
       }
-
-      const sleepShake = this.sleepShakeAnims.get(cat.id);
-      if (sleepShake) {
-        const elapsed = nowMs - sleepShake.startTimeMs;
-        if (elapsed >= sleepShake.durationMs) {
-          this.sleepShakeAnims.delete(cat.id);
-        } else if (elapsed >= 0) {
-          const t = elapsed / sleepShake.durationMs;
-          sleepJiggle = Math.sin(t * Math.PI * 4) * (1 - t) * 4;
-          midX += sleepJiggle;
-        }
-      }
-
-      // 4/5 预警语义收敛：使用 setState 预计算缓存的 O(1) 救命猫集合
-      const isSafeRescueCat = this.safeRescueCatIds.has(cat.id);
-
-      if (isSafeRescueCat) {
-        const xs = cells.map((c) => gridOriginX + c.x * cellSize);
-        const ys = cells.map((c) => gridOriginY + c.y * cellSize);
-        const minX = Math.min(...xs);
-        const minY = Math.min(...ys);
-        const maxX = Math.max(...xs) + cellSize;
-        const maxY = Math.max(...ys) + cellSize;
-        const glow = 0.55 + 0.45 * Math.sin(timeSec * 6.5);
-        ctx.save();
-        ctx.strokeStyle = `rgba(46, 158, 91, ${0.65 + glow * 0.35})`;
-        ctx.fillStyle = `rgba(129, 199, 132, ${0.14 + glow * 0.1})`;
-        ctx.lineWidth = 3;
-        roundRectPath(ctx, minX + 1, minY + 1, maxX - minX - 2, maxY - minY - 2, 13);
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      const phaseSeed = (hashSeed(cat.id) % 360) * 0.05;
-      const pawTucked = Math.sin(timeSec * 0.45 + phaseSeed) > -0.2;
-      const catAngle = directionToAngle(cat.direction);
-
-      ctx.save();
-      ctx.translate(midX, midY);
-      ctx.rotate(catAngle);
-
-      drawOrientedTrueCat(ctx, {
-        breed: cat.color,
-        bodyLengthPx: cat.length * cellSize - 8,
-        bodyWidthPx: cellSize - 6,
-        timeSec,
-        phaseSeed,
-        sleeping: cat.sleeping,
-        paperBag: cat.paperBag,
-        taped: Boolean(cat.taped),
-        airplaneEarsAmount,
-        stretchScaleX,
-        buttWiggleOffsetPx: sleepJiggle * 0.4,
-        pawTucked,
-        puffedUp: false,
-        rotationAngleRad: catAngle,
-        isClearPlayable: this.clearPlayableCatIds.has(cat.id),
-      });
-      ctx.restore();
-
-      if (cat.sleeping) {
-        const zFloat = (timeSec * 14 + phaseSeed * 10) % 10;
-        const zBoost = sleepShake ? 1.3 : 1;
-        // 将 Zzz 轻置于睡猫额头偏右上角，避免遮挡猫咪眼睛和五官
-        const zx = Math.max(
-          layout.boardRect.x + 16,
-          Math.min(layout.boardRect.x + layout.boardRect.w - 16, headPx.x + cellSize * 0.24)
-        );
-        const zy = Math.max(
-          layout.boardRect.y + 12,
-          headPx.y - cellSize * 0.28 - zFloat * 0.35
-        );
-        ctx.save();
-        ctx.translate(zx, zy);
-        ctx.scale(zBoost, zBoost);
-        ctx.fillStyle = '#4A3B7A';
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2.5;
-        ctx.font = '900 11.5px system-ui, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.strokeText('Zzz', 0, 0);
-        ctx.fillText('Zzz', 0, 0);
-        ctx.restore();
-      }
-    }
-
-    ctx.restore();
-  }
-
-  private drawTutorialGuideOverlay(
-    ctx: CanvasRenderingContext2D,
-    state: GameState,
-    layout: StageLayoutMetrics,
-    timeSec: number
-  ): void {
-    if (!this.tutorialTarget || state.status !== 'playing') return;
-
-    // 缓冲槽引导：当单步提示指向 bufferSlots 中的同色猫时，直接高亮该缓冲格并指明飞向纸箱
-    if (this.tutorialTarget.bufferIndex !== undefined) {
-      const br = layout.bufferRects[this.tutorialTarget.bufferIndex];
-      if (!br) return;
-      const pulse = 0.5 + 0.5 * Math.sin(timeSec * 6.0);
-      ctx.save();
-      ctx.strokeStyle = `rgba(224, 109, 27, ${(0.75 + pulse * 0.25).toFixed(2)})`;
-      ctx.fillStyle = `rgba(255, 224, 130, ${(0.18 + pulse * 0.14).toFixed(2)})`;
-      ctx.lineWidth = 3;
-      roundRectPath(ctx, br.x - 2, br.y - 2, br.w + 4, br.h + 4, 10);
-      ctx.fill();
-      ctx.stroke();
-      const bx = br.x + br.w * 0.5;
-      const by = br.y + br.h + 13;
-      const label = this.tutorialTarget.badgeText || '点缓冲进箱';
-      ctx.font = '800 10.5px "PingFang SC", system-ui, sans-serif';
-      const tw = ctx.measureText(label).width + 14;
-      const pillX = Math.max(8, Math.min(layout.cssWidth - tw - 8, bx - tw * 0.5));
-      ctx.fillStyle = '#FFF9EC';
-      ctx.strokeStyle = '#5A3A22';
-      ctx.lineWidth = 1.6;
-      roundRectPath(ctx, pillX, by - 9, tw, 18, 9);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#4A2E1B';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, pillX + tw * 0.5, by + 0.5);
-      ctx.restore();
-      return;
-    }
-
-    const cat = state.cats.find((c) => c.id === this.tutorialTarget!.catId);
-    if (!cat) return;
-
-    const cells = getCatCells(cat);
-    const xs = cells.map((c) => layout.gridOriginX + c.x * layout.cellSize);
-    const ys = cells.map((c) => layout.gridOriginY + c.y * layout.cellSize);
-    const minX = Math.min(...xs);
-    const minY = Math.min(...ys);
-    const maxX = Math.max(...xs) + layout.cellSize;
-    const maxY = Math.max(...ys) + layout.cellSize;
-
-    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
-    ctx.save();
-    ctx.strokeStyle = `rgba(224, 109, 27, ${0.68 + pulse * 0.32})`;
-    ctx.fillStyle = `rgba(255, 224, 130, ${0.14 + pulse * 0.12})`;
-    ctx.lineWidth = 3;
-    roundRectPath(ctx, minX + 1, minY + 1, maxX - minX - 2, maxY - minY - 2, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    const headCenter = this.cellToCenterPx(cat.head);
-    const { dx, dy } = getDirectionDelta(cat.direction);
-    const ctrlX = headCenter.x + dx * layout.cellSize * 1.6;
-    const ctrlY = headCenter.y + dy * layout.cellSize * 1.6;
-
-    let destX = layout.activeBoxRect.x + layout.activeBoxRect.w * 0.5;
-    let destY = layout.activeBoxRect.y + layout.activeBoxRect.h * 0.24;
-    if (this.tutorialTarget.destination === 'slot') {
-      const sIdx = this.tutorialTarget.slotIndex ?? state.slots.length;
-      const sb = layout.slotBoxes[sIdx] ?? layout.slotBoxes[0]!;
-      destX = sb.x + sb.w * 0.5;
-      destY = sb.y + sb.h * 0.5;
-    }
-
-    ctx.lineCap = 'round';
-    ctx.setLineDash([7, 7]);
-    ctx.lineDashOffset = -timeSec * 44;
-
-    ctx.strokeStyle = 'rgba(255, 250, 240, 0.68)';
-    ctx.lineWidth = 4.2;
-    ctx.beginPath();
-    ctx.moveTo(headCenter.x, headCenter.y);
-    ctx.quadraticCurveTo(ctrlX, ctrlY, destX, destY);
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(224, 109, 27, 0.86)';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(headCenter.x, headCenter.y);
-    ctx.quadraticCurveTo(ctrlX, ctrlY, destX, destY);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const endAngle = Math.atan2(destY - ctrlY, destX - ctrlX);
-    ctx.fillStyle = '#E06D1B';
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2;
-    ctx.save();
-    ctx.translate(destX, destY);
-    ctx.rotate(endAngle);
-    ctx.beginPath();
-    ctx.moveTo(4, 0);
-    ctx.lineTo(-9, -6.5);
-    ctx.lineTo(-9, 6.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    const cycle01 = (timeSec * 0.74) % 1;
-    const tapX = (minX + maxX) * 0.5;
-    const tapY = (minY + maxY) * 0.5;
-    drawVectorGuideHand(ctx, tapX, tapY, cycle01, cat.direction);
-
-    if (this.tutorialTarget.badgeText) {
-      const text = this.tutorialTarget.badgeText;
-      ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
-      const tw = ctx.measureText(text).width + 16;
-      const bx = Math.max(12, Math.min(layout.cssWidth - tw - 12, tapX - tw * 0.5));
-
-      const minGridY = Math.min(...cells.map((c) => c.y));
-      const catCols = new Set(cells.map((c) => c.x));
-      let upperRowOccupied = false;
-      if (minGridY > 0) {
-        const upperY = minGridY - 1;
-        for (const other of state.cats) {
-          if (other.id === cat.id) continue;
-          const otherCells = getCatCells(other);
-          if (otherCells.some((oc) => oc.y === upperY && catCols.has(oc.x))) {
-            upperRowOccupied = true;
-            break;
+      if (!cat.timid) continue;
+      for (let j = 0; j < cells.length; j++) {
+        const p = cells[j]!;
+        const neighbors: GridCell[] = [
+          { x: p.x + 1, y: p.y },
+          { x: p.x - 1, y: p.y },
+          { x: p.x, y: p.y + 1 },
+          { x: p.x, y: p.y - 1 },
+        ];
+        for (let k = 0; k < neighbors.length; k++) {
+          const n = neighbors[k]!;
+          if (n.x >= 0 && n.x < state.cols && n.y >= 0 && n.y < state.rows) {
+            timidAlertCells.add(`${n.x},${n.y}`);
           }
         }
       }
-
-      const by = upperRowOccupied
-        ? Math.min(layout.cssHeight - 24, maxY + 4)
-        : Math.max(layout.boardRect.y + 4, minY - 24);
-
-      ctx.fillStyle = '#FFF9EC';
-      ctx.strokeStyle = '#5A3A22';
-      ctx.lineWidth = 1.6;
-      roundRectPath(ctx, bx, by, tw, 20, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#4A2E1B';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, bx + tw * 0.5, by + 10.5);
     }
 
-    ctx.restore();
+    if (timidAlertCells.size > 0) {
+      const dashOffset = -(nowMs * 0.012) % 12;
+      ctx.save();
+      timidAlertCells.forEach((key) => {
+        const parts = key.split(',');
+        const cx = Number(parts[0]);
+        const cy = Number(parts[1]);
+        const gx = layout.gridOriginX + cx * layout.cellSize + 3;
+        const gy = layout.gridOriginY + cy * layout.cellSize + 3;
+        const gw = layout.cellSize - 6;
+        const gh = layout.cellSize - 6;
+
+        roundRectPath(ctx, gx, gy, gw, gh, 8);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.11)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(217, 119, 6, 0.44)';
+        ctx.lineWidth = 1.35;
+        ctx.setLineDash([4, 3]);
+        ctx.lineDashOffset = dashOffset;
+        ctx.stroke();
+
+        // 空白警戒格中央压印极淡闪电暗纹，零悬停一眼识感应区
+        if (!occupiedCells.has(key)) {
+          const mx = gx + gw * 0.5;
+          const my = gy + gh * 0.5;
+          const r = Math.min(7, layout.cellSize * 0.16);
+          ctx.fillStyle = 'rgba(217, 119, 6, 0.18)';
+          ctx.beginPath();
+          ctx.moveTo(mx + r * 0.2, my - r);
+          ctx.lineTo(mx - r * 0.55, my + r * 0.08);
+          ctx.lineTo(mx + r * 0.05, my + r * 0.08);
+          ctx.lineTo(mx - r * 0.2, my + r);
+          ctx.lineTo(mx + r * 0.55, my - r * 0.08);
+          ctx.lineTo(mx - r * 0.05, my - r * 0.08);
+          ctx.closePath();
+          ctx.fill();
+        }
+      });
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      ctx.restore();
+    }
+
+    // 2. 若点击了半满箱，计算目标色猫与直接挡路猫集合
+    const inspectInfo =
+      this.inspectedDockIndex !== null
+        ? getDockInspectInfo(state, this.inspectedDockIndex)
+        : null;
+    const inspectTargets = inspectInfo ? new Set(inspectInfo.targetCatIds) : null;
+    const inspectBlockers = inspectInfo ? new Set(inspectInfo.blockerCatIds) : null;
+
+    const guide = this.tutorialTarget;
+
+    for (let i = 0; i < state.cats.length; i++) {
+      const cat = state.cats[i]!;
+      const cells = getCatCells(cat);
+      const center = this.cellsCenter(cells);
+      const phaseSeed = (hashSeed(cat.id) % 1000) / 100;
+
+      let offsetX = 0;
+      let offsetY = 0;
+      let airplaneEars = 0;
+      let puffedUp = false;
+      let flashAsBlocker = false;
+
+      for (let bi = 0; bi < this.bumpAnims.length; bi++) {
+        const b = this.bumpAnims[bi]!;
+        const elapsed = nowMs - b.startTimeMs;
+        if (b.catId === cat.id && elapsed >= 0 && elapsed < b.durationMs) {
+          const t = elapsed / b.durationMs;
+          const thrust = Math.sin(t * Math.PI) * layout.cellSize * 0.16;
+          const d = getDirectionDelta(b.direction);
+          offsetX += d.x * thrust;
+          offsetY += d.y * thrust;
+          airplaneEars = Math.sin(t * Math.PI);
+          puffedUp = t < 0.65;
+        }
+        if (b.blockerCatId === cat.id && elapsed >= 0 && elapsed < BLOCKER_HIGHLIGHT_MS) {
+          flashAsBlocker = true;
+        }
+      }
+
+      const isFocus = Boolean(
+        guide && guide.moveType === 'cat' && guide.catId === cat.id
+      );
+      const isClearPlayable = this.readyPlayableCatIds.has(cat.id);
+      const isTarget = Boolean(inspectTargets && inspectTargets.has(cat.id));
+      const isBlocker = Boolean(
+        (inspectBlockers && inspectBlockers.has(cat.id)) || flashAsBlocker
+      );
+      const dimmedByInspect = Boolean(inspectTargets && !isTarget && !isBlocker);
+      const gentleRecede = Boolean(
+        !inspectTargets &&
+          !isFocus &&
+          state.docks.length > 0 &&
+          findMatchingDockIndex(state, cat.color) === -1
+      );
+
+      // 惊吓掉头 240ms Q 弹翻转缩放微动效
+      let flipScaleX = 1;
+      let flipScaleY = 1;
+      for (let si = 0; si < this.startleRings.length; si++) {
+        const sr = this.startleRings[si]!;
+        if (sr.catId !== cat.id) continue;
+        const t = (nowMs - sr.startTimeMs) / 240;
+        if (t >= 0 && t < 1) {
+          const bounce = Math.sin(t * Math.PI);
+          flipScaleX = 1 - bounce * 0.16;
+          flipScaleY = 1 + bounce * 0.14;
+        }
+      }
+
+      const minX = Math.min(...cells.map((c) => c.x));
+      const maxX = Math.max(...cells.map((c) => c.x));
+      const minY = Math.min(...cells.map((c) => c.y));
+      const maxY = Math.max(...cells.map((c) => c.y));
+      const rx = layout.gridOriginX + minX * layout.cellSize + 3;
+      const ry = layout.gridOriginY + minY * layout.cellSize + 3;
+      const rw = (maxX - minX + 1) * layout.cellSize - 6;
+      const rh = (maxY - minY + 1) * layout.cellSize - 6;
+
+      ctx.save();
+      if (dimmedByInspect) ctx.globalAlpha = 0.34;
+      else if (gentleRecede) ctx.globalAlpha = 0.85;
+
+      if (isFocus) {
+        const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.009);
+        roundRectPath(ctx, rx - 3.5, ry - 3.5, rw + 7, rh + 7, 15);
+        ctx.strokeStyle = `rgba(224, 109, 27, ${(0.6 + 0.4 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      } else if (isBlocker) {
+        roundRectPath(ctx, rx - 2.5, ry - 2.5, rw + 5, rh + 5, 14);
+        ctx.strokeStyle = '#C6374B';
+        ctx.lineWidth = 2.6;
+        ctx.setLineDash([4, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (isTarget) {
+        roundRectPath(ctx, rx - 2.5, ry - 2.5, rw + 5, rh + 5, 14);
+        ctx.strokeStyle = '#268950';
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+      }
+
+      const liftY = isClearPlayable && !puffedUp ? -1.5 : 0;
+      const angle = directionToAngle(cat.direction);
+      ctx.translate(center.x + offsetX, center.y + offsetY + liftY);
+      ctx.rotate(angle);
+      if (flipScaleX !== 1 || flipScaleY !== 1) {
+        ctx.scale(flipScaleX, flipScaleY);
+      }
+
+      drawOrientedTrueCat(ctx, {
+        breed: cat.color,
+        bodyLengthPx: cat.length * layout.cellSize - 6,
+        bodyWidthPx: layout.cellSize - 6,
+        timeSec,
+        phaseSeed,
+        timid: Boolean(cat.timid),
+        airplaneEarsAmount: airplaneEars,
+        stretchScaleX: 1,
+        buttWiggleOffsetPx: 0,
+        pawTucked: true,
+        puffedUp,
+        rotationAngleRad: angle,
+        isClearPlayable,
+      });
+      ctx.restore();
+
+      if (puffedUp && airplaneEars > 0.35) {
+        drawComicVectorFx(
+          ctx,
+          'anger_vein',
+          center.x,
+          center.y - layout.cellSize * 0.35,
+          1 - airplaneEars
+        );
+      }
+    }
+
+    // 3. 半满箱反查激活时，在「被挡目标猫 -> 直接挡路猫」间补画短红虚线撞击箭头
+    if (inspectInfo && inspectInfo.blockerCatIds.length > 0) {
+      ctx.save();
+      for (let i = 0; i < state.cats.length; i++) {
+        const cat = state.cats[i]!;
+        if (cat.color !== inspectInfo.color) continue;
+        const rc = checkForwardRayBlock(state, cat);
+        if (rc.clear || !rc.blockerCat || !rc.hitCell) continue;
+        const fromPt = this.cellCenter(cat.head);
+        const toPt = this.cellCenter(rc.hitCell);
+        ctx.strokeStyle = 'rgba(198, 55, 75, 0.85)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(fromPt.x, fromPt.y);
+        ctx.lineTo(toPt.x, toPt.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const ang = Math.atan2(toPt.y - fromPt.y, toPt.x - fromPt.x);
+        this.drawSmallArrowHead(ctx, toPt.x, toPt.y, ang, '#C6374B', 6.5);
+      }
+      ctx.restore();
+    }
   }
 
   private drawFlyingCats(
     ctx: CanvasRenderingContext2D,
-    layout: StageLayoutMetrics,
-    nowMs: number,
-    timeSec: number
+    timeSec: number,
+    nowMs: number
   ): void {
-    let writeIdx = 0;
+    const layout = this.layout;
+    if (!layout) return;
     for (let i = 0; i < this.flyingAnims.length; i++) {
-      const f = this.flyingAnims[i]!;
-      const elapsed = nowMs - f.startTimeMs;
-      if (elapsed >= f.durationMs) continue;
-      this.flyingAnims[writeIdx++] = f;
-      if (elapsed < 0) continue;
+      const a = this.flyingAnims[i]!;
+      const t = Math.max(0, Math.min(1, (nowMs - a.startTimeMs) / a.durationMs));
+      const ease = 1 - Math.pow(1 - t, 3);
+      const x = a.fromX + (a.toX - a.fromX) * ease;
+      const y = a.fromY + (a.toY - a.fromY) * ease - Math.sin(t * Math.PI) * 34;
+      const scale = 1 - 0.36 * t;
+      const angle = Math.atan2(a.toY - a.fromY, a.toX - a.fromX);
 
-      const t = elapsed / f.durationMs;
-      if (!f.skipWiggle && t < 0.28) {
-        const wt = t / 0.28;
-        const wiggle = Math.sin(wt * Math.PI * 4) * 5;
-        const dirAngle = directionToAngle(f.direction);
-        ctx.save();
-        ctx.translate(f.fromX, f.fromY);
-        ctx.rotate(dirAngle);
-        drawOrientedTrueCat(ctx, {
-          breed: f.breed,
-          bodyLengthPx: f.length * layout.cellSize - 8,
-          bodyWidthPx: layout.cellSize - 6,
-          timeSec,
-          phaseSeed: 0,
-          sleeping: false,
-          paperBag: false,
-          airplaneEarsAmount: 0,
-          stretchScaleX: 0.9,
-          buttWiggleOffsetPx: wiggle,
-          pawTucked: false,
-          puffedUp: false,
-          rotationAngleRad: dirAngle,
-        });
-        ctx.restore();
-      } else {
-        const ft = f.skipWiggle ? t : (t - 0.28) / 0.72;
-        const ease = 1 - Math.pow(1 - ft, 2.2);
-        const arcH = f.skipWiggle ? 16 : 26;
-        const cx = f.fromX + (f.toX - f.fromX) * ease;
-        const cy =
-          f.fromY + (f.toY - f.fromY) * ease - Math.sin(ft * Math.PI) * arcH;
-        const flyAngle = Math.atan2(f.toY - f.fromY, f.toX - f.fromX);
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(flyAngle);
-        const baseScale = f.skipWiggle ? 0.72 : 1;
-        const shrinkNearEnd = baseScale * (1 - ft * 0.35);
-        ctx.scale(shrinkNearEnd, shrinkNearEnd);
-        drawOrientedTrueCat(ctx, {
-          breed: f.breed,
-          bodyLengthPx: f.length * layout.cellSize - 8,
-          bodyWidthPx: layout.cellSize - 8,
-          timeSec,
-          phaseSeed: 0,
-          sleeping: false,
-          paperBag: false,
-          airplaneEarsAmount: 0,
-          stretchScaleX: f.skipWiggle ? 1.18 : 1.3,
-          buttWiggleOffsetPx: 0,
-          pawTucked: false,
-          puffedUp: false,
-          rotationAngleRad: flyAngle,
-        });
-        ctx.restore();
-      }
-    }
-    this.flyingAnims.length = writeIdx;
-  }
-
-  private drawDivingButts(ctx: CanvasRenderingContext2D, nowMs: number): void {
-    let writeIdx = 0;
-    for (let i = 0; i < this.divingAnims.length; i++) {
-      const d = this.divingAnims[i]!;
-      const elapsed = nowMs - d.startTimeMs;
-      if (elapsed >= d.durationMs) continue;
-      this.divingAnims[writeIdx++] = d;
-      if (elapsed < 0) continue;
-      const p = elapsed / d.durationMs;
-      drawDivingCatButtWithPinkPaws(ctx, d.breed, d.x, d.y, 17, p);
-    }
-    this.divingAnims.length = writeIdx;
-  }
-
-  private stepParticles(dtSec: number): void {
-    if (dtSec <= 0) return;
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      const p = this.particles[i]!;
-      if (!p.active) continue;
-
-      p.life += dtSec;
-      if (p.life >= p.maxLife) {
-        p.active = false;
-        continue;
-      }
-
-      p.x += p.vx * dtSec;
-      p.y += p.vy * dtSec;
-      p.rot += p.vrot * dtSec;
-
-      if (p.kind === 'puff') {
-        const damp = Math.max(0, 1 - 4.2 * dtSec);
-        p.vx *= damp;
-        p.vy *= damp;
-      } else if (p.kind === 'spark') {
-        p.vy += 260 * dtSec;
-        const damp = Math.max(0, 1 - 2.0 * dtSec);
-        p.vx *= damp;
-      } else {
-        p.vy += 380 * dtSec;
-        const damp = Math.max(0, 1 - 1.25 * dtSec);
-        p.vx *= damp;
-      }
-    }
-  }
-
-  private drawParticles(ctx: CanvasRenderingContext2D): void {
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      const p = this.particles[i]!;
-      if (!p.active) continue;
-
-      const t = p.life / p.maxLife;
       ctx.save();
-      if (p.kind === 'puff') {
-        const alpha = (1 - t) * 0.62;
-        const r = p.size * (0.72 + t * 0.58);
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (p.kind === 'spark') {
-        const alpha = t < 0.2 ? 1 : Math.max(0, 1 - (t - 0.2) / 0.8);
-        const s = p.size * (1 - t * 0.45);
-        ctx.globalAlpha = alpha;
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.rot);
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.moveTo(0, -s);
-        ctx.lineTo(s * 0.34, -s * 0.34);
-        ctx.lineTo(s, 0);
-        ctx.lineTo(s * 0.34, s * 0.34);
-        ctx.lineTo(0, s);
-        ctx.lineTo(-s * 0.34, s * 0.34);
-        ctx.lineTo(-s, 0);
-        ctx.lineTo(-s * 0.34, -s * 0.34);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        const alpha = t > 0.72 ? Math.max(0, 1 - (t - 0.72) / 0.28) : 1;
-        const flipY = Math.cos(p.rot * 1.4);
-        ctx.globalAlpha = alpha;
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.rot);
-        ctx.scale(1, Math.abs(flipY) < 0.18 ? 0.18 : flipY);
-        ctx.fillStyle = p.color;
-        ctx.fillRect(-p.size, -p.size * 0.48, p.size * 2, p.size * 0.96);
-      }
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+      ctx.scale(scale, scale);
+      drawOrientedTrueCat(ctx, {
+        breed: a.breed,
+        bodyLengthPx: a.length * layout.cellSize - 8,
+        bodyWidthPx: layout.cellSize - 8,
+        timeSec,
+        phaseSeed: i,
+        airplaneEarsAmount: 0,
+        stretchScaleX: 1.15,
+        buttWiggleOffsetPx: 0,
+        pawTucked: false,
+        puffedUp: false,
+        rotationAngleRad: angle,
+      });
       ctx.restore();
     }
   }
 
-  private drawComicFxLayer(ctx: CanvasRenderingContext2D, nowMs: number): void {
-    let writeIdx = 0;
-    for (let i = 0; i < this.comicFxAnims.length; i++) {
-      const fx = this.comicFxAnims[i]!;
-      const elapsed = nowMs - fx.startTimeMs;
-      if (elapsed >= fx.durationMs) continue;
-      this.comicFxAnims[writeIdx++] = fx;
-      if (elapsed < 0) continue;
-      const p = elapsed / fx.durationMs;
-      drawComicVectorFx(ctx, fx.kind, fx.x, fx.y, p);
+  private drawStartleRings(ctx: CanvasRenderingContext2D, nowMs: number): void {
+    for (let i = 0; i < this.startleRings.length; i++) {
+      const ring = this.startleRings[i]!;
+      const t = (nowMs - ring.startTimeMs) / ring.durationMs;
+      if (t < 0 || t >= 1) continue;
+      ctx.save();
+      ctx.globalAlpha = 1 - t;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, 12 + t * 28, 0, Math.PI * 2);
+      ctx.strokeStyle = '#F59E0B';
+      ctx.lineWidth = 3 * (1 - t);
+      ctx.stroke();
+      ctx.restore();
     }
-    this.comicFxAnims.length = writeIdx;
+  }
+
+  private drawSmallArrowHead(
+    ctx: CanvasRenderingContext2D,
+    tipX: number,
+    tipY: number,
+    angleRad: number,
+    color: string,
+    size = 7.5
+  ): void {
+    ctx.save();
+    ctx.translate(tipX, tipY);
+    ctx.rotate(angleRad);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = '#FFFDF7';
+    ctx.lineWidth = 1.4;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-size, -size * 0.62);
+    ctx.lineTo(-size * 0.72, 0);
+    ctx.lineTo(-size, size * 0.62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
   }
 
   /**
-   * 1.2s 通关高潮演出（纯 Canvas 内自包含，绝不跨画布侵入 DOM 顶栏）：
-   * - 0.16s~0.42s：封箱胶带划过 + 朱砂红「全员已封箱」斜印章弹性砸下
-   * - 0.44s~1.24s：金色星光扩散 + 临时 `+N 小鱼干` 暖金手账胶囊优雅飞起淡出
+   * 暖绘本四原语引导层：
+   * 1. 柔和暖焦糖聚光幕（仅 Lv.1 前 3 拍，绝不锁死点击）
+   * 2. 因果贝塞尔流动虚线弧（源箱 -> 空台 / 源猫 -> 目标箱空圆坑）
+   * 3. 微倾按压手绘小猫爪（避开座点与肚兜，双色涟漪）
+   * 4. 锚定尾尖暖绘本语音气泡（同时承载 Lv.2 两段式台位引导 & Lv.21 闪电猫掉头微剧场）
    */
-  private drawVictoryCelebrationOverlay(
+  private drawGuideAndMechanicOverlay(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    state: GameState,
+    nowMs: number
+  ): void {
+    const guide = this.tutorialTarget;
+    if (guide) {
+      let srcRect: RectBox | null = null;
+      let dstRect: RectBox | null = null;
+      let arcFrom = { x: 0, y: 0 };
+      let arcTo = { x: 0, y: 0 };
+      let pawAnchor = { x: 0, y: 0 };
+      let bubbleAnchor = { x: 0, y: 0 };
+      let bubbleBelow = true;
+
+      if (guide.moveType === 'box') {
+        const idx =
+          guide.candidateIndex !== undefined
+            ? guide.candidateIndex
+            : state.candidates.findIndex((b) => b.id === guide.boxId);
+        const cRect = idx >= 0 ? layout.candidateRects[idx] : undefined;
+        if (cRect) {
+          srcRect = cRect;
+          const dIdx = Math.min(
+            layout.dockRects.length - 1,
+            Math.max(0, guide.targetDockIndex ?? state.docks.length)
+          );
+          dstRect = layout.dockRects[dIdx] ?? null;
+          arcFrom = { x: cRect.x + cRect.w * 0.5, y: cRect.y + cRect.h - 2 };
+          arcTo = dstRect
+            ? { x: dstRect.x + dstRect.w * 0.5, y: dstRect.y + dstRect.h * 0.5 }
+            : { x: cRect.x + cRect.w * 0.5, y: cRect.y + cRect.h + 44 };
+          // 猫爪落在箱右下外沿，完全避开座位圆点
+          pawAnchor = { x: cRect.x + cRect.w - 10, y: cRect.y + cRect.h - 4 };
+          // 气泡锚定在目标箱上方（若顶部空间够）或下方呼吸带
+          if (cRect.y >= 36) {
+            bubbleAnchor = { x: cRect.x + cRect.w * 0.5, y: cRect.y - 6 };
+            bubbleBelow = false;
+          } else {
+            bubbleAnchor = { x: arcTo.x, y: (dstRect ? dstRect.y + dstRect.h : cRect.y + cRect.h) + 8 };
+            bubbleBelow = true;
+          }
+        }
+      } else if (guide.moveType === 'cat' && guide.catId) {
+        const cat = state.cats.find((c) => c.id === guide.catId);
+        if (cat) {
+          const cells = getCatCells(cat);
+          const minX = Math.min(...cells.map((c) => c.x));
+          const maxX = Math.max(...cells.map((c) => c.x));
+          const minY = Math.min(...cells.map((c) => c.y));
+          const maxY = Math.max(...cells.map((c) => c.y));
+          srcRect = {
+            x: layout.gridOriginX + minX * layout.cellSize + 2,
+            y: layout.gridOriginY + minY * layout.cellSize + 2,
+            w: (maxX - minX + 1) * layout.cellSize - 4,
+            h: (maxY - minY + 1) * layout.cellSize - 4,
+          };
+          const dIdx =
+            guide.targetDockIndex !== undefined
+              ? guide.targetDockIndex
+              : findMatchingDockIndex(state, cat.color);
+          dstRect = dIdx >= 0 ? (layout.dockRects[dIdx] ?? null) : null;
+          if (dstRect) {
+            const dock = state.docks[dIdx];
+            const seatGap =
+              dock && dock.capacity === 4
+                ? Math.min(25, (dstRect.w - 22) / 3)
+                : Math.min(42, dstRect.w * 0.36);
+            const cap = dock?.capacity ?? 2;
+            const seatIdx = Math.min(cap - 1, guide.targetSeatIndex ?? dock?.filled ?? 0);
+            const seatX =
+              dstRect.x + dstRect.w * 0.5 - ((cap - 1) * seatGap) * 0.5 + seatIdx * seatGap;
+            arcTo = { x: seatX, y: dstRect.y + dstRect.h * 0.4 };
+          } else {
+            arcTo = { x: layout.width * 0.5, y: layout.docksRect.y + layout.docksRect.h * 0.5 };
+          }
+          // 猫爪落在猫右下外侧边缘，不压肚兜图标
+          pawAnchor = {
+            x: srcRect.x + srcRect.w - 10,
+            y: srcRect.y + srcRect.h - 6,
+          };
+
+          // 首行猫（minY === 0）：弧线从贴近目标座的一侧起飞，紧凑气泡落在猫上方呼吸带的另一侧，绝不遮挡下方任何猫脸
+          const srcCenterX = srcRect.x + srcRect.w * 0.5;
+          if (minY === 0) {
+            const arcOnLeft = arcTo.x <= srcCenterX;
+            arcFrom = {
+              x: srcRect.x + srcRect.w * (arcOnLeft ? 0.28 : 0.72),
+              y: srcRect.y + 4,
+            };
+            bubbleAnchor = {
+              x: srcRect.x + srcRect.w * (arcOnLeft ? 0.76 : 0.24),
+              y: srcRect.y - 2,
+            };
+            bubbleBelow = false;
+          } else {
+            arcFrom = { x: srcCenterX, y: srcRect.y + 4 };
+            if (srcRect.y + srcRect.h + 36 <= layout.height - 6) {
+              bubbleAnchor = { x: srcCenterX, y: srcRect.y + srcRect.h + 5 };
+              bubbleBelow = true;
+            } else {
+              bubbleAnchor = { x: srcCenterX, y: srcRect.y - 5 };
+              bubbleBelow = false;
+            }
+          }
+        }
+      }
+
+      if (srcRect) {
+        // 1. 仅压暗三大木质舞台实体的柔和暖焦糖聚光（外部暖纸零矩形切边）
+        if (guide.spotlightAlpha && guide.spotlightAlpha > 0.01) {
+          this.drawWarmSpotlight(ctx, layout, state, srcRect, dstRect, guide.spotlightAlpha);
+        }
+
+        // 2. 因果贝塞尔流动虚线弧（源 -> 目的地）
+        this.drawCausalFlowArc(ctx, arcFrom.x, arcFrom.y, arcTo.x, arcTo.y, nowMs);
+
+        // 2b. 若手动提示将吓翻胆小闪电猫，在对应闪电猫旁画 180° 翻转预示小图标
+        if (guide.startledTimidCatIds && guide.startledTimidCatIds.length > 0) {
+          for (let i = 0; i < guide.startledTimidCatIds.length; i++) {
+            const tc = state.cats.find((c) => c.id === guide.startledTimidCatIds![i]);
+            if (!tc) continue;
+            const c = this.cellsCenter(getCatCells(tc));
+            this.drawUturnHintBadge(ctx, c.x, c.y - layout.cellSize * 0.42, nowMs);
+          }
+        }
+
+        // 3. 微倾手绘按压小猫爪（1.35s 节奏 + 双色涟漪）
+        this.drawTactilePawTapper(ctx, pawAnchor.x, pawAnchor.y, nowMs);
+
+        // 4. 锚定尾尖暖绘本语音气泡
+        this.drawAnchoredSpeechBubble(ctx, layout, {
+          anchorX: bubbleAnchor.x,
+          anchorY: bubbleAnchor.y,
+          placeBelow: bubbleBelow,
+          text: guide.badgeText,
+          icon: guide.source === 'manual_hint' ? 'bulb' : 'paw',
+          compact: !bubbleBelow && guide.moveType === 'cat',
+        });
+      }
+      return;
+    }
+
+    // 非主动教学态时，展示 Lv.2 两段式台位引导 或 Lv.21 闪电猫微剧场轻引导
+    if (!this.mechanicBanner) return;
+    if (this.mechanicBanner.kind === 'two_docks') {
+      this.drawAnchoredSpeechBubble(ctx, layout, {
+        anchorX: layout.docksRect.x + layout.docksRect.w * 0.5,
+        anchorY: layout.docksRect.y + layout.docksRect.h - 1,
+        placeBelow: true,
+        text: this.mechanicBanner.text,
+        icon: 'dock',
+        compact: true,
+      });
+    } else if (this.mechanicBanner.kind === 'two_docks_last_slot') {
+      const emptyRect = layout.dockRects[state.docks.length] ?? layout.docksRect;
+      this.drawAnchoredSpeechBubble(ctx, layout, {
+        anchorX: emptyRect.x + emptyRect.w * 0.5,
+        anchorY: layout.docksRect.y + layout.docksRect.h - 1,
+        placeBelow: true,
+        text: this.mechanicBanner.text,
+        icon: 'dock',
+        compact: true,
+      });
+    } else if (this.mechanicBanner.kind === 'timid') {
+      // 定位一只被顶住的胆小闪电猫，动态选择上下无猫占用的一侧放置气泡，绝不遮挡邻猫！
+      const targetTimid =
+        state.cats.find((c) => c.timid && !checkForwardRayBlock(state, c).clear) ??
+        state.cats.find((c) => c.timid);
+      if (targetTimid) {
+        const cells = getCatCells(targetTimid);
+        const center = this.cellsCenter(cells);
+        const minX = Math.min(...cells.map((c) => c.x));
+        const maxX = Math.max(...cells.map((c) => c.x));
+        const minY = Math.min(...cells.map((c) => c.y));
+        const maxY = Math.max(...cells.map((c) => c.y));
+
+        const otherOcc = new Set<string>();
+        for (let i = 0; i < state.cats.length; i++) {
+          const c = state.cats[i]!;
+          if (c.id === targetTimid.id) continue;
+          const cc = getCatCells(c);
+          for (let j = 0; j < cc.length; j++) {
+            otherOcc.add(`${cc[j]!.x},${cc[j]!.y}`);
+          }
+        }
+        let aboveBusy = 0;
+        let belowBusy = 0;
+        for (let gx = minX; gx <= maxX; gx++) {
+          if (minY - 1 < 0 || otherOcc.has(`${gx},${minY - 1}`)) aboveBusy += 1;
+          if (maxY + 1 >= state.rows || otherOcc.has(`${gx},${maxY + 1}`)) belowBusy += 1;
+        }
+
+        const placeBelow = belowBusy <= aboveBusy;
+        const topY = layout.gridOriginY + minY * layout.cellSize;
+        const bottomY = layout.gridOriginY + (maxY + 1) * layout.cellSize;
+        this.drawUturnHintBadge(
+          ctx,
+          center.x,
+          placeBelow ? bottomY - 1 : topY + 1,
+          nowMs
+        );
+        this.drawAnchoredSpeechBubble(ctx, layout, {
+          anchorX: center.x,
+          anchorY: placeBelow ? bottomY + 10 : Math.max(layout.docksRect.y + layout.docksRect.h + 4, topY - 10),
+          placeBelow,
+          text: this.mechanicBanner.text,
+          icon: 'bolt',
+          compact: true,
+        });
+      }
+    }
+  }
+
+  private drawWarmSpotlight(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    state: GameState,
+    srcRect: RectBox,
+    dstRect: RectBox | null,
+    alpha: number
+  ): void {
+    ctx.save();
+    const traceRRect = (r: RectBox, pad: number, rad: number): void => {
+      const x = r.x - pad;
+      const y = r.y - pad;
+      const w = r.w + pad * 2;
+      const h = r.h + pad * 2;
+      ctx.moveTo(x + rad, y);
+      ctx.lineTo(x + w - rad, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+      ctx.lineTo(x + w, y + h - rad);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+      ctx.lineTo(x + rad, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+      ctx.lineTo(x, y + rad);
+      ctx.quadraticCurveTo(x, y, x + rad, y);
+      ctx.closePath();
+    };
+
+    const rectsOverlap = (a: RectBox, b: RectBox): boolean =>
+      a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+    const dimRegionWithHoles = (region: RectBox, rad: number): void => {
+      ctx.beginPath();
+      traceRRect(region, 0, rad);
+      if (rectsOverlap(region, srcRect)) traceRRect(srcRect, 5, 14);
+      if (dstRect && rectsOverlap(region, dstRect)) traceRRect(dstRect, 5, 14);
+      ctx.fillStyle = `rgba(54, 34, 18, ${alpha.toFixed(2)})`;
+      ctx.fill('evenodd');
+    };
+
+    // 仅压暗非高亮候选箱、打包台木板和棋盘木框内部，外部暖纸 100% 保持纯净零矩形接缝
+    for (let i = 0; i < layout.candidateRects.length; i++) {
+      if (!state.candidates[i]) continue;
+      const cr = layout.candidateRects[i]!;
+      if (rectsOverlap(cr, srcRect)) continue;
+      dimRegionWithHoles(cr, 9);
+    }
+    dimRegionWithHoles(layout.docksRect, 16);
+    dimRegionWithHoles(layout.boardRect, 18);
+
+    // 柔和奶油光晕框
+    ctx.strokeStyle = 'rgba(255, 246, 222, 0.85)';
+    ctx.lineWidth = 2.6;
+    roundRectPath(ctx, srcRect.x - 5, srcRect.y - 5, srcRect.w + 10, srcRect.h + 10, 14);
+    ctx.stroke();
+    if (dstRect) {
+      ctx.strokeStyle = 'rgba(255, 240, 200, 0.65)';
+      ctx.lineWidth = 2;
+      roundRectPath(ctx, dstRect.x - 5, dstRect.y - 5, dstRect.w + 10, dstRect.h + 10, 14);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawCausalFlowArc(
+    ctx: CanvasRenderingContext2D,
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    nowMs: number
+  ): void {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 14) return;
+    const bend = Math.min(34, dist * 0.24) * (dx >= 0 ? -1 : 1);
+    const cx = (x1 + x2) * 0.5 + bend * 0.6;
+    const cy = (y1 + y2) * 0.5 - Math.abs(bend) * 0.45;
+
+    const dashOffset = -(nowMs * 0.036) % 14;
+    ctx.save();
+    ctx.lineCap = 'round';
+    // 奶油白底层隔离柔边
+    ctx.strokeStyle = 'rgba(255, 251, 242, 0.88)';
+    ctx.lineWidth = 5.4;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+
+    // 流动焦糖橘虚线
+    ctx.strokeStyle = '#E06D1B';
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([7, 7]);
+    ctx.lineDashOffset = dashOffset;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+
+    // 末端朝向箭头
+    const tangentAng = Math.atan2(y2 - cy, x2 - cx);
+    this.drawSmallArrowHead(ctx, x2, y2, tangentAng, '#E06D1B', 8.5);
+    ctx.restore();
+  }
+
+  private drawTactilePawTapper(
+    ctx: CanvasRenderingContext2D,
+    tipX: number,
+    tipY: number,
+    nowMs: number
+  ): void {
+    // 1.35s 关键帧循环：悬停蓄力 -> 下压 -> 双色涟漪 -> 弹性回弹 -> 呼吸
+    const cycle = (nowMs % 1350) / 1350;
+    let press01 = 0;
+    if (cycle >= 0.2 && cycle < 0.42) {
+      press01 = Math.sin(((cycle - 0.2) / 0.22) * Math.PI * 0.5);
+    } else if (cycle >= 0.42 && cycle < 0.72) {
+      press01 = Math.cos(((cycle - 0.42) / 0.3) * Math.PI * 0.5);
+    }
+
+    // 触点双色涟漪（外奶白 + 内焦糖橘，在任意猫色/箱色上都 100% 清晰）
+    if (cycle >= 0.36 && cycle < 0.88) {
+      const rt = (cycle - 0.36) / 0.52;
+      const r = 6 + rt * 19;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - rt);
+      ctx.strokeStyle = '#FFFDF7';
+      ctx.lineWidth = 4.2 * (1 - rt * 0.4);
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#E06D1B';
+      ctx.lineWidth = 2.1 * (1 - rt * 0.4);
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const lift = (1 - press01) * 7;
+    const scaleX = 1 + press01 * 0.08;
+    const scaleY = 1 - press01 * 0.1;
+
+    ctx.save();
+    ctx.translate(tipX + 6, tipY + 9 + lift * 0.65);
+    ctx.rotate(-0.42);
+    ctx.scale(scaleX, scaleY);
+
+    // 柔和接地投影
+    ctx.fillStyle = 'rgba(74, 46, 27, 0.2)';
+    ctx.beginPath();
+    ctx.ellipse(2, 7 + lift * 0.25, 11.5, 6.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 暖奶油毛绒立体小猫爪轮廓（无白底硬币圆盘！）
+    ctx.fillStyle = '#FFF5E1';
+    ctx.strokeStyle = '#4A2E1B';
+    ctx.lineWidth = 2.1;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, 11.5, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 顶部三颗绒爪小趾包
+    const toePos: readonly [number, number][] = [
+      [-7.5, -5.5],
+      [0, -8.5],
+      [7.5, -5.5],
+    ];
+    for (let i = 0; i < toePos.length; i++) {
+      const [tx, ty] = toePos[i]!;
+      ctx.fillStyle = '#FFF5E1';
+      ctx.beginPath();
+      ctx.arc(tx, ty, 4.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 暖橘粉主肉垫 + 三颗小肉垫
+    ctx.fillStyle = '#FF9068';
+    ctx.beginPath();
+    ctx.ellipse(0, 5.2, 5.4, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < toePos.length; i++) {
+      const [tx, ty] = toePos[i]!;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawUturnHintBadge(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    nowMs: number
+  ): void {
+    const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
+    ctx.save();
+    ctx.translate(cx, cy - pulse * 2.5);
+    ctx.fillStyle = '#FFFDF5';
+    ctx.strokeStyle = '#C96D12';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 10.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // 180° 环形掉头箭头
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.2, -Math.PI * 0.8, Math.PI * 0.55, false);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-4.8, 3.6);
+    ctx.lineTo(-1.2, 5.2);
+    ctx.lineTo(-2.6, 1.4);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawAnchoredSpeechBubble(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    opts: {
+      anchorX: number;
+      anchorY: number;
+      placeBelow: boolean;
+      text: string;
+      icon: 'paw' | 'bulb' | 'bolt' | 'dock';
+      compact?: boolean;
+    }
+  ): void {
+    const isCompact = Boolean(opts.compact);
+    ctx.save();
+    ctx.font = isCompact
+      ? '900 11px "PingFang SC", system-ui, sans-serif'
+      : '900 12px "PingFang SC", system-ui, sans-serif';
+    const textW = ctx.measureText(opts.text).width;
+    const iconW = isCompact ? 13 : 15;
+    const padX = isCompact ? 9 : 11;
+    const bw = Math.min(layout.width - 20, Math.max(82, padX * 2 + iconW + 4 + textW));
+    const bh = isCompact ? 22 : 27;
+    const tailH = isCompact ? 4.5 : 6;
+    const rad = bh * 0.5;
+
+    const bx = Math.max(10, Math.min(layout.width - bw - 10, opts.anchorX - bw * 0.5));
+    const by = opts.placeBelow
+      ? Math.min(layout.height - bh - 6, opts.anchorY + tailH)
+      : Math.max(6, opts.anchorY - tailH - bh);
+    const tailX = Math.max(bx + 14, Math.min(bx + bw - 14, opts.anchorX));
+
+    // 立体暖底影
+    roundRectPath(ctx, bx, by + 2.2, bw, bh, rad);
+    ctx.fillStyle = 'rgba(138, 87, 39, 0.26)';
+    ctx.fill();
+
+    // 气泡主体 + 小三角尾尖
+    ctx.fillStyle = '#FFFBF2';
+    ctx.strokeStyle = '#8E5727';
+    ctx.lineWidth = 1.8;
+    roundRectPath(ctx, bx, by, bw, bh, rad);
+    ctx.fill();
+    ctx.stroke();
+
+    const tw = isCompact ? 4.8 : 5.5;
+    ctx.beginPath();
+    if (opts.placeBelow) {
+      ctx.moveTo(tailX - tw, by + 1);
+      ctx.lineTo(tailX, by - tailH);
+      ctx.lineTo(tailX + tw, by + 1);
+    } else {
+      ctx.moveTo(tailX - tw, by + bh - 1);
+      ctx.lineTo(tailX, by + bh + tailH);
+      ctx.lineTo(tailX + tw, by + bh - 1);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#FFFBF2';
+    ctx.fill();
+    ctx.strokeStyle = '#8E5727';
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+    // 抹去尾尖底边内线使轮廓一体
+    ctx.fillStyle = '#FFFBF2';
+    ctx.fillRect(tailX - tw + 0.8, opts.placeBelow ? by + 0.5 : by + bh - 2.5, tw * 2 - 1.6, 2.5);
+
+    // 左侧迷你彩绘矢量图标
+    const iconCx = bx + padX + 5.5;
+    const midY = by + bh * 0.5;
+    if (opts.icon === 'bolt') {
+      ctx.fillStyle = '#F59E0B';
+      ctx.strokeStyle = '#4A2E1B';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(iconCx + 1, midY - 6);
+      ctx.lineTo(iconCx - 4.2, midY + 0.6);
+      ctx.lineTo(iconCx, midY + 0.6);
+      ctx.lineTo(iconCx - 1, midY + 6);
+      ctx.lineTo(iconCx + 4.2, midY - 0.6);
+      ctx.lineTo(iconCx, midY - 0.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else if (opts.icon === 'bulb') {
+      ctx.fillStyle = '#FFE066';
+      ctx.strokeStyle = '#4A2E1B';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(iconCx, midY - 1.5, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#B89A78';
+      ctx.fillRect(iconCx - 2.2, midY + 3, 4.4, 2.6);
+    } else if (opts.icon === 'dock') {
+      ctx.fillStyle = '#E6B97D';
+      ctx.strokeStyle = '#4A2E1B';
+      ctx.lineWidth = 1.2;
+      roundRectPath(ctx, iconCx - 5.5, midY - 4.2, 11, 8.4, 2.2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#FF8C5A';
+      ctx.beginPath();
+      ctx.ellipse(iconCx, midY + 1.4, 3.6, 2.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(iconCx - 3.6, midY - 2.4, 1.5, 0, Math.PI * 2);
+      ctx.arc(iconCx, midY - 3.6, 1.5, 0, Math.PI * 2);
+      ctx.arc(iconCx + 3.6, midY - 2.4, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#4A2B13';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opts.text, bx + padX + iconW + 3, midY + 0.5);
+    ctx.restore();
+  }
+
+  private drawReservePopover(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    state: GameState
+  ): void {
+    const padX = 12;
+    const popW = layout.width - padX * 2;
+    const itemW = 76;
+    const itemH = 26;
+    const itemGap = 7;
+    const perRow = Math.max(2, Math.floor((popW - 20 + itemGap) / (itemW + itemGap)));
+    const rows = Math.max(1, Math.ceil(state.reserve.length / perRow));
+    const popH = 36 + rows * (itemH + itemGap);
+    const popY = layout.shelfRect.y + layout.shelfRect.h + 8;
+
+    ctx.save();
+    roundRectPath(ctx, padX, popY + 3, popW, popH, 14);
+    ctx.fillStyle = 'rgba(58, 40, 30, 0.2)';
+    ctx.fill();
+
+    roundRectPath(ctx, padX, popY, popW, popH, 14);
+    ctx.fillStyle = 'rgba(255, 251, 243, 0.98)';
+    ctx.fill();
+    ctx.strokeStyle = '#9A6836';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // 指向 +N 叠箱按钮的顶部小三角尾尖
+    if (layout.reserveBtnRect) {
+      const tx = layout.reserveBtnRect.x + layout.reserveBtnRect.w * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(tx - 6, popY + 1);
+      ctx.lineTo(tx, popY - 6);
+      ctx.lineTo(tx + 6, popY + 1);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 251, 243, 0.98)';
+      ctx.fill();
+      ctx.strokeStyle = '#9A6836';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 251, 243, 0.98)';
+      ctx.fillRect(tx - 5, popY + 0.5, 10, 2.5);
+    }
+
+    ctx.fillStyle = '#684426';
+    ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`只有 ${state.maxDocks} 个台位，选箱后按顺序补入候选区`, padX + 12, popY + 15);
+
+    for (let i = 0; i < state.reserve.length; i++) {
+      const b = state.reserve[i]!;
+      const meta = BREED_META[b.color];
+      const row = Math.floor(i / perRow);
+      const col = i % perRow;
+      const ix = padX + 12 + col * (itemW + itemGap);
+      const iy = popY + 26 + row * (itemH + itemGap);
+
+      roundRectPath(ctx, ix, iy, itemW, itemH, 9);
+      ctx.fillStyle = meta.vestHex;
+      ctx.fill();
+
+      // 左侧出箱顺序编号圆标 (1, 2, 3...)
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.beginPath();
+      ctx.arc(ix + 11, iy + itemH * 0.5, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = meta.vestDarkHex;
+      ctx.font = '900 9.5px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), ix + 11, iy + itemH * 0.5 + 0.5);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${meta.name}·${b.capacity}`, ix + 21, iy + itemH * 0.5 + 0.5);
+    }
+    ctx.restore();
+  }
+
+  private drawVictoryCelebrationBadge(
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
     nowMs: number
   ): void {
-    if (!this.victoryCelebration) return;
-    const elapsed = nowMs - this.victoryCelebration.startTimeMs;
-    if (elapsed >= this.victoryCelebration.durationMs) {
-      this.victoryCelebration = null;
-      return;
-    }
-    if (elapsed < 0) return;
+    const celeb = this.victoryCelebration;
+    if (!celeb) return;
+    const t = Math.max(0, Math.min(1, (nowMs - celeb.startTimeMs) / celeb.durationMs));
+    const alpha = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+    const scale = t < 0.22 ? 0.72 + (t / 0.22) * 0.34 : 1.06 - (t - 0.22) * 0.08;
+    const cy = layout.boardRect.y + layout.boardRect.h * 0.42 - t * 14;
 
-    const p = elapsed / this.victoryCelebration.durationMs;
-    const cx = layout.boardRect.x + layout.boardRect.w * 0.5;
-    const cy = layout.boardRect.y + layout.boardRect.h * 0.42;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(layout.width * 0.5, cy);
+    ctx.scale(scale, scale);
 
-    // 1. 拉胶带金光条（140ms ~ 420ms）
-    if (p >= 0.11 && p <= 0.42) {
-      const tp = (p - 0.11) / 0.31;
-      const tapeW = Math.min(240, layout.boardRect.w * 0.78) * easeOutCubic(tp);
-      const tapeAlpha = tp > 0.7 ? Math.max(0, 1 - (tp - 0.7) / 0.3) : 0.86;
-      ctx.save();
-      ctx.globalAlpha = tapeAlpha;
-      ctx.translate(cx, cy);
-      ctx.rotate(-0.08);
-      ctx.fillStyle = '#F5A63B';
-      roundRectPath(ctx, -tapeW * 0.5, -13, tapeW, 26, 5);
-      ctx.fill();
-      ctx.restore();
-    }
+    roundRectPath(ctx, -86, -24, 172, 48, 24);
+    ctx.fillStyle = 'rgba(60, 41, 29, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = '#F5B841';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
 
-    // 2. 朱砂红「全员已封箱」印章弹性砸下（240ms ~ 1180ms）
-    if (p >= 0.20) {
-      const sp = Math.min(1, (p - 0.20) / 0.22);
-      const stampScale = sp < 1 ? 1.85 - 0.85 * easeOutBack(sp) : 1;
-      const stampAlpha = p > 0.82 ? Math.max(0, 1 - (p - 0.82) / 0.18) : 1;
-      ctx.save();
-      ctx.globalAlpha = stampAlpha;
-      ctx.translate(cx, cy);
-      ctx.rotate(-0.12);
-      ctx.scale(stampScale, stampScale);
-
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.94)';
-      ctx.strokeStyle = '#C62828';
-      ctx.lineWidth = 3.2;
-      roundRectPath(ctx, -84, -30, 168, 60, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = 'rgba(198, 40, 40, 0.55)';
-      roundRectPath(ctx, -78, -24, 156, 48, 7);
-      ctx.stroke();
-
-      ctx.fillStyle = '#C62828';
-      ctx.font = '900 22px "PingFang SC", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('全员已封箱', 0, 1);
-      ctx.restore();
-    }
-
-    // 3. 画布内临时 +N 小鱼干 暖金计数胶囊飞入淡出（420ms ~ 1240ms）
-    if (this.victoryCelebration.fishTreatsEarned > 0 && p >= 0.34) {
-      const fp = Math.min(1, (p - 0.34) / 0.66);
-      const easeUp = easeOutCubic(fp);
-      const fy = cy + 54 - easeUp * 42;
-      const fAlpha =
-        fp < 0.16
-          ? fp / 0.16
-          : fp > 0.72
-            ? Math.max(0, 1 - (fp - 0.72) / 0.28)
-            : 1;
-      const label = `小鱼干 +${this.victoryCelebration.fishTreatsEarned}`;
-      ctx.save();
-      ctx.globalAlpha = fAlpha;
-      ctx.font = '900 14px "PingFang SC", system-ui, sans-serif';
-      const tw = ctx.measureText(label).width + 38;
-      const th = 30;
-      const fx = cx - tw * 0.5;
-      ctx.fillStyle = '#FFF8E6';
-      ctx.strokeStyle = '#DF7B24';
-      ctx.lineWidth = 2;
-      roundRectPath(ctx, fx, fy - th * 0.5, tw, th, 15);
-      ctx.fill();
-      ctx.stroke();
-
-      // 左侧矢量小鱼图标
-      ctx.fillStyle = '#F5A63B';
-      ctx.strokeStyle = '#7A4315';
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.ellipse(fx + 16, fy, 6.2, 3.6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(fx + 21, fy);
-      ctx.lineTo(fx + 25.5, fy - 3.4);
-      ctx.lineTo(fx + 25.5, fy + 3.4);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#8C4308';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, fx + 30, fy + 0.5);
-      ctx.restore();
-    }
+    ctx.fillStyle = '#FFF9EC';
+    ctx.font = '900 16px "PingFang SC", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const label =
+      celeb.fishTreatsEarned && celeb.fishTreatsEarned > 0
+        ? `封箱大吉 +${celeb.fishTreatsEarned} 小鱼干`
+        : '封箱大吉！';
+    ctx.fillText(label, 0, 1);
+    ctx.restore();
   }
 }

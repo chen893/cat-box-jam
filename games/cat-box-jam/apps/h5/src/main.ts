@@ -1,4 +1,5 @@
 import {
+  BREED_META,
   buildChallengeShareCopy,
   CONTAINER_SKINS,
   formatLocalDateSeed,
@@ -6,7 +7,6 @@ import {
   getLoungeCatSpec,
   isContainerUnlocked,
   isLoungeCatUnlocked,
-  isWarningState,
   LEVEL_CHAPTERS,
   LOUNGE_CATS,
   MAIN_LEVELS,
@@ -15,7 +15,6 @@ import {
   type AdPlacement,
   type ContainerSkinId,
   type LoungeCatId,
-  type ReviveOptionType,
 } from '@cat-box-jam/core';
 import {
   BoardRenderer,
@@ -39,6 +38,7 @@ import {
 import { MediaAudioPlayer } from './audio/media-audio.ts';
 import { SoundEngine } from './audio/sound-engine.ts';
 import { PetArtLoader } from './assets/pet-art-loader.ts';
+import wxMiniProgramCodeUrl from 'virtual:wx-mp-code';
 import type { H5PlatformHost } from './platform/host.ts';
 import { createWebPlatformHost } from './platform/web-host.ts';
 import { createXhsPlatformHost } from './platform/xhs-host.ts';
@@ -68,6 +68,7 @@ class CatBoxJamH5App {
   private petRoomOpen = false;
   private packDuckTimerId: number | null = null;
   private lastReceiptModel: SessionReceiptModel | null = null;
+  private miniProgramCodeImg: HTMLImageElement | null = null;
   private readonly catAvatarCache = new Map<LoungeCatId, string>();
 
   private static readonly VICTORY_MODAL_DELAY_MS = 1300;
@@ -105,8 +106,8 @@ class CatBoxJamH5App {
   private readonly hudConfirmToast = document.getElementById('hud-confirm-toast')!;
   private readonly btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
   private readonly btnPropUndo = document.getElementById('btn-prop-undo') as HTMLButtonElement;
-  private readonly btnPropEvacuate = document.getElementById(
-    'btn-prop-evacuate'
+  private readonly btnPropRewindBox = document.getElementById(
+    'btn-prop-rewind-box'
   ) as HTMLButtonElement;
   private readonly btnPropHint = document.getElementById(
     'btn-replay-guide'
@@ -160,9 +161,9 @@ class CatBoxJamH5App {
       this.loungeCanvas,
       this.createCanvasHostFor(this.loungeCanvas),
       {
-        onNuzzleMeow: (cat, chonk) => {
+        onNuzzleMeow: (cat) => {
           if (!this.mediaAudio.playPetTrill(cat.id)) {
-            this.mediaAudio.playHappyMeow(chonk, cat.id);
+            this.mediaAudio.playHappyMeow(cat.id);
           }
         },
       }
@@ -189,7 +190,7 @@ class CatBoxJamH5App {
           }
         },
         onClimaxMeow: (cat) => {
-          this.mediaAudio.playHappyMeow('normal', cat.id);
+          this.mediaAudio.playHappyMeow(cat.id);
           this.safeVibrate(14);
         },
         onNuzzle: (cat) => {
@@ -241,7 +242,36 @@ class CatBoxJamH5App {
     this.mediaAudio.unlock();
   }
 
+  private preloadMiniProgramCode(): void {
+    if (
+      this.host.policy.platform === 'xhs' ||
+      !wxMiniProgramCodeUrl ||
+      typeof Image === 'undefined'
+    ) {
+      return;
+    }
+    try {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          this.miniProgramCodeImg = img;
+          if (this.lastReceiptModel) {
+            this.refreshVictoryReceiptImage(this.lastReceiptModel);
+          }
+          if (this.catPosterDialog.open) {
+            this.renderCatPosterImage();
+          }
+        }
+      };
+      img.src = wxMiniProgramCodeUrl;
+    } catch {
+      // 静默回退预留章
+    }
+  }
+
   private async bootstrap(): Promise<void> {
+    this.preloadMiniProgramCode();
     await this.host.applySafeAreaInsets();
     await this.session.init();
 
@@ -267,9 +297,9 @@ class CatBoxJamH5App {
     if (propUndoIcon) {
       propUndoIcon.innerHTML = SVG_ICONS.undoStep;
     }
-    const propEvacuateIcon = document.getElementById('prop-evacuate-icon');
-    if (propEvacuateIcon) {
-      propEvacuateIcon.innerHTML = SVG_ICONS.evacuateTray;
+    const propRewindIcon = document.getElementById('prop-rewind-icon');
+    if (propRewindIcon) {
+      propRewindIcon.innerHTML = SVG_ICONS.rewindBox;
     }
     const propHintIcon = document.getElementById('prop-hint-icon');
     if (propHintIcon) {
@@ -303,10 +333,6 @@ class CatBoxJamH5App {
     if (victoryFishIcon) {
       victoryFishIcon.innerHTML = SVG_ICONS.fishTreat;
     }
-    const victoryStreakIcon = document.getElementById('victory-streak-icon');
-    if (victoryStreakIcon) {
-      victoryStreakIcon.innerHTML = SVG_ICONS.flameStreak;
-    }
     const victoryReceiptIcon = document.getElementById('victory-receipt-icon');
     if (victoryReceiptIcon) {
       victoryReceiptIcon.innerHTML = SVG_ICONS.receiptShare;
@@ -336,11 +362,12 @@ class CatBoxJamH5App {
     const inboundHandled = this.handleInboundShareQuery();
 
     // 隐形双态路由：新客（0 通关）零门槛直入 Lv.1；老客复访落无框极简绘本主页
-    if (!inboundHandled && this.session.shouldStartAtHomeHub()) {
-      this.openHomeHub();
-    } else if (!inboundHandled && this.session.getState().status === 'lost') {
-      // 死局刷新恢复：确保刷新不会绕过死局终局弹窗
-      this.showPendingTerminalModalIfReady();
+    if (!inboundHandled) {
+      if (this.session.getPendingTerminalModal()) {
+        this.showPendingTerminalModalIfReady();
+      } else if (this.session.shouldStartAtHomeHub()) {
+        this.openHomeHub();
+      }
     }
 
     if (
@@ -355,7 +382,7 @@ class CatBoxJamH5App {
         getCompletedLevelIds: () => [...this.session.getSave().completedLevelIds],
         getTutorialTarget: () => this.renderer.getTutorialTarget(),
         getLayout: () => this.renderer.getLayout(),
-        getWinningMoveCatIds: () => this.session.getWinningMoveCatIds(),
+        getWinningMoves: () => this.session.getWinningMoves(),
         loadMainLevel: (levelNumber: number) => this.loadMainLevel(levelNumber),
         openHomeHub: (catId?: LoungeCatId) => this.openHomeHub(catId),
         closeHomeHub: () => this.closeHomeHub(),
@@ -369,9 +396,23 @@ class CatBoxJamH5App {
         getFishTreats: () => this.session.getFishTreats(),
         getCatHeartStatus: (catId: LoungeCatId) => this.session.getCatHeartStatus(catId),
         getSelectedStampCatId: () => this.session.getSelectedStampCatId(),
-        tapBufferSlotForTest: (bufferIndex: number) => {
-          const out = this.session.tapBufferCat(bufferIndex, performance.now());
+        openCandidateBoxForTest: (candidateIndex: number) => {
+          const out = this.session.openCandidateBox(candidateIndex, performance.now());
           this.presentTransitionOutput(out);
+        },
+        undoToBeforeLastBoxForTest: () => {
+          const out = this.session.undoToBeforeLastBox(performance.now());
+          this.presentTransitionOutput(out);
+        },
+        getCandidateClientCenter: (candidateIndex: number): { x: number; y: number } | null => {
+          const layout = this.renderer.getLayout();
+          const boxRect = layout?.candidateRects[candidateIndex];
+          if (!boxRect) return null;
+          const rect = this.canvas.getBoundingClientRect();
+          return {
+            x: rect.left + boxRect.x + boxRect.w * 0.5,
+            y: rect.top + boxRect.y + boxRect.h * 0.5,
+          };
         },
         startChallenge: (token: string) => {
           const parsed = this.session.startChallengeFromToken(token);
@@ -559,9 +600,6 @@ class CatBoxJamH5App {
   private formatActiveChallengeBanner(): string | null {
     const ch = this.session.getActiveChallenge();
     if (!ch) return null;
-    if (ch.mode === 'help') {
-      return '好友求助破局 · 过关送小鱼干';
-    }
     return '好友同关挑战 · 过关送小鱼干';
   }
 
@@ -647,7 +685,7 @@ class CatBoxJamH5App {
     const isDailyQuota = this.host.policy.reviveGateMode === 'daily_quota';
     const quotaRemaining = this.session.getDailyReviveQuotaRemaining();
 
-    this.propDock.classList.toggle('warning-pulse', isPlaying && isWarningState(st));
+    this.propDock.classList.toggle('warning-pulse', st.status === 'lost');
 
     const formatAdOrQuotaBadge = (
       badgeEl: HTMLElement | null,
@@ -668,22 +706,23 @@ class CatBoxJamH5App {
       }
     };
 
-    // 1. 撤回 1 步（单关上限 2 次）
-    const canUndo = isPlaying && this.session.canUndoLastMove();
-    const remUndos = this.session.getRemainingUndos();
+    // 1. 免费撤回 1 步（进行中或堵车后均可用）
+    const canUndo = this.session.canUndoLastMove();
     this.btnPropUndo.disabled = !canUndo;
-    formatAdOrQuotaBadge(
-      document.getElementById('prop-undo-badge'),
-      remUndos <= 0 ? '已用' : undefined
-    );
+    const undoBadge = document.getElementById('prop-undo-badge');
+    if (undoBadge) {
+      undoBadge.className = canUndo ? 'prop-pill-badge free' : 'prop-pill-badge empty';
+      undoBadge.textContent = '免';
+    }
 
-    // 2. 移出 2 猫到暂存位（单关上限 1 次）
-    const canEvacuate = isPlaying && this.session.canEvacuateTray();
-    this.btnPropEvacuate.disabled = !canEvacuate;
-    formatAdOrQuotaBadge(
-      document.getElementById('prop-evacuate-badge'),
-      st.evacuateUsed >= st.maxEvacuate ? '已用' : undefined
-    );
+    // 2. 免费退回选箱前（一键回到上一次选箱前重选）
+    const canRewindBox = this.session.canUndoToBeforeLastBox();
+    this.btnPropRewindBox.disabled = !canRewindBox;
+    const rewindBadge = document.getElementById('prop-rewind-badge');
+    if (rewindBadge) {
+      rewindBadge.className = canRewindBox ? 'prop-pill-badge free' : 'prop-pill-badge empty';
+      rewindBadge.textContent = '免';
+    }
 
     // 3. 单步提示（每局 1 次免费，5 连胜起 +1 免费）
     this.btnPropHint.disabled = !isPlaying;
@@ -978,7 +1017,7 @@ class CatBoxJamH5App {
         if (unlocked) {
           this.selectLoungeCat(cat.id);
           if (!this.mediaAudio.playPetTrill(cat.id)) {
-            this.mediaAudio.playHappyMeow('normal', cat.id);
+            this.mediaAudio.playHappyMeow(cat.id);
           }
         } else {
           const hint =
@@ -1115,9 +1154,9 @@ class CatBoxJamH5App {
       }
     }
 
-    this.deadendDialog.addEventListener('cancel', (e) => {
-      e.preventDefault();
-    });
+    for (const dialog of [this.deadendDialog, this.victoryDialog]) {
+      dialog.addEventListener('cancel', (e) => e.preventDefault());
+    }
 
     window.addEventListener('resize', () => {
       this.renderer.resize();
@@ -1133,42 +1172,42 @@ class CatBoxJamH5App {
       this.unlockAllAudio();
       this.clearArmedAction();
       const st = this.session.getState();
+
+      if (this.renderer.hitTestReserveQueue(e.clientX, e.clientY)) {
+        this.sound.playUiTick();
+        this.renderer.setReserveOpen(!this.renderer.isReserveOpen());
+        return;
+      }
+      if (this.renderer.isReserveOpen()) {
+        this.renderer.setReserveOpen(false);
+        return;
+      }
+
+      const dockIdx = this.renderer.hitTestDock(e.clientX, e.clientY);
+      if (dockIdx !== null) {
+        this.sound.playUiTick();
+        const nextInspect = this.renderer.getInspectedDock() === dockIdx ? null : dockIdx;
+        this.renderer.setInspectedDock(nextInspect);
+        return;
+      }
+
       if (st.status !== 'playing') return;
 
-      if (this.renderer.hitTestSixthSlotUnlock(e.clientX, e.clientY)) {
-        this.sound.playUiTick();
-        this.handlePreUnlockSixthSlotAction();
-        return;
-      }
-      if (this.renderer.hitTestSixthSlotBounds(e.clientX, e.clientY)) {
-        if (!this.mediaAudio.playSleepingRub()) {
-          this.sound.playSleepingPurr();
-        }
-        this.renderer.triggerSixthSlotLockedHint();
-        return;
-      }
-
-      const bufferIdx = this.renderer.hitTestBufferSlot(e.clientX, e.clientY);
-      if (bufferIdx !== null) {
-        const out = this.session.tapBufferCat(bufferIdx, performance.now());
+      const candIdx = this.renderer.hitTestCandidateBox(e.clientX, e.clientY);
+      if (candIdx !== null) {
+        this.renderer.setInspectedDock(null);
+        const out = this.session.openCandidateBox(candIdx, performance.now());
         this.presentTransitionOutput(out);
         return;
       }
 
       const cell = this.renderer.hitTestGridCell(e.clientX, e.clientY);
-      if (!cell) return;
-
-      const hitTunnel = st.tunnels.find(
-        (t) => t.pos.x === cell.x && t.pos.y === cell.y
-      );
-      if (hitTunnel) {
-        if (!this.mediaAudio.playSleepingRub()) {
-          this.sound.playSleepingPurr();
-        }
-        this.renderer.triggerTunnelTapFx(hitTunnel.id, hitTunnel.queue.length);
+      if (!cell) {
+        this.renderer.setInspectedDock(null);
         return;
       }
 
+      this.renderer.setInspectedDock(null);
       const out = this.session.tapGridCell(cell.x, cell.y, performance.now());
       this.presentTransitionOutput(out);
     });
@@ -1237,9 +1276,9 @@ class CatBoxJamH5App {
       this.openCheckInDialog();
     });
 
-    document.getElementById('btn-claim-checkin')!.addEventListener('click', () => {
+    document.getElementById('btn-claim-checkin')!.addEventListener('click', async () => {
       this.unlockAllAudio();
-      const res = this.session.claimDailyCheckIn();
+      const res = await this.session.claimDailyCheckIn();
       if (res.ok) {
         if (!this.mediaAudio.playVictoryChime()) {
           this.sound.playVictoryFanfare();
@@ -1325,15 +1364,23 @@ class CatBoxJamH5App {
       });
     });
 
-    this.btnPetTreat.addEventListener('click', () => {
+    this.btnPetTreat.addEventListener('click', async () => {
       this.unlockAllAudio();
-      const feedRes = this.session.feedCatWithFishTreat(this.selectedLoungeCatId);
+      const catId = this.selectedLoungeCatId;
+      const feedRes = await this.session.feedCatWithFishTreat(catId);
+      if (!this.petRoomOpen) return;
+      if (catId !== this.selectedLoungeCatId) {
+        this.syncPetRoomUi();
+        return;
+      }
       if (!feedRes.consumed) {
         this.sound.playUiTick();
         this.showPetRoomToast(
           feedRes.reason === 'already_maxed'
             ? GAME_COPY.petFeedMaxed
-            : GAME_COPY.petFeedEmpty,
+            : feedRes.reason === 'storage_unavailable'
+              ? '暂时无法保存，稍后再试'
+              : GAME_COPY.petFeedEmpty,
           2200
         );
         this.syncPetRoomUi();
@@ -1341,7 +1388,7 @@ class CatBoxJamH5App {
       }
       this.petRenderer.feedFishTreat();
       if (!this.mediaAudio.playPetTrill(this.selectedLoungeCatId)) {
-        this.mediaAudio.playHappyMeow('normal', this.selectedLoungeCatId);
+        this.mediaAudio.playHappyMeow(this.selectedLoungeCatId);
       }
       this.safeVibrate(14);
       const spec = getLoungeCatSpec(this.selectedLoungeCatId);
@@ -1394,11 +1441,11 @@ class CatBoxJamH5App {
       this.handleUndoButtonClick();
     });
 
-    this.btnPropEvacuate.addEventListener('click', () => {
+    this.btnPropRewindBox.addEventListener('click', () => {
       this.unlockAllAudio();
       this.sound.playUiTick();
       this.clearArmedAction();
-      this.handleEvacuateButtonClick();
+      this.handleRewindBoxButtonClick();
     });
 
     this.btnPropHint.addEventListener('click', () => {
@@ -1536,16 +1583,16 @@ class CatBoxJamH5App {
     }, durationMs);
   }
 
-  private executeQuotaPlacement(
+  private async executeQuotaPlacement(
     placement: AdPlacement,
     exhaustedQuotaMsg: string
-  ): void {
+  ): Promise<void> {
     const remaining = this.session.getDailyReviveQuotaRemaining();
     if (remaining <= 0) {
       this.renderer.triggerTransientPill(exhaustedQuotaMsg);
       return;
     }
-    const quotaRes = this.session.commitDirectPlacement(
+    const quotaRes = await this.session.commitDirectPlacement(
       placement,
       performance.now(),
       true
@@ -1562,33 +1609,31 @@ class CatBoxJamH5App {
 
   private handleUndoButtonClick(): void {
     if (!this.session.canUndoLastMove()) {
-      const rem = this.session.getRemainingUndos();
-      this.renderer.triggerTransientPill(
-        rem <= 0 ? GAME_COPY.toastUndoLimit : GAME_COPY.toastUndoEmpty
-      );
+      this.renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
       return;
     }
-    this.executeQuotaPlacement('undo_move', GAME_COPY.toastDailyQuotaEmpty);
+    const out = this.session.undoLastStep(performance.now());
+    this.presentTransitionOutput(out);
   }
 
-  private handleEvacuateButtonClick(): void {
-    if (!this.session.canEvacuateTray()) {
-      const st = this.session.getState();
-      this.renderer.triggerTransientPill(
-        st.evacuateUsed >= st.maxEvacuate
-          ? GAME_COPY.toastEvacuateLimit
-          : GAME_COPY.toastEvacuateEmpty
-      );
+  private handleRewindBoxButtonClick(): void {
+    if (!this.session.canUndoToBeforeLastBox()) {
+      this.renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
       return;
     }
-    this.executeQuotaPlacement('evacuate_two', GAME_COPY.toastDailyQuotaEmpty);
+    const out = this.session.undoToBeforeLastBox(performance.now());
+    this.presentTransitionOutput(out);
   }
 
   private handleHintButtonClick(): void {
     const freeRes = this.session.requestFreeManualGuide();
-    if (freeRes.granted && freeRes.guide) {
+    if (freeRes.granted) {
       this.renderer.setTutorialTarget(freeRes.guide);
       this.syncHud();
+      return;
+    }
+    if (freeRes.reason === 'budget_exceeded') {
+      this.renderer.triggerTransientPill(GAME_COPY.toastHintBudget);
       return;
     }
     if (freeRes.reason === 'no_move') {
@@ -1596,30 +1641,19 @@ class CatBoxJamH5App {
       return;
     }
 
-    if (!this.session.canRequestManualGuide()) {
-      this.renderer.triggerTransientPill(GAME_COPY.toastHintNone);
+    if (freeRes.reason === 'unavailable') {
+      this.renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
       return;
     }
 
-    this.executeQuotaPlacement('hint_step', GAME_COPY.toastDailyQuotaEmpty);
-  }
-
-  private handlePreUnlockSixthSlotAction(): void {
-    if (!this.session.canExecutePlacement('preunlock_sixth_slot')) {
-      this.renderer.triggerTransientPill(GAME_COPY.toastSixthSlotUnavailable);
-      return;
-    }
-    this.executeQuotaPlacement('preunlock_sixth_slot', GAME_COPY.toastDailyQuotaEmpty);
+    void this.executeQuotaPlacement('hint_step', GAME_COPY.toastDailyQuotaEmpty);
   }
 
   private presentTransitionOutput(out: SessionTransitionOutput): void {
     if (out.ignored) return;
 
     if (out.mechanicHintCleared) {
-      this.renderer.setMechanicHintBanner(null);
-    }
-    if (out.clutchJustTriggered) {
-      this.renderer.triggerClutchBadge();
+      this.renderer.setMechanicHintBanner(this.session.getActiveMechanicHint());
     }
 
     this.renderer.setState(out.nextState, { resetFx: false });
@@ -1633,17 +1667,36 @@ class CatBoxJamH5App {
     let playedBump = false;
     let playedPerkUp = false;
     let playedHop = false;
-    let playedSleepRub = false;
     let playedSeal = false;
-    let playedWarning = false;
     let playedLost = false;
     let playedVictory = false;
 
     for (const ev of out.events) {
       switch (ev.type) {
+        case 'box_opened':
+          this.sound.playUiTick();
+          break;
+        case 'docks_full_rejected':
+          if (!playedBump) {
+            playedBump = true;
+            if (!this.mediaAudio.playBlockedBump()) {
+              this.sound.playBlockedHiss();
+            }
+          }
+          this.renderer.triggerTransientPill(GAME_COPY.toastDocksFull);
+          break;
+        case 'cat_need_box':
+          if (!playedBump) {
+            playedBump = true;
+            if (!this.mediaAudio.playBlockedBump()) {
+              this.sound.playBlockedHiss();
+            }
+          }
+          this.renderer.triggerTransientPill(
+            GAME_COPY.toastNeedBox(BREED_META[ev.color].name)
+          );
+          break;
         case 'cat_blocked_bump':
-        case 'slots_full_need_match':
-        case 'buffer_cat_rejected':
           if (!playedBump) {
             playedBump = true;
             if (!this.mediaAudio.playBlockedBump()) {
@@ -1651,10 +1704,8 @@ class CatBoxJamH5App {
             }
           }
           break;
-        case 'tray_evacuated':
         case 'move_undone':
-        case 'cat_woke_up':
-        case 'paper_bag_revealed':
+        case 'cat_startled_flip':
           if (!playedPerkUp) {
             playedPerkUp = true;
             if (!this.mediaAudio.playCatPerkUp()) {
@@ -1662,7 +1713,6 @@ class CatBoxJamH5App {
             }
           }
           break;
-        case 'buffer_cat_entered_box':
         case 'cat_slid_out':
           if (!playedHop) {
             playedHop = true;
@@ -1671,31 +1721,10 @@ class CatBoxJamH5App {
             }
           }
           break;
-        case 'cat_sleeping_tapped':
-        case 'cat_taped_tapped':
-          if (!playedSleepRub) {
-            playedSleepRub = true;
-            if (!this.mediaAudio.playSleepingRub()) {
-              this.sound.playSleepingPurr();
-            }
-          }
-          break;
-        case 'cat_tape_peeled':
-          if (!playedSeal) {
-            playedSeal = true;
-            this.playContainerSealAudio('standard_carton');
-          }
-          break;
         case 'box_sealed':
           if (!playedSeal) {
             playedSeal = true;
             this.playContainerSealAudio(this.session.getSelectedContainer());
-          }
-          break;
-        case 'warning_triggered':
-          if (!playedWarning) {
-            playedWarning = true;
-            this.sound.playWarningPulse();
           }
           break;
         case 'game_lost':
@@ -1717,9 +1746,6 @@ class CatBoxJamH5App {
 
     if (out.enteredPlops.length > 0) {
       this.sound.playBoxPlopBatch(out.enteredPlops);
-      if (out.maxComboInBatch >= 2) {
-        this.renderer.triggerComboPopup(out.maxComboInBatch);
-      }
     }
 
     if (out.deadEndTriggered) {
@@ -1740,7 +1766,6 @@ class CatBoxJamH5App {
 
     if (out.victorySnapshot) {
       this.renderer.triggerVictoryCelebration(out.victorySnapshot.fishTreatsEarned);
-      this.prepareVictoryDialog(out.victorySnapshot);
       const wonSessionId = this.session.getSessionId();
       if (this.victoryPopupTimerId !== null) {
         window.clearTimeout(this.victoryPopupTimerId);
@@ -1767,7 +1792,7 @@ class CatBoxJamH5App {
     this.deadEndRetryArmed = false;
     const retryBtn = document.getElementById('btn-deadend-retry') as HTMLButtonElement | null;
     if (retryBtn) {
-      retryBtn.textContent = '重玩本关';
+      retryBtn.textContent = GAME_COPY.deadEndRetry;
       retryBtn.classList.remove('streak-armed');
     }
 
@@ -1790,14 +1815,36 @@ class CatBoxJamH5App {
     progressTag.textContent = `已装箱 ${progressPct}%`;
     progressTag.hidden = progressPct < 50;
     const revivesLeft = Math.max(0, st.maxRevives - st.revivesUsed);
-    document.getElementById('deadend-chance-pill')!.textContent =
-      `救场 ${revivesLeft}/${st.maxRevives}`;
 
     const listEl = document.getElementById('revive-options-list')!;
     listEl.innerHTML = '';
 
+    // 1. 永远优先提供免费「退回选箱前」（2.0 核心纠错能力）
+    if (this.session.canUndoToBeforeLastBox()) {
+      const rewindBtn = document.createElement('button');
+      rewindBtn.type = 'button';
+      rewindBtn.className = 'revive-option-btn primary-choice';
+      rewindBtn.innerHTML = `
+        <span class="revive-rec-tag">推荐</span>
+        <span class="revive-option-left">
+          <span class="revive-icon-wrap">${SVG_ICONS.rewindBox}</span>
+          <span>${GAME_COPY.deadEndRewindBox}</span>
+        </span>
+        <span class="revive-badge free">免费</span>
+      `;
+      rewindBtn.addEventListener('click', () => {
+        this.unlockAllAudio();
+        this.sound.playUiTick();
+        this.deadendDialog.close();
+        const out = this.session.undoToBeforeLastBox(performance.now());
+        this.presentTransitionOutput(out);
+      });
+      listEl.appendChild(rewindBtn);
+    }
+
+    // 2. 经诚实求解器验证可解的「加开第 3 打包台」救场
     const choices = this.session.getExecutableReviveOptions();
-    if (choices.length === 0) {
+    if (choices.length === 0 && !this.session.canUndoToBeforeLastBox()) {
       const note = document.createElement('p');
       note.className = 'deadend-empty-note';
       note.textContent =
@@ -1813,16 +1860,10 @@ class CatBoxJamH5App {
     choices.forEach((opt, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      const isPrimary = idx === 0;
+      const isPrimary = idx === 0 && !this.session.canUndoToBeforeLastBox();
       btn.className = `revive-option-btn${isPrimary ? ' primary-choice' : ''}`;
       btn.dataset.reviveType = opt.type;
 
-      const iconSvg =
-        opt.type === 'magnet' ? SVG_ICONS.reviveMagnet : SVG_ICONS.reviveReturnTwo;
-      const shortTitle =
-        opt.type === 'magnet'
-          ? '吸走 1 猫封箱'
-          : `退 ${opt.returnedCount ?? 2} 猫 + 开第 6 垫`;
       const badgeClass = opt.directFree ? 'revive-badge free' : 'revive-badge';
       const badgeInner = opt.directFree
         ? opt.directBadgeText
@@ -1831,8 +1872,8 @@ class CatBoxJamH5App {
       btn.innerHTML = `
         ${isPrimary ? '<span class="revive-rec-tag">推荐</span>' : ''}
         <span class="revive-option-left">
-          <span class="revive-icon-wrap">${iconSvg}</span>
-          <span>${shortTitle}</span>
+          <span class="revive-icon-wrap">${SVG_ICONS.reviveExpandDock}</span>
+          <span>${opt.label}</span>
         </span>
         <span class="${badgeClass}">${badgeInner}</span>
       `;
@@ -1840,7 +1881,7 @@ class CatBoxJamH5App {
       btn.addEventListener('click', () => {
         this.unlockAllAudio();
         this.sound.playUiTick();
-        this.handleSelectReviveOption(opt.type, opt.isFreeOnce);
+        void this.handleSelectReviveOption(opt.isFreeOnce, btn);
       });
       listEl.appendChild(btn);
     });
@@ -1851,25 +1892,24 @@ class CatBoxJamH5App {
     this.deadendDialog.showModal();
   }
 
-  private handleSelectReviveOption(
-    option: ReviveOptionType,
-    isFreeOnce: boolean
-  ): void {
-    this.deadendDialog.close();
-    const placement: AdPlacement =
-      option === 'magnet' ? 'revive_magnet' : 'revive_return_two';
+  private async handleSelectReviveOption(
+    isFreeOnce: boolean,
+    button: HTMLButtonElement
+  ): Promise<void> {
+    button.disabled = true;
     const useDailyQuota =
       !isFreeOnce && this.host.policy.reviveGateMode === 'daily_quota';
-    const res = this.session.commitDirectPlacement(
-      placement,
+    const res = await this.session.commitDirectPlacement(
+      'revive_expand_dock',
       performance.now(),
       useDailyQuota
     );
+    button.disabled = false;
     if (res.applied && res.transition) {
+      this.deadendDialog.close();
       this.presentTransitionOutput(res.transition);
-    } else if (res.restoreDeadEnd) {
-      this.renderer.triggerTransientPill(GAME_COPY.deadEndReviveFailed);
-      this.openDeadEndDialog();
+    } else if (this.deadendDialog.open) {
+      this.showDialogInlineToast('deadend-share-toast', GAME_COPY.deadEndReviveFailed);
     }
   }
 
@@ -1880,6 +1920,7 @@ class CatBoxJamH5App {
       posterDataUrl = renderCatExpressReceiptDataUrl({
         ...receipt,
         platform: this.host.policy.platform,
+        miniProgramCodeImage: this.miniProgramCodeImg,
       });
     } catch {
       posterDataUrl = '';
@@ -1933,18 +1974,8 @@ class CatBoxJamH5App {
         fishCountEl.textContent = `+${snapshot.fishTreatsEarned}`;
       }
     }
-    const streakBonusEl = document.getElementById('victory-streak-bonus');
-    const streakTextEl = document.getElementById('victory-streak-text');
-    const hasStreakReward =
-      snapshot.streakBonusTreats !== null && snapshot.streakBonusTreats > 0;
-    if (streakBonusEl && streakTextEl) {
-      streakBonusEl.hidden = !hasStreakReward;
-      if (hasStreakReward) {
-        streakTextEl.textContent = `${snapshot.winStreak}连胜 +${snapshot.streakBonusTreats}`;
-      }
-    }
     if (rewardRowEl) {
-      rewardRowEl.hidden = !hasFishReward && !hasStreakReward;
+      rewardRowEl.hidden = !hasFishReward;
     }
 
     // 2. 职级条：未晋升时彻底隐藏，仅真正晋升那一关弹出庆贺！
@@ -2105,6 +2136,8 @@ class CatBoxJamH5App {
     ) {
       return;
     }
+    const snapshot = this.session.getLastVictorySnapshot();
+    if (snapshot) this.prepareVictoryDialog(snapshot);
     this.victoryDialog.showModal();
   }
 
@@ -2421,7 +2454,7 @@ class CatBoxJamH5App {
     return url;
   }
 
-  private openCatPosterDialog(): void {
+  private renderCatPosterImage(): void {
     const activeCatId = this.guestPreviewCatId ?? this.selectedLoungeCatId;
     const summary = this.session.getStationArchiveSummary();
     const art = this.petRenderer.getPosterArtForCat(activeCatId);
@@ -2436,6 +2469,7 @@ class CatBoxJamH5App {
       catId: activeCatId,
       catImage: art.catImage,
       bgImage: art.bgImage,
+      miniProgramCodeImage: this.miniProgramCodeImg,
       stationRankTitle: summary.rank.title,
       completedMainCount: summary.completedMainCount,
       dateText: formatLocalDateSeed(),
@@ -2458,6 +2492,10 @@ class CatBoxJamH5App {
       dlLink.href = dataUrl;
       dlLink.download = filename;
     }
+  }
+
+  private openCatPosterDialog(): void {
+    this.renderCatPosterImage();
     const toastEl = document.getElementById('cat-poster-toast');
     if (toastEl) {
       toastEl.hidden = true;

@@ -1,4 +1,5 @@
 import {
+  BREED_META,
   encodeChallengeToken,
   getLevelChapter,
   getLoungeCatSpec,
@@ -46,7 +47,7 @@ import {
   WxStorageAdapter,
 } from './wx-adapter.ts';
 import { renderWxCheckInModal } from './wx-checkin.ts';
-import { renderWxArchiveModal } from './wx-gifts.ts';
+import { renderWxArchiveModal } from './wx-archive.ts';
 import { computeWxHomeHubLayout, renderWxHomeHub } from './wx-home-hub.ts';
 import { renderWxBottomPropDock, renderWxTopHud } from './wx-hud.ts';
 import { renderWxLevelSelectModal } from './wx-level-select.ts';
@@ -164,8 +165,8 @@ export async function bootstrapWechatGame(
     onVisibilityChange: (cb) => boardHost.onVisibilityChange(cb),
   };
   const loungeRenderer = new CatLoungeRenderer(loungeCanvas, loungeHost, {
-    onNuzzleMeow: (_cat, chonk) => {
-      mediaAudio.playHappyMeow(chonk);
+    onNuzzleMeow: () => {
+      mediaAudio.playHappyMeow();
       api.vibrateShort?.({ type: 'light' });
     },
   });
@@ -212,7 +213,7 @@ export async function bootstrapWechatGame(
       }
     },
     onClimaxMeow: () => {
-      mediaAudio.playHappyMeow('normal');
+      mediaAudio.playHappyMeow();
       api.vibrateShort?.({ type: 'light' });
     },
     onNuzzle: () => {
@@ -223,7 +224,7 @@ export async function bootstrapWechatGame(
 
   let activeButtons: HitRect[] = [];
   // 打开小游戏直接落点在无框绘本主页（零冗余 8+ 开屏页），点主钮进入关卡
-  let loungeOpen = true;
+  let loungeOpen = session.getPendingTerminalModal() === null;
   let petRoomOpen = false;
   let petRailPage = 0;
   let activeModal: ActiveModalKind = 'none';
@@ -248,23 +249,16 @@ export async function bootstrapWechatGame(
 
   const preloadWxMiniProgramCode = (): void => {
     if (typeof api.createImage !== 'function') return;
-    const tryLoadCode = (src: string, fallbackSrc?: string): void => {
-      try {
-        const img = api.createImage?.();
-        if (!img) return;
-        img.onload = () => {
-          wxMiniProgramCodeImg = img as unknown as CanvasImageSource;
-          receiptPreviewCacheKey = '';
-        };
-        img.onerror = () => {
-          if (fallbackSrc) tryLoadCode(fallbackSrc);
-        };
-        img.src = src;
-      } catch {
-        // 静默回退预留章
-      }
-    };
-    tryLoadCode('media/wx_miniprogram_code.jpg', 'media/wx_miniprogram_code.png');
+    try {
+      const image = api.createImage();
+      image.onload = () => {
+        wxMiniProgramCodeImg = image as unknown as CanvasImageSource;
+        receiptPreviewCacheKey = '';
+      };
+      image.src = 'media/wx_miniprogram_code.jpg';
+    } catch {
+      // The share card also works without a mini program code.
+    }
   };
   preloadWxMiniProgramCode();
 
@@ -362,11 +356,7 @@ export async function bootstrapWechatGame(
     renderer.setContainerSkin(session.getSelectedContainer());
     const ch = session.getActiveChallenge();
     renderer.setChallengeBanner(
-      ch
-        ? ch.mode === 'help'
-          ? '好友求助破局 · 过关送小鱼干'
-          : '好友同关挑战 · 过关送小鱼干'
-        : null
+      ch ? '好友同关挑战 · 过关送小鱼干' : null
     );
     renderer.setMechanicHintBanner(session.getActiveMechanicHint());
     renderer.setState(session.getState(), { resetFx: true });
@@ -461,10 +451,7 @@ export async function bootstrapWechatGame(
         petRenderer.setCat(selectedLoungeCatId);
         resetStageView();
         api.showToast?.({
-          title:
-            res.payload.mode === 'help'
-              ? '收到好友求助 · 过关送小鱼干'
-              : '收到好友挑战 · 过关送小鱼干',
+          title: '收到好友同关挑战 · 过关送小鱼干',
           icon: 'none',
         });
       }
@@ -513,8 +500,9 @@ export async function bootstrapWechatGame(
   const handleTransition = (out: SessionTransitionOutput): void => {
     if (out.ignored) return;
     restartArmedUntilMs = 0;
-    if (out.mechanicHintCleared) renderer.setMechanicHintBanner(null);
-    if (out.clutchJustTriggered) renderer.triggerClutchBadge();
+    if (out.mechanicHintCleared) {
+      renderer.setMechanicHintBanner(session.getActiveMechanicHint());
+    }
     renderer.setState(out.nextState, { resetFx: false });
     renderer.ingestEvents(out.events, out.prevState);
     renderer.setTutorialTarget(session.computeTutorialGuide());
@@ -554,37 +542,38 @@ export async function bootstrapWechatGame(
     let playedTrill = false;
     let playedSeal = false;
     let playedVictory = false;
+    let playedLost = false;
     for (const ev of out.events) {
-      if (ev.type === 'cat_slid_out' || ev.type === 'buffer_cat_entered_box') {
+      if (ev.type === 'box_opened') {
+        sound.playTone(420, 560, 0.08, 0.1);
+      } else if (ev.type === 'cat_entered_box') {
         if (!playedHop) {
           playedHop = true;
           if (!mediaAudio.playCatHop()) sound.playTone(460, 680, 0.16);
         }
-      } else if (
-        ev.type === 'cat_blocked_bump' ||
-        ev.type === 'slots_full_need_match' ||
-        ev.type === 'buffer_cat_rejected'
-      ) {
+      } else if (ev.type === 'cat_blocked_bump') {
         if (!playedBump) {
           playedBump = true;
           if (!mediaAudio.playBlockedBump()) sound.playTone(170, 62, 0.12, 0.18);
         }
-      } else if (ev.type === 'cat_sleeping_tapped' || ev.type === 'cat_taped_tapped') {
+      } else if (ev.type === 'docks_full_rejected') {
+        renderer.triggerTransientPill(GAME_COPY.toastDocksFull);
+        if (!playedBump) {
+          playedBump = true;
+          if (!mediaAudio.playBlockedBump()) sound.playTone(170, 62, 0.12, 0.18);
+        }
+      } else if (ev.type === 'cat_need_box') {
+        renderer.triggerTransientPill(GAME_COPY.toastNeedBox(BREED_META[ev.color].name));
+        if (!playedBump) {
+          playedBump = true;
+          if (!mediaAudio.playBlockedBump()) sound.playTone(170, 62, 0.12, 0.18);
+        }
+      } else if (ev.type === 'cat_startled_flip') {
         if (!playedNuzzle) {
           playedNuzzle = true;
-          if (!mediaAudio.playPetNuzzle()) sound.playTone(240, 195, 0.1, 0.09);
+          if (!mediaAudio.playPetNuzzle()) sound.playTone(300, 520, 0.1, 0.11);
         }
-      } else if (ev.type === 'cat_tape_peeled') {
-        if (!playedSeal) {
-          playedSeal = true;
-          if (!mediaAudio.playBoxSeal('standard_carton')) sound.playTone(460, 740, 0.12, 0.12);
-        }
-      } else if (
-        ev.type === 'cat_woke_up' ||
-        ev.type === 'paper_bag_revealed' ||
-        ev.type === 'tray_evacuated' ||
-        ev.type === 'move_undone'
-      ) {
+      } else if (ev.type === 'move_undone') {
         if (!playedTrill) {
           playedTrill = true;
           if (!mediaAudio.playPetTrill()) sound.playTone(420, 760, 0.12, 0.1);
@@ -596,29 +585,27 @@ export async function bootstrapWechatGame(
             sound.playTone(320, 880, 0.18, 0.16);
           }
         }
-      } else if (ev.type === 'warning_triggered' && REWARDED_AD_UNIT_ID) {
-        rewardedVideo.preload(REWARDED_AD_UNIT_ID);
       } else if (ev.type === 'game_won') {
         if (!playedVictory) {
           playedVictory = true;
-          mediaAudio.playVictoryChime();
+          if (!mediaAudio.playVictoryChime()) sound.playVictoryFanfare();
         }
+      } else if (ev.type === 'game_lost' && !playedLost) {
+        playedLost = true;
+        sound.playDeadEndSigh();
       }
     }
     if (out.enteredPlops.length > 0) {
       sound.playBoxPlopBatch(out.enteredPlops);
     }
-    if (out.maxComboInBatch >= 2) {
-      renderer.triggerComboPopup(out.maxComboInBatch);
-    }
   };
 
-  const executeWxPureIaaPlacement = (
+  const executeWxPureIaaPlacement = async (
     placement: AdPlacement,
     notEndedToast: string,
     errorToast: string,
     exhaustedQuotaToast: string
-  ): void => {
+  ): Promise<void> => {
     if (!session.canExecutePlacement(placement)) {
       renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
       return;
@@ -631,11 +618,13 @@ export async function bootstrapWechatGame(
         api.showToast?.({ title: exhaustedQuotaToast, icon: 'none' });
         return;
       }
-      const r = session.commitDirectPlacement(placement, Date.now(), true);
+      const r = await session.commitDirectPlacement(placement, Date.now(), true);
       if (r.applied && r.transition) {
         handleTransition(r.transition);
       } else if (r.applied) {
         renderer.setTutorialTarget(session.computeTutorialGuide());
+      } else {
+        renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
       }
       return;
     }
@@ -645,8 +634,8 @@ export async function bootstrapWechatGame(
     const sv = session.getStateVersion();
     mediaAudio.setAdSuspended(true);
     sound.setHidden(true);
-    void rewardedVideo.show(REWARDED_AD_UNIT_ID).then(
-      (adRes) => {
+    await rewardedVideo.show(REWARDED_AD_UNIT_ID).then(
+      async (adRes) => {
         mediaAudio.setAdSuspended(false);
         sound.setHidden(boardHost.isHidden());
         if (adRes.busy) return;
@@ -658,7 +647,7 @@ export async function bootstrapWechatGame(
           });
           return;
         }
-        const r = session.commitDirectPlacement(placement, Date.now(), false);
+        const r = await session.commitDirectPlacement(placement, Date.now(), false);
         if (r.applied && r.transition) {
           handleTransition(r.transition);
         } else if (r.applied) {
@@ -758,10 +747,10 @@ export async function bootstrapWechatGame(
           ctx: screenCtx,
           metrics,
           session,
-          onClaim: () => {
-            const res = session.claimDailyCheckIn();
+          onClaim: async () => {
+            const res = await session.claimDailyCheckIn();
             if (res.ok) {
-              mediaAudio.playVictoryChime();
+              if (!mediaAudio.playVictoryChime()) sound.playVictoryFanfare();
               api.vibrateShort?.({ type: 'light' });
             }
             api.showToast?.({ title: res.message, icon: res.ok ? 'success' : 'none' });
@@ -864,12 +853,13 @@ export async function bootstrapWechatGame(
             mediaAudio.setPetRoomAmbience(false);
             petRenderer.setCat(selectedLoungeCatId);
           },
-          onFeedTreat: (catId) => {
-            const res = session.feedCatWithFishTreat(catId);
+          onFeedTreat: async (catId) => {
+            const res = await session.feedCatWithFishTreat(catId);
+            if (!petRoomOpen || catId !== selectedLoungeCatId) return;
             const spec = getLoungeCatSpec(catId);
             if (res.consumed) {
               petRenderer.feedFishTreat();
-              mediaAudio.playHappyMeow('normal');
+              mediaAudio.playHappyMeow();
               api.vibrateShort?.({ type: 'light' });
               if (res.triggeredMilestone) {
                 api.showToast?.({
@@ -889,7 +879,10 @@ export async function bootstrapWechatGame(
               });
             } else {
               api.showToast?.({
-                title: GAME_COPY.petFeedEmpty,
+                title:
+                  res.reason === 'storage_unavailable'
+                    ? '暂时无法保存，稍后再试'
+                    : GAME_COPY.petFeedEmpty,
                 icon: 'none',
               });
             }
@@ -900,7 +893,7 @@ export async function bootstrapWechatGame(
             session.setFeaturedCat(catId);
             petRenderer.setCat(catId);
             loungeRenderer.setCat(catId);
-            mediaAudio.playHappyMeow('normal');
+            mediaAudio.playHappyMeow();
           },
           onTapLockedCat: (cat) => {
             const hint =
@@ -988,12 +981,13 @@ export async function bootstrapWechatGame(
     renderer.renderFrame(now);
     drawWarmStudioBg(screenCtx, metrics.windowWidth, metrics.windowHeight);
 
+    const boardSize = boardHost.getLogicalSize();
     screenCtx.drawImage(
       boardCanvas as unknown as CanvasImageSource,
       0,
       boardOffsetY,
-      metrics.windowWidth,
-      Math.max(320, metrics.windowHeight - boardOffsetY - propDockLayout.reservedBottomPx)
+      boardSize.width,
+      boardSize.height
     );
 
     const hudParams = {
@@ -1031,52 +1025,43 @@ export async function bootstrapWechatGame(
       },
       onUndoTap: () => {
         if (!session.canUndoLastMove()) {
-          renderer.triggerTransientPill(
-            session.getRemainingUndos() <= 0
-              ? GAME_COPY.toastUndoLimit
-              : GAME_COPY.toastUndoEmpty
-          );
+          renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
           return;
         }
-        executeWxPureIaaPlacement(
-          'undo_move',
-          '看完视频才可撤回上一步',
-          '视频加载失败，请稍后重试',
-          GAME_COPY.toastDailyQuotaEmpty
-        );
+        renderer.setInspectedDock(null);
+        renderer.setReserveOpen(false);
+        const out = session.undoLastStep(Date.now());
+        handleTransition(out);
       },
-      onEvacuateTap: () => {
-        const st = session.getState();
-        if (!session.canEvacuateTray()) {
-          renderer.triggerTransientPill(
-            st.evacuateUsed >= st.maxEvacuate
-              ? GAME_COPY.toastEvacuateLimit
-              : GAME_COPY.toastEvacuateEmpty
-          );
+      onRewindBoxTap: () => {
+        if (!session.canUndoToBeforeLastBox()) {
+          renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
           return;
         }
-        executeWxPureIaaPlacement(
-          'evacuate_two',
-          '看完视频才可移出 2 猫',
-          '视频加载失败，请稍后重试',
-          GAME_COPY.toastDailyQuotaEmpty
-        );
+        renderer.setInspectedDock(null);
+        renderer.setReserveOpen(false);
+        const out = session.undoToBeforeLastBox(Date.now());
+        handleTransition(out);
       },
       onHintTap: () => {
         const freeRes = session.requestFreeManualGuide();
-        if (freeRes.granted && freeRes.guide) {
+        if (freeRes.granted) {
           renderer.setTutorialTarget(freeRes.guide);
+          return;
+        }
+        if (freeRes.reason === 'budget_exceeded') {
+          renderer.triggerTransientPill(GAME_COPY.toastHintBudget);
           return;
         }
         if (freeRes.reason === 'no_move') {
           renderer.triggerTransientPill(GAME_COPY.toastHintNone);
           return;
         }
-        if (!session.canRequestManualGuide()) {
-          renderer.triggerTransientPill(GAME_COPY.toastHintNone);
+        if (freeRes.reason === 'unavailable') {
+          renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
           return;
         }
-        executeWxPureIaaPlacement(
+        void executeWxPureIaaPlacement(
           'hint_step',
           '看完视频才可获取指引',
           '视频加载失败，请稍后重试',
@@ -1214,7 +1199,10 @@ export async function bootstrapWechatGame(
             },
             activeButtons
           );
-          renderer.drawConfettiOverlay(screenCtx, 0, boardOffsetY);
+          screenCtx.save();
+          screenCtx.translate(0, boardOffsetY);
+          renderer.drawConfettiOverlay(screenCtx, now);
+          screenCtx.restore();
         }
       } else {
         const allChoices = reviveCache.getChoices(
@@ -1232,9 +1220,15 @@ export async function bootstrapWechatGame(
             hasRewardedAdUnit: Boolean(REWARDED_AD_UNIT_ID),
             adBusy: rewardedVideo.isInFlight(),
             retryArmed: deadEndRetryArmed,
-            onSelectRevive: (placement, isFreeOnce, usesDailyQuotaFallback) => {
+            onRewindBox: () => {
+              renderer.setInspectedDock(null);
+              renderer.setReserveOpen(false);
+              const out = session.undoToBeforeLastBox(Date.now());
+              handleTransition(out);
+            },
+            onSelectRevive: async (placement, isFreeOnce, usesDailyQuotaFallback) => {
               if (isFreeOnce || usesDailyQuotaFallback) {
-                const r = session.commitDirectPlacement(
+                const r = await session.commitDirectPlacement(
                   placement,
                   Date.now(),
                   usesDailyQuotaFallback
@@ -1246,7 +1240,7 @@ export async function bootstrapWechatGame(
                 }
                 return;
               }
-              executeWxPureIaaPlacement(
+              void executeWxPureIaaPlacement(
                 placement,
                 '看完视频才可领奖续玩',
                 '视频加载失败，请重试或重玩',
@@ -1313,42 +1307,40 @@ export async function bootstrapWechatGame(
     const st = session.getState();
     if (st.status !== 'playing') return;
 
-    if (renderer.hitTestSixthSlotUnlock(clientX, clientY)) {
-      sound.playTone(540, 620, 0.06, 0.09);
-      executeWxPureIaaPlacement(
-        'preunlock_sixth_slot',
-        '看完视频才可解锁第 6 垫',
-        '视频加载失败，请稍后重试',
-        '今日限免额度已用完，善用 5 格猫垫腾挪即可过关'
-      );
+    if (renderer.hitTestReserveQueue(clientX, clientY)) {
+      sound.playTone(460, 560, 0.06, 0.08);
+      renderer.setInspectedDock(null);
+      renderer.setReserveOpen(!renderer.isReserveOpen());
       return;
     }
 
-    if (renderer.hitTestSixthSlotBounds(clientX, clientY)) {
-      sound.playTone(260, 210, 0.09, 0.09);
-      renderer.triggerSixthSlotLockedHint();
+    if (renderer.isReserveOpen()) {
+      renderer.setReserveOpen(false);
       return;
     }
 
-    const bufIdx = renderer.hitTestBufferSlot(clientX, clientY);
-    if (bufIdx !== null) {
-      const out = session.tapBufferCat(bufIdx, Date.now());
+    const dockIdx = renderer.hitTestDock(clientX, clientY);
+    if (dockIdx !== null) {
+      sound.playTone(480, 540, 0.05, 0.08);
+      renderer.setInspectedDock(renderer.getInspectedDock() === dockIdx ? null : dockIdx);
+      return;
+    }
+
+    const candIdx = renderer.hitTestCandidateBox(clientX, clientY);
+    if (candIdx !== null) {
+      renderer.setInspectedDock(null);
+      const out = session.openCandidateBox(candIdx, Date.now());
       handleTransition(out);
       return;
     }
 
     const cell = renderer.hitTestGridCell(clientX, clientY);
-    if (!cell) return;
-
-    const hitTunnel = st.tunnels.find(
-      (t) => t.pos.x === cell.x && t.pos.y === cell.y
-    );
-    if (hitTunnel) {
-      sound.playTone(280, 220, 0.09, 0.09);
-      renderer.triggerTunnelTapFx(hitTunnel.id, hitTunnel.queue.length);
+    if (!cell) {
+      renderer.setInspectedDock(null);
       return;
     }
 
+    renderer.setInspectedDock(null);
     const out = session.tapGridCell(cell.x, cell.y, Date.now());
     handleTransition(out);
   });

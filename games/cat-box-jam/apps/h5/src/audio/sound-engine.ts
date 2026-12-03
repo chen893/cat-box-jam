@@ -512,65 +512,7 @@ export class SoundEngine {
     );
   }
 
-  /** 误点呼呼睡猫：轻柔呼噜气泡声 */
-  playSleepingPurr(): void {
-    this.withReady(
-      'sleeping_purr',
-      (ctx, bus) => {
-        const now = ctx.currentTime;
-
-        const osc = ctx.createOscillator();
-        const purrSub = ctx.createOscillator();
-        const purrLfo = ctx.createOscillator();
-        const lfoDepth = ctx.createGain();
-        const tremoloGain = ctx.createGain();
-        const envGain = ctx.createGain();
-
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(182, now);
-        osc.frequency.linearRampToValueAtTime(222, now + 0.13);
-        osc.frequency.linearRampToValueAtTime(170, now + 0.27);
-
-        purrSub.type = 'sine';
-        purrSub.frequency.setValueAtTime(91, now);
-        purrSub.frequency.linearRampToValueAtTime(106, now + 0.13);
-        purrSub.frequency.linearRampToValueAtTime(86, now + 0.27);
-
-        const subGain = ctx.createGain();
-        subGain.gain.setValueAtTime(0.42, now);
-
-        // 24Hz 独立 tremoloGain 乘法调制（基准 1.0 ± 0.24，绝不过零），包络由 envGain 平滑归零
-        tremoloGain.gain.setValueAtTime(1.0, now);
-        purrLfo.type = 'sine';
-        purrLfo.frequency.setValueAtTime(24, now);
-        lfoDepth.gain.setValueAtTime(0.24, now);
-
-        envGain.gain.setValueAtTime(EPSILON_GAIN, now);
-        envGain.gain.linearRampToValueAtTime(0.095, now + 0.05);
-        envGain.gain.exponentialRampToValueAtTime(EPSILON_GAIN, now + 0.28);
-
-        osc.connect(tremoloGain);
-        purrSub.connect(subGain);
-        subGain.connect(tremoloGain);
-        purrLfo.connect(lfoDepth);
-        lfoDepth.connect(tremoloGain.gain);
-        tremoloGain.connect(envGain);
-        envGain.connect(bus);
-
-        this.bindAutoDisconnect(osc, envGain);
-
-        osc.start(now);
-        purrSub.start(now);
-        purrLfo.start(now);
-        osc.stop(now + 0.295);
-        purrSub.stop(now + 0.295);
-        purrLfo.stop(now + 0.295);
-      },
-      { replayOnResume: true },
-    );
-  }
-
-  /** 睡猫惊醒 / 纸袋探头：清脆“咕喵！”上扬音 */
+  /** 闪电猫惊吓掉头 / 撤回回弹：清脆“咕喵！”上扬音 */
   playCatPerkUp(): void {
     this.withReady(
       'cat_perk_up',
@@ -1173,46 +1115,6 @@ export class SoundEngine {
       },
       { throttleMs: 60 },
     );
-  }
-
-  /** 4/5 红光炸毛预警心跳提示音（温润双拍，杜绝锯齿刺耳感） */
-  playWarningPulse(): void {
-    this.withReady('warning_pulse', (ctx, bus) => {
-      const now = ctx.currentTime;
-      const voiceGain = this.createVoiceGain(ctx, bus, now);
-
-      const pulseFreqs = [310, 415];
-      let lastOsc: OscillatorNode | null = null;
-      for (let i = 0; i < pulseFreqs.length; i++) {
-        const freq = pulseFreqs[i];
-        const t = now + i * 0.12;
-        const osc = ctx.createOscillator();
-        const lp = ctx.createBiquadFilter();
-        const gain = ctx.createGain();
-
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, t);
-        osc.frequency.exponentialRampToValueAtTime(freq * 0.88, t + 0.095);
-
-        lp.type = 'lowpass';
-        lp.frequency.setValueAtTime(1150, t);
-
-        gain.gain.setValueAtTime(EPSILON_GAIN, t);
-        gain.gain.linearRampToValueAtTime(0.105, t + 0.012);
-        gain.gain.exponentialRampToValueAtTime(EPSILON_GAIN, t + 0.105);
-
-        osc.connect(lp);
-        lp.connect(gain);
-        gain.connect(voiceGain);
-        osc.start(t);
-        osc.stop(t + 0.115);
-        lastOsc = osc;
-      }
-
-      if (lastOsc) {
-        this.bindAutoDisconnect(lastOsc, voiceGain);
-      }
-    });
   }
 
   /** 通关欢快三和弦琶音 */

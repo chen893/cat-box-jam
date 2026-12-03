@@ -97,28 +97,28 @@
         <div id="hud-confirm-toast" class="hud-confirm-toast" role="status" aria-live="polite" hidden></div>
       </section>
 
-      <!-- 局内底部 3 键立体游戏道具槽（彩绘大图标 + 2 字短签 + 高对比角标） -->
-      <nav id="prop-dock" class="prop-dock" aria-label="局内主动道具">
+      <!-- 局内底部 3 键立体游戏操作槽（撤回 / 换箱 / 提示） -->
+      <nav id="prop-dock" class="prop-dock" aria-label="局内操作">
         <button
           type="button"
           id="btn-prop-undo"
           class="prop-pill-btn prop-undo"
-          aria-label="撤回上一步"
+          aria-label="免费撤回上一步"
         >
           <span id="prop-undo-icon" class="svg-slot" aria-hidden="true"></span>
           <span class="prop-pill-label">撤回</span>
-          <span id="prop-undo-badge" class="prop-pill-badge" aria-hidden="true"></span>
+          <span id="prop-undo-badge" class="prop-pill-badge free" aria-hidden="true">免</span>
         </button>
 
         <button
           type="button"
-          id="btn-prop-evacuate"
-          class="prop-pill-btn prop-evacuate"
-          aria-label="将猫垫中 2 只猫移出到临时暂存位"
+          id="btn-prop-rewind-box"
+          class="prop-pill-btn prop-rewind-box"
+          aria-label="免费退回上一次选箱前"
         >
-          <span id="prop-evacuate-icon" class="svg-slot" aria-hidden="true"></span>
-          <span class="prop-pill-label">腾位</span>
-          <span id="prop-evacuate-badge" class="prop-pill-badge" aria-hidden="true"></span>
+          <span id="prop-rewind-icon" class="svg-slot" aria-hidden="true"></span>
+          <span class="prop-pill-label">换箱</span>
+          <span id="prop-rewind-badge" class="prop-pill-badge free" aria-hidden="true">免</span>
         </button>
 
         <button
@@ -342,10 +342,9 @@
       <div class="modal-card deadend-card">
         <div class="deadend-hero-top">
           <div id="deadend-cat-art" class="deadend-cat-art" aria-hidden="true"></div>
-          <h1 id="deadend-title">猫垫挤爆啦！</h1>
+          <h1 id="deadend-title">打包台堵住啦</h1>
           <div class="deadend-meta-pills">
             <span class="modal-eyebrow" id="deadend-progress-tag" hidden>已装箱 80%</span>
-            <span class="chance-pill" id="deadend-chance-pill">救场 2/2</span>
           </div>
         </div>
         <div id="deadend-streak-warning" class="deadend-streak-warning" hidden>
@@ -360,14 +359,14 @@
           </button>
           <span id="deadend-quiet-sep" class="quiet-sep" aria-hidden="true">·</span>
           <button type="button" id="btn-deadend-help" class="btn-quiet">
-            喊好友帮忙
+            邀请好友试这关
           </button>
         </div>
       </div>
     </dialog>
 
     <!-- 2. 极简爽快通关弹窗（萌猫庆贺 + 大号小鱼干 + 唯一 5 关礼盒条 + 超大下一关主钮 + 轻巧「晒面单」） -->
-    <dialog id="victory-dialog" closedby="closerequest" aria-labelledby="victory-title">
+    <dialog id="victory-dialog" closedby="none" aria-labelledby="victory-title">
       <div class="modal-ribbon-header">
         <h1 id="victory-title" class="modal-ribbon-title">封箱发车！</h1>
       </div>
@@ -388,10 +387,6 @@
             <span id="victory-reward-pill" class="victory-fish-reward">
               <span id="victory-fish-icon" class="svg-slot" aria-hidden="true"></span>
               <strong id="victory-fish-count">+1</strong>
-            </span>
-            <span id="victory-streak-bonus" class="victory-streak-bonus" hidden>
-              <span id="victory-streak-icon" class="svg-slot" aria-hidden="true"></span>
-              <strong id="victory-streak-text">连胜 +1</strong>
             </span>
           </div>
         </div>

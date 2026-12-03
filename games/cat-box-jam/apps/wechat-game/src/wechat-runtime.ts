@@ -96,21 +96,10 @@ export function formatWechatReviveChoice(
     : usesDailyQuotaFallback
       ? `免费 ${Math.max(1, dailyQuotaRemaining)}`
       : '看视频';
-  if (choice.type === 'magnet') {
-    return {
-      choice,
-      title: '吸走 1 猫封箱',
-      subtitle: '凑齐当前纸箱直接连消',
-      badgeText,
-      isFree,
-      usesDailyQuotaFallback,
-    };
-  }
-  const retCount = choice.returnedCount ?? 2;
   return {
     choice,
-    title: `退 ${retCount} 猫 + 开第 6 垫`,
-    subtitle: '腾出空位并解锁额外 1 格',
+    title: '加开第 3 打包台',
+    subtitle: '本关多 1 个放箱位，立刻盘活',
     badgeText,
     isFree,
     usesDailyQuotaFallback,
@@ -222,12 +211,12 @@ export interface WechatPropDockLayout {
   dockH: number;
   reservedBottomPx: number;
   undoBtn: RectBox;
-  evacuateBtn: RectBox;
+  rewindBoxBtn: RectBox;
   hintBtn: RectBox;
 }
 
 /**
- * 底部克制低对比 3 键道具轻胶囊布局（紧贴 bottomSafePx 上方，总占位 ~46px，保障 320x568 / 375x667 的 8x9 盘面格距）。
+ * 底部克制低对比 3 键道具轻胶囊布局（紧贴 bottomSafePx 上方，总占位 ~46px，保障 320x568 / 375x667 盘面格距）。
  */
 export function computeWechatPropDockLayout(
   windowWidth: number,
@@ -248,14 +237,14 @@ export function computeWechatPropDockLayout(
     dockH,
     reservedBottomPx: dockH + bottomPad + 4,
     undoBtn: { x: startX, y: dockY, w: btnW, h: dockH },
-    evacuateBtn: { x: startX + btnW + btnGap, y: dockY, w: btnW, h: dockH },
+    rewindBoxBtn: { x: startX + btnW + btnGap, y: dockY, w: btnW, h: dockH },
     hintBtn: { x: startX + (btnW + btnGap) * 2, y: dockY, w: btnW, h: dockH },
   };
 }
 
 /**
- * 终局弹窗延迟展示控制器（对齐 H5 下限：死局 >=260ms、胜利 >=420ms，并衔接实际收尾动画结束时刻）：
- * - 让最后一只猫飞入猫垫（~310ms）或封箱连消动画完整播放不被遮罩压暗或卡片遮挡；
+ * 终局弹窗延迟展示控制器（对齐 H5 下限：死局 >=260ms、胜利 >=1300ms，并衔接实际收尾动画结束时刻）：
+ * - 让最后一只猫钻箱与封箱飞离动画完整播放不被遮罩压暗或卡片遮挡；
  * - 切关/重玩/复活时立即清理状态，防止旧局延迟泄漏到新局。
  */
 export class TerminalOverlayDelayController {

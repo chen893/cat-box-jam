@@ -422,12 +422,12 @@ export function drawCatPolaroidCard(
   } else {
     ctx.fillStyle = '#2B211B';
     ctx.font = '900 22px sans-serif';
-    ctx.fillText(`微信搜「猫猫钻纸箱」撸${spec.name}`, photoX + 4, dashY + 56);
+    ctx.fillText('微信搜「猫猫钻纸箱」开始游戏', photoX + 4, dashY + 56);
     ctx.fillStyle = '#6E5844';
     ctx.font = '600 16px sans-serif';
     ctx.fillText(
       hasRealMpCode
-        ? '长按识别右侧小程序码，直接进屋撸这只猫'
+        ? '长按识别右侧小程序码，打开游戏'
         : `单手把小猫装进纸箱 · 共 ${LOUNGE_CATS.length} 只猫咪可收集`,
       photoX + 4,
       dashY + 90

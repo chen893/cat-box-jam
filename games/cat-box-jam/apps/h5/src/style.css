@@ -403,7 +403,7 @@ img {
     0 3.5px 0 #70a3c9;
 }
 
-.prop-pill-btn.prop-evacuate {
+.prop-pill-btn.prop-rewind-box {
   background: linear-gradient(180deg, #fff5eb 0%, #ffe0c2 100%);
   box-shadow:
     inset 0 2px 0 rgba(255, 255, 255, 0.9),
@@ -423,10 +423,24 @@ img {
 }
 
 .prop-pill-btn:disabled {
-  opacity: 0.5;
-  filter: saturate(0.5);
+  background: linear-gradient(180deg, #f3e8d6 0%, #e6d5bd 100%);
+  border-color: #9e8367;
+  color: #8c7258;
   cursor: not-allowed;
-  box-shadow: 0 1.5px 0 rgba(74, 46, 27, 0.25);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 252, 245, 0.72),
+    0 3px 0 #c2aa8c;
+}
+
+.prop-pill-btn:disabled .svg-slot {
+  opacity: 0.62;
+  filter: grayscale(0.32);
+}
+
+.prop-pill-btn:disabled .prop-pill-badge {
+  background: #aca092;
+  border-color: #7d6b57;
+  color: #fffdf8;
 }
 
 .prop-dock.warning-pulse .prop-pill-btn:not(:disabled) {
@@ -1279,19 +1293,6 @@ dialog::backdrop {
   border-radius: 999px;
 }
 
-.chance-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.74rem;
-  font-weight: 900;
-  color: #6e523a;
-  background: #efe2cc;
-  border: 1.5px solid #c9af8b;
-  padding: 2px 10px;
-  border-radius: 999px;
-}
-
 .deadend-streak-warning {
   display: inline-flex;
   align-items: center;
@@ -1519,19 +1520,6 @@ dialog::backdrop {
   box-shadow: 0 3px 0 #b87c1e;
   color: var(--ink-deep);
   font-size: 1.12rem;
-  font-weight: 900;
-}
-
-.victory-streak-bonus {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #fff1e6 0%, #ffd5b5 100%);
-  border: 1.8px solid #c64b00;
-  color: #a63400;
-  font-size: 0.78rem;
   font-weight: 900;
 }
 

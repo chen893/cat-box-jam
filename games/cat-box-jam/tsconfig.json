@@ -4,6 +4,5 @@
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable"]
   },
-  "include": ["tests", "scripts", "e2e"],
-  "exclude": ["scripts/generate-60-levels.ts"]
+  "include": ["tests", "scripts", "e2e"]
 }

@@ -78,13 +78,11 @@ function createMockWxApi(overrides: Partial<WxGameGlobal> = {}): WxGameGlobal {
 }
 
 function makeChoice(
-  type: 'return_two' | 'magnet',
   isFreeOnce: boolean
 ): ExecutableReviveChoice {
   return {
-    type,
-    label: type === 'magnet' ? '精准吸猫' : '退 2 猫回场边 + 本局永开第 6 垫',
-    description: 'desc',
+    type: 'expand_dock',
+    label: '加开第 3 打包台',
     isFreeOnce,
     directFree: isFreeOnce,
     directBadgeText: isFreeOnce ? '限免' : '看视频',
@@ -94,7 +92,7 @@ function makeChoice(
 describe('微信小游戏运行时核心防线与交互逻辑', () => {
   it('P0-1: DeadEndReviveCache 按 sessionId + stateVersion 缓存，避免 60fps 重复求解', () => {
     const cache = new DeadEndReviveCache();
-    const compute = vi.fn(() => [makeChoice('return_two', false)]);
+    const compute = vi.fn(() => [makeChoice(false)]);
 
     // 连续 60 帧仅计算 1 次
     for (let i = 0; i < 60; i++) {
@@ -123,35 +121,27 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(compute).toHaveBeenCalledTimes(5);
   });
 
-  it('P0-2: 完整支持双复活选项展示、角标映射、无广告位合规降级与自适应弹窗高度', () => {
-    const twoChoices = [
-      makeChoice('return_two', false),
-      makeChoice('magnet', false),
-    ];
+  it('P0-2: 完整支持 2.0 救场选项展示、角标映射、无广告位合规降级与自适应弹窗高度', () => {
+    const choices = [makeChoice(false)];
 
-    // 配置广告位时保留全部 2 项
-    const withAd = filterWechatReviveChoices(twoChoices, true);
-    expect(withAd.map((c) => c.type)).toEqual(['return_two', 'magnet']);
+    // 配置广告位时保留救场项
+    const withAd = filterWechatReviveChoices(choices, true);
+    expect(withAd.map((c) => c.type)).toEqual(['expand_dock']);
     const vm0 = formatWechatReviveChoice(withAd[0]!);
-    const vm1 = formatWechatReviveChoice(withAd[1]!);
-    expect(vm0.title).toContain('退 2 猫');
-    expect(vm0.title).toContain('第 6 垫');
+    expect(vm0.title).toContain('第 3 打包台');
     expect(vm0.badgeText).toBe('看视频');
-    expect(vm1.title).toContain('吸走 1 猫');
-    expect(vm1.badgeText).toBe('看视频');
 
-    // 未配置广告位且无每日限免额度时隐藏看视频项，仅保留限免项；有每日限免额度时优雅降级为「免费 N」
-    expect(filterWechatReviveChoices(twoChoices, false, 0)).toHaveLength(0);
-    const fallbackTwo = filterWechatReviveChoices(twoChoices, false, 3);
-    expect(fallbackTwo).toHaveLength(2);
-    expect(formatWechatReviveChoice(fallbackTwo[0]!, false, 3).badgeText).toBe('免费 3');
-    expect(formatWechatReviveChoice(fallbackTwo[0]!, false, 3).usesDailyQuotaFallback).toBe(true);
+    // 未配置广告位且无每日限免额度时隐藏看视频项，有每日限免额度时降级为「免费 N」
+    expect(filterWechatReviveChoices(choices, false, 0)).toHaveLength(0);
+    const fallback = filterWechatReviveChoices(choices, false, 3);
+    expect(fallback).toHaveLength(1);
+    expect(formatWechatReviveChoice(fallback[0]!, false, 3).badgeText).toBe('免费 3');
+    expect(formatWechatReviveChoice(fallback[0]!, false, 3).usesDailyQuotaFallback).toBe(true);
 
-    const freeTwo = [makeChoice('return_two', true), makeChoice('magnet', true)];
-    const freeOnly = filterWechatReviveChoices(freeTwo, false, 0);
-    expect(freeOnly).toHaveLength(2);
+    const freeChoices = [makeChoice(true)];
+    const freeOnly = filterWechatReviveChoices(freeChoices, false, 0);
+    expect(freeOnly).toHaveLength(1);
     expect(formatWechatReviveChoice(freeOnly[0]!, false, 0).badgeText).toBe('限免');
-    expect(formatWechatReviveChoice(freeOnly[1]!, false, 0).badgeText).toBe('限免');
 
     // 弹窗高度随 0 / 1 / 2 选项及连胜警示条自适应递增且在 320x568 小屏不溢出
     const l0 = computeDeadEndModalLayout(320, 568, 64, 0, false);
@@ -565,7 +555,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     const renderer = new BoardRenderer(stubCanvas, host);
     renderer.triggerVictoryConfetti();
     const beforeOverlayCount = fillRectCalls.length;
-    renderer.drawConfettiOverlay(makeStubCtx(), 0, 98);
+    renderer.drawConfettiOverlay(makeStubCtx(), nowMs + 16);
     expect(fillRectCalls.length - beforeOverlayCount).toBeGreaterThanOrEqual(20);
   });
 
@@ -807,8 +797,6 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     const lv1 = MAIN_LEVELS[0]!;
     const receiptInput = {
       level: lv1,
-      moveCount: 12,
-      attemptCount: 1,
       revivesUsed: 0,
       isDaily: false,
       completedDateText: '2026-12-02',
@@ -910,11 +898,11 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       minCellPx: number
     ) => {
       const dock = computeWechatPropDockLayout(windowWidth, windowHeight, bottomSafePx);
-      expect(dock.undoBtn.x + dock.undoBtn.w).toBeLessThan(dock.evacuateBtn.x);
-      expect(dock.evacuateBtn.x + dock.evacuateBtn.w).toBeLessThan(dock.hintBtn.x);
+      expect(dock.undoBtn.x + dock.undoBtn.w).toBeLessThan(dock.rewindBoxBtn.x);
+      expect(dock.rewindBoxBtn.x + dock.rewindBoxBtn.w).toBeLessThan(dock.hintBtn.x);
       expect(dock.dockY + dock.dockH).toBeLessThanOrEqual(windowHeight - bottomSafePx);
 
-      const boardOffsetY = topSafePx + 44 + 6;
+      const boardOffsetY = topSafePx + 44 + 4;
       const host = createWxBoardHost(
         createMockWxApi(),
         { windowWidth, windowHeight, pixelRatio: 2, topSafePx, bottomSafePx },
@@ -941,14 +929,28 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
           ) as unknown as CanvasRenderingContext2D,
       };
       const renderer = new BoardRenderer(stubCanvas, host);
-      renderer.setState(createGameState(lv60));
+      const state = createGameState(lv60);
+      renderer.setState(state);
       const layout = renderer.getLayout()!;
+      const boardHeight = host.getLogicalSize().height;
+      expect(layout.height).toBe(boardHeight);
+      expect(stubCanvas.height).toBe(boardHeight * 2);
+      expect(layout.boardRect.y + layout.boardRect.h).toBeLessThanOrEqual(boardHeight);
       expect(layout.cellSize).toBeGreaterThanOrEqual(minCellPx);
+      for (const y of [0, state.rows - 1]) {
+        for (const x of [0, state.cols - 1]) {
+          expect(renderer.hitTestGridCell(
+            layout.gridOriginX + (x + 0.5) * layout.cellSize,
+            boardOffsetY + layout.gridOriginY + (y + 0.5) * layout.cellSize
+          )).toEqual({ x, y });
+        }
+      }
       renderer.stopLoop();
     };
 
     checkWxViewport(375, 667, 48, 0, 34);
     checkWxViewport(320, 568, 44, 0, 28);
+    checkWxViewport(320, 568, 90, 34, 23);
   });
 
   it('音频稳定性门禁：快速连点不重复拉起 BGM/呼噜/音效，切后台、弹广告与退出销毁彻底停音且拒播', () => {

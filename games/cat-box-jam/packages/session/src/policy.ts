@@ -11,7 +11,6 @@ export interface PlatformPolicy {
   readonly platform: PlatformId;
   readonly reviveGateMode: ReviveGateMode;
   readonly dailyFreeReviveQuota: number;
-  readonly exposeDiagnosticBridge: boolean;
   readonly receiptFooterBrandText: string;
 }
 
@@ -19,7 +18,6 @@ export const WEB_PLATFORM_POLICY: PlatformPolicy = {
   platform: 'web',
   reviveGateMode: 'daily_quota',
   dailyFreeReviveQuota: 3,
-  exposeDiagnosticBridge: false,
   receiptFooterBrandText: '猫猫钻纸箱',
 };
 
@@ -27,7 +25,6 @@ export const XHS_PLATFORM_POLICY: PlatformPolicy = {
   platform: 'xhs',
   reviveGateMode: 'daily_quota',
   dailyFreeReviveQuota: 3,
-  exposeDiagnosticBridge: false,
   receiptFooterBrandText: '小红书搜「猫猫钻纸箱」',
 };
 
@@ -35,6 +32,5 @@ export const WECHAT_GAME_PLATFORM_POLICY: PlatformPolicy = {
   platform: 'wechat-game',
   reviveGateMode: 'rewarded_video',
   dailyFreeReviveQuota: 0,
-  exposeDiagnosticBridge: false,
   receiptFooterBrandText: '微信小游戏 · 猫猫钻纸箱',
 };

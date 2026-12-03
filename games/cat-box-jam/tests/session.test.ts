@@ -1,19 +1,83 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as core from '@cat-box-jam/core';
 import {
   getDailyLevel,
-  solveLevelAStar,
+  solveLevelHonest,
   VERIFIED_DAILY_POOL,
+  type SolverMove,
 } from '@cat-box-jam/core';
 import { resolveStampBadge } from '@cat-box-jam/render';
+import { createXhsPlatformHost } from '../apps/h5/src/platform/xhs-host.ts';
 import {
+  DEFAULT_STORAGE_KEY,
   GameSessionController,
   MemoryStorageAdapter,
   WEB_PLATFORM_POLICY,
   XHS_PLATFORM_POLICY,
+  type SessionTransitionOutput,
 } from '@cat-box-jam/session';
 
-describe('跨端 GameSessionController 无头状态机回归验证', () => {
-  it('每日预验题池：任意日期 0ms 确定性出题且 100% 可解', () => {
+function playMove(
+  session: GameSessionController,
+  move: SolverMove,
+  nowMs: number
+): SessionTransitionOutput {
+  if (move.type === 'box') {
+    return session.openCandidateBox(move.candidateIndex, nowMs);
+  }
+  return session.tapCatDirect(move.catId, nowMs);
+}
+
+function playToWin(
+  session: GameSessionController,
+  baseNowMs = 1000
+): SessionTransitionOutput | null {
+  const moves = session.getWinningMoves();
+  let last: SessionTransitionOutput | null = null;
+  for (let i = 0; i < moves.length; i++) {
+    last = playMove(session, moves[i]!, baseNowMs + i * 80);
+  }
+  return last;
+}
+
+/**
+ * 在 Lv.2/Lv.4 等双箱策略关上，故意专开当前解不开的组合制造真实堵死状态
+ */
+function forceDeadEnd(session: GameSessionController, baseNowMs = 5000): boolean {
+  for (let step = 0; step < 30; step++) {
+    const st = session.getState();
+    if (st.status === 'lost') return true;
+    if (st.status !== 'playing') return false;
+
+    // 尝试打开候选箱直到台满；若台未满，优先开和盘面自由猫不匹配的箱子
+    if (st.docks.length < st.maxDocks && st.candidates.length > 0) {
+      let opened = false;
+      for (let idx = st.candidates.length - 1; idx >= 0; idx--) {
+        const res = session.openCandidateBox(idx, baseNowMs + step * 50);
+        if (!res.ignored) {
+          opened = true;
+          break;
+        }
+      }
+      if (opened) continue;
+    }
+
+    // 尝试点击一只可进箱的猫
+    let moved = false;
+    for (const c of st.cats) {
+      const res = session.tapCatDirect(c.id, baseNowMs + step * 50);
+      if (!res.ignored && res.events.some((e) => e.type === 'cat_entered_box')) {
+        moved = true;
+        break;
+      }
+    }
+    if (!moved) break;
+  }
+  return session.getState().status === 'lost';
+}
+
+describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
+  it('每日预验题池：任意日期 0ms 确定性出题且 100% 诚实可解', () => {
     expect(VERIFIED_DAILY_POOL.length).toBeGreaterThanOrEqual(10);
     const t0 = performance.now();
     const lvA = getDailyLevel('2035-08-19');
@@ -24,60 +88,94 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     expect(lvA.id).toBe('daily-2035-08-19');
     expect(lvA.title).toBe('今日残局 · 2035-08-19');
     expect(lvA.cats.length).toBe(lvB.cats.length);
-    expect(solveLevelAStar(lvA).solvable).toBe(true);
+    expect(solveLevelHonest(lvA).verdict).toBe('solvable');
   });
 
-  it('终局待办、换局防旧广告错发与小红书本地免费救场券扣减闭环', async () => {
+  it('2.0 免费撤回、免费一键退回选箱前（含死局直接退回）与无效救场拒绝', async () => {
     const storage = new MemoryStorageAdapter();
     const session = new GameSessionController({
       storage,
       policy: XHS_PLATFORM_POLICY,
-      nowDate: () => new Date(2026, 10, 27),
+      nowDate: () => new Date(2026, 11, 2),
     });
     await session.init();
 
+    // Lv.1 开箱 + 进 1 猫 -> 验证免费单步撤回与免费一键退回选箱前
     expect(session.getLevel().levelNumber).toBe(1);
+    const guide0 = session.computeTutorialGuide();
+    expect(guide0?.moveType).toBe('box');
+
+    const lv1Moves = session.getWinningMoves();
+    expect(lv1Moves[0]?.type).toBe('box');
+    playMove(session, lv1Moves[0]!, 1000);
+    expect(session.getState().docks.length).toBe(1);
+    expect(session.canUndoLastMove()).toBe(true);
+    expect(session.canUndoToBeforeLastBox()).toBe(true);
+
+    // 验证落盘键为 cat-box-jam-v5 并包含可恢复的撤回记录
+    await session.flushPersist();
+    const rawSaved = await storage.getItem(DEFAULT_STORAGE_KEY);
+    expect(DEFAULT_STORAGE_KEY).toBe('cat-box-jam-v5');
+    expect(rawSaved).toBeTruthy();
+    expect(rawSaved).toContain('undoStack');
+
+    // 再点 1 只猫进箱，然后一键「退回选箱前」应直接退回到未开该箱之前（moveCount === 0）
+    playMove(session, lv1Moves[1]!, 1100);
+    expect(session.getState().moveCount).toBe(2);
+    const rewind = session.undoToBeforeLastBox(1200);
+    expect(rewind.ignored).toBe(false);
+    expect(session.getState().moveCount).toBe(0);
+    expect(session.getState().docks.length).toBe(0);
+
+    // 常规 playing 态直接提交 revive_expand_dock 必须被核心拒绝且不扣救场额度
+    expect(session.getDailyReviveQuotaRemaining()).toBe(3);
+    const rejectedExpand = await session.commitDirectPlacement('revive_expand_dock', 1300, true);
+    expect(rejectedExpand.applied).toBe(false);
     expect(session.getDailyReviveQuotaRemaining()).toBe(3);
 
-    // 0/5 常规态直接提交第 6 垫必须被核心拒绝且不扣救场券
-    const rejectedSixth = session.commitDirectPlacement('preunlock_sixth_slot', 1000, true);
-    expect(rejectedSixth.applied).toBe(false);
-    expect(session.getDailyReviveQuotaRemaining()).toBe(3);
-    expect(session.getState().maxSlots).toBe(5);
 
-    // 模拟 Web 广告绑定 sessionId 后换关 -> 旧局领奖必须失效
-    const webSession = new GameSessionController({
-      storage: new MemoryStorageAdapter(),
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await webSession.init();
-    webSession.beginSimulatedAd('preunlock_sixth_slot', 3000);
-    webSession.adGate.tick(3000);
-    webSession.loadMainLevel(2); // 换局使旧广告自动中止并递增 sessionId
-    const staleClaim = webSession.commitSimulatedAdClaim(5000);
-    expect(staleClaim.applied).toBe(false);
-
-    // 验证空点短路：点一个肯定空的格子应返回 ignored: true
-    const st = session.getState();
-    const occupied = new Set<string>();
-    for (const c of st.cats) {
-      occupied.add(`${c.head.x},${c.head.y}`);
-    }
-    let emptyCell: { x: number; y: number } | null = null;
-    for (let y = 0; y < st.rows && !emptyCell; y++) {
-      for (let x = 0; x < st.cols && !emptyCell; x++) {
-        if (!occupied.has(`${x},${y}`)) {
-          const out = session.tapGridCell(x, y, 2000);
-          if (out.ignored) {
-            emptyCell = { x, y };
-          }
-        }
-      }
-    }
-    expect(emptyCell).not.toBeNull();
   });
 
-  it('在 GameSessionController 中重放真实 Lv.10 通关：Combo 仅按真实入箱数计且存档异步持久化恢复', async () => {
+  it('在 Lv.2 真实死局中支持免费退回选箱前复活，也支持加开第 3 打包台救场', async () => {
+    const storage = new MemoryStorageAdapter();
+    const session = new GameSessionController({
+      storage,
+      policy: WEB_PLATFORM_POLICY,
+    });
+    await session.init();
+    playToWin(session, 1000);
+
+    // Lv.2：如果同时先开错 2 个箱子会直接堵死
+    session.loadMainLevel(2);
+    expect(session.getActiveMechanicHint()?.kind).toBe('two_docks');
+
+    let hitLost = forceDeadEnd(session, 3000);
+    if (!hitLost) {
+      session.loadMainLevel(4);
+      hitLost = forceDeadEnd(session, 5000);
+    }
+    expect(hitLost).toBe(true);
+    expect(session.getState().status).toBe('lost');
+    expect(session.canUndoToBeforeLastBox()).toBe(true);
+
+    // 验证「死局中免费退回选箱前」可立刻恢复 playing
+    const freeBack = session.undoToBeforeLastBox(7000);
+    expect(freeBack.ignored).toBe(false);
+    expect(session.getState().status).toBe('playing');
+
+    // 再次制造死局后使用「加开第 3 打包台」救场
+    expect(forceDeadEnd(session, 8000)).toBe(true);
+    const choices = session.getExecutableReviveOptions();
+    expect(choices.length).toBeGreaterThanOrEqual(1);
+    expect(choices[0]!.type).toBe('expand_dock');
+
+    const expandRes = await session.commitDirectPlacement('revive_expand_dock', 9000, true);
+    expect(expandRes.applied).toBe(true);
+    expect(session.getState().status).toBe('playing');
+    expect(session.getState().maxDocks).toBe(3);
+  });
+
+  it('在 GameSessionController 中重放真实 Lv.10 通关并持久化恢复', async () => {
     const storage = new MemoryStorageAdapter();
     const session = new GameSessionController({
       storage,
@@ -86,62 +184,33 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     await session.init();
     session.loadMainLevel(10);
 
-    const moves = session.getWinningMoveCatIds();
-    expect(moves.length).toBeGreaterThan(0);
-
-    let lastOut = null;
-    let nowMs = 10000;
-    for (const catId of moves) {
-      nowMs += 3000; // 故意间隔 > 2000ms，验证末步单次点击内 Combo 只按真实入箱数计
-      lastOut = session.tapCatDirect(catId, nowMs);
-      expect(lastOut.ignored).toBe(false);
-    }
-
+    const lastOut = playToWin(session, 10000);
     expect(lastOut).not.toBeNull();
     expect(session.getState().status).toBe('won');
     expect(session.getPendingTerminalModal()?.kind).toBe('won');
     expect(lastOut!.victorySnapshot).not.toBeNull();
 
-    // 确认 Combo 仅由 cat_entered_box 推动（绝不被 box_sealed 重复递增）
-    const enteredCount = lastOut!.events.filter((e) => e.type === 'cat_entered_box').length;
-    const sealedCount = lastOut!.events.filter((e) => e.type === 'box_sealed').length;
-    expect(enteredCount).toBeGreaterThanOrEqual(1);
-    expect(sealedCount).toBeGreaterThanOrEqual(1);
-    expect(lastOut!.enteredPlops.length).toBe(enteredCount);
-    expect(lastOut!.maxComboInBatch).toBe(enteredCount);
-
     const stamp = resolveStampBadge(lastOut!.victorySnapshot!.receipt);
     expect(stamp.title.length).toBeGreaterThan(0);
 
-    // 验证异步持久化可正确恢复进度
     await session.flushPersist();
     const reloaded = new GameSessionController({ storage, policy: WEB_PLATFORM_POLICY });
     await reloaded.init();
     expect(reloaded.getCompletedMainCount()).toBe(1);
     expect(reloaded.getSave().completedLevelIds).toContain('lv-10');
+    expect(reloaded.getState().status).toBe('won');
+    expect(reloaded.getPendingTerminalModal()?.kind).toBe('won');
+    expect(reloaded.getLastVictorySnapshot()).toEqual(lastOut!.victorySnapshot);
+    expect(reloaded.getFishTreats()).toBe(session.getFishTreats());
   });
 
-  it('启动读档发生异常时开启写保护，绝不将默认首关进度覆盖写回破坏既有存档', async () => {
+  it('启动读档发生异常时开启写保护，绝不将默认进度覆盖写回破坏既有存档', async () => {
     const existingPayload = JSON.stringify({
-      completedLevelIds: [
-        'lv-01',
-        'lv-02',
-        'lv-03',
-        'lv-04',
-        'lv-05',
-        'lv-06',
-        'lv-07',
-        'lv-08',
-        'lv-09',
-        'lv-10',
-        'lv-11',
-      ],
-      currentLevelNumber: 12,
+      completedLevelIds: ['lv-01', 'lv-02', 'lv-03'],
+      currentLevelNumber: 4,
       selectedContainer: 'air_fryer',
       muted: false,
       tutorialCompleted: true,
-      notifiedUnlockedSkins: ['torn_shoebox', 'open_laptop', 'air_fryer'],
-      seenUnlockedSkins: ['torn_shoebox', 'open_laptop', 'air_fryer'],
     });
     let persistedValue = existingPayload;
     let setCalls = 0;
@@ -171,7 +240,7 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     expect(persistedValue).toBe(existingPayload);
   });
 
-  it('V3 猫窝收集、隐形双态主页路由、本局双封箱口供与败局签锅便签闭环', async () => {
+  it('猫窝收集、主页路由、好友挑战隔离赏金与单步提示闭环', async () => {
     const storage = new MemoryStorageAdapter();
     const session = new GameSessionController({
       storage,
@@ -179,524 +248,319 @@ describe('跨端 GameSessionController 无头状态机回归验证', () => {
     });
     await session.init();
 
-    // 新玩家（0 通关）绝不拦截进主页，直入 Lv.1；初始解锁 3 种经典花色
     expect(session.shouldStartAtHomeHub()).toBe(false);
-    expect(session.getUnlockedLoungeCats().map((c) => c.id)).toEqual([
-      'orange_tabby',
-      'cow_cat',
-      'void_cat',
-    ]);
+    expect(session.getMaxUnlockedMainLevel()).toBe(1);
 
-    // 通关 Lv.1：解锁第 4 种花色「三花」且复访路由切换为主页
-    const lv1Moves = session.getWinningMoveCatIds();
-    let lv1WinOut = null;
-    for (let i = 0; i < lv1Moves.length; i++) {
-      lv1WinOut = session.tapCatDirect(lv1Moves[i], 1000 + i * 300);
-    }
-    expect(lv1WinOut?.victorySnapshot?.newlyUnlockedCat?.id).toBe('calico_cat');
+    // 好友越级挑战直达 Lv.25 并过关：发放赏金但绝不写入主线 completedLevelIds
+    expect(session.startChallengeFromToken('L25-play').ok).toBe(true);
+    const chOut = playToWin(session, 2000);
+    expect(chOut?.victorySnapshot?.challengeReward).toEqual({ fishTreats: 1 });
+    expect(session.getCompletedMainCount()).toBe(0);
+    expect(session.getMaxUnlockedMainLevel()).toBe(1);
+
+    // 回到主线 Lv.1 通关 -> 解锁三花、破角鞋盒并解锁 Lv.2
+    session.advanceAfterVictory();
+    const lv1Win = playToWin(session, 5000);
+    expect(lv1Win?.victorySnapshot?.newlyUnlockedCat?.id).toBe('calico_cat');
+    expect(lv1Win?.victorySnapshot?.newlyUnlockedSkin?.id).toBe('torn_shoebox');
     expect(session.shouldStartAtHomeHub()).toBe(true);
-    expect(session.setFeaturedCat('calico_cat')).toBe(true);
+    expect(session.getMaxUnlockedMainLevel()).toBe(2);
 
-    // Lv.10 通关：真实机关交互应产出高光记录并保留主角印章
-    session.loadMainLevel(10);
-    const lv10Moves = session.getWinningMoveCatIds();
-    let lv10WinOut = null;
-    for (let i = 0; i < lv10Moves.length; i++) {
-      lv10WinOut = session.tapCatDirect(lv10Moves[i]!, 5000 + i * 300);
+    // Lv.2 每局 1 次免费单步提示 + 刷新持久化
+    session.loadMainLevel(2);
+    expect(session.getRemainingFreeHints()).toBe(1);
+    const hint1 = session.requestFreeManualGuide();
+    expect(hint1.granted).toBe(true);
+    expect(hint1.guide).not.toBeNull();
+    expect(session.getRemainingFreeHints()).toBe(0);
+
+    // 走完指引那 1 步后，单步引导清零
+    if (hint1.guide!.moveType === 'box') {
+      session.openCandidateBox(hint1.guide!.candidateIndex!, 7000);
+    } else {
+      session.tapCatDirect(hint1.guide!.catId!, 7000);
     }
-    const conf = lv10WinOut?.victorySnapshot?.receipt.confession;
-    expect(conf).not.toBeNull();
-    expect(conf?.headline.length).toBeGreaterThan(2);
-    expect(lv10WinOut?.victorySnapshot?.receipt.featuredCatId).toBe('calico_cat');
+    expect(session.computeTutorialGuide()).toBeNull();
+    expect(session.getState().moveCount).toBe(1);
 
-    // 验证重启读档后核心字段无损恢复
     await session.flushPersist();
     const reloaded = new GameSessionController({ storage, policy: WEB_PLATFORM_POLICY });
     await reloaded.init();
-    expect(reloaded.shouldStartAtHomeHub()).toBe(true);
-    expect(reloaded.getFeaturedCatId()).toBe('calico_cat');
+    expect(reloaded.getState().levelId).toBe('lv-02');
+    expect(reloaded.getState().moveCount).toBe(1);
+    expect(reloaded.getRemainingFreeHints()).toBe(0);
+    expect(reloaded.getActiveMechanicHint()?.kind).toBe('two_docks_last_slot');
+    expect(reloaded.canUndoToBeforeLastBox()).toBe(true);
+    reloaded.undoToBeforeLastBox(8000);
+    expect(reloaded.getState().moveCount).toBe(0);
+    expect(reloaded.getActiveMechanicHint()?.kind).toBe('two_docks');
   });
 
-  it('败局记录在同一关通关后自动清除标记', async () => {
+  it('合并读档失败时保留另一会话的结算，下次成功读取后可以保存静音', async () => {
     const storage = new MemoryStorageAdapter();
-    const session = new GameSessionController({
-      storage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await session.init();
-    const lv1Moves = session.getWinningMoveCatIds();
-    for (let i = 0; i < lv1Moves.length; i++) {
-      session.tapCatDirect(lv1Moves[i]!, 500 + i * 50);
-    }
-    session.loadMainLevel(4);
+    let failRead = false;
+    let writes = 0;
+    const adapter = {
+      async getItem(key: string) {
+        if (failRead) throw new Error('read failed');
+        return storage.getItem(key);
+      },
+      async setItem(key: string, value: string) {
+        writes += 1;
+        await storage.setItem(key, value);
+      },
+    };
+    const stale = new GameSessionController({ storage: adapter });
+    const winner = new GameSessionController({ storage: adapter });
+    await stale.init();
+    await stale.flushPersist();
+    await winner.init();
+    playToWin(winner);
+    await winner.flushPersist();
+    const settled = await storage.getItem(DEFAULT_STORAGE_KEY);
+    const previousWrites = writes;
 
-    expect(session.shouldStartAtHomeHub()).toBe(true);
-    expect(session.getFeaturedCatId()).toBe('orange_tabby');
-    expect(session.getUnlockedLoungeCats().length).toBe(4);
+    failRead = true;
+    stale.setMuted(true);
+    await stale.flushPersist();
+    expect(writes).toBe(previousWrites);
+    expect(await storage.getItem(DEFAULT_STORAGE_KEY)).toBe(settled);
 
-    // 故意在 Lv.4 触发一次死局
-    for (let step = 0; step < 40; step++) {
-      const st = session.getState();
-      if (st.status !== 'playing') break;
-      const activeColor = st.boxes[st.activeBoxIndex]?.color;
-      const ordered = [
-        ...st.cats.filter((c) => !c.sleeping && !c.taped && c.color !== activeColor),
-        ...st.cats.filter((c) => !c.sleeping && !c.taped && c.color === activeColor),
-      ];
-      let moved = false;
-      for (const c of ordered) {
-        const res = session.tapCatDirect(c.id, 1000 + step * 100);
-        if (!res.ignored && res.events.some((e) => e.type === 'cat_slid_out')) {
-          moved = true;
-          break;
-        }
-      }
-      if (!moved) break;
-    }
-    if (session.getState().status !== 'lost') {
-      session.loadMainLevel(9);
-      for (let step = 0; step < 50; step++) {
-        const st = session.getState();
-        if (st.status !== 'playing') break;
-        const activeColor = st.boxes[st.activeBoxIndex]?.color;
-        const ordered = [
-          ...st.cats.filter((c) => !c.sleeping && !c.taped && c.color !== activeColor),
-          ...st.cats.filter((c) => !c.sleeping && !c.taped && c.color === activeColor),
-        ];
-        let moved = false;
-        for (const c of ordered) {
-          const res = session.tapCatDirect(c.id, 3000 + step * 100);
-          if (!res.ignored && res.events.some((e) => e.type === 'cat_slid_out')) {
-            moved = true;
-            break;
+    failRead = false;
+    stale.setMuted(true);
+    await stale.flushPersist();
+    const resumed = new GameSessionController({ storage: adapter });
+    await resumed.init();
+    expect(resumed.isMuted()).toBe(true);
+    expect(resumed.getState().status).toBe('won');
+    expect(resumed.getCompletedMainCount()).toBe(1);
+  });
+
+  it('两个会话分别修改音效和音乐设置后，两项设置均能恢复', async () => {
+    const storage = new MemoryStorageAdapter();
+    const sound = new GameSessionController({ storage });
+    const music = new GameSessionController({ storage });
+    await sound.init();
+    await sound.flushPersist();
+    await music.init();
+
+    sound.setMuted(true);
+    await sound.flushPersist();
+    music.setBgmMuted(true);
+    await music.flushPersist();
+
+    const resumed = new GameSessionController({ storage });
+    await resumed.init();
+    expect(resumed.isMuted()).toBe(true);
+    expect(resumed.isBgmMuted()).toBe(true);
+  });
+
+  it('小红书桥接晚到时先恢复容器存档，写入失败可重试', async () => {
+    const old = new GameSessionController();
+    await old.init();
+    const move = old.getWinningMoves()[0]!;
+    playMove(old, move, 100);
+    old.setMuted(true);
+    await old.flushPersist();
+
+    let payload = JSON.stringify(old.getSave());
+    let writes = 0;
+    let failWrite = true;
+    const hostWindow: Window['xhs'] = {};
+    vi.stubGlobal('window', { xhs: hostWindow });
+    try {
+      const { storage, policy } = createXhsPlatformHost();
+      const session = new GameSessionController({ storage, policy });
+      const pendingStart = session.init();
+      expect(writes).toBe(0);
+      hostWindow.miniTool = {
+        getStorage: ({ success }) => success?.({ data: payload }),
+        setStorage: ({ data, success, fail }) => {
+          writes += 1;
+          if (failWrite) {
+            fail?.({ errMsg: 'permission denied' });
+          } else {
+            payload = data;
+            success?.();
           }
-        }
-        if (!moved) break;
-      }
-    }
-    expect(session.getState().status).toBe('lost');
+        },
+      };
+      await pendingStart;
+      expect(writes).toBe(0);
+      expect(session.isMuted()).toBe(true);
+      expect(session.getState().moveCount).toBe(1);
+      const before = payload;
+      session.setMuted(false);
+      await session.flushPersist();
+      expect(payload).toBe(before);
 
-    // 重开并通关 -> 清除败局标记
-    session.restartCurrentLevel();
-    const winMoves = session.getWinningMoveCatIds();
-    let winOut = null;
-    for (let i = 0; i < winMoves.length; i++) {
-      winOut = session.tapCatDirect(winMoves[i]!, 6000 + i * 100);
+      failWrite = false;
+      session.setMuted(false);
+      await session.flushPersist();
+      await expect(storage.getItem(DEFAULT_STORAGE_KEY)).resolves.toContain('"muted":false');
+    } finally {
+      vi.unstubAllGlobals();
     }
-    expect(winOut?.victorySnapshot?.receipt.blameNoteCleared).toBe(true);
   });
 
-  it('好友同关挑战隔离赏金闭环：过关领奖且绝不越权写入主线 completedLevelIds', async () => {
+  it.each([
+    ['budget_exceeded', 'budget_exceeded'],
+    ['unsolvable', 'no_move'],
+  ] as const)('同盘提示求解一次，免费次数用完后保留 %s 并且不扣额度', async (verdict, reason) => {
+    const session = new GameSessionController({ storage: new MemoryStorageAdapter() });
+    await session.init();
+    const solve = vi.spyOn(core, 'solveStateHonest');
+    try {
+      const { guide } = session.requestFreeManualGuide();
+      expect(guide?.moveType).toBe('box');
+      expect(session.computeTutorialGuide()).toEqual(guide);
+      expect(session.requestFreeManualGuide().guide).toEqual(guide);
+      expect(session.canExecutePlacement('hint_step')).toBe(true);
+      expect(solve).toHaveBeenCalledTimes(1);
+      session.openCandidateBox(guide!.candidateIndex!, 0);
+      expect(session.getRemainingFreeHints()).toBe(0);
+      const quota = session.getDailyReviveQuotaRemaining();
+      solve.mockReturnValue({ verdict, solvable: false, nextMove: null, winningMoves: [], expandedStates: 1 });
+      expect(session.requestFreeManualGuide()).toMatchObject({ granted: false, reason });
+      expect(session.canExecutePlacement('hint_step')).toBe(false);
+      for (const useDailyQuota of [true, false]) {
+        expect((await session.commitDirectPlacement('hint_step', 1, useDailyQuota)).applied).toBe(false);
+      }
+      expect(session.getDailyReviveQuotaRemaining()).toBe(quota);
+      expect(solve).toHaveBeenCalledTimes(2);
+    } finally {
+      solve.mockRestore();
+    }
+  });
+
+  it('同一存档并行喂食、签到和使用提示时只兑现实际可用次数', async () => {
     const storage = new MemoryStorageAdapter();
+    const policy = { ...WEB_PLATFORM_POLICY, dailyFreeReviveQuota: 1 };
+    const nowDate = () => new Date(2026, 11, 2);
+    const left = new GameSessionController({ storage, policy, nowDate });
+    const right = new GameSessionController({ storage, policy, nowDate });
+    await Promise.all([left.init(), right.init()]);
+    await Promise.all([left.flushPersist(), right.flushPersist()]);
+
+    const feeds = await Promise.all([
+      left.feedCatWithFishTreat('orange_tabby'), right.feedCatWithFishTreat('orange_tabby'),
+    ]);
+    expect(feeds.filter((result) => result.consumed)).toHaveLength(1);
+    expect(feeds.find((result) => !result.consumed)?.reason).toBe('no_treats');
+
+    const checkIns = await Promise.all([left.claimDailyCheckIn(), right.claimDailyCheckIn()]);
+    expect(checkIns.filter((result) => result.ok)).toHaveLength(1);
+
+    const hints = await Promise.all([
+      left.commitDirectPlacement('hint_step', 0, true),
+      right.commitDirectPlacement('hint_step', 0, true),
+    ]);
+    expect(hints.filter((result) => result.applied)).toHaveLength(1);
+    expect((await [left, right][hints.findIndex((result) => result.applied)]!
+      .commitDirectPlacement('hint_step', 1, true)).applied).toBe(true);
+    const resumed = new GameSessionController({ storage, policy, nowDate });
+    await resumed.init();
+    expect(resumed.getDailyReviveQuotaRemaining()).toBe(0);
+    expect(resumed.getCatHeartStatus('orange_tabby').current).toBe(1);
+    expect(resumed.computeTutorialGuide()?.source).toBe('manual_hint');
+  });
+
+  it('领奖写入失败不发提示也不扣鱼干和每日额度', async () => {
+    const storage = new MemoryStorageAdapter();
+    let rejectWrites = false;
     const session = new GameSessionController({
-      storage,
-      policy: WEB_PLATFORM_POLICY,
+      storage: {
+        getItem: (key) => storage.getItem(key),
+        async setItem(key, value) {
+          if (rejectWrites) throw new Error('write failed');
+          await storage.setItem(key, value);
+        },
+      },
     });
     await session.init();
-
+    await session.flushPersist();
+    rejectWrites = true;
+    expect((await session.feedCatWithFishTreat('orange_tabby')).reason).toBe('storage_unavailable');
+    expect((await session.commitDirectPlacement('hint_step', 0, true)).applied).toBe(false);
+    expect(session.getCatHeartStatus('orange_tabby').current).toBe(0);
     expect(session.getFishTreats()).toBe(1);
+    expect(session.getDailyReviveQuotaRemaining()).toBe(3);
+  });
 
-    // 好友挑战直达 Lv.1 并过关 -> 发放赏金（每关限领 1 次），且严禁写入 completedLevelIds
-    const started = session.startChallengeFromToken('L1-play');
-    expect(started.ok).toBe(true);
-    const moves = session.getWinningMoveCatIds();
-    let out = null;
-    for (let i = 0; i < moves.length; i++) {
-      out = session.tapCatDirect(moves[i]!, 2000 + i * 200);
-    }
-    expect(out?.victorySnapshot?.challengeReward).toEqual({
-      fishTreats: 1,
-    });
-    expect(out?.victorySnapshot?.challengeVictorySummary).toContain('挑战通关');
-    expect(session.getSave().completedLevelIds).not.toContain('lv-01');
+  it('好友 Lv.1 同盘通关后自己的首次教学仍在', async () => {
+    const session = new GameSessionController();
+    await session.init();
+    expect(session.startChallengeFromToken('L1-help').ok).toBe(true);
+    playToWin(session);
     expect(session.getCompletedMainCount()).toBe(0);
+    session.advanceAfterVictory();
+    expect(session.computeTutorialGuide()?.source).toBe('lv1_onboarding');
   });
 
-  it('线性选关解锁、每局 1 次免费单步提示与对局刷新持久化', async () => {
-    const storage = new MemoryStorageAdapter();
-    const merged = new GameSessionController({
-      storage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await merged.init();
-
-    // 1) 线性解锁：全新玩家仅解锁 Lv.1
-    expect(merged.getMaxUnlockedMainLevel()).toBe(1);
-    expect(merged.isMainLevelUnlocked(1)).toBe(true);
-    expect(merged.isMainLevelUnlocked(2)).toBe(false);
-    expect(merged.isMainLevelUnlocked(20)).toBe(false);
-
-    // 通关 Lv.1 -> 线性解锁推进至 Lv.2，并正常解锁 Lv.1 的 torn_shoebox
-    const lv1Moves = merged.getWinningMoveCatIds();
-    let lv1Win = null;
-    for (let i = 0; i < lv1Moves.length; i++) {
-      lv1Win = merged.tapCatDirect(lv1Moves[i]!, 5000 + i * 100);
-    }
-    expect(lv1Win?.victorySnapshot).toBeTruthy();
-    expect(lv1Win?.victorySnapshot?.newlyUnlockedSkin?.id).toBe('torn_shoebox');
-    expect(merged.getMaxUnlockedMainLevel()).toBe(2);
-    expect(merged.isMainLevelUnlocked(2)).toBe(true);
-    expect(merged.isMainLevelUnlocked(3)).toBe(false);
-
-    // 2) 进入 Lv.2 验证每局 1 次免费单步提示（绝不连续自动指路）
-    merged.loadMainLevel(2);
-    expect(merged.getRemainingFreeHints()).toBe(1);
-    expect(merged.canUseFreeHint()).toBe(true);
-    const hint1 = merged.requestFreeManualGuide();
-    expect(hint1.granted).toBe(true);
-    expect(hint1.guide?.catId).toBeTruthy();
-    expect(merged.getRemainingFreeHints()).toBe(0);
-    expect(merged.canUseFreeHint()).toBe(false);
-    expect(merged.requestFreeManualGuide()).toEqual({
-      granted: false,
-      guide: null,
-      reason: 'no_free_left',
-    });
-
-    // 执行提示的那 1 步后，单步引导立即清零（不自动续指下一步）
-    merged.tapCatDirect(hint1.guide!.catId, 6200);
-    expect(merged.computeTutorialGuide()).toBeNull();
-
-    // 3) 对局刷新持久化：Lv.2 走完 1 步后刷新重进，应完整恢复残局与已用提示次数！
-    const beforeReloadState = merged.getState();
-    expect(beforeReloadState.moveCount).toBe(1);
-    await merged.flushPersist();
-
-    const reloadedRun = new GameSessionController({
-      storage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await reloadedRun.init();
-    expect(reloadedRun.getState().levelId).toBe(beforeReloadState.levelId);
-    expect(reloadedRun.getState().moveCount).toBe(1);
-    expect(reloadedRun.getState().cats.length).toBe(beforeReloadState.cats.length);
-    expect(reloadedRun.getRemainingFreeHints()).toBe(0);
-
-    // 通过每日免费额度兑换 hint_step 可额外获得 1 步单步提示
-    const hintQuotaDone = reloadedRun.commitDirectPlacement('hint_step', 7000, true);
-    expect(hintQuotaDone.applied).toBe(true);
-    expect(reloadedRun.computeTutorialGuide()?.catId).toBeTruthy();
-  });
-
-  it('好友越级挑战不击穿主线线性解锁，且冷启动双标签并发修改无损合并', async () => {
-    const storage = new MemoryStorageAdapter();
-    const tabCheckIn = new GameSessionController({
-      storage,
+  it('并发双标签 G-Set 账本无损合并（签到、过关、喂鱼干不丢失）与运营四件套闭环', async () => {
+    const sharedStorage = new MemoryStorageAdapter();
+    const t1 = new GameSessionController({
+      storage: sharedStorage,
       policy: WEB_PLATFORM_POLICY,
       nowDate: () => new Date(2026, 11, 2),
     });
-    const tabPlay = new GameSessionController({
-      storage,
+    const t2 = new GameSessionController({
+      storage: sharedStorage,
       policy: WEB_PLATFORM_POLICY,
       nowDate: () => new Date(2026, 11, 2),
     });
-    await tabCheckIn.init();
-    await tabPlay.init();
+    await t1.init();
+    await t2.init();
 
-    // Tab A 先签到领第 1 天小鱼干
-    expect(tabCheckIn.claimDailyCheckIn().ok).toBe(true);
-    await tabCheckIn.flushPersist();
+    // t1 签到，t2 打通 Lv.1 + 喂大橘 1 条鱼干
+    expect((await t1.claimDailyCheckIn()).ok).toBe(true);
+    await t1.flushPersist();
 
-    // Tab B 打通 Lv.1 后落盘，不得覆盖丢失 Tab A 的签到与鱼干！
-    const lv1Moves = tabPlay.getWinningMoveCatIds();
-    for (let i = 0; i < lv1Moves.length; i++) {
-      tabPlay.tapCatDirect(lv1Moves[i]!, 1000 + i * 100);
-    }
-    await tabPlay.flushPersist();
+    playToWin(t2, 1000);
+    expect((await t2.feedCatWithFishTreat('orange_tabby')).consumed).toBe(true);
+    await t2.flushPersist();
+
+    // t1 仅切换静音后保存，绝不覆盖 t2 的通关与消费
+    t1.setMuted(true);
+    await t1.flushPersist();
 
     const verified = new GameSessionController({
-      storage,
+      storage: sharedStorage,
       policy: WEB_PLATFORM_POLICY,
       nowDate: () => new Date(2026, 11, 2),
     });
     await verified.init();
     expect(verified.getCheckInStatus().claimedDays).toContain(1);
     expect(verified.getMaxUnlockedMainLevel()).toBe(2);
+    expect(verified.getCatHeartStatus('orange_tabby').current).toBe(1);
 
-    // 此时仅解锁到 Lv.2；通过好友深链挑战直入 Lv.25 并获胜，不得跳开中间 Lv.3..26 锁，且「下一关」回落至玩家自身解锁前沿 Lv.2
-    verified.loadMainLevel(2);
-    expect(verified.startChallengeFromToken('L25-play').ok).toBe(true);
-    expect(verified.getSave().currentLevelNumber).toBe(2);
-    const lv25Moves = verified.getWinningMoveCatIds();
-    for (let i = 0; i < lv25Moves.length; i++) {
-      verified.tapCatDirect(lv25Moves[i]!, 3000 + i * 100);
-    }
-    expect(verified.getMaxUnlockedMainLevel()).toBe(2);
-    expect(verified.isMainLevelUnlocked(3)).toBe(false);
-    expect(verified.isMainLevelUnlocked(26)).toBe(false);
-
-    const returned = verified.advanceAfterVictory();
-    expect(returned.levelNumber).toBe(2);
-  });
-
-  it('回归：并发双标签扣款不复活、主线残局不被挑战冲掉与付费提示防篡改', async () => {
-    const sharedStorage = new MemoryStorageAdapter();
-    const t1 = new GameSessionController({ storage: sharedStorage, policy: WEB_PLATFORM_POLICY });
-    const t2 = new GameSessionController({ storage: sharedStorage, policy: WEB_PLATFORM_POLICY });
-    await t1.init();
-    await t2.init();
-
-    const treatsBeforeSpend = t2.getFishTreats();
-    expect(t2.feedCatWithFishTreat('orange_tabby').consumed).toBe(true);
-    await t2.flushPersist();
-
-    // 旧实例 t1 仅改静音并保存，不得把已花掉的 1 条小鱼干恢复回来
-    t1.setMuted(true);
-    await t1.flushPersist();
-    const afterMuteReload = new GameSessionController({
-      storage: sharedStorage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await afterMuteReload.init();
-    expect(afterMuteReload.getFishTreats()).toBe(treatsBeforeSpend - 1);
-
-    // 主线 Lv.1 走 1 步后打开好友挑战 L60-help：不冲掉 Lv.1 残局；越级赢 Lv.60 不盖 ALL CLEAR；回主线恢复 Lv.1 第 1 步
-    const runStorage = new MemoryStorageAdapter();
-    const player = new GameSessionController({
-      storage: runStorage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await player.init();
-    const firstMoveId = player.getWinningMoveCatIds()[0]!;
-    player.tapCatDirect(firstMoveId, 1000);
-    await player.flushPersist();
-    expect(player.getState().moveCount).toBe(1);
-
-    expect(player.startChallengeFromToken('L60-help').ok).toBe(true);
-    const lv60Moves = player.getWinningMoveCatIds();
-    let lv60Out = null;
-    for (let i = 0; i < lv60Moves.length; i++) {
-      lv60Out = player.tapCatDirect(lv60Moves[i]!, 2000 + i * 50);
-    }
-    expect(lv60Out?.victorySnapshot?.receipt.allMainCleared).toBe(false);
-
-    player.advanceAfterVictory();
-    expect(player.getLevel().levelNumber).toBe(1);
-    expect(player.getState().moveCount).toBe(1);
-    await player.flushPersist();
-
-    const reloadedMain = new GameSessionController({
-      storage: runStorage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await reloadedMain.init();
-    expect(reloadedMain.getState().moveCount).toBe(1);
-    const restMoves = reloadedMain.getWinningMoveCatIds();
-    for (let i = 0; i < restMoves.length; i++) {
-      reloadedMain.tapCatDirect(restMoves[i]!, 4000 + i * 50);
-    }
-    expect(reloadedMain.getStationArchiveSummary().completedMainCount).toBe(1);
-
-    // 付费提示刷新保留，且状态变动后旧广告令牌拒绝误兑现
-    reloadedMain.loadMainLevel(2);
-    expect(reloadedMain.requestFreeManualGuide().granted).toBe(true);
-    reloadedMain.tapCatDirect(reloadedMain.computeTutorialGuide()!.catId, 7000);
-    expect(reloadedMain.computeTutorialGuide()).toBeNull();
-    expect(reloadedMain.commitDirectPlacement('hint_step', 7100, false).applied).toBe(true);
-    expect(reloadedMain.computeTutorialGuide()?.catId).toBeTruthy();
-    await reloadedMain.flushPersist();
-
-    const reloadedWithPaidHint = new GameSessionController({
-      storage: runStorage,
-      policy: WEB_PLATFORM_POLICY,
-    });
-    await reloadedWithPaidHint.init();
-    expect(reloadedWithPaidHint.computeTutorialGuide()?.catId).toBeTruthy();
-
-    reloadedWithPaidHint.beginSimulatedAd('hint_step', 3000);
-    reloadedWithPaidHint.tapCatDirect(reloadedWithPaidHint.computeTutorialGuide()!.catId, 8000);
-    reloadedWithPaidHint.adGate.tick(3000);
-    expect(reloadedWithPaidHint.commitSimulatedAdClaim(11000).applied).toBe(false);
-  });
-
-  it('v3.0 主动道具闭环：纯内存撤回栈（防透视清空 + 不落盘）与移出 2 猫缓冲槽手动点按入箱', async () => {
-    const storage = new MemoryStorageAdapter();
-    const session = new GameSessionController({
-      storage,
-      policy: XHS_PLATFORM_POLICY,
-      nowDate: () => new Date(2026, 11, 2),
-    });
-    await session.init();
-
-    // Lv.1 先走 1 步，再撤回 1 步：验证内存撤回栈生效且 activeRun 不含 undoStack 字段
-    const moves = session.getWinningMoveCatIds();
-    expect(session.canUndoLastMove()).toBe(false);
-    session.tapCatDirect(moves[0]!, 1000);
-    expect(session.getState().moveCount).toBe(1);
-    expect(session.canUndoLastMove()).toBe(true);
-    await session.flushPersist();
-    const rawSaved = await storage.getItem('cat-box-jam-v3');
-    expect(rawSaved).toBeTruthy();
-    expect(rawSaved).not.toContain('undoStack');
-
-    const undoRes = session.commitDirectPlacement('undo_move', 1200, true);
-    expect(undoRes.applied).toBe(true);
-    expect(session.getState().moveCount).toBe(0);
-    expect(session.getRemainingUndos()).toBe(1);
-
-    // 切到 Lv.16 验证翻纸袋（paper_bag_revealed）立刻清空撤回栈防透视作弊
-    session.loadMainLevel(16);
-    const lv16Moves = session.getWinningMoveCatIds();
-    let clearedByBag = false;
-    for (let i = 0; i < lv16Moves.length; i++) {
-      const out = session.tapCatDirect(lv16Moves[i]!, 2000 + i * 100);
-      if (out.events.some((e) => e.type === 'paper_bag_revealed')) {
-        expect(session.getUndoStackDepth()).toBe(0);
-        expect(session.canUndoLastMove()).toBe(false);
-        clearedByBag = true;
-        break;
-      }
-    }
-    expect(clearedByBag).toBe(true);
-
-    // 验证「移出 2 猫」到 bufferSlots + 异色拒绝 + 同色手动点按入箱 + 清空撤回栈
-    session.loadMainLevel(6);
-    // 故意先塞 2 只异色猫进猫垫
-    const st = session.getState();
-    const activeColor = st.boxes[st.activeBoxIndex]!.color;
-    let putInSlots = 0;
-    for (let guard = 0; guard < 15 && putInSlots < 2; guard++) {
-      const cur = session.getState();
-      const nonMatch = cur.cats.find((c) => c.color !== activeColor && !c.sleeping && !c.taped);
-      if (!nonMatch) break;
-      const out = session.tapCatDirect(nonMatch.id, 4000 + guard * 100);
-      if (!out.ignored && out.events.some((e) => e.type === 'cat_slid_out' && e.destination === 'slot')) {
-        putInSlots += 1;
-      }
-    }
-    if (session.getState().slots.length > 0) {
-      const slotsBefore = session.getState().slots.length;
-      const evac = session.commitDirectPlacement('evacuate_two', 6000, false);
-      expect(evac.applied).toBe(true);
-      expect(session.getState().bufferSlots.length).toBe(Math.min(2, slotsBefore));
-      expect(session.getState().slots.length).toBe(slotsBefore - session.getState().bufferSlots.length);
-      expect(session.canEvacuateTray()).toBe(false); // 非空且单局限 1 次，禁止叠加
-      expect(session.getUndoStackDepth()).toBe(0); // 使用移出 2 猫后清空撤回栈
-
-      // 异色点按缓冲槽应拒绝且不改状态
-      const rejectOut = session.tapBufferCat(0, 6200);
-      if (session.getState().bufferSlots[0]?.color !== session.getState().boxes[session.getState().activeBoxIndex]?.color) {
-        expect(rejectOut.events.some((e) => e.type === 'buffer_cat_rejected')).toBe(true);
-      }
-    }
-  });
-
-  it('v3.0 运营四件套与无头经济模拟：单人 Lv.1-20 产出健康、连胜火焰 4 规则、每 5 关礼盒、7 日签防回拨与 3-5 爱心印章', async () => {
-    let mockDay = 1;
-    const storage = new MemoryStorageAdapter();
-    const session = new GameSessionController({
-      storage,
-      policy: WEB_PLATFORM_POLICY,
-      nowDate: () => new Date(2026, 11, mockDay),
-    });
-    await session.init();
-
-    // 1) 7 日签与本地日期防回拨测试
-    expect(session.getCheckInStatus().canClaimToday).toBe(true);
-    expect(session.claimDailyCheckIn().ok).toBe(true); // Day 1: +2 小鱼干
-    expect(session.claimDailyCheckIn().reason).toBe('already_claimed_today');
-
-    // 系统时间回拨到前一天：严禁签到
-    mockDay = 0;
-    const rollbackRes = session.claimDailyCheckIn();
-    expect(rollbackRes.ok).toBe(false);
-    expect(rollbackRes.reason).toBe('clock_rollback');
-
-    // 推进到 Day 2 & Day 3：第 3 天解锁限定容器 felt_nest（毛毡猫窝）
-    mockDay = 2;
-    expect(session.claimDailyCheckIn().ok).toBe(true);
-    mockDay = 3;
-    const day3 = session.claimDailyCheckIn();
-    expect(day3.ok).toBe(true);
-    expect(day3.unlockedSkin?.id).toBe('felt_nest');
-    expect(session.isContainerSkinUnlocked('felt_nest')).toBe(true);
-
-    // 推进至 Day 7：第 7 天解锁限定主子 peach_mochi（蜜桃奶酥）
-    for (let d = 4; d <= 7; d++) {
-      mockDay = d;
-      const r = session.claimDailyCheckIn();
-      expect(r.ok).toBe(true);
-      if (d === 7) {
-        expect(r.unlockedCat?.id).toBe('peach_mochi');
-        expect(session.isLoungeCatUnlockedNow('peach_mochi')).toBe(true);
-      }
-    }
-
-    // 2) 无头单人打通 Lv.1–10：验证连胜火焰、5连胜送额外免费提示、每5关礼盒、最佳步数与独立印章实时同步
-    const soloStorage = new MemoryStorageAdapter();
+    // 单人连续打通 Lv.1-10 验证连胜火焰、5连胜双免费提示与 5/10 关礼盒
     const solo = new GameSessionController({
-      storage: soloStorage,
+      storage: new MemoryStorageAdapter(),
       policy: WEB_PLATFORM_POLICY,
       nowDate: () => new Date(2026, 11, 2),
     });
     await solo.init();
-
-    let milestone5Claimed = false;
-    let milestone10Claimed = false;
+    let chest5 = false;
+    let chest10 = false;
     for (let lv = 1; lv <= 10; lv++) {
       solo.loadMainLevel(lv, { preserveStreak: true });
       if (lv === 6) {
-        // 5 连胜后应自动获得每局额外 1 次免费提示（共 2 次）
         expect(solo.getWinStreak()).toBe(5);
         expect(solo.getRemainingFreeHints()).toBe(2);
       }
-      const winMoves = solo.getWinningMoveCatIds();
-      let winOut = null;
-      for (let i = 0; i < winMoves.length; i++) {
-        const mv = winMoves[i]!;
-        winOut = mv.startsWith('buffer:')
-          ? solo.tapBufferCat(0, 10000 + lv * 1000 + i * 50)
-          : solo.tapCatDirect(mv, 10000 + lv * 1000 + i * 50);
-      }
+      const out = playToWin(solo, 10000 + lv * 2000);
       expect(solo.getState().status).toBe('won');
-      if (lv === 5 && winOut?.victorySnapshot?.claimedMilestoneChest?.levelMilestone === 5) {
-        milestone5Claimed = true;
+      if (lv === 5 && out?.victorySnapshot?.claimedMilestoneChest?.levelMilestone === 5) {
+        chest5 = true;
       }
-      if (lv === 10 && winOut?.victorySnapshot?.claimedMilestoneChest?.levelMilestone === 10) {
-        milestone10Claimed = true;
+      if (lv === 10 && out?.victorySnapshot?.claimedMilestoneChest?.levelMilestone === 10) {
+        chest10 = true;
       }
     }
-
-    expect(milestone5Claimed).toBe(true);
-    expect(milestone10Claimed).toBe(true);
+    expect(chest5).toBe(true);
+    expect(chest10).toBe(true);
     expect(solo.getWinStreak()).toBe(10);
-    expect(solo.getBestWinStreak()).toBe(10);
-    // 经济健康度（1.42x 收支比）：单人打通 Lv.1-10 获得小鱼干 1(初) + 10(首通) + 2(5/10关礼盒) = 13 条
     expect(solo.getFishTreats()).toBe(13);
-
-    // 独立印章换用后实时更新当前结算面单
-    expect(solo.setSelectedStampCatId('calico_cat')).toBe(true);
-    expect(solo.getLastVictorySnapshot()?.receipt.stampCatId).toBe('calico_cat');
-
-    // 规则 1：重刷老关 Lv.1 绝不涨连胜
-    solo.loadMainLevel(1, { preserveStreak: true });
-    const replayMoves = solo.getWinningMoveCatIds();
-    for (let i = 0; i < replayMoves.length; i++) {
-      solo.tapCatDirect(replayMoves[i]!, 50000 + i * 50);
-    }
-    expect(solo.getWinStreak()).toBe(10);
-
-    // 规则 3：进入前沿关 Lv.11 走出有效步后主动重开 -> 警告且清零连胜
-    solo.loadMainLevel(11, { preserveStreak: true });
-    const lv11First = solo.getWinningMoveCatIds()[0]!;
-    solo.tapCatDirect(lv11First, 60000);
-    expect(solo.shouldWarnWinStreakBreak()).toBe(true);
-    solo.restartCurrentLevel();
-    expect(solo.getWinStreak()).toBe(0);
-
-    // 3) 极轻 3–5 颗爱心撸猫：喂 3 条小鱼干填满大橘爱心 -> 解锁专属印章 + 触发 1 只满心里程碑 (+1 小鱼干)
-    const treatsBeforeFeed = solo.getFishTreats();
-    const f1 = solo.feedCatWithFishTreat('orange_tabby');
-    expect(f1.consumed).toBe(true);
-    expect(f1.heartStatus.current).toBe(1);
-    expect(f1.justMaxedHeart).toBe(false);
-    solo.feedCatWithFishTreat('orange_tabby');
-    const f3 = solo.feedCatWithFishTreat('orange_tabby');
-    expect(f3.heartStatus.maxed).toBe(true);
-    expect(f3.justMaxedHeart).toBe(true);
-    expect(f3.triggeredMilestone?.requiredMaxedCats).toBe(1);
-    // 消费 3 条 + 里程碑奖励 1 条 = 净减 2 条
-    expect(solo.getFishTreats()).toBe(treatsBeforeFeed - 3 + 1);
-    expect(solo.getMaxedHeartCatsCount()).toBe(1);
   });
 });

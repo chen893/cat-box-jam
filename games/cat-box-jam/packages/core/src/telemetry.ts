@@ -92,7 +92,9 @@ export class TelemetryRecorder {
 
   recordBlockedTap(cell: GridCell): void {
     if (!this.activeAttempt) return;
-    this.activeAttempt.blockedTapCoords.push({ x: cell.x, y: cell.y });
+    if (this.activeAttempt.blockedTapCoords.length < 32) {
+      this.activeAttempt.blockedTapCoords.push({ x: cell.x, y: cell.y });
+    }
   }
 
   recordMoveCount(moveCount: number): void {

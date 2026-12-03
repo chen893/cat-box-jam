@@ -6,12 +6,14 @@
   "description": "《猫猫钻纸箱》跨端 Monorepo（核心逻辑 / 会话状态机 / 跨端渲染 / H5 Web+小红书小工具 / 微信小游戏）",
   "scripts": {
     "dev": "vite --config apps/h5/vite.config.ts --mode web",
-    "build": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode web && node apps/h5/scripts/check-web-dist.mjs",
-    "build:e2e": "pnpm typecheck && VITE_E2E_TEST=1 vite build --config apps/h5/vite.config.ts --mode web",
-    "build:xhs": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode xhs && node apps/h5/scripts/pack-xhs-zip.mjs",
-    "build:wechat": "pnpm typecheck && vite build --config apps/wechat-game/vite.config.ts",
+    "check:release": "pnpm typecheck && pnpm test:unit && pnpm verify:levels",
+    "build": "pnpm check:release && vite build --config apps/h5/vite.config.ts --mode web && node scripts/check-production-dist.mjs web",
+    "build:e2e": "pnpm typecheck && vite build --config apps/h5/vite.config.ts --mode e2e",
+    "build:xhs": "pnpm check:release && vite build --config apps/h5/vite.config.ts --mode xhs && node scripts/check-production-dist.mjs xhs && node apps/h5/scripts/pack-xhs-zip.mjs",
+    "build:wechat": "pnpm check:release && vite build --config apps/wechat-game/vite.config.ts && node scripts/check-production-dist.mjs wechat-game",
     "build:all": "pnpm build && pnpm build:xhs && pnpm build:wechat",
     "preview": "vite preview --config apps/h5/vite.config.ts --mode web --port 4173 --strictPort",
+    "preview:e2e": "vite preview --config apps/h5/vite.config.ts --mode e2e --host 127.0.0.1 --port 4175 --strictPort",
     "typecheck:core": "tsc -p packages/core/tsconfig.json --noEmit",
     "typecheck:session": "tsc -p packages/session/tsconfig.json --noEmit",
     "typecheck:render": "tsc -p packages/render/tsconfig.json --noEmit",
@@ -20,13 +22,14 @@
     "typecheck": "pnpm typecheck:core && pnpm typecheck:session && pnpm typecheck:render && pnpm typecheck:h5 && pnpm typecheck:wechat && tsc --noEmit",
     "test:unit": "vitest run",
     "verify:levels": "node scripts/verify-levels.ts",
-    "test:e2e": "pnpm build:e2e && playwright test && pnpm build"
+    "test:e2e": "pnpm build:e2e && playwright test"
   },
   "devDependencies": {
     "@cat-box-jam/core": "workspace:*",
     "@cat-box-jam/render": "workspace:*",
     "@cat-box-jam/session": "workspace:*",
     "@playwright/test": "^1.52.0",
+    "@types/node": "^22.20.7",
     "typescript": "^5.8.2",
     "vite": "^6.2.0",
     "vitest": "^3.0.8"

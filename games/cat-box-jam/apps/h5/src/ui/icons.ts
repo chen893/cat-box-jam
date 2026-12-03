@@ -36,19 +36,9 @@ export const SVG_ICONS = {
     <circle cx="12" cy="15.4" r="1.6" fill="#4A2E1B" stroke="none"/>
   </svg>`,
 
-  reviveReturnTwo: `<svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="#4A2E1B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <rect x="13" y="12" width="14" height="14" rx="4" fill="#FFE0A3"/>
-    <path d="M20 15.5v7M16.5 19h7" stroke="#D95D14" stroke-width="2.5"/>
-    <path d="M12 8.5H6.5a4 4 0 0 0 0 8H10" stroke="#2D8B55" stroke-width="2.4"/>
-    <path d="M8.8 5.8L6 8.5l2.8 2.7" stroke="#2D8B55" stroke-width="2.4"/>
-  </svg>`,
-
-  reviveMagnet: `<svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="#4A2E1B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M8 7v8a8 8 0 0 0 16 0V7" stroke="#E04343" stroke-width="4.4"/>
-    <path d="M8 7v8a8 8 0 0 0 16 0V7" stroke="#4A2E1B" stroke-width="1.6"/>
-    <rect x="5.5" y="4.5" width="5" height="5" rx="1.4" fill="#F2F6FA"/>
-    <rect x="21.5" y="4.5" width="5" height="5" rx="1.4" fill="#F2F6FA"/>
-    <path d="M16 25.5v3M11.5 24.5l-1.5 2.5M20.5 24.5l1.5 2.5" stroke="#F59E0B" stroke-width="2.2"/>
+  reviveExpandDock: `<svg viewBox="0 0 32 32" width="30" height="30" fill="none" stroke="#4A2E1B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="4" y="10" width="24" height="16" rx="4" fill="#FFE0A3"/>
+    <path d="M16 14v8M12 18h8" stroke="#D95D14" stroke-width="2.6"/>
   </svg>`,
 
   sparkleBox: `<svg viewBox="0 0 22 22" width="18" height="18" fill="none" stroke="#4A2E1B" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -63,14 +53,6 @@ export const SVG_ICONS = {
     <path d="M11.6 10.6l.9-2 1.5 1.1 1.5-1.1.9 2" stroke="#C66B16" stroke-width="1.6"/>
     <circle cx="12.6" cy="12.2" r="0.9" fill="#4A2E1B" stroke="none"/>
     <circle cx="15.4" cy="12.2" r="0.9" fill="#4A2E1B" stroke="none"/>
-  </svg>`,
-
-  pawHome: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#4A2E1B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <ellipse cx="12" cy="15.4" rx="5.4" ry="4.2" fill="#FFB97A"/>
-    <circle cx="6.5" cy="10.4" r="2.2" fill="#FF8FA3"/>
-    <circle cx="10.1" cy="7.4" r="2.2" fill="#FF8FA3"/>
-    <circle cx="14.1" cy="7.4" r="2.2" fill="#FF8FA3"/>
-    <circle cx="17.6" cy="10.4" r="2.2" fill="#FF8FA3"/>
   </svg>`,
 
   pawSmall: `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
@@ -90,11 +72,6 @@ export const SVG_ICONS = {
     <rect x="2.8" y="6.8" width="18.4" height="3.6" rx="1.4" fill="#F26B5B"/>
     <path d="M12 6.8v13.8" stroke="#E04F3E" stroke-width="2.4"/>
     <path d="M12 6.8c-1.8-3.4-5.2-3.4-5.2-1.1 0 1.4 2.1 1.1 5.2 1.1zm0 0c1.8-3.4 5.2-3.4 5.2-1.1 0 1.4-2.1 1.1-5.2 1.1z" fill="#FF9278"/>
-  </svg>`,
-
-  shareSend: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path d="M3.5 9.8l13-5.8-3.7 13-3.1-4.5-6.2-2.7z" fill="#FFE8CC"/>
-    <path d="M9.7 12.5l6.8-8.5"/>
   </svg>`,
 
   fishTreat: `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#4A2E1B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -148,10 +125,11 @@ export const SVG_ICONS = {
     <path d="M7.2 11.8h7.2a4.6 4.6 0 1 1 0 9.2H11" stroke="#1E6091" stroke-width="2.5"/>
   </svg>`,
 
-  evacuateTray: `<svg viewBox="0 0 26 26" width="22" height="22" fill="none" stroke="#4A2E1B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <rect x="3" y="15.2" width="20" height="7" rx="3" fill="#FFD6A5"/>
-    <path d="M9.2 13V5.8M6.6 8.4L9.2 5.4l2.6 3" stroke="#D9531E" stroke-width="2.5"/>
-    <path d="M16.8 13V5.8M14.2 8.4l2.6-3 2.6 3" stroke="#D9531E" stroke-width="2.5"/>
+  rewindBox: `<svg viewBox="0 0 26 26" width="22" height="22" fill="none" stroke="#4A2E1B" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="4.5" y="12.5" width="17" height="9.8" rx="2.8" fill="#FFD6A5"/>
+    <path d="M4.5 16h17"/>
+    <path d="M10.2 4.2L6.8 7.4l3.4 3.2" stroke="#D9531E" stroke-width="2.4"/>
+    <path d="M7.4 7.4h8.6a3.6 3.6 0 0 1 3.6 3.6v1.2" stroke="#D9531E" stroke-width="2.4"/>
   </svg>`,
 
   hintBulb: `<svg viewBox="0 0 26 26" width="22" height="22" fill="none" stroke="#4A2E1B" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

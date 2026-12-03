@@ -1,4 +1,3 @@
-import { isWarningState } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
 import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import { computeWechatPropDockLayout } from './wechat-runtime.ts';
@@ -6,11 +5,11 @@ import type { WxHostMetrics } from './wx-adapter.ts';
 import {
   drawCircleSurface,
   drawFlameIcon,
-  drawIconEvacuate,
   drawIconHint,
   drawIconHome,
   drawIconPlayTriangle,
   drawIconRestart,
+  drawIconRewindBox,
   drawIconUndo,
   drawSpeakerIcon,
   drawTactilePill,
@@ -35,7 +34,7 @@ export interface WxHudRenderContext {
   onOpenHome: () => void;
   onRestartTap: () => void;
   onUndoTap: () => void;
-  onEvacuateTap: () => void;
+  onRewindBoxTap: () => void;
   onHintTap: () => void;
 }
 
@@ -210,7 +209,7 @@ export function renderWxTopHud(
 }
 
 /**
- * 底部 3 键立体彩色游戏道具坞（撤回天蓝 / 腾位蜜桃 / 提示暖金 + 高对比圆角标）
+ * 底部 3 键立体彩色游戏道具坞（撤回天蓝免费 / 换箱蜜桃免费 / 提示暖金）
  */
 export function renderWxBottomPropDock(
   params: WxHudRenderContext,
@@ -223,13 +222,13 @@ export function renderWxBottomPropDock(
     hasRewardedAdUnit,
     nowMs,
     onUndoTap,
-    onEvacuateTap,
+    onRewindBoxTap,
     onHintTap,
   } = params;
   const st = session.getState();
   const isPlaying = st.status === 'playing';
-  const warn = isPlaying && isWarningState(st);
-  const pulseLift = warn ? Math.sin(nowMs * 0.0065) * 1.8 : 0;
+  const docksFull = isPlaying && st.docks.length >= st.maxDocks;
+  const pulseLift = docksFull ? Math.sin(nowMs * 0.0055) * 1.4 : 0;
   const dock = computeWechatPropDockLayout(
     metrics.windowWidth,
     metrics.windowHeight,
@@ -241,10 +240,7 @@ export function renderWxBottomPropDock(
     | { kind: 'text'; text: string; bg: string }
     | { kind: 'video'; bg: string };
 
-  const resolveBadge = (freeCount: number, exhausted: boolean): BadgeSpec => {
-    if (exhausted) {
-      return { kind: 'text', text: '已用', bg: '#9E8D7A' };
-    }
+  const resolveHintBadge = (freeCount: number): BadgeSpec => {
     if (freeCount > 0) {
       return { kind: 'text', text: String(freeCount), bg: '#2F9E53' };
     }
@@ -266,7 +262,7 @@ export function renderWxBottomPropDock(
     action: () => void
   ): void => {
     buttons.push({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, action });
-    const ry = rect.y - (warn && enabled ? Math.max(0, pulseLift) : 0);
+    const ry = rect.y - (docksFull && enabled ? Math.max(0, pulseLift) : 0);
 
     ctx.save();
     drawTactilePill(ctx, rect.x, ry, rect.w, rect.h, 15, variant, !enabled);
@@ -321,19 +317,19 @@ export function renderWxBottomPropDock(
     GAME_COPY.propUndo,
     'sky',
     isPlaying && session.canUndoLastMove(),
-    resolveBadge(0, session.getRemainingUndos() <= 0),
+    { kind: 'text', text: '免', bg: '#2F9E53' },
     (ix, iy) => drawIconUndo(ctx, ix, iy, 19, WX_INK),
     onUndoTap
   );
 
   drawPropPill(
-    dock.evacuateBtn,
-    GAME_COPY.propEvacuate,
+    dock.rewindBoxBtn,
+    GAME_COPY.propUndoBox,
     'peach',
-    isPlaying && session.canEvacuateTray(),
-    resolveBadge(0, st.evacuateUsed >= st.maxEvacuate),
-    (ix, iy) => drawIconEvacuate(ctx, ix, iy, 19, WX_INK),
-    onEvacuateTap
+    isPlaying && session.canUndoToBeforeLastBox(),
+    { kind: 'text', text: '免', bg: '#2F9E53' },
+    (ix, iy) => drawIconRewindBox(ctx, ix, iy, 19, WX_INK),
+    onRewindBoxTap
   );
 
   drawPropPill(
@@ -341,7 +337,7 @@ export function renderWxBottomPropDock(
     GAME_COPY.propHint,
     'sunny',
     isPlaying,
-    resolveBadge(session.getRemainingFreeHints(), false),
+    resolveHintBadge(session.getRemainingFreeHints()),
     (ix, iy) => drawIconHint(ctx, ix, iy, 19, WX_INK),
     onHintTap
   );

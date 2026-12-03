@@ -1,6 +1,6 @@
 # AGENTS.md — 《猫猫钻纸箱》工程架构与协作准则
 
-> **当前项目阶段：未上线零用户（Pre-launch / Zero Live Users）** —— 严禁编写或保留任何 `LEGACY_*` 旧存档迁移垫片与废弃双套兼容分支；统一采用 `cat-box-jam-v3` 存档与 G-Set 幂等账本，淘汰的旧代码/旧字段直接连根删除（遵循 LL-008）。
+> **当前项目阶段：未上线零用户（Pre-launch / Zero Live Users）** —— 严禁编写或保留任何 `LEGACY_*` 旧存档迁移垫片与废弃双套兼容分支；统一采用 `cat-box-jam-v5` 存档与 G-Set 幂等账本，淘汰的旧代码/旧字段直接连根删除（遵循 LL-008）。
 
 本文件定义本仓库的跨端架构边界、可泛化的工程不变量（Invariants）与验收纪律，供 AI Agent 与开发者在演进功能、重构和发版时遵循。
 
@@ -9,7 +9,7 @@
 ## 1. 文档入口
 
 - 项目说明与构建指南：[README.md](README.md)
-- 产品目标与核心玩法规格：[docs/goals/cat-box-jam-web-mvp.md](docs/goals/cat-box-jam-web-mvp.md)
+- 微信构建与提审材料：[docs/release/wechat-launch-kit.md](docs/release/wechat-launch-kit.md)
 - 质量提升与跨端打磨经验沉淀：[docs/quality-elevation/lessons-learned.md](docs/quality-elevation/lessons-learned.md)
 
 ---
@@ -65,8 +65,8 @@ pnpm build:xhs       # 小红书离线包构建与静态门禁校验 (dist/xhs/ 
 pnpm build:wechat    # 微信小游戏构建 (dist/wechat-game/)
 pnpm build:all       # 三端全量构建
 pnpm test:unit       # Vitest 核心与跨端会话无头单元测试
-pnpm verify:levels   # 无头双 Bot 验关与难度梯度检验
-pnpm test:e2e        # Web 生产构建 + Playwright 移动端端到端验收与截图
+pnpm verify:levels   # 全量题库可解性、胜线回放与分题型验收
+pnpm test:e2e        # 独立 E2E 构建 + Playwright 移动端端到端验收与截图
 ```
 
 ### 4.2 按改动范围执行的最小验收集

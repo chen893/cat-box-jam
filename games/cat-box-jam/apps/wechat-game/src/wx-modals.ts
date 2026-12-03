@@ -222,11 +222,8 @@ export function renderWxVictoryModal(
       snapshot?.challengeReward
   );
   const fishTreatsEarned = snapshot?.fishTreatsEarned ?? null;
-  const streakBonusTreats = snapshot?.streakBonusTreats ?? null;
   const hasFishReward = fishTreatsEarned !== null && fishTreatsEarned > 0;
-  const hasStreakReward = streakBonusTreats !== null && streakBonusTreats > 0;
-  const hasRewardRow = hasFishReward || hasStreakReward;
-  const heroH = hasRewardRow ? 148 : 112;
+  const heroH = hasFishReward ? 148 : 112;
   const bannerBlockH = hasBanner ? 38 : 0;
   const chestBlockH = snapshot ? 50 : 0;
   const footerH = 104;
@@ -317,46 +314,17 @@ export function renderWxVictoryModal(
 
   // 大号小鱼干奖励胶囊（仅实得 > 0 时展示，杜绝 +0 空奖）
   const rewardY = cursorY + 112;
-  if (hasRewardRow) {
-    const fishText = hasFishReward ? `+${fishTreatsEarned}` : '';
-    ctx.font = wxFont(900, 16);
-    const fishPillW = hasFishReward
-      ? Math.max(88, Math.ceil(ctx.measureText(fishText).width + 52))
-      : 0;
-    const streakText = hasStreakReward ? `连胜 +${streakBonusTreats}` : '';
-    ctx.font = wxFont(900, 12.5);
-    const streakPillW = hasStreakReward
-      ? Math.max(84, Math.ceil(ctx.measureText(streakText).width + 34))
-      : 0;
-    const gap = hasFishReward && hasStreakReward ? 8 : 0;
-    const totalW = fishPillW + gap + streakPillW;
-    let drawX = Math.round(w * 0.5 - totalW * 0.5);
-
-    if (hasFishReward) {
-      drawTactilePill(ctx, drawX, rewardY, fishPillW, 34, 17, 'sunny', false);
-      drawIconFishTreat(ctx, drawX + 24, rewardY + 17, 22, WX_INK);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = WX_INK_DEEP;
-      ctx.font = wxFont(900, 16.5);
-      ctx.fillText(fishText, drawX + 41, rewardY + 17.5);
-      drawX += fishPillW + gap;
-    }
-
-    if (hasStreakReward) {
-      ctx.fillStyle = '#FFE7CC';
-      ctx.strokeStyle = '#DF7B24';
-      ctx.lineWidth = 1.8;
-      roundRectPath(ctx, drawX, rewardY + 3, streakPillW, 28, 14);
-      ctx.fill();
-      ctx.stroke();
-      drawFlameIcon(ctx, drawX + 15, rewardY + 17, 1.05);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#B84A00';
-      ctx.font = wxFont(900, 12);
-      ctx.fillText(streakText, drawX + 26, rewardY + 17.5);
-    }
+  if (hasFishReward) {
+    const fishText = `+${fishTreatsEarned}`;
+    ctx.font = wxFont(900, 16.5);
+    const fishPillW = Math.max(88, Math.ceil(ctx.measureText(fishText).width + 52));
+    const drawX = Math.round(w * 0.5 - fishPillW * 0.5);
+    drawTactilePill(ctx, drawX, rewardY, fishPillW, 34, 17, 'sunny', false);
+    drawIconFishTreat(ctx, drawX + 24, rewardY + 17, 22, WX_INK);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = WX_INK_DEEP;
+    ctx.fillText(fishText, drawX + 41, rewardY + 17.5);
   }
 
   cursorY += heroH;
@@ -656,6 +624,7 @@ export interface WxDeadEndModalParams {
   hasRewardedAdUnit: boolean;
   adBusy: boolean;
   retryArmed: boolean;
+  onRewindBox: () => void;
   onSelectRevive: (
     placement: AdPlacement,
     isFreeOnce: boolean,
@@ -677,6 +646,7 @@ export function renderWxDeadEndModal(
     hasRewardedAdUnit,
     adBusy,
     retryArmed,
+    onRewindBox,
     onSelectRevive,
     onShareHelp,
     onRetryTap,
@@ -689,14 +659,50 @@ export function renderWxDeadEndModal(
     hasRewardedAdUnit,
     dailyQuotaRemaining
   );
+  const canRewindBox = session.canUndoToBeforeLastBox();
   const hasStreakWarn = session.shouldWarnWinStreakBreak();
   const streak = session.getWinStreak();
+
+  interface ActionSlot {
+    title: string;
+    subtitle: string;
+    badgeText: string;
+    isFree: boolean;
+    isLockedByAd: boolean;
+    onTap: () => void;
+  }
+
+  const actionSlots: ActionSlot[] = [];
+  if (canRewindBox) {
+    actionSlots.push({
+      title: GAME_COPY.deadEndRewindBox,
+      subtitle: '免费回到上一次开箱前重选',
+      badgeText: '免费',
+      isFree: true,
+      isLockedByAd: false,
+      onTap: onRewindBox,
+    });
+  }
+  for (const choice of visibleChoices) {
+    if (actionSlots.length >= 2) break;
+    const vm = formatWechatReviveChoice(choice, hasRewardedAdUnit, dailyQuotaRemaining);
+    const placement: AdPlacement = 'revive_expand_dock';
+    actionSlots.push({
+      title: vm.title,
+      subtitle: vm.subtitle,
+      badgeText: vm.badgeText,
+      isFree: vm.isFree,
+      isLockedByAd: adBusy && !vm.isFree,
+      onTap: () =>
+        onSelectRevive(placement, Boolean(choice.isFreeOnce), vm.usesDailyQuotaFallback),
+    });
+  }
 
   const modal = computeDeadEndModalLayout(
     metrics.windowWidth,
     metrics.windowHeight,
     metrics.topSafePx,
-    visibleChoices.length,
+    actionSlots.length,
     hasStreakWarn
   );
 
@@ -718,11 +724,7 @@ export function renderWxDeadEndModal(
   const progressPct = Math.round(
     (st.packedCatsCount / Math.max(1, st.totalCatsCount)) * 100
   );
-  const revivesLeft = Math.max(0, st.maxRevives - st.revivesUsed);
-  const subtitle =
-    progressPct >= 50
-      ? `已装箱 ${progressPct}% · 救场 ${revivesLeft}/${st.maxRevives}`
-      : `救场 ${revivesLeft}/${st.maxRevives}`;
+  const subtitle = progressPct >= 50 ? `已装箱 ${progressPct}%` : '';
 
   ctx.fillStyle = WX_INK_DEEP;
   ctx.font = wxFont(900, 19.5);
@@ -757,23 +759,18 @@ export function renderWxDeadEndModal(
     );
   }
 
-  if (visibleChoices.length > 0) {
-    visibleChoices.forEach((choice, idx) => {
+  if (actionSlots.length > 0) {
+    actionSlots.forEach((slot, idx) => {
       const rect = modal.choiceRects[idx];
       if (!rect) return;
-      const vm = formatWechatReviveChoice(choice, hasRewardedAdUnit, dailyQuotaRemaining);
-      const placement: AdPlacement =
-        choice.type === 'magnet' ? 'revive_magnet' : 'revive_return_two';
       const isPrimary = idx === 0;
-      const isLockedByAd = adBusy && !vm.isFree;
 
       buttons.push({
         x: rect.x,
         y: rect.y,
         w: rect.w,
         h: rect.h,
-        action: () =>
-          onSelectRevive(placement, Boolean(choice.isFreeOnce), vm.usesDailyQuotaFallback),
+        action: slot.onTap,
       });
 
       drawTactilePill(
@@ -784,7 +781,7 @@ export function renderWxDeadEndModal(
         rect.h,
         16,
         isPrimary ? 'primary' : 'cream',
-        isLockedByAd
+        slot.isLockedByAd
       );
 
       if (isPrimary) {
@@ -800,17 +797,17 @@ export function renderWxDeadEndModal(
         ctx.fillText('推荐', rect.x + 30, rect.y + 0.5);
       }
 
-      const badgeText = isLockedByAd ? '加载中' : vm.badgeText;
+      const badgeText = slot.isLockedByAd ? '加载中' : slot.badgeText;
       const badgeW = Math.max(48, badgeText.length * 10 + 14);
       const badgeH = 24;
       const badgeX = rect.x + rect.w - badgeW - 10;
       const badgeY = rect.y + (rect.h - badgeH) * 0.5;
 
-      ctx.fillStyle = vm.isFree ? '#2F9E53' : WX_INK;
+      ctx.fillStyle = slot.isFree ? '#2F9E53' : WX_INK;
       roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 12);
       ctx.fill();
 
-      ctx.fillStyle = vm.isFree ? '#FFFFFF' : '#FFE8A3';
+      ctx.fillStyle = slot.isFree ? '#FFFFFF' : '#FFE8A3';
       ctx.font = wxFont(900, 11);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -824,10 +821,10 @@ export function renderWxDeadEndModal(
       ctx.textAlign = 'left';
       ctx.fillStyle = isPrimary ? '#FFFFFF' : WX_INK_DEEP;
       ctx.font = wxFont(900, 14);
-      ctx.fillText(vm.title, rect.x + 14, rect.y + 20);
+      ctx.fillText(slot.title, rect.x + 14, rect.y + 20);
       ctx.fillStyle = isPrimary ? 'rgba(255, 248, 238, 0.92)' : '#7C5C43';
       ctx.font = wxFont(700, 10.5);
-      ctx.fillText(vm.subtitle, rect.x + 14, rect.y + 38);
+      ctx.fillText(slot.subtitle, rect.x + 14, rect.y + 38);
       ctx.restore();
     });
   } else if (modal.emptyHintY !== null) {

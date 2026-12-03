@@ -16,16 +16,29 @@ import {
   type ContainerSkinId,
   type GameState,
   type LoungeCatId,
+  type MatchConfession,
   type TelemetryStoreData,
 } from '@cat-box-jam/core';
 
-export const DEFAULT_STORAGE_KEY = 'cat-box-jam-v3';
+import type { MechanicHintInfo, VictorySnapshot } from './controller.ts';
+
+export const DEFAULT_STORAGE_KEY = 'cat-box-jam-v5';
 
 export interface StorageAdapter {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
-  /** 可选同步读接口（Web localStorage 等支持），用于跨标签页写前原子合并防覆盖 */
-  getItemSync?(key: string): string | null;
+  /** 为共享宿主持久层提供跨会话写入临界区。 */
+  withExclusiveWrite?<T>(key: string, write: () => Promise<T>): Promise<T>;
+  readonly writeScope?: object;
+}
+
+export interface UndoSnapshot {
+  actionType: 'box' | 'cat';
+  state: GameState;
+  manualGuideRemainingSteps: number;
+  levelBlockedCount: number;
+  bestConfessionInLevel: MatchConfession | null;
+  activeMechanicHint: MechanicHintInfo | null;
 }
 
 export interface PersistedActiveRun {
@@ -35,14 +48,14 @@ export interface PersistedActiveRun {
   dateSeed?: string;
   state: GameState;
   manualHintsUsed: number;
-  undoUsed: number;
   manualGuideRemainingSteps?: number;
   blockedCount?: number;
-  reachedWarning?: boolean;
-  revivesAtWarning?: number;
   usedAidInLevel?: boolean;
-  clutchEscaped?: boolean;
   challenge: ChallengePayload | null;
+  undoStack: UndoSnapshot[];
+  activeMechanicHint: MechanicHintInfo | null;
+  bestConfessionInLevel: MatchConfession | null;
+  victory: VictorySnapshot | null;
 }
 
 export interface DailyReviveQuotaState {
@@ -51,9 +64,9 @@ export interface DailyReviveQuotaState {
 }
 
 /**
- * cat-box-jam-v3 存档结构（未上线零用户纯净版）：
+ * cat-box-jam-v5 存档结构（未上线零用户纯净版）：
  * - 单货币架构：仅保留「小鱼干」(fishTreats)，由只增不减收入事件集减去消费集派生；
- * - 严禁将撤回快照栈写入 activeRun / mainActiveRun（撤回栈仅存 session 内存）。
+ * - 局面、撤回和终局快照一起恢复，已结算的奖励不再次发放。
  */
 export interface PersistedSave {
   completedLevelIds: string[];
@@ -95,7 +108,7 @@ export interface PersistedSave {
   fishTreats: number;
   bonusUnlockedSkins: ContainerSkinId[];
   bonusUnlockedCats: LoungeCatId[];
-  /** 当前展示盘面快照（playing 与 lost 均落盘，防死局刷新白嫖保连胜） */
+  /** 当前展示盘面、撤回记录和未关闭的结算。 */
   activeRun?: PersistedActiveRun | null;
   /** 独立保护的主线非挑战残局快照 */
   mainActiveRun?: PersistedActiveRun | null;
@@ -254,10 +267,12 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
   if (
     !candidate.state ||
     typeof candidate.state !== 'object' ||
-    (candidate.state.status !== 'playing' && candidate.state.status !== 'lost') ||
+    (candidate.state.status !== 'playing' && candidate.state.status !== 'lost' &&
+      (candidate.state.status !== 'won' || !candidate.victory)) ||
     !Array.isArray(candidate.state.cats) ||
-    !Array.isArray(candidate.state.boxes) ||
-    !Array.isArray(candidate.state.slots)
+    !Array.isArray(candidate.state.docks) ||
+    !Array.isArray(candidate.state.candidates) ||
+    !Array.isArray(candidate.state.reserve)
   ) {
     return null;
   }
@@ -277,10 +292,6 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
         typeof candidate.manualHintsUsed === 'number' && candidate.manualHintsUsed >= 0
           ? Math.floor(candidate.manualHintsUsed)
           : 0,
-      undoUsed:
-        typeof candidate.undoUsed === 'number' && candidate.undoUsed >= 0
-          ? Math.floor(candidate.undoUsed)
-          : 0,
       manualGuideRemainingSteps:
         typeof candidate.manualGuideRemainingSteps === 'number' &&
         candidate.manualGuideRemainingSteps >= 0
@@ -290,13 +301,11 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
         typeof candidate.blockedCount === 'number' && candidate.blockedCount >= 0
           ? Math.floor(candidate.blockedCount)
           : 0,
-      reachedWarning: Boolean(candidate.reachedWarning),
-      revivesAtWarning:
-        typeof candidate.revivesAtWarning === 'number' && candidate.revivesAtWarning >= 0
-          ? Math.floor(candidate.revivesAtWarning)
-          : 0,
       usedAidInLevel: Boolean(candidate.usedAidInLevel),
-      clutchEscaped: Boolean(candidate.clutchEscaped),
+      undoStack: Array.isArray(candidate.undoStack) ? candidate.undoStack.slice(-40) : [],
+      activeMechanicHint: candidate.activeMechanicHint ?? null,
+      bestConfessionInLevel: candidate.bestConfessionInLevel ?? null,
+      victory: candidate.state.status === 'won' ? candidate.victory ?? null : null,
       challenge:
         candidate.challenge && typeof candidate.challenge === 'object'
           ? (candidate.challenge as ChallengePayload)
@@ -339,189 +348,189 @@ function isIsoDateString(val: unknown): val is string {
 }
 
 export function parsePersistedSave(raw: string | null): PersistedSave {
-  if (!raw) {
+  if (raw === null) {
     return createDefaultSave();
   }
-  try {
-    const parsed = JSON.parse(raw) as Partial<PersistedSave>;
-    const completed = parseUniqueStringList(parsed.completedLevelIds);
-    const mainCount = completed.filter((id) => id.indexOf('lv-') === 0).length;
-    const dailyCount = completed.filter((id) => id.indexOf('daily-') === 0).length;
+  const parsed = JSON.parse(raw) as Partial<PersistedSave>;
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      !Array.isArray(parsed.completedLevelIds)) {
+    throw new Error('invalid_game_save');
+  }
+  const completed = parseUniqueStringList(parsed.completedLevelIds);
+  const mainCount = completed.filter((id) => id.indexOf('lv-') === 0).length;
+  const dailyCount = completed.filter((id) => id.indexOf('daily-') === 0).length;
 
-    const bonusUnlockedSkins: ContainerSkinId[] = Array.isArray(parsed.bonusUnlockedSkins)
-      ? parsed.bonusUnlockedSkins.filter((id): id is ContainerSkinId =>
+  const bonusUnlockedSkins: ContainerSkinId[] = Array.isArray(parsed.bonusUnlockedSkins)
+    ? parsed.bonusUnlockedSkins.filter((id): id is ContainerSkinId =>
+        CONTAINER_SKINS.some((s) => s.id === id)
+      )
+    : [];
+
+  const bonusUnlockedCats: LoungeCatId[] = [];
+  if (Array.isArray(parsed.bonusUnlockedCats)) {
+    for (let i = 0; i < parsed.bonusUnlockedCats.length; i++) {
+      const cid = normalizeLoungeCatId(parsed.bonusUnlockedCats[i]);
+      if (cid && bonusUnlockedCats.indexOf(cid) === -1) bonusUnlockedCats.push(cid);
+    }
+  }
+
+  const claimedCheckInDays = parseUniqueNumberList(parsed.claimedCheckInDays).filter(
+    (d) => d >= 1 && d <= CHECKIN_DAY_REWARDS.length
+  );
+  if (claimedCheckInDays.indexOf(3) !== -1 && bonusUnlockedSkins.indexOf('felt_nest') === -1) {
+    bonusUnlockedSkins.push('felt_nest');
+  }
+  if (claimedCheckInDays.indexOf(7) !== -1 && bonusUnlockedCats.indexOf('peach_mochi') === -1) {
+    bonusUnlockedCats.push('peach_mochi');
+  }
+
+  const normalizedFeatured = normalizeLoungeCatId(parsed.featuredCatId);
+  const normalizedStamp = normalizeLoungeCatId(parsed.selectedStampCatId);
+
+  const alreadyUnlockedSkins = CONTAINER_SKINS.filter(
+    (s) =>
+      (s.unlockCompletedLevels > 0 || Boolean(s.exclusiveSource)) &&
+      isContainerUnlocked(s.id, mainCount, bonusUnlockedSkins)
+  ).map((s) => s.id);
+  const alreadyUnlockedCats = LOUNGE_CATS.filter(
+    (c) =>
+      (c.unlockCompletedLevels > 0 || Boolean(c.exclusiveSource)) &&
+      isLoungeCatUnlocked(c.id, mainCount, dailyCount, bonusUnlockedCats)
+  ).map((c) => c.id);
+
+  const validContainerSkin: ContainerSkinId =
+    CONTAINER_SKINS.some((s) => s.id === parsed.selectedContainer) &&
+    isContainerUnlocked(
+      parsed.selectedContainer as ContainerSkinId,
+      mainCount,
+      bonusUnlockedSkins
+    )
+      ? (parsed.selectedContainer as ContainerSkinId)
+      : 'standard_carton';
+
+  const validFeaturedCat: LoungeCatId =
+    normalizedFeatured &&
+    isLoungeCatUnlocked(normalizedFeatured, mainCount, dailyCount, bonusUnlockedCats)
+      ? normalizedFeatured
+      : 'orange_tabby';
+
+  const validStampCat: LoungeCatId =
+    normalizedStamp &&
+    isLoungeCatUnlocked(normalizedStamp, mainCount, dailyCount, bonusUnlockedCats)
+      ? normalizedStamp
+      : validFeaturedCat;
+
+  const catHeartFeedOps: Partial<Record<LoungeCatId, string[]>> = {};
+  if (parsed.catHeartFeedOps && typeof parsed.catHeartFeedOps === 'object') {
+    const keys = Object.keys(parsed.catHeartFeedOps);
+    for (let i = 0; i < keys.length; i++) {
+      const cid = normalizeLoungeCatId(keys[i]);
+      if (!cid) continue;
+      const ops = parseUniqueStringList(
+        (parsed.catHeartFeedOps as Record<string, unknown>)[keys[i]!]
+      );
+      if (ops.length > 0) {
+        catHeartFeedOps[cid] = ops;
+      }
+    }
+  }
+
+  const normalizeCatList = (list: unknown, fallback: LoungeCatId[]): LoungeCatId[] => {
+    if (!Array.isArray(list)) return fallback;
+    const out: LoungeCatId[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const cid = normalizeLoungeCatId(list[i]);
+      if (cid && out.indexOf(cid) === -1) out.push(cid);
+    }
+    return out;
+  };
+
+  const validQuota =
+    parsed.dailyReviveQuota &&
+    typeof parsed.dailyReviveQuota.dateSeed === 'string' &&
+    typeof parsed.dailyReviveQuota.remaining === 'number'
+      ? {
+          dateSeed: parsed.dailyReviveQuota.dateSeed,
+          remaining: Math.max(0, Math.floor(parsed.dailyReviveQuota.remaining)),
+        }
+      : undefined;
+
+  const maxLevel = MAIN_LEVELS.length;
+  const activeRun = parseActiveRunSnapshot(parsed.activeRun);
+  const parsedMainRun = parseActiveRunSnapshot(parsed.mainActiveRun);
+  const mainActiveRun =
+    parsedMainRun ??
+    (activeRun && !activeRun.isDaily && !activeRun.challenge ? activeRun : null);
+
+  const winStreak =
+    typeof parsed.winStreak === 'number' && parsed.winStreak >= 0
+      ? Math.floor(parsed.winStreak)
+      : 0;
+  const bestWinStreak = Math.max(
+    winStreak,
+    typeof parsed.bestWinStreak === 'number' && parsed.bestWinStreak >= 0
+      ? Math.floor(parsed.bestWinStreak)
+      : 0
+  );
+
+  const save: PersistedSave = {
+    completedLevelIds: completed,
+    currentLevelNumber:
+      typeof parsed.currentLevelNumber === 'number' &&
+      parsed.currentLevelNumber >= 1 &&
+      parsed.currentLevelNumber <= maxLevel
+        ? Math.floor(parsed.currentLevelNumber)
+        : 1,
+    winStreak,
+    bestWinStreak,
+    selectedContainer: validContainerSkin,
+    muted: Boolean(parsed.muted),
+    tutorialCompleted: Boolean(parsed.tutorialCompleted),
+    notifiedUnlockedSkins: Array.isArray(parsed.notifiedUnlockedSkins)
+      ? parsed.notifiedUnlockedSkins.filter((id): id is ContainerSkinId =>
           CONTAINER_SKINS.some((s) => s.id === id)
         )
-      : [];
-
-    const bonusUnlockedCats: LoungeCatId[] = [];
-    if (Array.isArray(parsed.bonusUnlockedCats)) {
-      for (let i = 0; i < parsed.bonusUnlockedCats.length; i++) {
-        const cid = normalizeLoungeCatId(parsed.bonusUnlockedCats[i]);
-        if (cid && bonusUnlockedCats.indexOf(cid) === -1) bonusUnlockedCats.push(cid);
-      }
-    }
-
-    const claimedCheckInDays = parseUniqueNumberList(parsed.claimedCheckInDays).filter(
-      (d) => d >= 1 && d <= CHECKIN_DAY_REWARDS.length
-    );
-    if (claimedCheckInDays.indexOf(3) !== -1 && bonusUnlockedSkins.indexOf('felt_nest') === -1) {
-      bonusUnlockedSkins.push('felt_nest');
-    }
-    if (claimedCheckInDays.indexOf(7) !== -1 && bonusUnlockedCats.indexOf('peach_mochi') === -1) {
-      bonusUnlockedCats.push('peach_mochi');
-    }
-
-    const normalizedFeatured = normalizeLoungeCatId(parsed.featuredCatId);
-    const normalizedStamp = normalizeLoungeCatId(parsed.selectedStampCatId);
-
-    const alreadyUnlockedSkins = CONTAINER_SKINS.filter(
-      (s) =>
-        (s.unlockCompletedLevels > 0 || Boolean(s.exclusiveSource)) &&
-        isContainerUnlocked(s.id, mainCount, bonusUnlockedSkins)
-    ).map((s) => s.id);
-    const alreadyUnlockedCats = LOUNGE_CATS.filter(
-      (c) =>
-        (c.unlockCompletedLevels > 0 || Boolean(c.exclusiveSource)) &&
-        isLoungeCatUnlocked(c.id, mainCount, dailyCount, bonusUnlockedCats)
-    ).map((c) => c.id);
-
-    const validContainerSkin: ContainerSkinId =
-      CONTAINER_SKINS.some((s) => s.id === parsed.selectedContainer) &&
-      isContainerUnlocked(
-        parsed.selectedContainer as ContainerSkinId,
-        mainCount,
-        bonusUnlockedSkins
-      )
-        ? (parsed.selectedContainer as ContainerSkinId)
-        : 'standard_carton';
-
-    const validFeaturedCat: LoungeCatId =
-      normalizedFeatured &&
-      isLoungeCatUnlocked(normalizedFeatured, mainCount, dailyCount, bonusUnlockedCats)
-        ? normalizedFeatured
-        : 'orange_tabby';
-
-    const validStampCat: LoungeCatId =
-      normalizedStamp &&
-      isLoungeCatUnlocked(normalizedStamp, mainCount, dailyCount, bonusUnlockedCats)
-        ? normalizedStamp
-        : validFeaturedCat;
-
-    const catHeartFeedOps: Partial<Record<LoungeCatId, string[]>> = {};
-    if (parsed.catHeartFeedOps && typeof parsed.catHeartFeedOps === 'object') {
-      const keys = Object.keys(parsed.catHeartFeedOps);
-      for (let i = 0; i < keys.length; i++) {
-        const cid = normalizeLoungeCatId(keys[i]);
-        if (!cid) continue;
-        const ops = parseUniqueStringList(
-          (parsed.catHeartFeedOps as Record<string, unknown>)[keys[i]!]
-        );
-        if (ops.length > 0) {
-          catHeartFeedOps[cid] = ops;
-        }
-      }
-    }
-
-    const normalizeCatList = (list: unknown, fallback: LoungeCatId[]): LoungeCatId[] => {
-      if (!Array.isArray(list)) return fallback;
-      const out: LoungeCatId[] = [];
-      for (let i = 0; i < list.length; i++) {
-        const cid = normalizeLoungeCatId(list[i]);
-        if (cid && out.indexOf(cid) === -1) out.push(cid);
-      }
-      return out;
-    };
-
-    const validQuota =
-      parsed.dailyReviveQuota &&
-      typeof parsed.dailyReviveQuota.dateSeed === 'string' &&
-      typeof parsed.dailyReviveQuota.remaining === 'number'
-        ? {
-            dateSeed: parsed.dailyReviveQuota.dateSeed,
-            remaining: Math.max(0, Math.floor(parsed.dailyReviveQuota.remaining)),
-          }
-        : undefined;
-
-    const maxLevel = MAIN_LEVELS.length;
-    const activeRun = parseActiveRunSnapshot(parsed.activeRun);
-    const parsedMainRun = parseActiveRunSnapshot(parsed.mainActiveRun);
-    const mainActiveRun =
-      parsedMainRun ??
-      (activeRun && !activeRun.isDaily && !activeRun.challenge ? activeRun : null);
-
-    const winStreak =
-      typeof parsed.winStreak === 'number' && parsed.winStreak >= 0
-        ? Math.floor(parsed.winStreak)
-        : 0;
-    const bestWinStreak = Math.max(
-      winStreak,
-      typeof parsed.bestWinStreak === 'number' && parsed.bestWinStreak >= 0
-        ? Math.floor(parsed.bestWinStreak)
-        : 0
-    );
-
-    const save: PersistedSave = {
-      completedLevelIds: completed,
-      currentLevelNumber:
-        typeof parsed.currentLevelNumber === 'number' &&
-        parsed.currentLevelNumber >= 1 &&
-        parsed.currentLevelNumber <= maxLevel
-          ? Math.floor(parsed.currentLevelNumber)
-          : 1,
-      winStreak,
-      bestWinStreak,
-      selectedContainer: validContainerSkin,
-      muted: Boolean(parsed.muted),
-      tutorialCompleted: Boolean(parsed.tutorialCompleted),
-      notifiedUnlockedSkins: Array.isArray(parsed.notifiedUnlockedSkins)
-        ? parsed.notifiedUnlockedSkins.filter((id): id is ContainerSkinId =>
-            CONTAINER_SKINS.some((s) => s.id === id)
-          )
-        : alreadyUnlockedSkins,
-      seenUnlockedSkins: Array.isArray(parsed.seenUnlockedSkins)
-        ? parsed.seenUnlockedSkins.filter((id): id is ContainerSkinId =>
-            CONTAINER_SKINS.some((s) => s.id === id)
-          )
-        : alreadyUnlockedSkins,
-      dailyReviveQuota: validQuota,
-      telemetry: parsed.telemetry,
-      featuredCatId: validFeaturedCat,
-      selectedStampCatId: validStampCat,
-      notifiedUnlockedCats: normalizeCatList(
-        parsed.notifiedUnlockedCats,
-        alreadyUnlockedCats
-      ),
-      seenUnlockedCats: normalizeCatList(parsed.seenUnlockedCats, alreadyUnlockedCats),
-      bgmMuted: Boolean(parsed.bgmMuted),
-      pendingBlameLevelId:
-        typeof parsed.pendingBlameLevelId === 'string' &&
-        parsed.pendingBlameLevelId.length > 0
-          ? parsed.pendingBlameLevelId
-          : null,
-      catHeartFeedOps,
-      claimedCatHeartRewards: normalizeCatList(parsed.claimedCatHeartRewards, []),
-      claimedHeartMilestones: parseUniqueNumberList(parsed.claimedHeartMilestones),
-      firstClearRewardedLevels: parseUniqueStringList(parsed.firstClearRewardedLevels),
-      claimedMilestoneChests: parseUniqueNumberList(parsed.claimedMilestoneChests),
-      claimedCheckInDays,
-      lastCheckInDate: isIsoDateString(parsed.lastCheckInDate)
-        ? parsed.lastCheckInDate
+      : alreadyUnlockedSkins,
+    seenUnlockedSkins: Array.isArray(parsed.seenUnlockedSkins)
+      ? parsed.seenUnlockedSkins.filter((id): id is ContainerSkinId =>
+          CONTAINER_SKINS.some((s) => s.id === id)
+        )
+      : alreadyUnlockedSkins,
+    dailyReviveQuota: validQuota,
+    telemetry: parsed.telemetry,
+    featuredCatId: validFeaturedCat,
+    selectedStampCatId: validStampCat,
+    notifiedUnlockedCats: normalizeCatList(
+      parsed.notifiedUnlockedCats,
+      alreadyUnlockedCats
+    ),
+    seenUnlockedCats: normalizeCatList(parsed.seenUnlockedCats, alreadyUnlockedCats),
+    bgmMuted: Boolean(parsed.bgmMuted),
+    pendingBlameLevelId:
+      typeof parsed.pendingBlameLevelId === 'string' &&
+      parsed.pendingBlameLevelId.length > 0
+        ? parsed.pendingBlameLevelId
         : null,
-      claimedChallengeIds: parseUniqueStringList(parsed.claimedChallengeIds),
-      spentTreatOps: parseUniqueStringList(parsed.spentTreatOps),
-      fishTreats: 1,
-      bonusUnlockedSkins,
-      bonusUnlockedCats,
-      activeRun,
-      mainActiveRun,
-    };
+    catHeartFeedOps,
+    claimedCatHeartRewards: normalizeCatList(parsed.claimedCatHeartRewards, []),
+    claimedHeartMilestones: parseUniqueNumberList(parsed.claimedHeartMilestones),
+    firstClearRewardedLevels: parseUniqueStringList(parsed.firstClearRewardedLevels),
+    claimedMilestoneChests: parseUniqueNumberList(parsed.claimedMilestoneChests),
+    claimedCheckInDays,
+    lastCheckInDate: isIsoDateString(parsed.lastCheckInDate)
+      ? parsed.lastCheckInDate
+      : null,
+    claimedChallengeIds: parseUniqueStringList(parsed.claimedChallengeIds),
+    spentTreatOps: parseUniqueStringList(parsed.spentTreatOps),
+    fishTreats: 1,
+    bonusUnlockedSkins,
+    bonusUnlockedCats,
+    activeRun,
+    mainActiveRun,
+  };
 
-    recomputeCurrencyBalances(save);
-    return save;
-  } catch {
-    return createDefaultSave();
-  }
+  recomputeCurrencyBalances(save);
+  return save;
 }
 
 function mergeUniqueStrings(target: string[], incoming: readonly string[]): void {
@@ -552,6 +561,13 @@ export function mergeExternalSaveIntoLocal(
   mergeUniqueStrings(local.completedLevelIds, external.completedLevelIds);
   if (external.tutorialCompleted) {
     local.tutorialCompleted = true;
+  }
+
+  const localQuota = local.dailyReviveQuota;
+  const externalQuota = external.dailyReviveQuota;
+  if (externalQuota && (!localQuota || externalQuota.dateSeed > localQuota.dateSeed ||
+      (externalQuota.dateSeed === localQuota.dateSeed && externalQuota.remaining < localQuota.remaining))) {
+    local.dailyReviveQuota = { ...externalQuota };
   }
 
   if (external.bestWinStreak > local.bestWinStreak) {

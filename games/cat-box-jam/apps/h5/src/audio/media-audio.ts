@@ -4,7 +4,7 @@ import {
   type ContainerSkinId,
   type LoungeCatId,
 } from '@cat-box-jam/core';
-import type { LoungeChonkLevel, PetStrokeZone } from '@cat-box-jam/render';
+import type { PetStrokeZone } from '@cat-box-jam/render';
 import { AUDIO_MEDIA_URLS } from '../assets/media-manifest.ts';
 
 type SfxKey =
@@ -53,11 +53,8 @@ const BREED_PITCH: Record<CatBreedId, number> = {
 const BGM_VOLUME_NORMAL = 0.22;
 const BGM_VOLUME_PET_ROOM = 0.085;
 
-function resolveCatPitch(catId?: LoungeCatId, chonk: LoungeChonkLevel = 'normal'): number {
-  const chonkMul = chonk === 'slim' ? 1.06 : chonk === 'chonk' ? 0.93 : 1.0;
-  if (!catId) return chonkMul;
-  const spec = getLoungeCatSpec(catId);
-  return (BREED_PITCH[spec.breed] ?? 1.0) * chonkMul;
+function resolveCatPitch(catId?: LoungeCatId): number {
+  return catId ? BREED_PITCH[getLoungeCatSpec(catId).breed] ?? 1 : 1;
 }
 
 /**
@@ -669,7 +666,7 @@ export class MediaAudioPlayer {
           }
         }
         if (this.purrSource && this.purrGain) {
-          const pitch = resolveCatPitch(catId, 'normal');
+          const pitch = resolveCatPitch(catId);
           this.purrSource.playbackRate.setTargetAtTime(
             Math.max(0.88, Math.min(1.12, pitch)),
             now,
@@ -726,7 +723,7 @@ export class MediaAudioPlayer {
     // 380ms 单声道防叠音冷却：连点主页探头猫绝不叠出多只猫同时乱叫
     if (nowMs - this.lastVocalMs < 380) return true;
     this.lastVocalMs = nowMs;
-    const pitch = resolveCatPitch(catId, 'normal') * (0.98 + Math.random() * 0.04);
+    const pitch = resolveCatPitch(catId) * (0.98 + Math.random() * 0.04);
     return this.playSample('petTrill', {
       volume: 0.54,
       rate: pitch,
@@ -739,7 +736,7 @@ export class MediaAudioPlayer {
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastVocalMs < 240) return true;
     this.lastVocalMs = nowMs;
-    const pitch = resolveCatPitch(catId, 'normal') * (0.97 + Math.random() * 0.06);
+    const pitch = resolveCatPitch(catId) * (0.97 + Math.random() * 0.06);
     return this.playSample('petNuzzle', {
       volume: 0.48,
       rate: pitch,
@@ -747,7 +744,7 @@ export class MediaAudioPlayer {
     });
   }
 
-  playHappyMeow(chonk: LoungeChonkLevel = 'normal', catId?: LoungeCatId): boolean {
+  playHappyMeow(catId?: LoungeCatId): boolean {
     if (this.masterMuted) return true;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (nowMs - this.lastVocalMs < 420) return true;
@@ -755,7 +752,7 @@ export class MediaAudioPlayer {
     const pool: SfxKey[] = ['petMeowBliss', 'meow1', 'meow2'];
     const key = pool[this.meowCursor % pool.length]!;
     this.meowCursor += 1;
-    const pitch = resolveCatPitch(catId, chonk);
+    const pitch = resolveCatPitch(catId);
     const played = this.playSample(key, {
       volume: 0.64,
       rate: pitch,
@@ -766,7 +763,7 @@ export class MediaAudioPlayer {
   }
 
   // =========================================================================
-  // 2. 全游戏真实 Foley 采样（解谜猫跳 / 撞臀 / 睡猫 / 5 容器封箱 / 面单吐纸 / 通关风铃）
+  // 2. 全游戏真实 Foley 采样（解谜猫跳 / 撞臀 / 闪电掉头 / 容器封箱 / 面单吐纸 / 通关风铃）
   // =========================================================================
 
   /**
@@ -800,19 +797,6 @@ export class MediaAudioPlayer {
     return this.playSample('catBumpGrump', {
       volume: 0.5,
       rate,
-      monophonicVocal: true,
-    });
-  }
-
-  playSleepingRub(): boolean {
-    if (this.masterMuted) return true;
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (nowMs - this.lastVocalMs < 260) return true;
-    this.lastVocalMs = nowMs;
-    return this.playSample('petNuzzle', {
-      volume: 0.38,
-      rate: 0.86,
-      lowpassHz: 2400,
       monophonicVocal: true,
     });
   }

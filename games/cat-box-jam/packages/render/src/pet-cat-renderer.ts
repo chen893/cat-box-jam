@@ -37,66 +37,6 @@ export interface PetCatSnapshot {
   usingPainterlyArt: boolean;
 }
 
-interface VariantTintSpec {
-  baseId: LoungeCatId;
-  tintColor: string;
-  compositeOp: GlobalCompositeOperation;
-  tintAlpha: number;
-  secondTintColor?: string;
-  secondAlpha?: number;
-}
-
-const VARIANT_TINT_MAP: Partial<Record<LoungeCatId, VariantTintSpec>> = {
-  orange_white: {
-    baseId: 'calico_cat',
-    tintColor: '#FFD698',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.22,
-  },
-  lihua_tabby: {
-    baseId: 'orange_tabby',
-    tintColor: '#6C695E',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.36,
-  },
-  silver_shaded: {
-    baseId: 'ragdoll_cat',
-    tintColor: '#B3C0CE',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.3,
-  },
-  british_blue: {
-    baseId: 'void_cat',
-    tintColor: '#768AA6',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.44,
-  },
-  tortie_cat: {
-    baseId: 'calico_cat',
-    tintColor: '#5B361E',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.34,
-  },
-  cream_puff: {
-    baseId: 'ragdoll_cat',
-    tintColor: '#FFE0A6',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.24,
-  },
-  snow_oddeye: {
-    baseId: 'ragdoll_cat',
-    tintColor: '#FFFCF6',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.34,
-  },
-  peach_mochi: {
-    baseId: 'ragdoll_cat',
-    tintColor: '#FFB8A8',
-    compositeOp: 'source-atop',
-    tintAlpha: 0.24,
-  },
-};
-
 function getImageDimensions(
   img: CanvasImageSource | null | undefined
 ): { w: number; h: number } | null {
@@ -239,7 +179,6 @@ export class PetCatRenderer {
 
   // 厚涂毛绒分层位图资源（加载完成自动切入 28 条带弹簧形变模式，未加载自动优雅降级矢量）
   private artAssets: PetArtAssets = {};
-  private readonly tintedCatCache = new Map<LoungeCatId, CanvasImageSource>();
 
   // 温柔针织手掌跟随与入出平滑态
   private handPresence = 0;
@@ -289,7 +228,6 @@ export class PetCatRenderer {
         ? { ...(this.artAssets.cats ?? {}), ...assets.cats }
         : this.artAssets.cats,
     };
-    this.tintedCatCache.clear();
   }
 
   hasLoadedBitmaps(): boolean {
@@ -819,52 +757,8 @@ export class PetCatRenderer {
   }
 
   private resolveCatBitmap(catId: LoungeCatId): CanvasImageSource | null {
-    const direct = this.artAssets.cats?.[catId];
-    if (getImageDimensions(direct)) {
-      return direct!;
-    }
-
-    const cached = this.tintedCatCache.get(catId);
-    if (cached && getImageDimensions(cached)) {
-      return cached;
-    }
-
-    const variant = VARIANT_TINT_MAP[catId];
-    if (variant) {
-      const baseImg = this.artAssets.cats?.[variant.baseId];
-      const dim = getImageDimensions(baseImg);
-      if (baseImg && dim) {
-        const off = this.host.createOffscreenCanvas(dim.w, dim.h);
-        const offCtx = off ? off.getContext('2d') : null;
-        if (off && offCtx) {
-          offCtx.clearRect(0, 0, dim.w, dim.h);
-          offCtx.drawImage(baseImg, 0, 0, dim.w, dim.h);
-          offCtx.save();
-          offCtx.globalCompositeOperation = variant.compositeOp;
-          offCtx.globalAlpha = variant.tintAlpha;
-          offCtx.fillStyle = variant.tintColor;
-          offCtx.fillRect(0, 0, dim.w, dim.h);
-          if (variant.secondTintColor && variant.secondAlpha) {
-            offCtx.globalAlpha = variant.secondAlpha;
-            offCtx.fillStyle = variant.secondTintColor;
-            offCtx.fillRect(0, 0, dim.w, dim.h);
-          }
-          offCtx.restore();
-          const source = off as unknown as CanvasImageSource;
-          this.tintedCatCache.set(catId, source);
-          return source;
-        }
-        return baseImg;
-      }
-    }
-
-    if (catId === 'orange_tabby') {
-      const fallback = this.artAssets.cats?.orange_tabby;
-      if (getImageDimensions(fallback)) {
-        return fallback!;
-      }
-    }
-    return null;
+    const image = this.artAssets.cats?.[catId];
+    return image && getImageDimensions(image) ? image : null;
   }
 
   private emitPurrIntensity(intensity01: number, force: boolean): void {

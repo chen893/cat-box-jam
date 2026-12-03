@@ -7,22 +7,17 @@ import {
 import { roundRectPath } from './cat-art.ts';
 import type { BoardCanvasHost, CanvasLike } from './host-types.ts';
 
-export type LoungeChonkLevel = 'slim' | 'normal' | 'chonk';
-export type LoungePlayMood = 'idle' | 'dead_end' | 'clutch_win' | 'won';
 
 export interface CatLoungeCallbacks {
   onFurBrush?: (speed01: number) => void;
   onBlissStep?: (stepIndex: number) => void;
-  onNuzzleMeow?: (cat: LoungeCatSpec, chonk: LoungeChonkLevel) => void;
-  onGagTriggered?: (cat: LoungeCatSpec, chonk: LoungeChonkLevel) => void;
+  onNuzzleMeow?: (cat: LoungeCatSpec) => void;
   onBoxKnock?: (skin: ContainerSkinId, cat: LoungeCatSpec) => void;
 }
 
 export interface CatLoungeSnapshot {
   catId: LoungeCatId;
   containerSkin: ContainerSkinId;
-  chonk: LoungeChonkLevel;
-  nightMode: boolean;
   bliss01: number;
   gagActive: boolean;
   petCompletionsInSession: number;
@@ -312,8 +307,6 @@ export class CatLoungeRenderer {
 
   private catId: LoungeCatId = 'orange_tabby';
   private containerSkin: ContainerSkinId = 'standard_carton';
-  private chonk: LoungeChonkLevel = 'normal';
-  private nightMode = false;
 
   // 轻点弹跳与自然眨眼状态
   private bounceY = 0;
@@ -366,28 +359,10 @@ export class CatLoungeRenderer {
     this.containerSkin = skin;
   }
 
-  setChonk(level: LoungeChonkLevel, _animate = true): void {
-    this.chonk = level;
-  }
-
-  setNightMode(night: boolean): void {
-    this.nightMode = night;
-  }
-
-  setPlayMood(_mood: LoungePlayMood): void {
-    // 保持主页安静呼吸，不弹粗黑边文字气泡
-  }
-
-  showBubble(_text: string, _durationSec = 2.0): void {
-    // 方案 A 取消浮夸文字气泡，保留纯净画面
-  }
-
   getStateSnapshot(): CatLoungeSnapshot {
     return {
       catId: this.catId,
       containerSkin: this.containerSkin,
-      chonk: this.chonk,
-      nightMode: this.nightMode,
       bliss01: this.happyTimer > 0 ? 1 : 0,
       gagActive: this.happyTimer > 0,
       petCompletionsInSession: this.petCompletionsInSession,
@@ -503,7 +478,7 @@ export class CatLoungeRenderer {
       });
     }
 
-    this.callbacks.onNuzzleMeow?.(spec, this.chonk);
+    this.callbacks.onNuzzleMeow?.(spec);
   }
 
   private update(dt: number): void {

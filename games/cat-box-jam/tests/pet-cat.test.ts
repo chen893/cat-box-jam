@@ -4,7 +4,7 @@ import {
   LOUNGE_CATS,
   MAIN_LEVELS,
   createGameState,
-  evacuateTrayCats,
+  openCandidateBox,
 } from '@cat-box-jam/core';
 import {
   BoardRenderer,
@@ -188,7 +188,7 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     expect(Number.isFinite(snap.bodyAspectRatio)).toBe(true);
   });
 
-  it('注入厚涂毛绒分层位图后自动切换 28 条带弹簧形变模式并覆盖全 15 只花色', () => {
+  it('有独立位图的猫使用分层形变绘制，其余花色使用手绘', () => {
     const drawImageSpy = vi.fn();
     const ctx = new Proxy(
       {
@@ -228,19 +228,16 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     const renderer = new PetCatRenderer(canvas, host);
     expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(false);
 
-    renderer.setAssets({
-      bg: fakeImg(640, 853),
-      hand: fakeImg(460, 482),
-      cats: {
-        orange_tabby: fakeImg(600, 600),
-        cow_cat: fakeImg(600, 600),
-        void_cat: fakeImg(600, 600),
-        calico_cat: fakeImg(600, 600),
-        siamese_cat: fakeImg(600, 600),
-        ragdoll_cat: fakeImg(600, 600),
-        lucky_koi: fakeImg(600, 600),
-      },
-    });
+    const cats: Partial<Record<(typeof LOUNGE_CATS)[number]['id'], CanvasImageSource>> = {
+      orange_tabby: fakeImg(600, 600),
+      cow_cat: fakeImg(600, 600),
+      void_cat: fakeImg(600, 600),
+      calico_cat: fakeImg(600, 600),
+      siamese_cat: fakeImg(600, 600),
+      ragdoll_cat: fakeImg(600, 600),
+      lucky_koi: fakeImg(600, 600),
+    };
+    renderer.setAssets({ bg: fakeImg(640, 853), hand: fakeImg(460, 482), cats });
 
     const zone = renderer.getStrokeZoneLogical();
     renderer.handlePointerDown(zone.headX, zone.spineY);
@@ -253,7 +250,8 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     for (const cat of LOUNGE_CATS) {
       renderer.setCat(cat.id);
       renderer.renderFrame(1 / 60);
-      expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(true);
+      expect(renderer.getPosterArtForCat(cat.id).catImage).toBe(cats[cat.id] ?? null);
+      expect(renderer.getStateSnapshot().usingPainterlyArt).toBe(Boolean(cats[cat.id]));
     }
   });
 
@@ -321,8 +319,6 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
 
       drawCatExpressReceipt(receiptCtx, {
         level: lv1,
-        moveCount: 12,
-        attemptCount: 1,
         revivesUsed: 0,
         containerSkin: skin.id,
         completedDateText: '2026-12-02',
@@ -341,10 +337,10 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     expect(RECEIPT_HEIGHT).toBe(960);
   });
 
-  it('BoardRenderer 小屏像素预算（320x568 & 375x667 承载 8x9 盘面）与暂存位命中检测', () => {
+  it('BoardRenderer 小屏像素预算（320x568 & 375x667 承载高密盘面）与候选箱/打包台命中检测', () => {
     const lv60 = MAIN_LEVELS[MAIN_LEVELS.length - 1]!;
-    expect(lv60.cols).toBe(8);
-    expect(lv60.rows).toBe(9);
+    expect(lv60.cols).toBeGreaterThanOrEqual(7);
+    expect(lv60.rows).toBeGreaterThanOrEqual(7);
 
     const checkViewport = (width: number, height: number, minCell: number) => {
       const host: BoardCanvasHost = {
@@ -356,25 +352,20 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
       renderer.setState(state);
       const layout = renderer.getLayout()!;
       expect(layout.cellSize).toBeGreaterThanOrEqual(minCell);
-      expect(layout.bufferRects.length).toBe(2);
-      // 暂存位为空时命中检测返回 null
-      const r0 = layout.bufferRects[0]!;
-      expect(renderer.hitTestBufferSlot(r0.x + r0.w * 0.5, r0.y + r0.h * 0.5)).toBeNull();
-      // 模拟移出 2 猫到暂存位后可精准命中
-      const stateWithSlots = {
-        ...state,
-        slots: [
-          { id: 'c1', color: 'orange' as const, length: 2 as const },
-          { id: 'c2', color: 'void' as const, length: 2 as const },
-        ],
-      };
-      const ev = evacuateTrayCats(stateWithSlots, 2);
-      expect(ev.changed).toBe(true);
-      expect(ev.state.bufferSlots.length).toBe(2);
-      renderer.setState(ev.state);
-      expect(renderer.hitTestBufferSlot(r0.x + r0.w * 0.5, r0.y + r0.h * 0.5)).toBe(0);
-      const r1 = layout.bufferRects[1]!;
-      expect(renderer.hitTestBufferSlot(r1.x + r1.w * 0.5, r1.y + r1.h * 0.5)).toBe(1);
+      expect(layout.candidateRects.length).toBe(3);
+      expect(layout.dockRects.length).toBe(2);
+
+      // 候选箱命中检测
+      const c0 = layout.candidateRects[0]!;
+      expect(renderer.hitTestCandidateBox(c0.x + c0.w * 0.5, c0.y + c0.h * 0.5)).toBe(0);
+      // 打包台为空时命中返回 null，开箱后可精准命中 0 号打包台
+      const d0 = layout.dockRects[0]!;
+      expect(renderer.hitTestDock(d0.x + d0.w * 0.5, d0.y + d0.h * 0.5)).toBeNull();
+      const opened = openCandidateBox(state, 0);
+      expect(opened.changed).toBe(true);
+      renderer.setState(opened.state);
+      expect(renderer.hitTestDock(d0.x + d0.w * 0.5, d0.y + d0.h * 0.5)).toBe(0);
+
       renderer.triggerVictoryCelebration(25);
       renderer.renderFrame(host.now());
       renderer.stopLoop();

@@ -300,32 +300,6 @@ export function drawGameModalFrame(
   ctx.restore();
 }
 
-export function drawModalCardFrame(
-  ctx: CanvasRenderingContext2D,
-  windowWidth: number,
-  windowHeight: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number
-): void {
-  drawGameModalFrame(ctx, windowWidth, windowHeight, x, y, w, h, '', []);
-}
-
-export function drawModalCloseBtn(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  buttons: HitRect[],
-  onClose: () => void
-): void {
-  const r = size * 0.5;
-  buttons.push({ x: x - 4, y: y - 4, w: size + 8, h: size + 8, action: onClose });
-  drawCircleSurface(ctx, x + r, y + r, r, 'red');
-  drawIconCloseX(ctx, x + r, y + r, Math.round(size * 0.44), '#FFFFFF');
-}
-
 /**
  * 斜角「已领」印章（替代生硬文字标签）
  */
@@ -555,7 +529,7 @@ export function drawIconUndo(
   });
 }
 
-export function drawIconEvacuate(
+export function drawIconRewindBox(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -564,22 +538,22 @@ export function drawIconEvacuate(
 ): void {
   withIcon24(ctx, cx, cy, size, color, () => {
     ctx.fillStyle = '#FFD6A5';
-    roundRectPath(ctx, 3, 14.2, 18, 6.4, 2.8);
+    roundRectPath(ctx, 4.2, 11.4, 15.6, 9.2, 2.6);
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = '#D9531E';
-    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.moveTo(8.5, 11.8);
-    ctx.lineTo(8.5, 4.8);
-    ctx.moveTo(6.0, 7.4);
-    ctx.lineTo(8.5, 4.6);
-    ctx.lineTo(11.0, 7.4);
-    ctx.moveTo(15.5, 11.8);
-    ctx.lineTo(15.5, 4.8);
-    ctx.moveTo(13.0, 7.4);
-    ctx.lineTo(15.5, 4.6);
-    ctx.lineTo(18.0, 7.4);
+    ctx.moveTo(4.2, 14.6);
+    ctx.lineTo(19.8, 14.6);
+    ctx.stroke();
+    ctx.strokeStyle = '#D9531E';
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    ctx.moveTo(9.2, 3.8);
+    ctx.lineTo(6.0, 6.8);
+    ctx.lineTo(9.2, 9.8);
+    ctx.moveTo(6.6, 6.8);
+    ctx.lineTo(14.6, 6.8);
+    ctx.quadraticCurveTo(18.2, 6.8, 18.2, 10.0);
     ctx.stroke();
   });
 }
@@ -637,39 +611,6 @@ export function drawIconCalendarCheck(
     ctx.moveTo(8.4, 15);
     ctx.lineTo(10.9, 17.4);
     ctx.lineTo(15.8, 12.6);
-    ctx.stroke();
-  });
-}
-
-export function drawIconGiftBox(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size = 20,
-  color = WX_INK
-): void {
-  withIcon24(ctx, cx, cy, size, color, () => {
-    ctx.fillStyle = '#FFDF9E';
-    roundRectPath(ctx, 4, 10, 16, 10.6, 2.5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#F26B5B';
-    roundRectPath(ctx, 2.8, 7, 18.4, 3.6, 1.4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = '#D94534';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(12, 7.2);
-    ctx.lineTo(12, 20.4);
-    ctx.stroke();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.fillStyle = '#FF9278';
-    ctx.beginPath();
-    ctx.ellipse(9.2, 5.8, 2.6, 1.5, -0.35, 0, Math.PI * 2);
-    ctx.ellipse(14.8, 5.8, 2.6, 1.5, 0.35, 0, Math.PI * 2);
-    ctx.fill();
     ctx.stroke();
   });
 }

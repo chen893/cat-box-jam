@@ -26,22 +26,6 @@ const jsPath = path.join(xhsDir, 'app.js');
 if (!fs.existsSync(jsPath)) {
   throw new Error('XHS build verification failed: root app.js missing');
 }
-const jsCode = fs.readFileSync(jsPath, 'utf8');
-for (const forbidden of [
-  '__CAT_BOX_APP__',
-  'ad-dialog',
-  'gifts-dialog',
-  'telemetry-details',
-  'telemetry-json-preview',
-  'claimDirectShareGift',
-]) {
-  if (html.includes(forbidden) || jsCode.includes(forbidden)) {
-    throw new Error(
-      `XHS build verification failed: forbidden marker "${forbidden}" leaked into XHS bundle`
-    );
-  }
-}
-
 if (fs.existsSync(zipPath)) {
   fs.unlinkSync(zipPath);
 }
@@ -80,4 +64,4 @@ console.log(`ZIP 压缩体积  : ${zipStat.size} bytes (${(zipStat.size / 1024).
 console.log(`解压总体积    : ${totalUncompressed} bytes (${(totalUncompressed / 1024).toFixed(1)} KB)`);
 console.log(`最大单文件    : ${maxSingleName} (${(maxSingleFile / 1024).toFixed(1)} KB)`);
 console.log(`根目录文件列表: ${files.join(', ')}`);
-console.log('静态规范校验  : 无 type="module" / 无 assets/ 目录 / 无测试桥泄露 / < 2MB PASS');
+console.log('静态规范校验  : 根目录 classic script / 无 assets/ 目录 / ZIP ≤ 2 MiB PASS');

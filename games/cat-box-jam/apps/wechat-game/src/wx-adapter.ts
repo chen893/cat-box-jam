@@ -11,7 +11,6 @@ import type {
   BoardCanvasHost,
   CanvasLike,
   CatPolaroidCardInput,
-  LoungeChonkLevel,
   ReceiptPosterInput,
 } from '@cat-box-jam/render';
 import type { EnteredPlopItem, StorageAdapter } from '@cat-box-jam/session';
@@ -38,8 +37,11 @@ function isWxStorageNotFoundError(err: unknown): boolean {
 export class WxStorageAdapter implements StorageAdapter {
   private readonly api: WxGameGlobal;
 
+  readonly writeScope: object;
+
   constructor(api: WxGameGlobal) {
     this.api = api;
+    this.writeScope = api;
   }
 
   getItem(key: string): Promise<string | null> {
@@ -47,7 +49,10 @@ export class WxStorageAdapter implements StorageAdapter {
       try {
         this.api.getStorage({
           key,
-          success: (res) => resolve(typeof res?.data === 'string' ? res.data : null),
+          success: (res) => {
+            if (typeof res?.data === 'string') resolve(res.data);
+            else reject(new Error('wx_storage_invalid_data'));
+          },
           fail: (err) => {
             if (isWxStorageNotFoundError(err)) {
               resolve(null);
@@ -63,17 +68,13 @@ export class WxStorageAdapter implements StorageAdapter {
   }
 
   setItem(key: string, value: string): Promise<void> {
-    return new Promise((resolve) => {
-      try {
-        this.api.setStorage({
-          key,
-          data: value,
-          success: () => resolve(),
-          fail: () => resolve(),
-        });
-      } catch {
-        resolve();
-      }
+    return new Promise((resolve, reject) => {
+      this.api.setStorage({
+        key,
+        data: value,
+        success: resolve,
+        fail: (err) => reject(err instanceof Error ? err : new Error('wx_storage_write_failed')),
+      });
     });
   }
 }
@@ -147,7 +148,7 @@ export function createWxBoardHost(
   return {
     getLogicalSize: () => ({
       width: metrics.windowWidth,
-      height: Math.max(320, metrics.windowHeight - boardOffsetY - bottomReservedPx),
+      height: Math.max(1, metrics.windowHeight - boardOffsetY - bottomReservedPx),
     }),
     getDevicePixelRatio: () => metrics.pixelRatio,
     clientToCanvasLogical: (clientX: number, clientY: number) => ({
@@ -307,27 +308,6 @@ export class WxRewardedVideoManager {
       }
     });
   }
-}
-
-const rewardedVideoManagers = new WeakMap<WxGameGlobal, WxRewardedVideoManager>();
-
-function getDefaultRewardedVideoManager(api: WxGameGlobal): WxRewardedVideoManager {
-  let manager = rewardedVideoManagers.get(api);
-  if (!manager) {
-    manager = new WxRewardedVideoManager(api);
-    rewardedVideoManagers.set(api, manager);
-  }
-  return manager;
-}
-
-/**
- * 微信小游戏激励视频封装（复用管理器单例、防重入、仅在 onClose 且 res.isEnded === true 时返回 ended: true）
- */
-export function showWxRewardedVideo(
-  api: WxGameGlobal,
-  adUnitId: string
-): Promise<WxRewardedVideoResult> {
-  return getDefaultRewardedVideoManager(api).show(adUnitId);
 }
 
 /**
@@ -672,8 +652,32 @@ export class WxMinimalSoundBridge {
     const nowMs = Date.now();
     if (nowMs - this.lastToneMs < 80) return;
     this.lastToneMs = nowMs;
+    this.scheduleTone(startFreq, endFreq, durationSec, gainPeak);
+  }
+
+  playDeadEndSigh(): void {
+    this.scheduleTone(244, 84, 0.32, 0.12);
+  }
+
+  playVictoryFanfare(): void {
+    for (const [index, frequency] of [523.25, 659.25, 783.99, 1046.5].entries()) {
+      this.scheduleTone(frequency, frequency, index === 3 ? 0.28 : 0.16, 0.11, index * 0.095);
+    }
+  }
+
+  private scheduleTone(
+    startFreq: number,
+    endFreq: number,
+    durationSec: number,
+    gainPeak: number,
+    delaySec = 0
+  ): void {
+    if (
+      this.muted || this.hidden || this.disposed ||
+      !this.ctx?.createOscillator || !this.ctx.createGain
+    ) return;
     try {
-      const now = this.ctx.currentTime;
+      const now = this.ctx.currentTime + delaySec;
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'triangle';
@@ -1159,7 +1163,7 @@ export class WxMediaAudioBridge {
     return this.playOneShot('media/sfx_pet_nuzzle.mp3', 0.46, 1.0, true, 240);
   }
 
-  playHappyMeow(chonk: LoungeChonkLevel = 'normal'): void {
+  playHappyMeow(): void {
     if (!this.canPlayAudio()) return;
     const now = Date.now();
     if (now - this.lastVocalMs < 420) return;
@@ -1172,9 +1176,6 @@ export class WxMediaAudioBridge {
     try {
       if (this.playingSfx.has(c) || c.paused === false) {
         c.stop();
-      }
-      if (typeof c.playbackRate === 'number') {
-        c.playbackRate = chonk === 'slim' ? 1.07 : chonk === 'chonk' ? 0.92 : 1.0;
       }
       this.playingSfx.add(c);
       c.play();

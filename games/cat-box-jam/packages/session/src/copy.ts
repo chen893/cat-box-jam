@@ -1,12 +1,11 @@
 /**
- * 跨端共享玩家可见文案表（H5 Web / 小红书 / 微信小游戏统一读取，消除多壳叫法漂移与后台报错腔）
+ * 跨端共享玩家可见文案表（H5 Web / 小红书 / 微信小游戏统一读取，短句克制、零术语）
  */
 export const GAME_COPY = {
   gameTitle: '猫猫钻纸箱',
 
-  // 模式与导航（统一称呼，禁止同端出现多种叫法）
+  // 模式与导航
   dailyModeName: '今日残局',
-  dailyModeShort: '残局',
   navLevels: '选关',
   navDaily: '残局',
   navContainers: '容器',
@@ -19,34 +18,33 @@ export const GAME_COPY = {
   modalArchiveTitle: '猫箱档案',
   modalVictoryTitle: '封箱发车！',
   modalReceiptTitle: '猫快递面单',
-  modalPolaroidTitle: '猫猫拍立得',
-  modalDeadEndTitle: '猫垫挤爆啦！',
+  modalDeadEndTitle: '打包台堵住啦',
 
-  // 局内操作与短提示（<= 12 字口语）
+  // 局内操作与短提示（<= 10 字口语）
   propUndo: '撤回',
-  propEvacuate: '腾位',
+  propUndoBox: '退回换箱',
   propHint: '提示',
-  toastUndoLimit: '本关撤回用完啦',
   toastUndoEmpty: '还没走过步哦',
-  toastEvacuateLimit: '本关腾位用完啦',
-  toastEvacuateEmpty: '猫垫现在是空的',
-  toastHintNone: '这局先试试重开吧',
+  toastDocksFull: '先装满一个空出位置',
+  toastNeedBox: (breedName: string) => `先点顶部${breedName}箱`,
+  toastHintNone: '这步走死啦，点撤回换箱',
+  toastHintBudget: '再试试点半满箱看挡路猫',
   toastDailyQuotaEmpty: '今天免费次数用完啦',
   toastActionUnavailable: '现在用不了这个道具',
-  toastSixthSlotUnavailable: '第 6 格还不能开哦',
-  toastRestartConfirm: '再点一次重开本关',
-  toastRestartStreakWarn: (streak: number) => `再点重开会断 ${streak} 连胜`,
+  toastRestartConfirm: '再点一次重来本关',
+  toastRestartStreakWarn: (streak: number) => `再点重来会断 ${streak} 连胜`,
   toastSwitchLevelStreakWarn: (streak: number) => `切关会断 ${streak} 连胜，再点确认`,
 
-  // 复活与失败弹窗
+  // 堵车与救场弹窗
+  deadEndRewindBox: '退回选箱前',
   deadEndRetry: '重玩本关',
   deadEndRetryStreak: (streak: number) => `断 ${streak} 连胜重玩`,
-  deadEndShareHelp: '喊好友帮忙',
-  deadEndNoReviveLimit: '本关救场用完啦，重来一把吧',
-  deadEndNoQuota: '今天免费救场用完啦，重来一把吧',
-  deadEndUnsolvable: '这局救不了啦，重来一把吧',
-  deadEndReviveFailed: '这招行不通，换个法子或重开吧',
-  deadEndStreakHint: (streak: number) => `救场可保住 ${streak} 连胜`,
+  deadEndShareHelp: '邀请好友试这关',
+  deadEndNoReviveLimit: '退回换个箱子试试吧',
+  deadEndNoQuota: '今天免费次数用完啦，可免费退回换箱',
+  deadEndUnsolvable: '可免费退回选箱前，换个顺序试试',
+  deadEndReviveFailed: '这招行不通，免费退回换箱吧',
+  deadEndStreakHint: (streak: number) => `救场或退回可保住 ${streak} 连胜`,
 
   // 胜利与分享
   victoryShareReceipt: '晒面单',
@@ -55,8 +53,6 @@ export const GAME_COPY = {
   victoryReturnMain: '回主线',
   victoryReturnMine: '回我的关卡',
   victoryAllClearNext: '玩今日残局',
-  victoryCopyChallenge: '复制挑战',
-  victorySaveReceipt: '保存面单',
   wxShareReceiptBtn: '分享面单',
   wxSaveReceiptBtn: '保存相册',
   victoryCopyChallengeOk: '已复制，发给好友试试这关',

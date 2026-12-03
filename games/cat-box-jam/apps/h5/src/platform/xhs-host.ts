@@ -1,6 +1,5 @@
 import {
   GAME_COPY,
-  MemoryStorageAdapter,
   XHS_PLATFORM_POLICY,
   type StorageAdapter,
 } from '@cat-box-jam/session';
@@ -26,12 +25,6 @@ interface XhsMiniToolBridge {
   saveImageToPhotosAlbum?: (opts: {
     filePath?: string;
     base64?: string;
-    success?: () => void;
-    fail?: (err: unknown) => void;
-  }) => void;
-  postNote?: (opts: {
-    title?: string;
-    images?: string[];
     success?: () => void;
     fail?: (err: unknown) => void;
   }) => void;
@@ -71,28 +64,34 @@ function isStorageNotFoundError(err: unknown): boolean {
  * 且读档发生非“键不存在”的容器 fail 时抛出异常，交由 session 开启写保护防止覆盖已有存档。
  */
 class XhsContainerStorageAdapter implements StorageAdapter {
-  private readonly volatileFallback = new MemoryStorageAdapter();
+  readonly writeScope: object = typeof window === 'undefined' ? this : window;
+  private firstRead = true;
 
   async getItem(key: string): Promise<string | null> {
-    const bridge = getXhsBridge();
-    if (!bridge || typeof bridge.getStorage !== 'function') {
-      return this.volatileFallback.getItem(key);
+    let bridge = getXhsBridge();
+    if (this.firstRead) {
+      this.firstRead = false;
+      const deadline = Date.now() + 1000;
+      while ((!bridge?.getStorage || !bridge.setStorage) && Date.now() < deadline) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 50));
+        bridge = getXhsBridge();
+      }
     }
+    if (!bridge?.getStorage || !bridge.setStorage) {
+      throw new Error('xhs_storage_unavailable');
+    }
+    const getStorage = bridge.getStorage.bind(bridge);
     return new Promise<string | null>((resolve, reject) => {
       try {
-        bridge.getStorage!({
+        getStorage({
           key,
           success: (res) => {
-            if (typeof res?.data === 'string') {
-              resolve(res.data);
-            } else if (res?.data !== undefined && res?.data !== null) {
-              try {
-                resolve(JSON.stringify(res.data));
-              } catch {
-                reject(new Error('xhs_storage_serialize_failed'));
-              }
-            } else {
+            if (res?.data === '' || res?.data === null) {
               resolve(null);
+            } else if (typeof res?.data === 'string') {
+              resolve(res.data);
+            } else {
+              reject(new Error('xhs_storage_invalid_data'));
             }
           },
           fail: (err) => {
@@ -111,21 +110,15 @@ class XhsContainerStorageAdapter implements StorageAdapter {
 
   async setItem(key: string, value: string): Promise<void> {
     const bridge = getXhsBridge();
-    if (!bridge || typeof bridge.setStorage !== 'function') {
-      await this.volatileFallback.setItem(key, value);
-      return;
-    }
-    await new Promise<void>((resolve) => {
-      try {
-        bridge.setStorage!({
-          key,
-          data: value,
-          success: () => resolve(),
-          fail: () => resolve(),
-        });
-      } catch {
-        resolve();
-      }
+    if (!bridge?.setStorage) throw new Error('xhs_storage_unavailable');
+    const setStorage = bridge.setStorage.bind(bridge);
+    await new Promise<void>((resolve, reject) => {
+      setStorage({
+        key,
+        data: value,
+        success: resolve,
+        fail: (err) => reject(err instanceof Error ? err : new Error('xhs_storage_write_failed')),
+      });
     });
   }
 }
@@ -181,24 +174,6 @@ export function createXhsPlatformHost(): H5PlatformHost {
             ok: false,
             message: GAME_COPY.saveNoPermission,
           });
-        }
-      });
-    },
-    async shareNoteVoluntarily(dataUrl: string, title: string): Promise<boolean> {
-      const bridge = getXhsBridge();
-      if (!bridge || typeof bridge.postNote !== 'function') {
-        return false;
-      }
-      return new Promise<boolean>((resolve) => {
-        try {
-          bridge.postNote!({
-            title,
-            images: [dataUrl],
-            success: () => resolve(true),
-            fail: () => resolve(false),
-          });
-        } catch {
-          resolve(false);
         }
       });
     },

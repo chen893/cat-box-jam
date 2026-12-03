@@ -16,8 +16,6 @@ export const RECEIPT_HEIGHT = 960;
 
 export interface ReceiptPosterInput {
   level: LevelDefinition;
-  moveCount: number;
-  attemptCount: number;
   revivesUsed: number;
   containerSkin: ContainerSkinId;
   completedDateText: string;
@@ -67,7 +65,7 @@ export function resolveStampBadge(input: ReceiptPosterInput): {
     return { title: '一气呵成', subtitle: '顺滑封箱' };
   }
   if (input.revivesUsed > 0) {
-    return { title: '险些满垫', subtitle: '救场过关' };
+    return { title: '扩台破局', subtitle: '救场过关' };
   }
   return { title: '顺利封箱', subtitle: '全部装箱' };
 }
@@ -326,9 +324,7 @@ export function drawCatExpressReceipt(
   // === 段 2：核心战绩主舞台 + 双印章共存（140..398） ===
   const skinSpec =
     CONTAINER_SKINS.find((s) => s.id === input.containerSkin) ?? CONTAINER_SKINS[0]!;
-  const totalCats =
-    input.level.cats.length +
-    input.level.tunnels.reduce((acc, t) => acc + t.queue.length, 0);
+  const totalCats = input.level.cats.length;
   const resolvedStampCatId = input.stampCatId ?? input.featuredCatId;
   const lvBadge =
     input.level.levelNumber > 0 ? `第 ${input.level.levelNumber} 关` : '今日残局';
@@ -567,8 +563,6 @@ export function drawCatExpressReceipt(
       bodyWidthPx: 38,
       timeSec: 0,
       phaseSeed: idx,
-      sleeping: false,
-      paperBag: false,
       airplaneEarsAmount: 0,
       stretchScaleX: 1,
       buttWiggleOffsetPx: 0,

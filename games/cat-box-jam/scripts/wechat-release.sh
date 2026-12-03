@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 微信小游戏发布流水线（《猫猫钻纸箱》）
-# 用法见 scripts/README-wechat-release.md
+# 提审流程见 docs/release/wechat-launch-kit.md
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CLI="${WX_DEVTOOLS_CLI:-$HOME/Applications/wechatwebdevtools.app/Contents/MacOS/cli}"
+CLI="${WX_DEVTOOLS_CLI:-/Applications/wechatwebdevtools.app/Contents/MacOS/cli}"
 PROJECT="$REPO_ROOT/dist/wechat-game"
 VERSION="${VERSION:-0.2.0}"
 
@@ -18,10 +18,12 @@ require_cli() {
 require_login() {
   require_cli
   local out
-  out="$("$CLI" islogin 2>&1 | tail -3)"
-  if [[ "$out" != *'"login":true'* ]]; then
-    die "开发者工具未登录。请打开 IDE 用手机微信扫码登录后重试。\n当前返回：$out"
+  if ! out="$("$CLI" islogin </dev/null 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    die "无法检查登录状态。请确认开发者工具的安全设置已开启服务端口。"
   fi
+  [[ "$out" =~ \"login\"[[:space:]]*:[[:space:]]*true ]] \
+    || die "开发者工具未登录。请在开发者工具中用手机微信扫码登录后重试。"
 }
 
 cmd="${1:-help}"
@@ -29,11 +31,15 @@ cmd="${1:-help}"
 case "$cmd" in
   doctor)
     info 1 "检查环境"
-    [[ -x "$CLI" ]] && echo "  CLI: $CLI" || echo "  CLI: 未安装"
-    "$CLI" islogin 2>&1 | grep -o '{"login":[a-z]*}' || true
-    [[ -f "$PROJECT/project.config.json" ]] \
-      && echo "  appid: $(grep -o '"appid": *"[^"]*"' "$PROJECT/project.config.json")" \
-      || echo "  产物: 未构建"
+    require_cli
+    printf '  CLI: %s\n' "$CLI"
+    if [[ -f "$PROJECT/project.config.json" ]]; then
+      grep -o '"appid": *"[^"]*"' "$PROJECT/project.config.json"
+    else
+      echo "  产物: 未构建"
+    fi
+    require_login
+    echo "  开发者工具已登录"
     ;;
 
   build)
@@ -83,7 +89,7 @@ case "$cmd" in
   WX_APPID           小游戏 AppID（build 必填）
   VERSION            上传版本号，默认 0.2.0
   DESC               上传备注
-  WX_DEVTOOLS_CLI    CLI 路径，默认 ~/Applications/wechatwebdevtools.app/Contents/MacOS/cli
+  WX_DEVTOOLS_CLI    CLI 路径，默认 /Applications/wechatwebdevtools.app/Contents/MacOS/cli
 EOF
     ;;
 esac

@@ -98,7 +98,7 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
       'navContainers',
       'navPetRoom',
       'propUndo',
-      'propEvacuate',
+      'propUndoBox',
       'propHint',
     ] as const) {
       expect(GAME_COPY[shortKey].length).toBeLessThanOrEqual(4);
@@ -128,15 +128,28 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
     }
   });
 
-  it('每日残局防连重门禁：连续 12 天生成 12 个互不重复盘面', () => {
-    const signatures = new Set<string>();
-    for (let day = 1; day <= 12; day++) {
-      const seed = `2026-12-${String(day).padStart(2, '0')}`;
-      const lv = getDailyLevel(seed);
-      const sig = `${lv.cols}x${lv.rows}:${lv.cats.map((c) => `${c.color}${c.head.x}${c.head.y}`).join(',')}`;
-      signatures.add(sig);
+  it('日期跨月、跨年和跨闰日时，每 12 天使用同一组 12 个不同的盘面', () => {
+    const period = 12;
+    for (const startDate of ['2026-11-14', '2026-12-19', '2028-02-18']) {
+      const date = new Date(`${startDate}T00:00:00.000Z`);
+      const signatures: string[] = [];
+      for (let offset = 0; offset < period * 3; offset++) {
+        const seed = date.toISOString().slice(0, 10);
+        const { cols, rows, cats, boxes } = getDailyLevel(seed);
+        signatures.push(JSON.stringify({
+          cols,
+          rows,
+          cats: cats.map(({ color, length, direction, head, timid }) =>
+            [color, length, direction, head.x, head.y, Boolean(timid)].join(',')
+          ).sort(),
+          boxes: boxes.map(({ color, capacity }) => [color, capacity]),
+        }));
+        date.setUTCDate(date.getUTCDate() + 1);
+      }
+      expect(new Set(signatures.slice(0, period)).size).toBe(period);
+      expect(signatures.slice(period)).toEqual(signatures.slice(0, period * 2));
     }
-    expect(signatures.size).toBe(12);
+    expect(() => getDailyLevel('2027-02-29')).toThrow(RangeError);
   });
 
   it('防刷防扣空门禁：重玩旧关 fishTreatsEarned===null、满心猫拒扣鱼干、死局刷新不洗白连胜', async () => {
@@ -147,67 +160,66 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
     });
     await session.init();
 
+    const playMoves = (s: GameSessionController, tBase: number) => {
+      const moves = s.getWinningMoves();
+      for (let i = 0; i < moves.length; i++) {
+        const mv = moves[i]!;
+        if (mv.type === 'box') s.openCandidateBox(mv.candidateIndex, tBase + i * 20);
+        else s.tapCatDirect(mv.catId, tBase + i * 20);
+      }
+    };
+
     // 1) 首通 Lv.1 实得 > 0，重刷 Lv.1 必须返回 null（禁止渲染 +0）
-    for (const id of session.getWinningMoveCatIds()) {
-      session.tapCatDirect(id, 1000);
-    }
+    playMoves(session, 1000);
     expect(session.getLastVictorySnapshot()?.fishTreatsEarned).toBeGreaterThan(0);
 
     session.loadMainLevel(1);
-    for (const id of session.getWinningMoveCatIds()) {
-      session.tapCatDirect(id, 2000);
-    }
+    playMoves(session, 2000);
     expect(session.getLastVictorySnapshot()?.fishTreatsEarned).toBeNull();
 
     // 2) 满心猫拒扣小鱼干（先给足小鱼干再喂满大橘）
     session.loadMainLevel(2);
-    for (const id of session.getWinningMoveCatIds()) {
-      session.tapCatDirect(id, 3000);
-    }
+    playMoves(session, 3000);
     session.loadMainLevel(3);
-    for (const id of session.getWinningMoveCatIds()) {
-      session.tapCatDirect(id, 4000);
-    }
+    playMoves(session, 4000);
     const req = getCatHeartsRequired('orange_tabby');
     for (let i = 0; i < req; i++) {
-      expect(session.feedCatWithFishTreat('orange_tabby').consumed).toBe(true);
+      expect((await session.feedCatWithFishTreat('orange_tabby')).consumed).toBe(true);
     }
     const beforeExtraFeed = session.getFishTreats();
     expect(beforeExtraFeed).toBeGreaterThan(0);
-    const overFeed = session.feedCatWithFishTreat('orange_tabby');
+    const overFeed = await session.feedCatWithFishTreat('orange_tabby');
     expect(overFeed.consumed).toBe(false);
     expect(overFeed.reason).toBe('already_maxed');
     expect(session.getFishTreats()).toBe(beforeExtraFeed);
 
     // 3) 死局刷新恢复：在前沿关 Lv.4 触发死局后落盘，重载实例必须恢复 status === 'lost' 而非洗白重开
     session.loadMainLevel(4, { preserveStreak: true });
-    for (let step = 0; step < 50; step++) {
+    for (let step = 0; step < 30; step++) {
       const st = session.getState();
       if (st.status !== 'playing') break;
-      const activeColor = st.boxes[st.activeBoxIndex]?.color;
-      const ordered = [
-        ...st.cats.filter((c) => !c.sleeping && !c.taped && c.color !== activeColor),
-        ...st.cats.filter((c) => !c.sleeping && !c.taped && c.color === activeColor),
-      ];
+      if (st.docks.length < st.maxDocks && st.candidates.length > 0) {
+        session.openCandidateBox(st.candidates.length - 1, 5000 + step * 50);
+        continue;
+      }
       let moved = false;
-      for (const c of ordered) {
+      for (const c of st.cats) {
         const res = session.tapCatDirect(c.id, 5000 + step * 50);
-        if (!res.ignored && res.events.some((e) => e.type === 'cat_slid_out')) {
+        if (!res.ignored && res.events.some((e) => e.type === 'cat_entered_box')) {
           moved = true;
           break;
         }
       }
       if (!moved) break;
     }
-    if (session.getState().status === 'lost') {
-      await session.flushPersist();
-      const reloaded = new GameSessionController({
-        storage,
-        policy: WEB_PLATFORM_POLICY,
-      });
-      await reloaded.init();
-      expect(reloaded.getState().status).toBe('lost');
-      expect(reloaded.getPendingTerminalModal()?.kind).toBe('lost');
-    }
+    expect(session.getState().status).toBe('lost');
+    await session.flushPersist();
+    const reloaded = new GameSessionController({
+      storage,
+      policy: WEB_PLATFORM_POLICY,
+    });
+    await reloaded.init();
+    expect(reloaded.getState().status).toBe('lost');
+    expect(reloaded.getPendingTerminalModal()?.kind).toBe('lost');
   });
 });
