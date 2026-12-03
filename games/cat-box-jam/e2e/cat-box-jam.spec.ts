@@ -41,6 +41,7 @@ interface AppBridge {
   getCompletedLevelIds(): string[];
   getWinningMoves(): SolverMoveDto[];
   loadMainLevel(levelNumber: number): void;
+  startChallenge(token: string): { ok: boolean };
   getCheckInStatus(): {
     claimedDays: number[];
     nextDay: number | null;
@@ -290,7 +291,7 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     await page.locator('#btn-next-level').click();
     await expect(victoryDialog).toBeHidden();
     await expect(page.locator('#hud-level-title')).toHaveText('Lv.2');
-    await expect(page.locator('#hud-hint-badge')).toHaveText('1');
+    await expect(page.locator('#hud-hint-badge')).toHaveText('×1');
 
     // 点击提示 -> 仅给 1 步指引，走完该步后清零（并抓拍手动提示高质感效果与 Lv.2 二段「只剩 1 个空位」）
     await page.locator('#btn-replay-guide').click();
@@ -486,6 +487,12 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     // 每日残局 + 大屏 768x1024 呼吸区间距断言
     await page.locator('#btn-open-lounge').click();
     await page.locator('#btn-hub-daily').click();
+    await expect(page.locator('#hub-inline-toast')).toHaveText('通第 5 关解锁今日残局');
+    await expect(page.locator('#home-hub-view')).toBeVisible();
+    await page.evaluate(() => {
+      const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+      app.startChallenge('D20261130-play');
+    });
     await expect(page.locator('#hud-mode-badge')).toHaveText('残局');
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.waitForTimeout(180);

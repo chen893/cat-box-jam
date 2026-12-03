@@ -561,6 +561,238 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(chest5).toBe(true);
     expect(chest10).toBe(true);
     expect(solo.getWinStreak()).toBe(10);
-    expect(solo.getFishTreats()).toBe(13);
+    expect(solo.getOwnedHintCount()).toBe(2);
+    expect(solo.getFishTreats()).toBe(18);
+  });
+
+  it('提示与撤回角标清晰递增扣费：耗尽免费与每日额度后扣小鱼干，零鱼干时拒绝且撤回不复活免费提示', async () => {
+    const storage = new MemoryStorageAdapter();
+    const policy = { ...WEB_PLATFORM_POLICY, dailyFreeReviveQuota: 2 };
+    const session = new GameSessionController({
+      storage,
+      policy,
+      nowDate: () => new Date(2026, 11, 2),
+    });
+    await session.init();
+
+    playToWin(session, 1000);
+    await session.feedCatWithFishTreat('orange_tabby');
+    expect(session.getFishTreats()).toBe(1);
+
+    session.loadMainLevel(2, { preserveStreak: true });
+    expect(session.getPropAccessBadge('hint').text).toBe('×1');
+    expect(session.getPropAccessBadge('undo').text).toBe('免2');
+    expect(session.getPropAccessBadge('swap').text).toBe('免1');
+
+    const h1 = await session.usePropWithAllowanceOrCost('hint', 2000);
+    expect(h1.applied).toBe(true);
+    expect(h1.costKind).toBe('free');
+    playMove(session, session.getWinningMoves()[0]!, 2100);
+    expect(session.computeTutorialGuide()).toBeNull();
+    expect(session.getPropAccessBadge('hint').text).toBe('免2');
+
+    const u1 = await session.usePropWithAllowanceOrCost('undo', 2200);
+    expect(u1.applied).toBe(true);
+    expect(u1.costKind).toBe('free');
+    expect(session.getPropAccessBadge('undo').text).toBe('免1');
+    expect(session.computeTutorialGuide()).toBeNull();
+
+    const h2 = await session.usePropWithAllowanceOrCost('hint', 2300);
+    expect(h2.costKind).toBe('daily_quota');
+    playMove(session, session.getWinningMoves()[0]!, 2400);
+    expect(session.getPropAccessBadge('hint').text).toBe('免1');
+
+    const h3 = await session.usePropWithAllowanceOrCost('hint', 2500);
+    expect(h3.costKind).toBe('daily_quota');
+    playMove(session, session.getWinningMoves()[0]!, 2600);
+    expect(session.getPropAccessBadge('hint').text).toBe('1鱼干');
+
+    const h4 = await session.usePropWithAllowanceOrCost('hint', 2700);
+    expect(h4.applied).toBe(true);
+    expect(h4.costKind).toBe('fish');
+    expect(session.getFishTreats()).toBe(0);
+    playMove(session, session.getWinningMoves()[0]!, 2800);
+    expect(session.getPropAccessBadge('hint').text).toBe('鱼干不足');
+    expect(session.getPropAccessBadge('hint').text).not.toBe('已满');
+
+    const h5 = await session.usePropWithAllowanceOrCost('hint', 2900);
+    expect(h5.applied).toBe(false);
+    expect(h5.reason).toBe('no_treats');
+    expect(session.computeTutorialGuide()).toBeNull();
+  });
+
+  it('诚实通关评价：零辅助「一气呵成」、1-2 次辅助「稳扎稳打」、>=3 次辅助或死局退回「顺利封箱」', async () => {
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WEB_PLATFORM_POLICY,
+    });
+    await session.init();
+
+    const cleanWin = playToWin(session, 1000)!;
+    expect(cleanWin.victorySnapshot?.ratingTitle).toBe('一气呵成');
+    expect(resolveStampBadge(cleanWin.victorySnapshot!.receipt).title).toBe('一气呵成');
+
+    session.loadMainLevel(2, { preserveStreak: true });
+    expect(session.requestFreeManualGuide().granted).toBe(true);
+    playMove(session, session.getWinningMoves()[0]!, 2000);
+    session.undoLastStep(2050);
+    const twoHelpsWin = playToWin(session, 2100)!;
+    expect(twoHelpsWin.victorySnapshot?.ratingTitle).toBe('稳扎稳打');
+    expect(resolveStampBadge(twoHelpsWin.victorySnapshot!.receipt).title).toBe('稳扎稳打');
+
+    session.loadMainLevel(3, { preserveStreak: true });
+    expect(session.requestFreeManualGuide().granted).toBe(true);
+    playMove(session, session.getWinningMoves()[0]!, 3000);
+    session.undoLastStep(3050);
+    playMove(session, session.getWinningMoves()[0]!, 3100);
+    session.undoToBeforeLastBox(3150);
+    const threeHelpsWin = playToWin(session, 3200)!;
+    expect(threeHelpsWin.victorySnapshot?.ratingTitle).toBe('顺利封箱');
+    expect(resolveStampBadge(threeHelpsWin.victorySnapshot!.receipt).title).toBe('顺利封箱');
+
+    session.loadMainLevel(4);
+    expect(forceDeadEnd(session, 4000)).toBe(true);
+    session.undoToBeforeLastBox(4500);
+    const deadlockRewindWin = playToWin(session, 4600)!;
+    expect(deadlockRewindWin.victorySnapshot?.ratingTitle).toBe('顺利封箱');
+    expect(resolveStampBadge(deadlockRewindWin.victorySnapshot!.receipt).title).toBe('顺利封箱');
+  });
+
+  it('主页主按钮永不被残局或挑战劫持，今日残局满 5 关解锁且跨模式保留进度', async () => {
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WEB_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, 3),
+    });
+    await session.init();
+
+    expect(session.isDailyUnlocked()).toBe(false);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.1');
+
+    playToWin(session, 1000);
+    expect(session.getCompletedMainCount()).toBe(1);
+    expect(session.isDailyUnlocked()).toBe(false);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.2');
+
+    session.advanceAfterVictory();
+    playMove(session, session.getWinningMoves()[0]!, 1500);
+    expect(session.getState().moveCount).toBe(1);
+    expect(session.getHomePrimaryCtaLabel()).toBe('继续第 2 关');
+
+    session.loadDailyEndgame('2026-12-03');
+    expect(session.isDaily()).toBe(true);
+    expect(session.getHomeMainLevelNumber()).toBe(2);
+    expect(core.getLevelChapter(session.getHomeMainLevelNumber()).id).toBe(1);
+    expect(session.getHomePrimaryCtaLabel()).toBe('继续第 2 关');
+
+    const challengeParsed = session.startChallengeFromToken('L25-play');
+    expect(challengeParsed.ok).toBe(true);
+    expect(session.getHomeMainLevelNumber()).toBe(2);
+    expect(core.getLevelChapter(session.getHomeMainLevelNumber()).id).toBe(1);
+    expect(session.getHomePrimaryCtaLabel()).toBe('继续第 2 关');
+
+    const resumedLv = session.resumeOrStartMainCampaign();
+    expect(resumedLv.levelNumber).toBe(2);
+    expect(session.isDaily()).toBe(false);
+    expect(session.getActiveChallenge()).toBeNull();
+    expect(session.getState().moveCount).toBe(1);
+
+    playToWin(session, 2000);
+    for (const lvNum of [3, 4]) {
+      session.loadMainLevel(lvNum, { preserveStreak: true });
+      playToWin(session, lvNum * 1000);
+      expect(session.isDailyUnlocked()).toBe(false);
+    }
+
+    session.loadMainLevel(5, { preserveStreak: true });
+    playToWin(session, 5000);
+    expect(session.getCompletedMainCount()).toBe(5);
+    expect(session.isDailyUnlocked()).toBe(true);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.6');
+
+    session.loadDailyEndgame('2026-12-03');
+    playMove(session, session.getWinningMoves()[0]!, 6000);
+    expect(session.getState().moveCount).toBe(1);
+    expect(session.getDailyHubStatus('2026-12-03').inProgressToday).toBe(true);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.6');
+
+    session.resumeOrStartMainCampaign();
+    expect(session.getLevel().levelNumber).toBe(6);
+    expect(session.getDailyHubStatus('2026-12-03').inProgressToday).toBe(true);
+
+    session.loadDailyEndgame('2026-12-03');
+    expect(session.isDaily()).toBe(true);
+    expect(session.getState().moveCount).toBe(1);
+  });
+
+  it('第 1 章 Lv.7 首遇掉头提示、加急关零救场赏金、5 关礼盒 3 鱼干+提示与撸猫顺毛 3 次升 1 心', async () => {
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WEB_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, 3),
+    });
+    await session.init();
+
+    session.loadMainLevel(7);
+    expect(session.getLevel().cats.some((c) => Boolean(c.timid))).toBe(true);
+    expect(session.getActiveMechanicHint()).toEqual({
+      kind: 'timid',
+      text: '有猫路过会掉头',
+    });
+
+    session.loadMainLevel(4);
+    expect(session.getActiveMechanicHint()).toEqual({
+      kind: 'crux',
+      text: '加急单 · 零救场通关额外 +1 鱼干',
+    });
+    expect(forceDeadEnd(session, 1000)).toBe(true);
+    session.undoToBeforeLastBox(1100);
+    const rescuedCruxWin = playToWin(session, 1200)!;
+    expect(rescuedCruxWin.victorySnapshot?.cruxBonusEarned).toBe(0);
+    expect(rescuedCruxWin.victorySnapshot?.fishTreatsEarned).toBe(1);
+
+    session.loadMainLevel(4, { preserveStreak: true });
+    const cleanCruxReplay = playToWin(session, 2000)!;
+    expect(cleanCruxReplay.victorySnapshot?.cruxBonusEarned).toBe(1);
+    expect(cleanCruxReplay.victorySnapshot?.fishTreatsEarned).toBe(1);
+
+    for (const lvNum of [1, 2, 3, 5]) {
+      session.loadMainLevel(lvNum, { preserveStreak: true });
+      const winOut = playToWin(session, 3000 + lvNum * 500)!;
+      if (lvNum === 5) {
+        expect(winOut.victorySnapshot?.claimedMilestoneChest?.fishTreats).toBe(3);
+        expect(winOut.victorySnapshot?.claimedMilestoneChest?.bonusHints).toBe(1);
+      }
+    }
+    expect(session.getOwnedHintCount()).toBe(1);
+
+    const s1 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s1.recorded).toBe(true);
+    expect(s1.heartGranted).toBe(false);
+    expect(s1.heartStatus.strokeCount).toBe(1);
+    expect(s1.heartStatus.current).toBe(0);
+
+    const s2 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s2.heartStatus.strokeCount).toBe(2);
+    expect(s2.heartStatus.current).toBe(0);
+
+    const s3 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s3.heartGranted).toBe(true);
+    expect(s3.heartStatus.strokeBondEarned).toBe(true);
+    expect(s3.heartStatus.current).toBe(1);
+
+    const s4 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s4.recorded).toBe(false);
+    expect(s4.heartStatus.current).toBe(1);
+
+    expect((await session.feedCatWithFishTreat('orange_tabby')).consumed).toBe(true);
+    const maxFeed = await session.feedCatWithFishTreat('orange_tabby');
+    expect(maxFeed.consumed).toBe(true);
+    expect(maxFeed.justMaxedHeart).toBe(true);
+    expect(maxFeed.heartStatus.maxed).toBe(true);
+
+    const overFeed = await session.feedCatWithFishTreat('orange_tabby');
+    expect(overFeed.consumed).toBe(false);
+    expect(overFeed.reason).toBe('already_maxed');
   });
 });

@@ -1,5 +1,10 @@
 import type { GridCell, ReviveOptionType } from './types.ts';
 
+export const MAX_TELEMETRY_RECORDS = 3;
+export const MAX_TELEMETRY_BLOCKED_TAPS = 4;
+export const MAX_TELEMETRY_DEAD_END_SEQS = 1;
+export const MAX_TELEMETRY_SEQ_STEPS = 10;
+
 export interface LevelAttemptTelemetry {
   levelId: string;
   attemptIndex: number;
@@ -20,14 +25,27 @@ export interface TelemetryStoreData {
 }
 
 function cloneTelemetryData(source: TelemetryStoreData): TelemetryStoreData {
+  const recentRecords = Array.isArray(source.records)
+    ? source.records.slice(-MAX_TELEMETRY_RECORDS)
+    : [];
   return {
-    schemaVersion: source.schemaVersion,
+    schemaVersion: 1,
     attemptsByLevel: { ...source.attemptsByLevel },
-    records: source.records.map((r) => ({
+    records: recentRecords.map((r) => ({
       ...r,
-      blockedTapCoords: r.blockedTapCoords.map((p) => ({ x: p.x, y: p.y })),
-      deadEndStepSequences: r.deadEndStepSequences.map((seq) => [...seq]),
-      revivesTriggered: [...r.revivesTriggered],
+      blockedTapCoords: Array.isArray(r.blockedTapCoords)
+        ? r.blockedTapCoords
+            .slice(-MAX_TELEMETRY_BLOCKED_TAPS)
+            .map((p) => ({ x: p.x, y: p.y }))
+        : [],
+      deadEndStepSequences: Array.isArray(r.deadEndStepSequences)
+        ? r.deadEndStepSequences
+            .slice(-MAX_TELEMETRY_DEAD_END_SEQS)
+            .map((seq) => (Array.isArray(seq) ? seq.slice(-MAX_TELEMETRY_SEQ_STEPS) : []))
+        : [],
+      revivesTriggered: Array.isArray(r.revivesTriggered)
+        ? r.revivesTriggered.slice(-4)
+        : [],
     })),
   };
 }
@@ -68,17 +86,13 @@ export class TelemetryRecorder {
     };
 
     this.data.records.push(record);
-    // 控制本地存储体积上限，保留最近 200 条完整诊断记录
-    if (this.data.records.length > 200) {
-      this.data.records.splice(0, this.data.records.length - 200);
+    if (this.data.records.length > MAX_TELEMETRY_RECORDS) {
+      this.data.records.splice(0, this.data.records.length - MAX_TELEMETRY_RECORDS);
     }
     this.activeAttempt = record;
     return record;
   }
 
-  /**
-   * 刷新恢复进行中的残局时，重新绑定最近一条同关卡 in_progress 记录，避免刷新后续步数与结算脱钩
-   */
   resumeAttempt(levelId: string, nowIso = new Date().toISOString()): LevelAttemptTelemetry {
     for (let i = this.data.records.length - 1; i >= 0; i--) {
       const rec = this.data.records[i]!;
@@ -92,7 +106,7 @@ export class TelemetryRecorder {
 
   recordBlockedTap(cell: GridCell): void {
     if (!this.activeAttempt) return;
-    if (this.activeAttempt.blockedTapCoords.length < 32) {
+    if (this.activeAttempt.blockedTapCoords.length < MAX_TELEMETRY_BLOCKED_TAPS) {
       this.activeAttempt.blockedTapCoords.push({ x: cell.x, y: cell.y });
     }
   }
@@ -104,12 +118,18 @@ export class TelemetryRecorder {
 
   recordDeadEnd(moveSequence: readonly string[]): void {
     if (!this.activeAttempt) return;
-    this.activeAttempt.deadEndStepSequences.push([...moveSequence]);
+    const seqs = this.activeAttempt.deadEndStepSequences;
+    if (seqs.length >= MAX_TELEMETRY_DEAD_END_SEQS) {
+      seqs.splice(0, seqs.length - MAX_TELEMETRY_DEAD_END_SEQS + 1);
+    }
+    seqs.push(moveSequence.slice(-MAX_TELEMETRY_SEQ_STEPS));
   }
 
   recordRevive(option: ReviveOptionType): void {
     if (!this.activeAttempt) return;
-    this.activeAttempt.revivesTriggered.push(option);
+    if (this.activeAttempt.revivesTriggered.length < 4) {
+      this.activeAttempt.revivesTriggered.push(option);
+    }
   }
 
   recordAdAbort(): void {
@@ -137,6 +157,6 @@ export class TelemetryRecorder {
   }
 
   exportJson(): string {
-    return JSON.stringify(this.data, null, 2);
+    return JSON.stringify(this.getData());
   }
 }

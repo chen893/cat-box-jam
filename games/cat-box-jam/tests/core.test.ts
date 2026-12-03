@@ -203,10 +203,12 @@ describe('2.0 核心玩法状态机（3 选 1 开箱 + 双打包台 + 零猫垫�
 });
 
 describe('三态求解器与全题库', () => {
-  it('60 主线 + 6 章节 + 12 每日残局全部诚实可解，Lv.21 引入胆小猫', () => {
+  it('60 主线 + 6 章节 + 12 每日残局全部诚实可解，第 1 章 Lv.7 前置引入胆小猫', () => {
     expect(MAIN_LEVELS.length).toBe(60);
     expect(LEVEL_CHAPTERS.length).toBe(6);
 
+    const lv7 = getMainLevel(7);
+    expect(lv7.cats.some((c) => Boolean(c.timid))).toBe(true);
     const lv21 = getMainLevel(21);
     expect(lv21.cats.some((c) => Boolean(c.timid))).toBe(true);
 
@@ -282,5 +284,27 @@ describe('广告门控、同盘面挑战码、容器解锁与诊断埋点', () =
     expect(parsed.records[0].blockedTapCoords).toEqual([{ x: 2, y: 3 }]);
     expect(parsed.records[0].adAbortsCount).toBe(1);
     expect(parsed.records[0].outcome).toBe('won');
+  });
+
+  it('200 局重度游玩后埋点快照体积稳定小于 4 KB 且保留累计尝试次数', () => {
+    const recorder = new TelemetryRecorder();
+    const longSeq = Array.from({ length: 30 }, (_, idx) => `cat:c-${idx + 1}`);
+    for (let run = 0; run < 200; run++) {
+      const levelId = `lv-${String((run % 60) + 1).padStart(2, '0')}`;
+      recorder.startAttempt(levelId, '2026-12-03T12:00:00.000Z');
+      for (let tap = 0; tap < 24; tap++) {
+        recorder.recordBlockedTap({ x: tap % 7, y: Math.floor(tap / 7) });
+      }
+      for (let dead = 0; dead < 4; dead++) {
+        recorder.recordDeadEnd(longSeq);
+      }
+      recorder.finishAttempt(run % 3 === 0 ? 'lost' : 'won', 26, '2026-12-03T12:02:00.000Z');
+    }
+
+    const data = recorder.getData();
+    const serialized = JSON.stringify(data);
+    expect(data.records.length).toBeLessThanOrEqual(5);
+    expect(serialized.length).toBeLessThan(4096);
+    expect(recorder.getAttemptCount('lv-01')).toBe(4);
   });
 });

@@ -26,7 +26,7 @@ const chapterBoxes = [
 ];
 
 const cruxLevels = new Set([4, 9, 14, 19, 20, 25, 30, 35, 40, 45, 50, 55, 59, 60]);
-const timidLevels = new Set([21, 22, 24, 26, 28, 34, 38, 41, 43, 45, 47, 49, 52, 54, 56, 58, 60]);
+const timidLevels = new Set([7, 10, 15, 18, 21, 22, 24, 26, 28, 34, 38, 41, 43, 45, 47, 49, 52, 54, 56, 58, 60]);
 
 export const MAIN_LEVEL_PLANS: readonly LevelPlan[] = chapterBoxes.flatMap((chapter, chapterIndex) =>
   chapter.map((boxes, index) => {

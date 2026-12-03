@@ -12,10 +12,15 @@ import {
   CAT_CARD_WIDTH,
   RECEIPT_HEIGHT,
   RECEIPT_WIDTH,
+  computeDockCapacityBadgeRect,
+  computeGuideFlowArc,
   drawCatContainerBox,
   drawCatExpressReceipt,
   drawCatPolaroidCard,
   PetCatRenderer,
+  rectsIntersect,
+  resolveNonOverlappingBubbleBox,
+  sampleQuadraticBezier,
   type BoardCanvasHost,
   type CanvasLike,
 } from '@cat-box-jam/render';
@@ -373,5 +378,136 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
 
     checkViewport(375, 667, 34);
     checkViewport(320, 568, 28);
+  });
+
+  it('顶栏候选箱槽位原地补位零横移：开箱与耗尽待取箱均不挤歪相邻槽位', () => {
+    const lv3 = MAIN_LEVELS[2]!;
+    expect(lv3.boxes.length).toBeGreaterThanOrEqual(4);
+
+    const host: BoardCanvasHost = {
+      ...createStubHost(),
+      getLogicalSize: () => ({ width: 390, height: 844 }),
+    };
+    const renderer = new BoardRenderer(createStubCanvas(), host);
+    const s0 = createGameState(lv3);
+    renderer.setState(s0);
+
+    const initialLayout = renderer.getLayout()!;
+    const slot0 = { ...initialLayout.candidateRects[0]! };
+    const slot1 = { ...initialLayout.candidateRects[1]! };
+    const slot2 = { ...initialLayout.candidateRects[2]! };
+    const b1Id = s0.candidates[1]!.id;
+    const b2Id = s0.candidates[2]!.id;
+    const b3Id = s0.reserve[0]!.id;
+
+    const openedFirst = openCandidateBox(s0, 0);
+    expect(openedFirst.changed).toBe(true);
+    renderer.setState(openedFirst.state);
+
+    const afterFirstLayout = renderer.getLayout()!;
+    expect(afterFirstLayout.candidateRects[0]!.x).toBeCloseTo(slot0.x, 4);
+    expect(afterFirstLayout.candidateRects[1]!.x).toBeCloseTo(slot1.x, 4);
+    expect(afterFirstLayout.candidateRects[2]!.x).toBeCloseTo(slot2.x, 4);
+    expect(afterFirstLayout.candidateRects[1]!.w).toBeCloseTo(slot1.w, 4);
+
+    const hitSlot1Idx = renderer.hitTestCandidateBox(
+      slot1.x + slot1.w * 0.5,
+      slot1.y + slot1.h * 0.5
+    );
+    expect(hitSlot1Idx).not.toBeNull();
+    expect(openedFirst.state.candidates[hitSlot1Idx!]!.id).toBe(b1Id);
+
+    const hitSlot0RefilledIdx = renderer.hitTestCandidateBox(
+      slot0.x + slot0.w * 0.5,
+      slot0.y + slot0.h * 0.5
+    );
+    expect(hitSlot0RefilledIdx).not.toBeNull();
+    expect(openedFirst.state.candidates[hitSlot0RefilledIdx!]!.id).toBe(b3Id);
+
+    let drainedState = openedFirst.state;
+    while (drainedState.candidates.length > 2) {
+      const idx = drainedState.candidates.findIndex(
+        (b) => b.id !== b1Id && b.id !== b2Id
+      );
+      if (idx === -1) break;
+      const step = openCandidateBox(drainedState, idx);
+      if (!step.changed) break;
+      drainedState = step.state;
+    }
+    renderer.setState(drainedState);
+
+    const afterDrainLayout = renderer.getLayout()!;
+    expect(afterDrainLayout.candidateRects[1]!.x).toBeCloseTo(slot1.x, 4);
+    expect(afterDrainLayout.candidateRects[2]!.x).toBeCloseTo(slot2.x, 4);
+    expect(
+      renderer.hitTestCandidateBox(slot0.x + slot0.w * 0.5, slot0.y + slot0.h * 0.5)
+    ).toBeNull();
+    const hitB1AfterDrain = renderer.hitTestCandidateBox(
+      slot1.x + slot1.w * 0.5,
+      slot1.y + slot1.h * 0.5
+    );
+    expect(hitB1AfterDrain).not.toBeNull();
+    expect(drainedState.candidates[hitB1AfterDrain!]!.id).toBe(b1Id);
+  });
+
+  it('Lv.1 引导流向虚线避让打包箱右下角 1/2 容量角标，且机制气泡永不压住红框阻挡猫', () => {
+    const lv1 = MAIN_LEVELS[0]!;
+    const host: BoardCanvasHost = {
+      ...createStubHost(),
+      getLogicalSize: () => ({ width: 390, height: 680 }),
+    };
+    const renderer = new BoardRenderer(createStubCanvas(), host);
+    const s0 = createGameState(lv1);
+    renderer.setState(s0);
+    const layout = renderer.getLayout()!;
+    const dock0 = layout.dockRects[0]!;
+    const badgeRect = computeDockCapacityBadgeRect(dock0);
+
+    const catHead = s0.cats[1]!.head;
+    const from = {
+      x: layout.gridOriginX + (catHead.x + 0.5) * layout.cellSize,
+      y: layout.gridOriginY + (catHead.y + 0.5) * layout.cellSize,
+    };
+    const rawSeat1 = {
+      x: dock0.x + dock0.w * 0.5 + 16,
+      y: dock0.y + Math.max(18, dock0.h * 0.34),
+    };
+    const arc = computeGuideFlowArc(from, rawSeat1, dock0);
+    const points = sampleQuadraticBezier(arc.from, arc.ctrl, arc.to, 40);
+    for (const pt of points) {
+      const insideBadge =
+        pt.x >= badgeRect.x - 2 &&
+        pt.x <= badgeRect.x + badgeRect.w + 2 &&
+        pt.y >= badgeRect.y - 2 &&
+        pt.y <= badgeRect.y + badgeRect.h + 2;
+      expect(insideBadge).toBe(false);
+    }
+
+    const gridW = s0.cols * layout.cellSize;
+    const blockerRect = {
+      x: layout.gridOriginX + gridW * 0.5 - 32,
+      y: layout.gridOriginY - 8,
+      w: 64,
+      h: 64,
+    };
+    const resolved = resolveNonOverlappingBubbleBox({
+      layoutWidth: layout.width,
+      layoutHeight: layout.height,
+      gapCenterY: (dock0.y + dock0.h + layout.gridOriginY) * 0.5,
+      anchorX: layout.gridOriginX + gridW * 0.5,
+      anchorY: layout.gridOriginY + 2,
+      placeBelow: false,
+      bw: 152,
+      bh: 34,
+      tailH: 7,
+      avoidRects: [blockerRect],
+    });
+    const fullBubbleRect = {
+      x: resolved.bx,
+      y: resolved.placeBelow ? resolved.by - 7 : resolved.by,
+      w: 152,
+      h: 34 + 7 + 2,
+    };
+    expect(rectsIntersect(fullBubbleRect, blockerRect)).toBe(false);
   });
 });

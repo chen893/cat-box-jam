@@ -93,11 +93,177 @@ interface Particle {
   vrot: number;
 }
 
-interface RectBox {
+export interface RectBox {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+export function rectsIntersect(a: RectBox, b: RectBox, pad = 0): boolean {
+  return (
+    a.x - pad < b.x + b.w &&
+    a.x + a.w + pad > b.x &&
+    a.y - pad < b.y + b.h &&
+    a.y + a.h + pad > b.y
+  );
+}
+
+export function computeDockCapacityBadgeRect(dockRect: RectBox): RectBox {
+  const cavityBottom = dockRect.y + 3 + Math.max(24, dockRect.h * 0.52);
+  return {
+    x: dockRect.x + dockRect.w - 48,
+    y: cavityBottom,
+    w: 44,
+    h: Math.max(18, dockRect.y + dockRect.h - cavityBottom),
+  };
+}
+
+export function sampleQuadraticBezier(
+  from: { x: number; y: number },
+  ctrl: { x: number; y: number },
+  to: { x: number; y: number },
+  steps = 28
+): Array<{ x: number; y: number }> {
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const inv = 1 - t;
+    pts.push({
+      x: inv * inv * from.x + 2 * inv * t * ctrl.x + t * t * to.x,
+      y: inv * inv * from.y + 2 * inv * t * ctrl.y + t * t * to.y,
+    });
+  }
+  return pts;
+}
+
+export function computeGuideFlowArc(
+  from: { x: number; y: number },
+  rawTo: { x: number; y: number },
+  dstDockRect: RectBox | null
+): { from: { x: number; y: number }; ctrl: { x: number; y: number }; to: { x: number; y: number } } {
+  const to = { x: rawTo.x, y: rawTo.y };
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dist = Math.hypot(dx, dy);
+  const bend = Math.min(34, dist * 0.24) * (dx >= 0 ? -1 : 1);
+  let ctrl = {
+    x: (from.x + to.x) * 0.5 + bend * 0.6,
+    y: (from.y + to.y) * 0.5 - Math.abs(bend) * 0.45,
+  };
+
+  if (dstDockRect) {
+    const badge = computeDockCapacityBadgeRect(dstDockRect);
+    const hitsBadge = sampleQuadraticBezier(from, ctrl, to, 28).some(
+      (pt) =>
+        pt.x >= badge.x - 4 &&
+        pt.x <= badge.x + badge.w + 4 &&
+        pt.y >= badge.y - 4 &&
+        pt.y <= badge.y + badge.h + 4
+    );
+    if (hitsBadge) {
+      to.x = Math.min(to.x, badge.x - 4);
+      to.y = Math.min(to.y, dstDockRect.y + Math.max(12, dstDockRect.h * 0.24));
+      ctrl = {
+        x: Math.min(dstDockRect.x + dstDockRect.w * 0.16, badge.x - 54),
+        y: dstDockRect.y + dstDockRect.h * 0.72,
+      };
+    }
+  }
+
+  return { from, ctrl, to };
+}
+
+export function resolveNonOverlappingBubbleBox(params: {
+  layoutWidth: number;
+  layoutHeight: number;
+  gapCenterY: number;
+  anchorX: number;
+  anchorY: number;
+  placeBelow: boolean;
+  bw: number;
+  bh: number;
+  tailH: number;
+  avoidRects?: readonly RectBox[];
+}): { bx: number; by: number; placeBelow: boolean; tailX: number } {
+  const {
+    layoutWidth,
+    layoutHeight,
+    gapCenterY,
+    anchorX,
+    anchorY,
+    bw,
+    bh,
+    tailH,
+    avoidRects = [],
+  } = params;
+
+  const clampX = (x: number): number =>
+    Math.max(10, Math.min(layoutWidth - bw - 10, x));
+  const clampY = (y: number): number =>
+    Math.max(6, Math.min(layoutHeight - bh - 6, y));
+
+  const makeCandidate = (cx: number, cy: number, below: boolean) => {
+    const bx = clampX(cx);
+    const by = clampY(cy);
+    const fullBox: RectBox = {
+      x: bx,
+      y: below ? by - tailH : by,
+      w: bw,
+      h: bh + tailH + 2,
+    };
+    const overlaps = avoidRects.some((r) => rectsIntersect(fullBox, r, 3));
+    return { bx, by, placeBelow: below, fullBox, overlaps };
+  };
+
+  const baseBx = anchorX - bw * 0.5;
+  const baseBy = params.placeBelow ? anchorY + tailH : anchorY - tailH - bh;
+  const primary = makeCandidate(baseBx, baseBy, params.placeBelow);
+  if (!primary.overlaps || avoidRects.length === 0) {
+    return {
+      bx: primary.bx,
+      by: primary.by,
+      placeBelow: primary.placeBelow,
+      tailX: Math.max(primary.bx + 14, Math.min(primary.bx + bw - 14, anchorX)),
+    };
+  }
+
+  const candidates: Array<{ cx: number; cy: number; below: boolean }> = [];
+  for (const r of avoidRects) {
+    candidates.push(
+      { cx: r.x - bw - 8, cy: baseBy, below: params.placeBelow },
+      { cx: r.x + r.w + 8, cy: baseBy, below: params.placeBelow }
+    );
+  }
+  const flippedBy = !params.placeBelow ? anchorY + tailH : anchorY - tailH - bh;
+  candidates.push(
+    { cx: baseBx, cy: flippedBy, below: !params.placeBelow },
+    { cx: baseBx, cy: gapCenterY - bh * 0.5, below: true },
+    { cx: 10, cy: gapCenterY - bh * 0.5, below: true },
+    { cx: layoutWidth - bw - 10, cy: gapCenterY - bh * 0.5, below: true },
+    { cx: baseBx, cy: 8, below: false }
+  );
+
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]!;
+    const evalCand = makeCandidate(c.cx, c.cy, c.below);
+    if (!evalCand.overlaps) {
+      return {
+        bx: evalCand.bx,
+        by: evalCand.by,
+        placeBelow: evalCand.placeBelow,
+        tailX: Math.max(evalCand.bx + 14, Math.min(evalCand.bx + bw - 14, anchorX)),
+      };
+    }
+  }
+
+  const fallback = makeCandidate(baseBx, gapCenterY - bh * 0.5, true);
+  return {
+    bx: fallback.bx,
+    by: fallback.by,
+    placeBelow: fallback.placeBelow,
+    tailX: Math.max(fallback.bx + 14, Math.min(fallback.bx + bw - 14, anchorX)),
+  };
 }
 
 const BLOCKER_HIGHLIGHT_MS = 1_100;
@@ -229,6 +395,7 @@ export class BoardRenderer {
   private inspectedDockIndex: number | null = null;
   private reserveDrawerOpen = false;
   private rejectDockShakeUntilMs = 0;
+  private shelfSlotBoxIds: Array<string | null> = [];
 
   private rafId: number | null = null;
   private lastFrameTimeMs = 0;
@@ -292,16 +459,17 @@ export class BoardRenderer {
   setState(state: GameState, options?: { resetFx?: boolean }): void {
     const prevLevelId = this.state?.levelId;
     const prevMaxDocks = this.state?.maxDocks;
-    const prevReserveLen = this.state?.reserve.length ?? 0;
-    const prevCandLen = this.state?.candidates.length ?? 0;
+    const prevTotalBoxes = this.state?.totalBoxesCount;
+    const isReset = Boolean(options?.resetFx) || prevLevelId !== state.levelId;
     this.state = state;
     this.refreshReadyPlayableSet();
+    this.syncShelfSlots(isReset);
 
     if (this.inspectedDockIndex !== null && !state.docks[this.inspectedDockIndex]) {
       this.inspectedDockIndex = null;
     }
 
-    if (options?.resetFx || prevLevelId !== state.levelId) {
+    if (isReset) {
       this.bumpAnims.length = 0;
       this.flyingAnims.length = 0;
       this.divingButtAnims.length = 0;
@@ -318,11 +486,57 @@ export class BoardRenderer {
       this.computeLayout();
     } else if (
       prevMaxDocks !== state.maxDocks ||
-      (prevReserveLen > 0) !== (state.reserve.length > 0) ||
-      prevCandLen !== state.candidates.length
+      prevTotalBoxes !== state.totalBoxesCount
     ) {
       this.computeLayout();
     }
+  }
+
+  private getShelfSlotCount(state: GameState | null = this.state): number {
+    if (!state) return 3;
+    return state.totalBoxesCount <= 2 ? 2 : 3;
+  }
+
+  private syncShelfSlots(reset: boolean): void {
+    const state = this.state;
+    if (!state) {
+      this.shelfSlotBoxIds = [];
+      return;
+    }
+    const slotCount = this.getShelfSlotCount(state);
+    if (reset || this.shelfSlotBoxIds.length !== slotCount) {
+      this.shelfSlotBoxIds = Array.from(
+        { length: slotCount },
+        (_, idx) => state.candidates[idx]?.id ?? null
+      );
+      return;
+    }
+    const activeIds = new Set(state.candidates.map((b) => b.id));
+    for (let i = 0; i < slotCount; i++) {
+      const id = this.shelfSlotBoxIds[i];
+      if (id && !activeIds.has(id)) {
+        this.shelfSlotBoxIds[i] = null;
+      }
+    }
+    for (let i = 0; i < state.candidates.length; i++) {
+      const boxId = state.candidates[i]!.id;
+      if (this.shelfSlotBoxIds.indexOf(boxId) !== -1) continue;
+      const emptyIdx = this.shelfSlotBoxIds.indexOf(null);
+      if (emptyIdx !== -1) {
+        this.shelfSlotBoxIds[emptyIdx] = boxId;
+      }
+    }
+  }
+
+  getCandidateSlotRect(candidateIndex: number): RectBox | null {
+    if (!this.layout || !this.state) return null;
+    const box = this.state.candidates[candidateIndex];
+    if (!box) return null;
+    const slotIdx = this.shelfSlotBoxIds.indexOf(box.id);
+    if (slotIdx === -1) {
+      return this.layout.candidateRects[candidateIndex] ?? null;
+    }
+    return this.layout.candidateRects[slotIdx] ?? null;
   }
 
   private refreshReadyPlayableSet(): void {
@@ -460,11 +674,8 @@ export class BoardRenderer {
     const cols = this.state?.cols ?? 6;
     const rows = this.state?.rows ?? 6;
     const maxDocks = this.state?.maxDocks ?? 2;
-    const hasReserve = (this.state?.reserve.length ?? 0) > 0;
-    const candSlotCount =
-      this.state && this.state.levelNumber === 1 && !hasReserve
-        ? Math.max(2, this.state.candidates.length)
-        : 3;
+    const candSlotCount = this.getShelfSlotCount();
+    const showReserveSlot = (this.state?.totalBoxesCount ?? 0) > candSlotCount;
 
     const sidePad = Math.max(14, Math.round(cssWidth * 0.038));
     const innerW = cssWidth - sidePad * 2;
@@ -497,16 +708,15 @@ export class BoardRenderer {
     const slackY = Math.max(0, availBoardH - gridH);
     const topPad = baseTopPad + Math.floor(slackY * 0.26);
 
-    // 顶部三选箱货架
-    const reserveW = hasReserve ? 54 : 0;
-    const shelfAvailW = innerW - (hasReserve ? reserveW + 10 : 0);
+    const reserveW = showReserveSlot ? 54 : 0;
+    const shelfAvailW = innerW - (showReserveSlot ? reserveW + 10 : 0);
     const candGap = 10;
     const candW = Math.min(
       108,
       Math.floor((shelfAvailW - candGap * (candSlotCount - 1)) / candSlotCount)
     );
     const totalCandW = candW * candSlotCount + candGap * (candSlotCount - 1);
-    const candStartX = hasReserve
+    const candStartX = showReserveSlot
       ? sidePad
       : Math.floor((cssWidth - totalCandW) * 0.5);
 
@@ -520,7 +730,7 @@ export class BoardRenderer {
       });
     }
 
-    const reserveBtnRect: RectBox | null = hasReserve
+    const reserveBtnRect: RectBox | null = showReserveSlot
       ? {
           x: cssWidth - sidePad - reserveW,
           y: topPad,
@@ -985,6 +1195,7 @@ export class BoardRenderer {
 
   hitTestReserveQueue(clientX: number, clientY: number): boolean {
     if (!this.layout || !this.layout.reserveBtnRect) return false;
+    if (!this.state || this.state.reserve.length <= 0) return false;
     const pt = this.host.clientToCanvasLogical(clientX, clientY);
     return this.isInsideRect(pt.x, pt.y, this.layout.reserveBtnRect);
   }
@@ -992,11 +1203,14 @@ export class BoardRenderer {
   hitTestCandidateBox(clientX: number, clientY: number): number | null {
     if (!this.layout || !this.state) return null;
     const pt = this.host.clientToCanvasLogical(clientX, clientY);
-    for (let i = 0; i < this.layout.candidateRects.length; i++) {
-      if (i >= this.state.candidates.length) continue;
-      if (this.isInsideRect(pt.x, pt.y, this.layout.candidateRects[i]!)) {
-        return i;
+    for (let slotIdx = 0; slotIdx < this.layout.candidateRects.length; slotIdx++) {
+      if (!this.isInsideRect(pt.x, pt.y, this.layout.candidateRects[slotIdx]!)) {
+        continue;
       }
+      const boxId = this.shelfSlotBoxIds[slotIdx];
+      if (!boxId) return null;
+      const candIdx = this.state.candidates.findIndex((b) => b.id === boxId);
+      return candIdx >= 0 ? candIdx : null;
     }
     return null;
   }
@@ -1121,7 +1335,9 @@ export class BoardRenderer {
 
     for (let i = 0; i < layout.candidateRects.length; i++) {
       const rect = layout.candidateRects[i]!;
-      const box = state.candidates[i];
+      const boxId = this.shelfSlotBoxIds[i];
+      const candIdx = boxId ? state.candidates.findIndex((b) => b.id === boxId) : -1;
+      const box = candIdx >= 0 ? state.candidates[candIdx] : undefined;
       if (!box) {
         roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 12);
         ctx.strokeStyle = 'rgba(154, 118, 78, 0.24)';
@@ -1136,7 +1352,7 @@ export class BoardRenderer {
       const isFocus = Boolean(
         guide &&
           guide.moveType === 'box' &&
-          (guide.candidateIndex === i || (guide.boxId && guide.boxId === box.id))
+          (guide.candidateIndex === candIdx || (guide.boxId && guide.boxId === box.id))
       );
 
       ctx.save();
@@ -1200,47 +1416,62 @@ export class BoardRenderer {
       ctx.restore();
     }
 
-    // 立体可点击余箱堆叠小按钮（双层微错位纸箱 + +N + 展开小三角）
-    if (layout.reserveBtnRect && state.reserve.length > 0) {
+    if (layout.reserveBtnRect) {
       const rb = layout.reserveBtnRect;
+      const hasReserveLeft = state.reserve.length > 0;
       ctx.save();
-      roundRectPath(ctx, rb.x, rb.y + 2.5, rb.w, rb.h, 11);
-      ctx.fillStyle = this.reserveDrawerOpen ? '#9C5A24' : '#B99264';
-      ctx.fill();
-
-      roundRectPath(ctx, rb.x, rb.y, rb.w, rb.h, 11);
-      ctx.fillStyle = this.reserveDrawerOpen ? '#FFE7C2' : '#FAF0DF';
-      ctx.fill();
-      ctx.strokeStyle = this.reserveDrawerOpen ? '#B6500E' : '#8A5D30';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      ctx.fillStyle = '#6E4826';
-      ctx.font = '900 11px "PingFang SC", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('后备箱', rb.x + rb.w * 0.5, rb.y + rb.h * 0.33);
-
-      ctx.fillStyle = '#4A2E1B';
-      ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
-      ctx.fillText(`+${state.reserve.length}`, rb.x + rb.w * 0.5 - 4, rb.y + rb.h * 0.72);
-
-      const cx = rb.x + rb.w - 11;
-      const cy = rb.y + rb.h * 0.72;
-      ctx.fillStyle = '#8A5A2B';
-      ctx.beginPath();
-      if (this.reserveDrawerOpen) {
-        ctx.moveTo(cx - 3.2, cy + 1.8);
-        ctx.lineTo(cx + 3.2, cy + 1.8);
-        ctx.lineTo(cx, cy - 2.2);
+      if (!hasReserveLeft) {
+        roundRectPath(ctx, rb.x, rb.y, rb.w, rb.h, 11);
+        ctx.strokeStyle = 'rgba(154, 118, 78, 0.26)';
+        ctx.lineWidth = 1.3;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(110, 72, 38, 0.42)';
+        ctx.font = '800 10px "PingFang SC", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('余箱 0', rb.x + rb.w * 0.5, rb.y + rb.h * 0.5);
+        ctx.restore();
       } else {
-        ctx.moveTo(cx - 3.2, cy - 1.8);
-        ctx.lineTo(cx + 3.2, cy - 1.8);
-        ctx.lineTo(cx, cy + 2.2);
+        roundRectPath(ctx, rb.x, rb.y + 2.5, rb.w, rb.h, 11);
+        ctx.fillStyle = this.reserveDrawerOpen ? '#9C5A24' : '#B99264';
+        ctx.fill();
+
+        roundRectPath(ctx, rb.x, rb.y, rb.w, rb.h, 11);
+        ctx.fillStyle = this.reserveDrawerOpen ? '#FFE7C2' : '#FAF0DF';
+        ctx.fill();
+        ctx.strokeStyle = this.reserveDrawerOpen ? '#B6500E' : '#8A5D30';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.fillStyle = '#6E4826';
+        ctx.font = '900 11px "PingFang SC", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('后备箱', rb.x + rb.w * 0.5, rb.y + rb.h * 0.33);
+
+        ctx.fillStyle = '#4A2E1B';
+        ctx.font = '900 10.5px "PingFang SC", system-ui, sans-serif';
+        ctx.fillText(`+${state.reserve.length}`, rb.x + rb.w * 0.5 - 4, rb.y + rb.h * 0.72);
+
+        const cx = rb.x + rb.w - 11;
+        const cy = rb.y + rb.h * 0.72;
+        ctx.fillStyle = '#8A5A2B';
+        ctx.beginPath();
+        if (this.reserveDrawerOpen) {
+          ctx.moveTo(cx - 3.2, cy + 1.8);
+          ctx.lineTo(cx + 3.2, cy + 1.8);
+          ctx.lineTo(cx, cy - 2.2);
+        } else {
+          ctx.moveTo(cx - 3.2, cy - 1.8);
+          ctx.lineTo(cx + 3.2, cy - 1.8);
+          ctx.lineTo(cx, cy + 2.2);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
       }
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
     }
   }
 
@@ -2014,12 +2245,55 @@ export class BoardRenderer {
    * 3. 微倾按压手绘小猫爪（避开座点与肚兜，双色涟漪）
    * 4. 锚定尾尖暖绘本语音气泡（同时承载 Lv.2 两段式台位引导 & Lv.21 闪电猫掉头微剧场）
    */
+  private collectActiveBlockerRects(
+    layout: StageLayoutMetrics,
+    state: GameState,
+    nowMs: number
+  ): RectBox[] {
+    const blockerIds = new Set<string>();
+    for (let i = 0; i < this.bumpAnims.length; i++) {
+      const b = this.bumpAnims[i]!;
+      const elapsed = nowMs - b.startTimeMs;
+      if (b.blockerCatId && elapsed >= 0 && elapsed < BLOCKER_HIGHLIGHT_MS) {
+        blockerIds.add(b.blockerCatId);
+      }
+    }
+    if (this.inspectedDockIndex !== null) {
+      const info = getDockInspectInfo(state, this.inspectedDockIndex);
+      if (info) {
+        for (let i = 0; i < info.blockerCatIds.length; i++) {
+          blockerIds.add(info.blockerCatIds[i]!);
+        }
+      }
+    }
+    if (blockerIds.size === 0) return [];
+
+    const rects: RectBox[] = [];
+    for (let i = 0; i < state.cats.length; i++) {
+      const cat = state.cats[i]!;
+      if (!blockerIds.has(cat.id)) continue;
+      const cells = getCatCells(cat);
+      const minX = Math.min(...cells.map((c) => c.x));
+      const maxX = Math.max(...cells.map((c) => c.x));
+      const minY = Math.min(...cells.map((c) => c.y));
+      const maxY = Math.max(...cells.map((c) => c.y));
+      rects.push({
+        x: layout.gridOriginX + minX * layout.cellSize - 2,
+        y: layout.gridOriginY + minY * layout.cellSize - 2,
+        w: (maxX - minX + 1) * layout.cellSize + 4,
+        h: (maxY - minY + 1) * layout.cellSize + 4,
+      });
+    }
+    return rects;
+  }
+
   private drawGuideAndMechanicOverlay(
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
     state: GameState,
     nowMs: number
   ): void {
+    const activeBlockerRects = this.collectActiveBlockerRects(layout, state, nowMs);
     const guide = this.tutorialTarget;
     if (guide) {
       let srcRect: RectBox | null = null;
@@ -2035,7 +2309,7 @@ export class BoardRenderer {
           guide.candidateIndex !== undefined
             ? guide.candidateIndex
             : state.candidates.findIndex((b) => b.id === guide.boxId);
-        const cRect = idx >= 0 ? layout.candidateRects[idx] : undefined;
+        const cRect = idx >= 0 ? (this.getCandidateSlotRect(idx) ?? undefined) : undefined;
         if (cRect) {
           srcRect = cRect;
           const dIdx = Math.min(
@@ -2047,9 +2321,7 @@ export class BoardRenderer {
           arcTo = dstRect
             ? { x: dstRect.x + dstRect.w * 0.5, y: dstRect.y + dstRect.h * 0.5 }
             : { x: cRect.x + cRect.w * 0.5, y: cRect.y + cRect.h + 44 };
-          // 猫爪落在箱右下外沿，完全避开座位圆点
           pawAnchor = { x: cRect.x + cRect.w - 10, y: cRect.y + cRect.h - 4 };
-          // 气泡锚定在目标箱上方（若顶部空间够）或下方呼吸带
           if (cRect.y >= 36) {
             bubbleAnchor = { x: cRect.x + cRect.w * 0.5, y: cRect.y - 6 };
             bubbleBelow = false;
@@ -2087,17 +2359,15 @@ export class BoardRenderer {
             const seatIdx = Math.min(cap - 1, guide.targetSeatIndex ?? dock?.filled ?? 0);
             const seatX =
               dstRect.x + dstRect.w * 0.5 - ((cap - 1) * seatGap) * 0.5 + seatIdx * seatGap;
-            arcTo = { x: seatX, y: dstRect.y + dstRect.h * 0.4 };
+            arcTo = { x: seatX, y: dstRect.y + Math.max(13, dstRect.h * 0.25) };
           } else {
             arcTo = { x: layout.width * 0.5, y: layout.docksRect.y + layout.docksRect.h * 0.5 };
           }
-          // 猫爪落在猫右下外侧边缘，不压肚兜图标
           pawAnchor = {
             x: srcRect.x + srcRect.w - 10,
             y: srcRect.y + srcRect.h - 6,
           };
 
-          // 首行猫（minY === 0）：弧线从贴近目标座的一侧起飞，紧凑气泡落在猫上方呼吸带的另一侧，绝不遮挡下方任何猫脸
           const srcCenterX = srcRect.x + srcRect.w * 0.5;
           if (minY === 0) {
             const arcOnLeft = arcTo.x <= srcCenterX;
@@ -2124,15 +2394,20 @@ export class BoardRenderer {
       }
 
       if (srcRect) {
-        // 1. 仅压暗三大木质舞台实体的柔和暖焦糖聚光（外部暖纸零矩形切边）
         if (guide.spotlightAlpha && guide.spotlightAlpha > 0.01) {
-          this.drawWarmSpotlight(ctx, layout, state, srcRect, dstRect, guide.spotlightAlpha);
+          this.drawWarmSpotlight(ctx, layout, srcRect, dstRect, guide.spotlightAlpha);
         }
 
-        // 2. 因果贝塞尔流动虚线弧（源 -> 目的地）
-        this.drawCausalFlowArc(ctx, arcFrom.x, arcFrom.y, arcTo.x, arcTo.y, nowMs);
+        this.drawCausalFlowArc(
+          ctx,
+          arcFrom.x,
+          arcFrom.y,
+          arcTo.x,
+          arcTo.y,
+          nowMs,
+          guide.moveType === 'cat' ? dstRect : null
+        );
 
-        // 2b. 若手动提示将吓翻胆小闪电猫，在对应闪电猫旁画 180° 翻转预示小图标
         if (guide.startledTimidCatIds && guide.startledTimidCatIds.length > 0) {
           for (let i = 0; i < guide.startledTimidCatIds.length; i++) {
             const tc = state.cats.find((c) => c.id === guide.startledTimidCatIds![i]);
@@ -2142,10 +2417,8 @@ export class BoardRenderer {
           }
         }
 
-        // 3. 微倾手绘按压小猫爪（1.35s 节奏 + 双色涟漪）
         this.drawTactilePawTapper(ctx, pawAnchor.x, pawAnchor.y, nowMs);
 
-        // 4. 锚定尾尖暖绘本语音气泡
         this.drawAnchoredSpeechBubble(ctx, layout, {
           anchorX: bubbleAnchor.x,
           anchorY: bubbleAnchor.y,
@@ -2153,21 +2426,22 @@ export class BoardRenderer {
           text: guide.badgeText,
           icon: guide.source === 'manual_hint' ? 'bulb' : 'paw',
           compact: !bubbleBelow && guide.moveType === 'cat',
+          avoidRects: activeBlockerRects,
         });
       }
       return;
     }
 
-    // 非主动教学态时，展示 Lv.2 两段式台位引导 或 Lv.21 闪电猫微剧场轻引导
     if (!this.mechanicBanner) return;
-    if (this.mechanicBanner.kind === 'two_docks') {
+    if (this.mechanicBanner.kind === 'two_docks' || this.mechanicBanner.kind === 'crux') {
       this.drawAnchoredSpeechBubble(ctx, layout, {
         anchorX: layout.docksRect.x + layout.docksRect.w * 0.5,
         anchorY: layout.docksRect.y + layout.docksRect.h - 1,
         placeBelow: true,
         text: this.mechanicBanner.text,
-        icon: 'dock',
+        icon: this.mechanicBanner.kind === 'crux' ? 'bolt' : 'dock',
         compact: true,
+        avoidRects: activeBlockerRects,
       });
     } else if (this.mechanicBanner.kind === 'two_docks_last_slot') {
       const emptyRect = layout.dockRects[state.docks.length] ?? layout.docksRect;
@@ -2178,9 +2452,9 @@ export class BoardRenderer {
         text: this.mechanicBanner.text,
         icon: 'dock',
         compact: true,
+        avoidRects: activeBlockerRects,
       });
     } else if (this.mechanicBanner.kind === 'timid') {
-      // 定位一只被顶住的胆小闪电猫，动态选择上下无猫占用的一侧放置气泡，绝不遮挡邻猫！
       const targetTimid =
         state.cats.find((c) => c.timid && !checkForwardRayBlock(state, c).clear) ??
         state.cats.find((c) => c.timid);
@@ -2219,11 +2493,14 @@ export class BoardRenderer {
         );
         this.drawAnchoredSpeechBubble(ctx, layout, {
           anchorX: center.x,
-          anchorY: placeBelow ? bottomY + 10 : Math.max(layout.docksRect.y + layout.docksRect.h + 4, topY - 10),
+          anchorY: placeBelow
+            ? bottomY + 10
+            : Math.max(layout.docksRect.y + layout.docksRect.h + 4, topY - 10),
           placeBelow,
           text: this.mechanicBanner.text,
           icon: 'bolt',
           compact: true,
+          avoidRects: activeBlockerRects,
         });
       }
     }
@@ -2232,7 +2509,6 @@ export class BoardRenderer {
   private drawWarmSpotlight(
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
-    state: GameState,
     srcRect: RectBox,
     dstRect: RectBox | null,
     alpha: number
@@ -2267,9 +2543,8 @@ export class BoardRenderer {
       ctx.fill('evenodd');
     };
 
-    // 仅压暗非高亮候选箱、打包台木板和棋盘木框内部，外部暖纸 100% 保持纯净零矩形接缝
     for (let i = 0; i < layout.candidateRects.length; i++) {
-      if (!state.candidates[i]) continue;
+      if (!this.shelfSlotBoxIds[i]) continue;
       const cr = layout.candidateRects[i]!;
       if (rectsOverlap(cr, srcRect)) continue;
       dimRegionWithHoles(cr, 9);
@@ -2297,42 +2572,40 @@ export class BoardRenderer {
     y1: number,
     x2: number,
     y2: number,
-    nowMs: number
+    nowMs: number,
+    dstDockRect: RectBox | null = null
   ): void {
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const dist = Math.hypot(dx, dy);
+    const dist = Math.hypot(x2 - x1, y2 - y1);
     if (dist < 14) return;
-    const bend = Math.min(34, dist * 0.24) * (dx >= 0 ? -1 : 1);
-    const cx = (x1 + x2) * 0.5 + bend * 0.6;
-    const cy = (y1 + y2) * 0.5 - Math.abs(bend) * 0.45;
+    const { from, ctrl, to } = computeGuideFlowArc(
+      { x: x1, y: y1 },
+      { x: x2, y: y2 },
+      dstDockRect
+    );
 
     const dashOffset = -(nowMs * 0.036) % 14;
     ctx.save();
     ctx.lineCap = 'round';
-    // 奶油白底层隔离柔边
     ctx.strokeStyle = 'rgba(255, 251, 242, 0.88)';
     ctx.lineWidth = 5.4;
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.moveTo(from.x, from.y);
+    ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
     ctx.stroke();
 
-    // 流动焦糖橘虚线
     ctx.strokeStyle = '#E06D1B';
     ctx.lineWidth = 2.6;
     ctx.setLineDash([7, 7]);
     ctx.lineDashOffset = dashOffset;
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.moveTo(from.x, from.y);
+    ctx.quadraticCurveTo(ctrl.x, ctrl.y, to.x, to.y);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
 
-    // 末端朝向箭头
-    const tangentAng = Math.atan2(y2 - cy, x2 - cx);
-    this.drawSmallArrowHead(ctx, x2, y2, tangentAng, '#E06D1B', 8.5);
+    const tangentAng = Math.atan2(to.y - ctrl.y, to.x - ctrl.x);
+    this.drawSmallArrowHead(ctx, to.x, to.y, tangentAng, '#E06D1B', 8.5);
     ctx.restore();
   }
 
@@ -2467,6 +2740,7 @@ export class BoardRenderer {
       text: string;
       icon: 'paw' | 'bulb' | 'bolt' | 'dock';
       compact?: boolean;
+      avoidRects?: readonly RectBox[];
     }
   ): void {
     const isCompact = Boolean(opts.compact);
@@ -2482,18 +2756,24 @@ export class BoardRenderer {
     const tailH = isCompact ? 4.5 : 6;
     const rad = bh * 0.5;
 
-    const bx = Math.max(10, Math.min(layout.width - bw - 10, opts.anchorX - bw * 0.5));
-    const by = opts.placeBelow
-      ? Math.min(layout.height - bh - 6, opts.anchorY + tailH)
-      : Math.max(6, opts.anchorY - tailH - bh);
-    const tailX = Math.max(bx + 14, Math.min(bx + bw - 14, opts.anchorX));
+    const placed = resolveNonOverlappingBubbleBox({
+      layoutWidth: layout.width,
+      layoutHeight: layout.height,
+      gapCenterY: layout.gapCenterY,
+      anchorX: opts.anchorX,
+      anchorY: opts.anchorY,
+      placeBelow: opts.placeBelow,
+      bw,
+      bh,
+      tailH,
+      avoidRects: opts.avoidRects,
+    });
+    const { bx, by, placeBelow, tailX } = placed;
 
-    // 立体暖底影
     roundRectPath(ctx, bx, by + 2.2, bw, bh, rad);
     ctx.fillStyle = 'rgba(138, 87, 39, 0.26)';
     ctx.fill();
 
-    // 气泡主体 + 小三角尾尖
     ctx.fillStyle = '#FFFBF2';
     ctx.strokeStyle = '#8E5727';
     ctx.lineWidth = 1.8;
@@ -2503,7 +2783,7 @@ export class BoardRenderer {
 
     const tw = isCompact ? 4.8 : 5.5;
     ctx.beginPath();
-    if (opts.placeBelow) {
+    if (placeBelow) {
       ctx.moveTo(tailX - tw, by + 1);
       ctx.lineTo(tailX, by - tailH);
       ctx.lineTo(tailX + tw, by + 1);
@@ -2518,9 +2798,8 @@ export class BoardRenderer {
     ctx.strokeStyle = '#8E5727';
     ctx.lineWidth = 1.7;
     ctx.stroke();
-    // 抹去尾尖底边内线使轮廓一体
     ctx.fillStyle = '#FFFBF2';
-    ctx.fillRect(tailX - tw + 0.8, opts.placeBelow ? by + 0.5 : by + bh - 2.5, tw * 2 - 1.6, 2.5);
+    ctx.fillRect(tailX - tw + 0.8, placeBelow ? by + 0.5 : by + bh - 2.5, tw * 2 - 1.6, 2.5);
 
     // 左侧迷你彩绘矢量图标
     const iconCx = bx + padX + 5.5;

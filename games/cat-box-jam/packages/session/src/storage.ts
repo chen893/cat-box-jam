@@ -23,6 +23,7 @@ import {
 import type { MechanicHintInfo, VictorySnapshot } from './controller.ts';
 
 export const DEFAULT_STORAGE_KEY = 'cat-box-jam-v5';
+export const STROKES_FOR_BOND_HEART = 3;
 
 export interface StorageAdapter {
   getItem(key: string): Promise<string | null>;
@@ -48,6 +49,9 @@ export interface PersistedActiveRun {
   dateSeed?: string;
   state: GameState;
   manualHintsUsed: number;
+  undosUsed?: number;
+  swapsUsed?: number;
+  deadlockRewindUsed?: boolean;
   manualGuideRemainingSteps?: number;
   blockedCount?: number;
   usedAidInLevel?: boolean;
@@ -90,12 +94,15 @@ export interface PersistedSave {
   pendingBlameLevelId: string | null;
   /** 撸猫房 3–5 颗爱心喂食 G-Set（catId -> opId[]，1 小鱼干 = 1 颗爱心） */
   catHeartFeedOps: Partial<Record<LoungeCatId, string[]>>;
+  petStrokeBondCats: LoungeCatId[];
+  petStrokeCounts: Partial<Record<LoungeCatId, number>>;
   /** 终身首次满心猫 G-Set（解锁该猫专属印章） */
   claimedCatHeartRewards: LoungeCatId[];
   /** 满心猫数里程碑 G-Set（1 / 3 / 6 / 10 / 15） */
   claimedHeartMilestones: number[];
   /** 首通小鱼干 G-Set（主线与每日残局首通入账） */
   firstClearRewardedLevels: string[];
+  claimedCruxBonusLevels: string[];
   /** 每 5 关进度礼盒已领档位 G-Set（5 / 10 / ... / 60） */
   claimedMilestoneChests: number[];
   /** 7 日签到已签天数 G-Set（1..7）与最后签到本地日期 */
@@ -104,14 +111,17 @@ export interface PersistedSave {
   /** 同盘挑战首胜与消费 G-Set */
   claimedChallengeIds: string[];
   spentTreatOps: string[];
+  spentBonusHintOps: string[];
   /** 派生余额（不可手动改写，统一由 recomputeCurrencyBalances 派生） */
   fishTreats: number;
+  bonusHints: number;
   bonusUnlockedSkins: ContainerSkinId[];
   bonusUnlockedCats: LoungeCatId[];
   /** 当前展示盘面、撤回记录和未关闭的结算。 */
   activeRun?: PersistedActiveRun | null;
   /** 独立保护的主线非挑战残局快照 */
   mainActiveRun?: PersistedActiveRun | null;
+  dailyActiveRun?: PersistedActiveRun | null;
 }
 
 export interface StationRankInfo {
@@ -139,17 +149,19 @@ function resolveFirstClearTreatsForLevelId(levelId: string): number {
 
 export function computeEarnedFishTreats(save: {
   firstClearRewardedLevels: readonly string[];
+  claimedCruxBonusLevels?: readonly string[];
   claimedMilestoneChests: readonly number[];
   claimedCheckInDays: readonly number[];
   claimedHeartMilestones: readonly number[];
   claimedChallengeIds: readonly string[];
 }): number {
-  // 初始赠送 1 条小鱼干供新玩家体验撸猫投喂
   let total = 1;
 
   for (let i = 0; i < save.firstClearRewardedLevels.length; i++) {
     total += resolveFirstClearTreatsForLevelId(save.firstClearRewardedLevels[i]!);
   }
+
+  total += (save.claimedCruxBonusLevels ?? []).length;
 
   for (let i = 0; i < save.claimedMilestoneChests.length; i++) {
     const chest = getMilestoneChestForLevel(save.claimedMilestoneChests[i]!);
@@ -173,22 +185,57 @@ export function computeEarnedFishTreats(save: {
   return total;
 }
 
+export function computeEarnedBonusHints(save: {
+  claimedMilestoneChests: readonly number[];
+}): number {
+  let total = 0;
+  for (let i = 0; i < save.claimedMilestoneChests.length; i++) {
+    const chest = getMilestoneChestForLevel(save.claimedMilestoneChests[i]!) as
+      | { bonusHints?: number }
+      | null;
+    if (chest && typeof chest.bonusHints === 'number') {
+      total += chest.bonusHints;
+    }
+  }
+  return total;
+}
+
 export function recomputeCurrencyBalances(save: PersistedSave): void {
   const earnedTreats = computeEarnedFishTreats(save);
   save.fishTreats = Math.max(0, earnedTreats - save.spentTreatOps.length);
+  const earnedHints = computeEarnedBonusHints(save);
+  save.bonusHints = Math.max(0, earnedHints - save.spentBonusHintOps.length);
 }
 
 export function getCatHeartProgressFromSave(
-  save: Pick<PersistedSave, 'catHeartFeedOps'>,
+  save: Pick<PersistedSave, 'catHeartFeedOps'> & {
+    petStrokeBondCats?: readonly LoungeCatId[];
+    petStrokeCounts?: Partial<Record<LoungeCatId, number>>;
+  },
   catId: LoungeCatId
-): { current: number; required: number; maxed: boolean } {
+): {
+  current: number;
+  required: number;
+  maxed: boolean;
+  strokeCount: number;
+  strokeBondEarned: boolean;
+} {
   const required = getCatHeartsRequired(catId);
   const ops = save.catHeartFeedOps[catId] ?? [];
-  const current = Math.min(required, ops.length);
+  const strokeBondEarned = (save.petStrokeBondCats ?? []).indexOf(catId) !== -1;
+  const strokeCount = strokeBondEarned
+    ? STROKES_FOR_BOND_HEART
+    : Math.min(
+        STROKES_FOR_BOND_HEART - 1,
+        Math.max(0, Math.floor(save.petStrokeCounts?.[catId] ?? 0))
+      );
+  const current = Math.min(required, ops.length + (strokeBondEarned ? 1 : 0));
   return {
     current,
     required,
     maxed: current >= required,
+    strokeCount,
+    strokeBondEarned,
   };
 }
 
@@ -245,19 +292,25 @@ export function createDefaultSave(): PersistedSave {
     bgmMuted: false,
     pendingBlameLevelId: null,
     catHeartFeedOps: {},
+    petStrokeBondCats: [],
+    petStrokeCounts: {},
     claimedCatHeartRewards: [],
     claimedHeartMilestones: [],
     firstClearRewardedLevels: [],
+    claimedCruxBonusLevels: [],
     claimedMilestoneChests: [],
     claimedCheckInDays: [],
     lastCheckInDate: null,
     claimedChallengeIds: [],
     spentTreatOps: [],
+    spentBonusHintOps: [],
     fishTreats: 1,
+    bonusHints: 0,
     bonusUnlockedSkins: [],
     bonusUnlockedCats: [],
     activeRun: null,
     mainActiveRun: null,
+    dailyActiveRun: null,
   };
 }
 
@@ -292,6 +345,15 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
         typeof candidate.manualHintsUsed === 'number' && candidate.manualHintsUsed >= 0
           ? Math.floor(candidate.manualHintsUsed)
           : 0,
+      undosUsed:
+        typeof candidate.undosUsed === 'number' && candidate.undosUsed >= 0
+          ? Math.floor(candidate.undosUsed)
+          : 0,
+      swapsUsed:
+        typeof candidate.swapsUsed === 'number' && candidate.swapsUsed >= 0
+          ? Math.floor(candidate.swapsUsed)
+          : 0,
+      deadlockRewindUsed: Boolean(candidate.deadlockRewindUsed),
       manualGuideRemainingSteps:
         typeof candidate.manualGuideRemainingSteps === 'number' &&
         candidate.manualGuideRemainingSteps >= 0
@@ -435,6 +497,21 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
     }
   }
 
+  const petStrokeCounts: Partial<Record<LoungeCatId, number>> = {};
+  if (parsed.petStrokeCounts && typeof parsed.petStrokeCounts === 'object') {
+    const keys = Object.keys(parsed.petStrokeCounts);
+    for (let i = 0; i < keys.length; i++) {
+      const cid = normalizeLoungeCatId(keys[i]);
+      if (!cid) continue;
+      const rawVal = Number(
+        (parsed.petStrokeCounts as Record<string, unknown>)[keys[i]!]
+      );
+      if (Number.isFinite(rawVal) && rawVal > 0) {
+        petStrokeCounts[cid] = Math.min(STROKES_FOR_BOND_HEART, Math.floor(rawVal));
+      }
+    }
+  }
+
   const normalizeCatList = (list: unknown, fallback: LoungeCatId[]): LoungeCatId[] => {
     if (!Array.isArray(list)) return fallback;
     const out: LoungeCatId[] = [];
@@ -461,6 +538,13 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
   const mainActiveRun =
     parsedMainRun ??
     (activeRun && !activeRun.isDaily && !activeRun.challenge ? activeRun : null);
+  const parsedDailyRun = parseActiveRunSnapshot(parsed.dailyActiveRun);
+  const dailyActiveRun =
+    parsedDailyRun && parsedDailyRun.isDaily && !parsedDailyRun.challenge
+      ? parsedDailyRun
+      : activeRun && activeRun.isDaily && !activeRun.challenge
+        ? activeRun
+        : null;
 
   const winStreak =
     typeof parsed.winStreak === 'number' && parsed.winStreak >= 0
@@ -512,9 +596,12 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
         ? parsed.pendingBlameLevelId
         : null,
     catHeartFeedOps,
+    petStrokeBondCats: normalizeCatList(parsed.petStrokeBondCats, []),
+    petStrokeCounts,
     claimedCatHeartRewards: normalizeCatList(parsed.claimedCatHeartRewards, []),
     claimedHeartMilestones: parseUniqueNumberList(parsed.claimedHeartMilestones),
     firstClearRewardedLevels: parseUniqueStringList(parsed.firstClearRewardedLevels),
+    claimedCruxBonusLevels: parseUniqueStringList(parsed.claimedCruxBonusLevels),
     claimedMilestoneChests: parseUniqueNumberList(parsed.claimedMilestoneChests),
     claimedCheckInDays,
     lastCheckInDate: isIsoDateString(parsed.lastCheckInDate)
@@ -522,11 +609,14 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
       : null,
     claimedChallengeIds: parseUniqueStringList(parsed.claimedChallengeIds),
     spentTreatOps: parseUniqueStringList(parsed.spentTreatOps),
+    spentBonusHintOps: parseUniqueStringList(parsed.spentBonusHintOps),
     fishTreats: 1,
+    bonusHints: 0,
     bonusUnlockedSkins,
     bonusUnlockedCats,
     activeRun,
     mainActiveRun,
+    dailyActiveRun,
   };
 
   recomputeCurrencyBalances(save);
@@ -575,6 +665,7 @@ export function mergeExternalSaveIntoLocal(
   }
 
   mergeUniqueStrings(local.firstClearRewardedLevels, external.firstClearRewardedLevels);
+  mergeUniqueStrings(local.claimedCruxBonusLevels, external.claimedCruxBonusLevels);
   mergeUniqueNumbers(local.claimedMilestoneChests, external.claimedMilestoneChests);
   mergeUniqueNumbers(local.claimedCheckInDays, external.claimedCheckInDays);
   if (
@@ -593,6 +684,21 @@ export function mergeExternalSaveIntoLocal(
     mergeUniqueStrings(locOps, extOps);
     local.catHeartFeedOps[cid] = locOps;
   }
+  for (let i = 0; i < external.petStrokeBondCats.length; i++) {
+    const cid = external.petStrokeBondCats[i]!;
+    if (local.petStrokeBondCats.indexOf(cid) === -1) {
+      local.petStrokeBondCats.push(cid);
+    }
+  }
+  const strokeCountCats = Object.keys(external.petStrokeCounts) as LoungeCatId[];
+  for (let i = 0; i < strokeCountCats.length; i++) {
+    const cid = strokeCountCats[i]!;
+    const extCount = external.petStrokeCounts[cid] ?? 0;
+    const locCount = local.petStrokeCounts[cid] ?? 0;
+    if (extCount > locCount) {
+      local.petStrokeCounts[cid] = extCount;
+    }
+  }
   for (let i = 0; i < external.claimedCatHeartRewards.length; i++) {
     const cid = external.claimedCatHeartRewards[i]!;
     if (local.claimedCatHeartRewards.indexOf(cid) === -1) {
@@ -602,6 +708,7 @@ export function mergeExternalSaveIntoLocal(
   mergeUniqueNumbers(local.claimedHeartMilestones, external.claimedHeartMilestones);
   mergeUniqueStrings(local.claimedChallengeIds, external.claimedChallengeIds);
   mergeUniqueStrings(local.spentTreatOps, external.spentTreatOps);
+  mergeUniqueStrings(local.spentBonusHintOps, external.spentBonusHintOps);
 
   for (let i = 0; i < external.bonusUnlockedSkins.length; i++) {
     const sid = external.bonusUnlockedSkins[i]!;

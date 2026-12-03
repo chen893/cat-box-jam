@@ -48,11 +48,12 @@
         <div class="hud-level-plaque" aria-live="polite">
           <span id="hud-mode-badge" class="mode-tag" hidden>残局</span>
           <strong id="hud-level-title">Lv.1</strong>
+          <span id="hud-crux-goal" class="hud-crux-goal" hidden>+1鱼干</span>
           <span id="hud-streak-pill" class="hud-streak-pill" hidden>
             <span id="hud-streak-icon" class="svg-slot" aria-hidden="true"></span>
             <span id="hud-streak-count">2</span>
           </span>
-          <span id="hud-crux-badge" class="hud-crux-badge" hidden>急</span>
+          <span id="hud-crux-badge" class="hud-crux-badge" title="加急单：零救场通关额外 +1 小鱼干" hidden>急</span>
         </div>
 
         <div class="hud-actions" role="toolbar" aria-label="局内工具栏">
@@ -190,6 +191,8 @@
           ></canvas>
         </div>
 
+        <p id="hub-inline-toast" class="hub-inline-toast" role="status" aria-live="polite" hidden></p>
+
         <div class="hub-action-cluster">
           <button type="button" id="btn-hub-play" class="btn-primary hub-play-btn">
             <span class="hub-play-icon" aria-hidden="true">
@@ -221,8 +224,9 @@
                   <path d="M12 12l1.2 2.4 2.6.4-1.9 1.8.4 2.6-2.3-1.2-2.3 1.2.4-2.6-1.9-1.8 2.6-.4L12 12z" fill="#FF922B" />
                 </svg>
                 <span id="hub-daily-done-badge" class="hub-done-badge" hidden></span>
+                <span id="hub-daily-lock-badge" class="hub-lock-badge" hidden>Lv.5</span>
               </span>
-              <span class="hub-nav-label">残局</span>
+              <span id="hub-daily-label" class="hub-nav-label">残局</span>
             </button>
 
             <button type="button" id="btn-hub-containers" class="hub-nav-item">
@@ -283,6 +287,7 @@
         <div class="pet-room-heading">
           <h2 id="pet-room-name" class="pet-room-name">大橘</h2>
           <div id="pet-heart-row" class="pet-heart-row" aria-label="爱心进度"></div>
+          <p id="pet-affection-caption" class="pet-affection-caption">顺毛攒心 0/3 · 喂小鱼干升满心解锁印章</p>
           <p id="pet-room-toast" class="pet-room-toast" role="status" aria-live="polite" hidden></p>
         </div>
 

@@ -301,6 +301,19 @@ img {
   line-height: 1.1;
 }
 
+.hud-crux-goal {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: #ffe8db;
+  border: 1.5px solid #c9462c;
+  color: #a12c16;
+  font-size: 0.66rem;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
 /* 加急红漆印章斜角标 */
 .hud-crux-badge {
   position: absolute;
@@ -488,6 +501,11 @@ img {
 
 .prop-pill-badge.ad {
   background: #ea731d;
+}
+
+.prop-pill-badge.fish {
+  background: #c86a14;
+  color: #fff8dc;
 }
 
 .prop-pill-badge.empty {
@@ -766,6 +784,45 @@ img {
   transform: rotate(42deg);
 }
 
+.hub-lock-badge {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #8f7760;
+  color: #fffdf7;
+  border: 1.8px solid #fffaf0;
+  font-size: 0.58rem;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+
+.hub-nav-item.locked-entry .hub-nav-circle {
+  opacity: 0.76;
+  filter: saturate(0.65);
+}
+
+.hub-nav-item.locked-entry .hub-nav-label {
+  color: #7c624b;
+}
+
+.hub-inline-toast {
+  align-self: center;
+  margin: 0 0 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: #fff9ec;
+  border: 2px solid var(--border-cocoa);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 900;
+  box-shadow: 0 3px 0 rgba(74, 46, 27, 0.22);
+  text-align: center;
+  flex-shrink: 0;
+}
+
 /* =========================================================================
    独立纯净全屏「撸猫」页（去泥泞棕框、去「亲密0/3」、纯爱心+印章+浮动鱼干圆钮）
    ========================================================================= */
@@ -865,6 +922,18 @@ img {
   50% {
     transform: scale(1.12);
   }
+}
+
+.pet-affection-caption {
+  margin: 0;
+  padding: 2.5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.72);
+  border: 1.2px solid rgba(74, 46, 27, 0.22);
+  color: #5c3a21;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.25;
 }
 
 /* 暖奶油猫猫小气泡（彻底替代黑底 Toast） */
@@ -1406,6 +1475,11 @@ dialog::backdrop {
 
 .revive-badge.free {
   background: #2f9e53;
+  color: #ffffff;
+}
+
+.revive-badge.empty {
+  background: #9e8d7a;
   color: #ffffff;
 }
 
