@@ -6,6 +6,7 @@ import type { WxHostMetrics } from './wx-adapter.ts';
 import {
   drawCircleSurface,
   drawFlameIcon,
+  drawIconFishTreat,
   drawIconHint,
   drawIconHome,
   drawIconPlayTriangle,
@@ -39,9 +40,6 @@ export interface WxHudRenderContext {
   onHintTap: () => void;
 }
 
-/**
- * 立体游戏顶栏 HUD：左 3D 主页圆钮 · 居中卡纸关卡木牌（去「主线」标签）· 右重开/音量圆钮
- */
 export function renderWxTopHud(
   params: WxHudRenderContext,
   buttons: HitRect[]
@@ -60,11 +58,10 @@ export function renderWxTopHud(
 
   const w = metrics.windowWidth;
   const compact = w < 360;
-  const padX = compact ? 10 : 14;
-  const btnR = compact ? 18 : 19;
+  const padX = compact ? 10 : 12;
+  const btnR = compact ? 17 : 19;
   const cy = metrics.topSafePx + hudBarH * 0.5;
 
-  // 1. 左上：3D 圆形主页钮（首关 Lv.1 新手期隐藏小红点避免分心）
   const homeCx = padX + btnR;
   buttons.push({
     x: homeCx - btnR,
@@ -74,7 +71,7 @@ export function renderWxTopHud(
     action: onOpenHome,
   });
   drawCircleSurface(ctx, homeCx, cy, btnR, 'cream');
-  drawIconHome(ctx, homeCx, cy, compact ? 19 : 20, WX_INK);
+  drawIconHome(ctx, homeCx, cy, compact ? 18 : 20, WX_INK);
 
   const isLv1Fresh = session.getCompletedMainCount() === 0;
   const hasHomeDot =
@@ -90,8 +87,45 @@ export function renderWxTopHud(
     ctx.stroke();
   }
 
-  // 2. 右上：重玩 + 音量两枚 3D 圆钮
-  const gap = compact ? 7 : 9;
+  const fishTreats = session.getFishTreats();
+  const fishText = `×${fishTreats}`;
+  const fishFontPx = compact ? 11 : 12.5;
+  const fishIconSize = compact ? 14 : 16;
+  const fishPadL = compact ? 6 : 7;
+  const fishPadR = compact ? 7 : 8;
+  const fishPillH = compact ? 27 : 30;
+  ctx.font = wxFont(900, fishFontPx);
+  const fishTextW = Math.ceil(ctx.measureText(fishText).width);
+  const fishPillW = Math.max(
+    compact ? 42 : 47,
+    fishPadL + fishIconSize + 3 + fishTextW + fishPadR
+  );
+  const fishPillX = Math.round(homeCx + btnR + (compact ? 5 : 6));
+  const fishPillY = Math.round(cy - fishPillH * 0.5);
+  drawTactilePill(
+    ctx,
+    fishPillX,
+    fishPillY,
+    fishPillW,
+    fishPillH,
+    fishPillH * 0.5,
+    fishTreats > 0 ? 'sunny' : 'muted',
+    false
+  );
+  drawIconFishTreat(
+    ctx,
+    fishPillX + fishPadL + fishIconSize * 0.5,
+    cy,
+    fishIconSize,
+    fishTreats > 0 ? WX_INK : '#8A7158'
+  );
+  ctx.fillStyle = fishTreats > 0 ? WX_INK_DEEP : '#7C5C43';
+  ctx.font = wxFont(900, fishFontPx);
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(fishText, fishPillX + fishPadL + fishIconSize + 3, cy + 0.5);
+
+  const gap = compact ? 6 : 8;
   const soundCx = w - padX - btnR;
   const restartCx = soundCx - btnR * 2 - gap;
 
@@ -107,7 +141,7 @@ export function renderWxTopHud(
     ctx,
     restartCx,
     cy,
-    compact ? 18 : 19,
+    compact ? 17 : 19,
     restartArmed ? '#FFFFFF' : WX_INK
   );
 
@@ -119,7 +153,7 @@ export function renderWxTopHud(
     action: onToggleMute,
   });
   drawCircleSurface(ctx, soundCx, cy, btnR, 'cream');
-  drawSpeakerIcon(ctx, soundCx, cy, session.isMuted(), compact ? 18 : 20);
+  drawSpeakerIcon(ctx, soundCx, cy, session.isMuted(), compact ? 17 : 20);
 
   const level = session.getLevel();
   const streak = session.getWinStreak();
@@ -130,33 +164,47 @@ export function renderWxTopHud(
     !session.getActiveChallenge() &&
     !session.getSave().claimedCruxBonusLevels.includes(level.id);
 
+  const sideClearance = compact ? 6 : 7;
+  const leftBound = fishPillX + fishPillW + sideClearance;
+  const rightBound = restartCx - btnR - sideClearance;
+  const maxPlaqueW = Math.max(74, rightBound - leftBound);
+
   const cruxGoalText = '+1鱼干';
   ctx.font = wxFont(900, 10.5);
-  const cruxGoalW = cruxBonusAvailable
+  const rawCruxGoalW = cruxBonusAvailable
     ? Math.ceil(ctx.measureText(cruxGoalText).width) + 12
     : 0;
 
   const lvLabel = isDaily ? GAME_COPY.dailyModeName : `Lv.${level.levelNumber}`;
-  ctx.font = wxFont(900, compact ? 15 : 16);
+  ctx.font = wxFont(900, compact ? 14 : 16);
   const lvW = ctx.measureText(lvLabel).width;
-  const streakW = streak >= 2 ? (streak >= 10 ? 44 : 38) : 0;
+  const streakW = streak >= 2 ? (streak >= 10 ? 42 : 36) : 0;
+  const fullContentW =
+    lvW +
+    (rawCruxGoalW > 0 ? rawCruxGoalW + 5 : 0) +
+    (streakW > 0 ? streakW + 6 : 0);
+  const cruxGoalW =
+    rawCruxGoalW > 0 && fullContentW + 14 > maxPlaqueW && streakW > 0
+      ? 0
+      : rawCruxGoalW;
   const contentW =
     lvW +
     (cruxGoalW > 0 ? cruxGoalW + 5 : 0) +
     (streakW > 0 ? streakW + 6 : 0);
   const plaqueW = Math.min(
-    restartCx - btnR - (homeCx + btnR) - 14,
-    Math.max(82, contentW + 24)
+    maxPlaqueW,
+    Math.max(compact ? 74 : 82, Math.ceil(contentW) + (compact ? 18 : 22))
   );
-  const plaqueH = 34;
-  const plaqueX = Math.round((w - plaqueW) * 0.5);
+  const plaqueH = compact ? 32 : 34;
+  const idealPlaqueX = Math.round((w - plaqueW) * 0.5);
+  const plaqueX = Math.max(leftBound, Math.min(rightBound - plaqueW, idealPlaqueX));
   const plaqueY = Math.round(cy - plaqueH * 0.5);
 
-  drawTactilePill(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 17, 'cream', false);
+  drawTactilePill(ctx, plaqueX, plaqueY, plaqueW, plaqueH, plaqueH * 0.5, 'cream', false);
 
-  let cursorX = w * 0.5 - contentW * 0.5;
+  let cursorX = plaqueX + (plaqueW - contentW) * 0.5;
   ctx.fillStyle = WX_INK_DEEP;
-  ctx.font = wxFont(900, compact ? 15 : 16);
+  ctx.font = wxFont(900, compact ? 14 : 16);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(lvLabel, cursorX, cy + 0.5);
@@ -194,7 +242,6 @@ export function renderWxTopHud(
     ctx.fillText(String(streak), cursorX + 18, cy + 0.5);
   }
 
-  // 加急关红漆圆章斜扣在木牌右上角
   if (isCrux) {
     ctx.save();
     ctx.translate(plaqueX + plaqueW - 2, plaqueY + 2);
@@ -214,7 +261,6 @@ export function renderWxTopHud(
     ctx.restore();
   }
 
-  // 4. 重开武装暖奶油气泡（禁黑条）
   if (restartArmed) {
     const toastText = restartWarnStreak
       ? GAME_COPY.toastRestartStreakWarn(streak)

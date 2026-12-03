@@ -16,34 +16,40 @@
   </head>
   <body>
     <main class="app-shell">
-      <!-- 局内游戏化顶栏：左 3D 主页圆钮 · 居中卡纸关卡木牌 · 右重开与音效圆钮 -->
       <header class="hud-bar">
-        <button
-          type="button"
-          id="btn-open-lounge"
-          class="hud-icon-btn hud-home-btn"
-          aria-label="返回猫猫钻纸箱主页"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            width="21"
-            height="21"
-            fill="none"
-            stroke="#4A2E1B"
-            stroke-width="2.1"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+        <div class="hud-left">
+          <button
+            type="button"
+            id="btn-open-lounge"
+            class="hud-icon-btn hud-home-btn"
+            aria-label="返回猫猫钻纸箱主页"
           >
-            <path
-              d="M4.5 11.2L12 4.8l7.5 6.4v8.1a1.5 1.5 0 0 1-1.5 1.5h-12a1.5 1.5 0 0 1-1.5-1.5v-8.1z"
-              fill="#FFE0A6"
-            />
-            <path d="M9.5 20.8v-5.6a2.5 2.5 0 0 1 5 0v5.6" fill="#E88438" />
-            <path d="M7.6 8.3l1.2-3.2 2.3 1.9M16.4 8.3l-1.2-3.2-2.3 1.9" />
-          </svg>
-          <span id="hud-lounge-dot" class="hud-dot" hidden></span>
-        </button>
+            <svg
+              viewBox="0 0 24 24"
+              width="21"
+              height="21"
+              fill="none"
+              stroke="#4A2E1B"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M4.5 11.2L12 4.8l7.5 6.4v8.1a1.5 1.5 0 0 1-1.5 1.5h-12a1.5 1.5 0 0 1-1.5-1.5v-8.1z"
+                fill="#FFE0A6"
+              />
+              <path d="M9.5 20.8v-5.6a2.5 2.5 0 0 1 5 0v5.6" fill="#E88438" />
+              <path d="M7.6 8.3l1.2-3.2 2.3 1.9M16.4 8.3l-1.2-3.2-2.3 1.9" />
+            </svg>
+            <span id="hud-lounge-dot" class="hud-dot" hidden></span>
+          </button>
+
+          <span id="hud-fish-pill" class="hud-fish-pill" role="status" aria-label="小鱼干 ×1">
+            <span id="hud-fish-icon" class="svg-slot" aria-hidden="true"></span>
+            <span id="hud-fish-count">×1</span>
+          </span>
+        </div>
 
         <div class="hud-level-plaque" aria-live="polite">
           <span id="hud-mode-badge" class="mode-tag" hidden>残局</span>

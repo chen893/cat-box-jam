@@ -329,6 +329,10 @@ class CatBoxJamH5App {
     if (hudStreakIcon) {
       hudStreakIcon.innerHTML = SVG_ICONS.flameStreak;
     }
+    const hudFishIcon = document.getElementById('hud-fish-icon');
+    if (hudFishIcon) {
+      hudFishIcon.innerHTML = SVG_ICONS.fishTreat;
+    }
     const deadendStreakIcon = document.getElementById('deadend-streak-icon');
     if (deadendStreakIcon) {
       deadendStreakIcon.innerHTML = SVG_ICONS.flameStreak;
@@ -681,6 +685,15 @@ class CatBoxJamH5App {
       level.levelNumber > 0
         ? `Lv.${level.levelNumber}`
         : formatLocalDateSeed().slice(5);
+
+    const fishTreats = this.session.getFishTreats();
+    const fishPill = document.getElementById('hud-fish-pill');
+    const fishCount = document.getElementById('hud-fish-count');
+    if (fishPill && fishCount) {
+      fishCount.textContent = `×${fishTreats}`;
+      fishPill.classList.toggle('empty', fishTreats <= 0);
+      fishPill.setAttribute('aria-label', `小鱼干 ×${fishTreats}`);
+    }
 
     const streak = this.session.getWinStreak();
     const streakPill = document.getElementById('hud-streak-pill');
@@ -1383,6 +1396,7 @@ class CatBoxJamH5App {
         this.safeVibrate(14);
         this.updateContainerBadgeUi();
         this.syncHomeHubUi();
+        this.syncHud();
       } else {
         this.sound.playUiTick();
       }

@@ -154,6 +154,7 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
       const svgCount = document.querySelectorAll('header button svg').length;
       const hudBtnCount = document.querySelectorAll('header button').length;
       const propBtnCount = document.querySelectorAll('#prop-dock button').length;
+      const fishPillSvgCount = document.querySelectorAll('#hud-fish-pill svg').length;
 
       return {
         ratio: c.width / rect.width,
@@ -162,6 +163,7 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
         svgCount,
         hudBtnCount,
         propBtnCount,
+        fishPillSvgCount,
         bodyFitsViewport:
           document.documentElement.scrollHeight <= window.innerHeight + 1 &&
           document.documentElement.scrollWidth <= window.innerWidth + 1,
@@ -174,7 +176,10 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     expect(initialAudit.hudBtnCount).toBe(3);
     expect(initialAudit.svgCount).toBe(3);
     expect(initialAudit.propBtnCount).toBe(3);
+    expect(initialAudit.fishPillSvgCount).toBe(1);
     expect(initialAudit.bodyFitsViewport).toBe(true);
+    await expect(page.locator('#hud-fish-pill')).toBeVisible();
+    await expect(page.locator('#hud-fish-count')).toHaveText('×1');
 
     // 切换至 390x844 采集首玩肉垫引导截图（第 1 步：点顶部纸箱上打包台）
     await page.setViewportSize({ width: 390, height: 844 });
@@ -291,7 +296,20 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     await page.locator('#btn-next-level').click();
     await expect(victoryDialog).toBeHidden();
     await expect(page.locator('#hud-level-title')).toHaveText('Lv.2');
+    await expect(page.locator('#hud-fish-count')).toHaveText('×2');
     await expect(page.locator('#hud-hint-badge')).toHaveText('×1');
+    const hudFits390 = await page.evaluate(() => {
+      const left = document.querySelector('.hud-left')!.getBoundingClientRect();
+      const plaque = document.querySelector('.hud-level-plaque')!.getBoundingClientRect();
+      const right = document.querySelector('.hud-actions')!.getBoundingClientRect();
+      return (
+        left.left >= 0 &&
+        right.right <= window.innerWidth + 0.5 &&
+        left.right + 3 <= plaque.left &&
+        plaque.right + 3 <= right.left
+      );
+    });
+    expect(hudFits390).toBe(true);
 
     // 点击提示 -> 仅给 1 步指引，走完该步后清零（并抓拍手动提示高质感效果与 Lv.2 二段「只剩 1 个空位」）
     await page.locator('#btn-replay-guide').click();
@@ -579,6 +597,21 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
         app.loadMainLevel(num);
       }, lvNum);
       await page.waitForTimeout(220);
+      const hudFits375 = await page.evaluate(() => {
+        const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+        const left = document.querySelector('.hud-left')!.getBoundingClientRect();
+        const plaque = document.querySelector('.hud-level-plaque')!.getBoundingClientRect();
+        const right = document.querySelector('.hud-actions')!.getBoundingClientRect();
+        const fishText = document.getElementById('hud-fish-count')!.textContent;
+        return (
+          fishText === `×${app.getFishTreats()}` &&
+          left.left >= 0 &&
+          right.right <= window.innerWidth + 0.5 &&
+          left.right + 2 <= plaque.left &&
+          plaque.right + 2 <= right.left
+        );
+      });
+      expect(hudFits375).toBe(true);
       await page.screenshot({
         path: `${SCREENSHOT_DIR}/${filename}`,
       });
@@ -588,7 +621,17 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     const compactLv60Fits = await page.evaluate(() => {
       const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
       const layout = app.getLayout();
-      return layout !== null && layout.boardRect.y + layout.boardRect.h <= layout.height;
+      const left = document.querySelector('.hud-left')!.getBoundingClientRect();
+      const plaque = document.querySelector('.hud-level-plaque')!.getBoundingClientRect();
+      const right = document.querySelector('.hud-actions')!.getBoundingClientRect();
+      return (
+        layout !== null &&
+        layout.boardRect.y + layout.boardRect.h <= layout.height &&
+        left.left >= 0 &&
+        right.right <= window.innerWidth + 0.5 &&
+        left.right + 2 <= plaque.left &&
+        plaque.right + 2 <= right.left
+      );
     });
     expect(compactLv60Fits).toBe(true);
     await page.waitForTimeout(240);
@@ -600,5 +643,50 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('Lv.2 免费撤回耗尽后消耗 1 小鱼干撤回：顶栏余额 ×1 变 ×0 且间隙气泡零叠字', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto('/');
+    await page.evaluate(() => {
+      const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+      app.loadMainLevel(2);
+    });
+
+    await expect(page.locator('#hud-level-title')).toHaveText('Lv.2');
+    await expect(page.locator('#hud-fish-count')).toHaveText('×1');
+    await expect(page.locator('#hud-fish-pill')).not.toHaveClass(/empty/);
+
+    const clickCandidate = async (idx: number) => {
+      const pt = await page.evaluate((i) => {
+        const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+        return app.getCandidateClientCenter(i);
+      }, idx);
+      expect(pt).not.toBeNull();
+      await page.mouse.click(pt!.x, pt!.y);
+      await page.waitForTimeout(60);
+    };
+
+    for (let i = 0; i < 5; i++) {
+      await clickCandidate(0);
+      await page.locator('#btn-prop-undo').click();
+      await page.waitForTimeout(50);
+    }
+
+    await clickCandidate(0);
+    await expect(page.locator('#prop-undo-badge')).toHaveText('1鱼干');
+    await expect(page.locator('#hud-fish-count')).toHaveText('×1');
+
+    await clickCandidate(1);
+    await page.locator('#btn-prop-undo').click();
+    await page.waitForTimeout(120);
+
+    await expect(page.locator('#hud-fish-count')).toHaveText('×0');
+    await expect(page.locator('#hud-fish-pill')).toHaveClass(/empty/);
+    await page.screenshot({
+      path: `${SCREENSHOT_DIR}/08e-undo-spent-1-fish.png`,
+    });
   });
 });

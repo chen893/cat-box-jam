@@ -2539,4 +2539,179 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
   });
+
+  it('局内顶栏实时展示小鱼干余额（含抵扣后 ×0），且在 320/375/390 窄屏不越界不重叠', async () => {
+    const drawnTexts: Array<{ text: string; x: number; y: number }> = [];
+    const strokedRects: Array<{ minX: number; maxX: number; h: number }> = [];
+    let currentFontSize = 14;
+    let currentAlign: CanvasTextAlign = 'left';
+    let tx = 0;
+    let ty = 0;
+    let sx = 1;
+    let sy = 1;
+    const stack: Array<{ tx: number; ty: number; sx: number; sy: number }> = [];
+    let lastRoundRect: { minX: number; maxX: number; h: number } | null = null;
+
+    const stubCtx = new Proxy(
+      {
+        save: () => {
+          stack.push({ tx, ty, sx, sy });
+        },
+        restore: () => {
+          const prev = stack.pop();
+          if (prev) {
+            tx = prev.tx;
+            ty = prev.ty;
+            sx = prev.sx;
+            sy = prev.sy;
+          }
+        },
+        translate: (dx: number, dy: number) => {
+          tx += dx * sx;
+          ty += dy * sy;
+        },
+        scale: (kx: number, ky: number) => {
+          sx *= kx;
+          sy *= ky;
+        },
+        beginPath: () => {
+          lastRoundRect = null;
+        },
+        roundRect: (x: number, _y: number, w: number, h: number) => {
+          const x1 = tx + x * sx;
+          const x2 = tx + (x + w) * sx;
+          lastRoundRect = {
+            minX: Math.min(x1, x2),
+            maxX: Math.max(x1, x2),
+            h: Math.abs(h * sy),
+          };
+        },
+        stroke: () => {
+          if (lastRoundRect && lastRoundRect.h >= 24) {
+            strokedRects.push(lastRoundRect);
+          }
+        },
+        fillText: (text: string, x: number, y: number) => {
+          drawnTexts.push({ text: String(text), x: tx + x * sx, y: ty + y * sy });
+        },
+        measureText: (text: string) => ({
+          width: String(text).length * currentFontSize * 0.68,
+        }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+      },
+      {
+        set(_target, prop, value) {
+          if (prop === 'font' && typeof value === 'string') {
+            const match = /(\d+(?:\.\d+)?)px/.exec(value);
+            if (match) currentFontSize = Number(match[1]);
+          } else if (prop === 'textAlign') {
+            currentAlign = value as CanvasTextAlign;
+          }
+          return true;
+        },
+        get(target, prop) {
+          if (prop === 'textAlign') return currentAlign;
+          if (prop in target) return target[prop as keyof typeof target];
+          return () => {};
+        },
+      }
+    ) as unknown as CanvasRenderingContext2D;
+
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: {
+        ...WECHAT_GAME_PLATFORM_POLICY,
+        reviveGateMode: 'daily_quota',
+        dailyFreeReviveQuota: 0,
+      },
+    });
+    await session.init();
+    expect(session.getFishTreats()).toBe(1);
+
+    const renderTop = (windowWidth: number, windowHeight: number) => {
+      drawnTexts.length = 0;
+      strokedRects.length = 0;
+      const buttons: Array<{ x: number; y: number; w: number; h: number; action: () => void }> = [];
+      renderWxTopHud(
+        {
+          ctx: stubCtx,
+          metrics: {
+            windowWidth,
+            windowHeight,
+            pixelRatio: 2,
+            topSafePx: 44,
+            bottomSafePx: 0,
+          },
+          hudBarH: 44,
+          session,
+          loungeOpen: false,
+          restartArmed: false,
+          restartWarnStreak: false,
+          hasRewardedAdUnit: false,
+          nowMs: 1000,
+          onToggleMute: () => {},
+          onOpenHome: () => {},
+          onRestartTap: () => {},
+          onUndoTap: () => {},
+          onRewindBoxTap: () => {},
+          onHintTap: () => {},
+        },
+        buttons
+      );
+      return {
+        texts: drawnTexts.map((d) => d.text),
+        buttons,
+        pills: [...strokedRects],
+      };
+    };
+
+    expect(renderTop(375, 667).texts).toContain('×1');
+
+    session.loadMainLevel(2);
+    session.openCandidateBox(0, 100);
+    await session.usePropWithAllowanceOrCost('undo', 120);
+    session.openCandidateBox(0, 140);
+    await session.usePropWithAllowanceOrCost('undo', 160);
+    session.openCandidateBox(0, 180);
+    const paidUndo = await session.usePropWithAllowanceOrCost('undo', 200);
+    expect(paidUndo.applied).toBe(true);
+    expect(paidUndo.costKind).toBe('fish');
+    expect(session.getFishTreats()).toBe(0);
+    expect(renderTop(375, 667).texts).toContain('×0');
+
+    for (let lv = 1; lv <= 3; lv++) {
+      session.loadMainLevel(lv, { preserveStreak: true });
+      for (const mv of session.getWinningMoves()) {
+        if (mv.type === 'box') session.openCandidateBox(mv.candidateIndex, lv * 300);
+        else session.tapCatDirect(mv.catId, lv * 300);
+      }
+    }
+    const cruxLv = MAIN_LEVELS.find((lv) => lv.tier === 'crux')!;
+    session.loadMainLevel(cruxLv.levelNumber, { preserveStreak: true });
+    expect(session.getFishTreats()).toBeGreaterThanOrEqual(2);
+    expect(session.getWinStreak()).toBeGreaterThanOrEqual(3);
+
+    for (const [vw, vh] of [
+      [320, 568],
+      [375, 667],
+      [390, 844],
+    ] as const) {
+      const snap = renderTop(vw, vh);
+      expect(snap.texts).toContain(`×${session.getFishTreats()}`);
+      expect(snap.buttons).toHaveLength(3);
+      expect(snap.pills.length).toBeGreaterThanOrEqual(2);
+
+      const [homeBtn, restartBtn, soundBtn] = snap.buttons;
+      const sortedPills = snap.pills.slice().sort((a, b) => a.minX - b.minX);
+      const fishPill = sortedPills[0]!;
+      const levelPlaque = sortedPills[sortedPills.length - 1]!;
+
+      expect(homeBtn!.x).toBeGreaterThanOrEqual(0);
+      expect(soundBtn!.x + soundBtn!.w).toBeLessThanOrEqual(vw);
+      expect(fishPill.minX).toBeGreaterThanOrEqual(homeBtn!.x + homeBtn!.w + 3);
+      expect(levelPlaque.minX).toBeGreaterThanOrEqual(fishPill.maxX + 4);
+      expect(levelPlaque.maxX).toBeLessThanOrEqual(restartBtn!.x - 4);
+    }
+  });
 });
