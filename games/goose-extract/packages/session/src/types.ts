@@ -87,6 +87,7 @@ export interface HudViewModel {
   readonly mods: WeaponMods;
   readonly cosmetic: CosmeticLoadout;
   readonly paused: boolean;
+  readonly pauseLootWarning: string | null;
   readonly readOnlyNotice: '只读' | null;
   readonly hpRatio: number;
   readonly armorTier: ArmorTier;
@@ -140,6 +141,7 @@ export interface LootSlotViewModel {
   readonly itemId: ItemKind;
   readonly name: string;
   readonly countText: string | null;
+  readonly valueText: string | null;
   readonly isGold: boolean;
   readonly revealed: boolean;
   readonly taken: boolean;
@@ -152,6 +154,7 @@ export interface BagSlotViewModel {
   readonly itemId: ItemKind;
   readonly name: string;
   readonly countText: string | null;
+  readonly valueText: string | null;
   readonly isGold: boolean;
   readonly wanted: boolean;
 }
@@ -333,6 +336,7 @@ export interface SettlementViewModel {
     readonly valueText: string;
   } | null;
   readonly bossesDefeatedNames: readonly string[];
+  readonly readOnlyNotice: string | null;
   readonly primaryActionLabel: '回院';
   readonly secondaryActionLabel: '重来';
 }

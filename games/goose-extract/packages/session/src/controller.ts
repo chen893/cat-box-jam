@@ -55,7 +55,7 @@ import {
   type WeaponModId,
   type WeaponMods,
 } from '@goose-extract/core';
-import { COPY_BUTTONS, COPY_GOALS, COPY_TITLES } from './copy-table.ts';
+import { COPY_BUTTONS, COPY_GOALS, COPY_NOTICES, COPY_TITLES } from './copy-table.ts';
 import type {
   AppScreen,
   BagSlotViewModel,
@@ -3679,6 +3679,11 @@ export class GooseSessionController implements GooseSessionApi {
       };
     }
 
+    const pauseLootWarning =
+      this.screen === 'raid' && (p.bag.length > 0 || p.cash > 0)
+        ? COPY_NOTICES.pauseLootLossWarning
+        : null;
+
     return {
       screen: this.screen,
       mapId: this.currentMapId,
@@ -3687,6 +3692,7 @@ export class GooseSessionController implements GooseSessionApi {
       mods: cloneWeaponMods(this.profile.equippedMods),
       cosmetic: cloneCosmetic(this.profile.cosmetic),
       paused: this.paused,
+      pauseLootWarning,
       readOnlyNotice: this._isReadOnlyLocked ? COPY_TITLES.readOnly : null,
       hpRatio,
       armorTier,
@@ -3739,11 +3745,13 @@ export class GooseSessionController implements GooseSessionApi {
     const bagMaxSlots = Math.max(p.bagMaxSlots, this.getTargetBagSlots());
     const bagSlots: BagSlotViewModel[] = p.bag.map((item) => {
       const def = getItemDef(item.itemId);
+      const val = def.value * item.count;
       return {
         uid: item.uid,
         itemId: item.itemId,
         name: def.name,
         countText: item.count > 1 ? String(item.count) : null,
+        valueText: val > 0 ? formatCash(val) : null,
         isGold: def.rarity === 'gold',
         wanted: this.isWanted(item.itemId),
       };
@@ -3756,11 +3764,13 @@ export class GooseSessionController implements GooseSessionApi {
     );
     const safeboxSlots: BagSlotViewModel[] = rawSafebox.map((item) => {
       const def = getItemDef(item.itemId);
+      const val = def.value * item.count;
       return {
         uid: item.uid,
         itemId: item.itemId,
         name: def.name,
         countText: item.count > 1 ? String(item.count) : null,
+        valueText: val > 0 ? formatCash(val) : null,
         isGold: def.rarity === 'gold',
         wanted: this.isWanted(item.itemId),
       };
@@ -3775,9 +3785,9 @@ export class GooseSessionController implements GooseSessionApi {
           canTakeAnyRevealedLoot = true;
         }
         const def = getItemDef(slot.itemId);
+        const val = def.value * slot.count;
         let countText: string | null = null;
         if (def.isCurrency) {
-          const val = def.value * slot.count;
           countText = val > 0 ? formatCash(val) : null;
         } else if (slot.count > 1) {
           countText = String(slot.count);
@@ -3787,6 +3797,7 @@ export class GooseSessionController implements GooseSessionApi {
           itemId: slot.itemId,
           name: def.name,
           countText,
+          valueText: slot.revealed && val > 0 ? formatCash(val) : null,
           isGold: def.rarity === 'gold',
           revealed: slot.revealed,
           taken: slot.taken,
@@ -4111,6 +4122,9 @@ export class GooseSessionController implements GooseSessionApi {
       safeboxItems: safeboxVm,
       highlightGoldItem,
       bossesDefeatedNames,
+      readOnlyNotice: this._isReadOnlyLocked
+        ? COPY_NOTICES.settlementReadOnlyNotice
+        : null,
       primaryActionLabel: COPY_BUTTONS.toHideout,
       secondaryActionLabel: COPY_BUTTONS.retry,
     };

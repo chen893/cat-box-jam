@@ -1848,6 +1848,12 @@ body {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
+.inv-cell-val {
+  color: #f4df9e;
+  font-size: 9px;
+  letter-spacing: -0.02em;
+}
+
 /* =========================================
    黑市商鹅面板（头部显式钱包 + 清仓 + 3 列紧凑商品网格）
    ========================================= */
@@ -2690,6 +2696,31 @@ body {
   font-weight: 800;
   letter-spacing: 0.06em;
   color: #f3ede0;
+}
+
+.pause-loot-warning {
+  margin: -4px 0 0;
+  padding: 4px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(240, 182, 66, 0.48);
+  background: rgba(58, 38, 18, 0.72);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #f8d896;
+  text-align: center;
+}
+
+.settle-readonly-notice {
+  margin: -6px 0 0;
+  padding: 2px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(240, 138, 75, 0.62);
+  background: rgba(58, 28, 22, 0.88);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #f6b384;
 }
 
 .pause-actions {

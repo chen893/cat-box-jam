@@ -72,6 +72,14 @@ const FORBIDDEN_WECHAT_SRC_PATTERNS = [
   { label: 'localStorage reference', regex: /\blocalStorage\b/g },
 ];
 
+const FORBIDDEN_WECHAT_PRIVACY_PATTERNS = [
+  {
+    label: 'WeChat privacy/auth/device/telemetry API',
+    regex:
+      /\.\s*(?:getUserInfo|getUserProfile|createUserInfoButton|getPhoneNumber|requirePrivacyAuthorize|onNeedPrivacyAuthorization|getLocation|getFuzzyLocation|chooseLocation|startLocationUpdate|openBluetoothAdapter|addPhoneContact|getClipboardData|setClipboardData|chooseImage|chooseMedia|saveImageToPhotosAlbum|saveVideoToPhotosAlbum|createCamera|getRecorderManager|getOpenDataContext|setUserCloudStorage|getFriendCloudStorage|requestMidasPayment|reportAnalytics|reportEvent)\b|\bwx\s*\.\s*(?:login|authorize|getSetting|openSetting)\b/g,
+  },
+];
+
 const FORBIDDEN_SHARED_PKG_DIRECT_DOM_PATTERNS = [
   { label: 'direct document.* call', regex: /\bdocument\./g },
   {
@@ -476,6 +484,8 @@ function checkCopyTableAndSlop(errors) {
       { name: 'COPY_BUTTONS', maxLen: 2 },
       { name: 'COPY_TITLES', maxLen: 4 },
       { name: 'COPY_GOALS', maxLen: 12 },
+      { name: 'COPY_SHARE', maxLen: 18 },
+      { name: 'COPY_NOTICES', maxLen: 22 },
     ];
 
     for (const t of tables) {
@@ -572,6 +582,7 @@ function checkPurePackagesAndRenderRedlines(errors) {
     scannedSources += 1;
     const clean = stripJsComments(readFileSync(file, 'utf8'));
     scanPatterns(clean, file, FORBIDDEN_WECHAT_SRC_PATTERNS, errors);
+    scanPatterns(clean, file, FORBIDDEN_WECHAT_PRIVACY_PATTERNS, errors);
     scanPatterns(clean, file, FORBIDDEN_ALL_SRC_PATTERNS, errors);
   }
 
@@ -653,6 +664,9 @@ function checkWechatGameJson(errors) {
         `dist/wechat/game.json deviceOrientation must be "landscape" (got "${parsed.deviceOrientation}")`,
       );
     }
+    if (parsed.openDataContext !== undefined || parsed.plugins !== undefined) {
+      errors.push('dist/wechat/game.json must not declare openDataContext or plugins');
+    }
   } catch (err) {
     errors.push(`Invalid JSON in ${relative(ROOT, distGameJson)}: ${String(err)}`);
   }
@@ -683,7 +697,7 @@ function main() {
     DIST_WECHAT_DIR,
     'game.js',
     MAX_WECHAT_PACK_BYTES,
-    FORBIDDEN_WECHAT_BUNDLE_DOM_PATTERNS,
+    [...FORBIDDEN_WECHAT_BUNDLE_DOM_PATTERNS, ...FORBIDDEN_WECHAT_PRIVACY_PATTERNS],
     errors,
   );
   checkWechatGameJson(errors);

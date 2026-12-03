@@ -1,8 +1,16 @@
 import { GooseAudioEngine } from '@goose-extract/audio';
 import type { MapDef, MapId, PlayerInput, SimEvent, WeaponId, WorldSnapshot } from '@goose-extract/core';
-import { GooseRenderer, type AimGuideOptions, type OffscreenCanvasLike } from '@goose-extract/render';
+import {
+  ADAPTIVE_QUALITY_FPS_THRESHOLD,
+  ADAPTIVE_QUALITY_HOLD_SEC,
+  GooseRenderer,
+  type AimGuideOptions,
+  type OffscreenCanvasLike,
+  type RenderQualityTier,
+} from '@goose-extract/render';
 import {
   COPY_BUTTONS,
+  COPY_SHARE,
   GooseSessionController,
   createRollingOpIdGenerator,
 } from '@goose-extract/session';
@@ -15,6 +23,7 @@ import {
   ensureWxGlobalAnimationShim,
   logWxRuntimeError,
   readWxEnvInfo,
+  registerWxNativeShare,
   resolveWxGlobalRoot,
   type WxMinigameApi,
   type WxTouch,
@@ -52,6 +61,12 @@ export interface WechatRendererLike {
   markHudOverlayDirty(): void;
   setTouchAimGuide?: (state: WechatTouchAimGuide | null) => void;
   setAimGuide?: (enabled: boolean, options?: AimGuideOptions) => void;
+  getQualityTier?: () => RenderQualityTier;
+  updateAdaptiveQuality?: (
+    dtSec: number,
+    activeRaid: boolean,
+    measuredFps?: number,
+  ) => RenderQualityTier;
   worldToScreen(wx: number, wy: number, wz: number): { x: number; y: number; visible: boolean };
   dispose(): void;
 }
@@ -77,6 +92,7 @@ export interface WechatGameRuntime {
   handleTouchEnd(touches: readonly WxTouch[], changedTouches?: readonly WxTouch[]): void;
   handleTouchCancel(touches: readonly WxTouch[], changedTouches?: readonly WxTouch[]): void;
   getLastHudLayout(): WxHudLayoutSnapshot;
+  getQualityTier(): RenderQualityTier;
   isMinimapOpen(): boolean;
   dispose(): void;
 }
@@ -273,7 +289,14 @@ export function createWechatGameRuntime(
     extractSfx: 'assets/sfx-extract.mp3',
   });
 
-  const metrics = renderPlatform.getViewportMetrics();
+  const initialEnv = readWxEnvInfo(wxApi);
+  const metrics = {
+    width: initialEnv.windowWidth,
+    height: initialEnv.windowHeight,
+    dpr: Math.max(1, Math.min(initialEnv.pixelRatio || 1, 2)),
+    offsetLeft: 0,
+    offsetTop: 0,
+  };
   const menuRect =
     typeof wxApi.getMenuButtonBoundingClientRect === 'function'
       ? wxApi.getMenuButtonBoundingClientRect()
@@ -305,16 +328,22 @@ export function createWechatGameRuntime(
     metrics.height,
     metrics.dpr,
     menuRect,
+    initialEnv.safeArea,
   );
   renderer.setHudOverlayCanvas(hud.getCanvas());
   const monitors = new WxRuntimeMonitors(wxApi, {
     isInRaid: () => session.getScreen() === 'raid',
   });
+  const disposeShare = registerWxNativeShare(wxApi, COPY_SHARE);
 
   let disposed = false;
   let rafId: number | null = null;
   const nowFn = options.now ?? (() => renderPlatform.now());
   let lastFrameMs = nowFn();
+  let pendingWallDtSec: number | null = null;
+  let smoothedFps = 60;
+  let runtimeQualityTier: RenderQualityTier = 'high';
+  let lowFpsAccumSec = 0;
   let currentStickRadius = computeStickRadius(metrics.width);
   let lastMapId: MapId = session.getWorld().getMapId();
   let lastBgmMode: 'hideout' | 'raid' | null | undefined = undefined;
@@ -954,13 +983,18 @@ export function createWechatGameRuntime(
         continue;
       }
 
-      // 3. Left half: floating movement joystick (F2)
       if (x < halfWidth && moveTouchId === null) {
         moveTouchId = t.identifier;
         touchOwners.set(t.identifier, { owner: 'move', generation: overlayGeneration });
         const r = currentStickRadius;
-        const originX = clamp(x, r + 8, halfWidth - 16);
-        const originY = clamp(y, Math.ceil(layout.height * 0.16) + r, layout.height - r - 8);
+        const safe = layout.safeArea;
+        const minOriginX = Math.min(halfWidth - 16, r + Math.max(8, safe.left + 6));
+        const originX = clamp(x, minOriginX, halfWidth - 16);
+        const originY = clamp(
+          y,
+          Math.ceil(layout.height * 0.16) + r,
+          layout.height - r - Math.max(8, safe.bottom + 6),
+        );
         moveStick = {
           active: true,
           originX,
@@ -975,16 +1009,20 @@ export function createWechatGameRuntime(
         continue;
       }
 
-      // 4. Right half (raid only): full right-half floating aim & fire stick + auto-lock tap/hold
       if (hudVm.screen === 'raid' && x >= halfWidth && aimTouchId === null) {
         aimTouchId = t.identifier;
         touchOwners.set(t.identifier, { owner: 'aim', generation: overlayGeneration });
         const r = currentStickRadius;
-        const originX = clamp(x, halfWidth + 16, layout.width - r - 8);
+        const safe = layout.safeArea;
+        const maxOriginX = Math.max(
+          halfWidth + 16,
+          layout.width - r - Math.max(8, safe.right + 6),
+        );
+        const originX = clamp(x, halfWidth + 16, maxOriginX);
         const originY = clamp(
           y,
           Math.max(r + 44, Math.ceil(layout.height * 0.16) + r),
-          layout.height - r - 8,
+          layout.height - r - Math.max(8, safe.bottom + 6),
         );
         aimStick = {
           active: true,
@@ -1234,7 +1272,15 @@ export function createWechatGameRuntime(
 
   function stepFrame(dt: number): void {
     if (disposed) return;
+    const rawWallDt = pendingWallDtSec ?? dt;
+    pendingWallDtSec = null;
     const safeDt = clamp(dt, 0, 0.05);
+    if (rawWallDt > 0 && rawWallDt <= 0.25) {
+      const instFps = clamp(1 / rawWallDt, 1, 144);
+      smoothedFps += (instFps - smoothedFps) * 0.12;
+    } else if (rawWallDt > 0.25) {
+      lowFpsAccumSec = 0;
+    }
 
     const snapBefore = session.getWorld().getSnapshot();
     const p = snapBefore.player;
@@ -1403,7 +1449,43 @@ export function createWechatGameRuntime(
         : undefined,
     );
 
-    renderer.sync(snapAfter, events, safeDt);
+    renderer.sync(snapAfter, events, hudVmNow.paused ? 0 : safeDt);
+
+    const activeRaid =
+      session.getScreen() === 'raid' && !hudVmNow.paused && snapAfter.phase === 'playing';
+    if (runtimeQualityTier !== 'balanced') {
+      if (!activeRaid || rawWallDt > 0.25) {
+        lowFpsAccumSec = 0;
+      } else if (rawWallDt > 0) {
+        if (smoothedFps < ADAPTIVE_QUALITY_FPS_THRESHOLD) {
+          lowFpsAccumSec += clamp(rawWallDt, 0, 0.25);
+        } else {
+          lowFpsAccumSec = Math.max(0, lowFpsAccumSec - rawWallDt * 2);
+        }
+      }
+      const nextRendererTier =
+        rawWallDt > 0 && rawWallDt <= 0.25
+          ? renderer.updateAdaptiveQuality?.(rawWallDt, activeRaid, smoothedFps)
+          : undefined;
+      if (nextRendererTier === 'balanced' || lowFpsAccumSec >= ADAPTIVE_QUALITY_HOLD_SEC) {
+        runtimeQualityTier = 'balanced';
+        const lay = hud.getLastLayout();
+        if (lay.dpr > 1) {
+          const curMenu =
+            typeof wxApi.getMenuButtonBoundingClientRect === 'function'
+              ? wxApi.getMenuButtonBoundingClientRect()
+              : null;
+          mainCanvas.width = Math.floor(lay.width);
+          mainCanvas.height = Math.floor(lay.height);
+          if (!renderer.updateAdaptiveQuality) {
+            renderer.resize(lay.width, lay.height, 1);
+          }
+          hud.resize(lay.width, lay.height, 1, curMenu, lay.safeArea);
+          renderHud(true);
+        }
+      }
+    }
+
     renderHud();
     renderer.render();
     monitors.tryApplyIfSafe(session.getScreen() === 'raid');
@@ -1439,7 +1521,10 @@ export function createWechatGameRuntime(
     const nextEnv = readWxEnvInfo(wxApi);
     const nextW = Math.max(320, Math.floor(res.windowWidth || nextEnv.windowWidth));
     const nextH = Math.max(240, Math.floor(res.windowHeight || nextEnv.windowHeight));
-    const nextDpr = Math.max(1, Math.min(nextEnv.pixelRatio || 1, 2));
+    const nextDpr =
+      runtimeQualityTier === 'balanced' || renderer.getQualityTier?.() === 'balanced'
+        ? 1
+        : Math.max(1, Math.min(nextEnv.pixelRatio || 1, 2));
     const nextMenuRect =
       typeof wxApi.getMenuButtonBoundingClientRect === 'function'
         ? wxApi.getMenuButtonBoundingClientRect()
@@ -1448,7 +1533,7 @@ export function createWechatGameRuntime(
     mainCanvas.width = Math.floor(nextW * nextDpr);
     mainCanvas.height = Math.floor(nextH * nextDpr);
     renderer.resize(nextW, nextH, nextDpr);
-    hud.resize(nextW, nextH, nextDpr, nextMenuRect);
+    hud.resize(nextW, nextH, nextDpr, nextMenuRect, nextEnv.safeArea);
     renderHud(true);
   };
 
@@ -1490,7 +1575,9 @@ export function createWechatGameRuntime(
     const tick = (now: number): void => {
       if (disposed) return;
       rafId = reqAnim(tick);
-      const dtSec = Math.max(0, Math.min(0.05, (now - lastFrameMs) / 1000));
+      const rawSec = Math.max(0, (now - lastFrameMs) / 1000);
+      pendingWallDtSec = rawSec;
+      const dtSec = Math.min(0.05, rawSec);
       lastFrameMs = now;
       try {
         stepFrame(dtSec);
@@ -1514,6 +1601,7 @@ export function createWechatGameRuntime(
       rafId = null;
     }
     monitors.dispose();
+    disposeShare();
     wxApi.offTouchStart?.(onTouchStartListener);
     wxApi.offTouchMove?.(onTouchMoveListener);
     wxApi.offTouchEnd?.(onTouchEndListener);
@@ -1538,6 +1626,7 @@ export function createWechatGameRuntime(
     handleTouchEnd,
     handleTouchCancel,
     getLastHudLayout: () => hud.getLastLayout(),
+    getQualityTier: () => renderer.getQualityTier?.() ?? runtimeQualityTier,
     isMinimapOpen: () => minimapOpen,
     dispose,
   };

@@ -31,8 +31,10 @@ import {
   type UpgradeCardViewModel,
 } from '@goose-extract/session';
 import {
+  ZERO_SAFE_AREA_INSETS,
   computeCapsuleSafeInsets,
   type CapsuleSafeInsets,
+  type SafeAreaInsets,
   type WxMenuButtonRect,
 } from './wx-host.ts';
 
@@ -163,6 +165,7 @@ export interface WxHudLayoutSnapshot {
   readonly hudAreaRatio: number;
   readonly persistentAreaPx: number;
   readonly activeSticksIncluded: number;
+  readonly safeArea: SafeAreaInsets;
   readonly capsuleInsets: CapsuleSafeInsets;
   readonly hitRects: readonly WxHudLayoutRect[];
 }
@@ -188,10 +191,16 @@ const MINIMAP_CACHE_H = 168;
 /** Reference resting ring for right aim stick (bottom-right thumb zone) used to guarantee >= 32px action clearance. */
 export const RIGHT_STICK_REST_RADIUS = 44;
 
-export function getRightStickRestCenter(width: number, height: number): { x: number; y: number; radius: number } {
+export function getRightStickRestCenter(
+  width: number,
+  height: number,
+  safeArea: SafeAreaInsets = ZERO_SAFE_AREA_INSETS,
+): { x: number; y: number; radius: number } {
+  const rightMargin = Math.max(20, safeArea.right + 12);
+  const bottomMargin = Math.max(16, safeArea.bottom + 8);
   return {
-    x: width - 64,
-    y: height - 60,
+    x: width - RIGHT_STICK_REST_RADIUS - rightMargin,
+    y: height - RIGHT_STICK_REST_RADIUS - bottomMargin,
     radius: RIGHT_STICK_REST_RADIUS,
   };
 }
@@ -353,6 +362,10 @@ function fillTacticalPanel(
   }
 }
 
+function quantizeHudCoord(value: number, step = 2): number {
+  return Math.round(value / step) * step;
+}
+
 function computeHudSignature(input: WxHudDrawInput): string {
   const {
     hud,
@@ -380,6 +393,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
     hud.cosmetic.featherColor,
     hud.cosmetic.helmetStyle,
     hud.paused ? '1' : '0',
+    hud.pauseLootWarning ?? '',
     muted ? '1' : '0',
     bagOnly ? '1' : '0',
     hud.readOnlyNotice ?? '',
@@ -398,24 +412,24 @@ function computeHudSignature(input: WxHudDrawInput): string {
     hud.safeboxCountText,
     hud.activeBoss ? `${hud.activeBoss.id}:${Math.round(hud.activeBoss.hpRatio * 100)}` : '',
     extractionDir
-      ? `${Math.round(extractionDir.dx * 20)},${Math.round(extractionDir.dy * 20)},${extractionDir.distanceMeters},${extractionDir.onScreen ? 1 : 0}`
+      ? `${Math.round(Math.atan2(extractionDir.dy, extractionDir.dx) * 32)},${Math.max(1, Math.round(extractionDir.distanceMeters))},${extractionDir.onScreen ? 1 : 0}`
       : '',
     playerOverhead && playerOverhead.visible
-      ? `oh:${Math.round(playerOverhead.x)},${Math.round(playerOverhead.y)}`
+      ? `oh:${quantizeHudCoord(playerOverhead.x)},${quantizeHudCoord(playerOverhead.y)}`
       : 'oh:0',
     hud.interactPrompt ? `${hud.interactPrompt.targetId}:${hud.interactPrompt.actionLabel}` : '',
     hud.openContainerId ?? '',
     moveStick.active
-      ? `m:${Math.round(moveStick.originX)},${Math.round(moveStick.originY)},${Math.round(moveStick.knobX)},${Math.round(moveStick.knobY)}`
+      ? `m:${quantizeHudCoord(moveStick.originX)},${quantizeHudCoord(moveStick.originY)},${quantizeHudCoord(moveStick.knobX)},${quantizeHudCoord(moveStick.knobY)}`
       : 'm:0',
     aimStick.active
-      ? `a:${Math.round(aimStick.originX)},${Math.round(aimStick.originY)},${Math.round(aimStick.knobX)},${Math.round(aimStick.knobY)},${aimStick.firing ? 1 : 0},${aimStick.cancelled ? 1 : 0}`
+      ? `a:${quantizeHudCoord(aimStick.originX)},${quantizeHudCoord(aimStick.originY)},${quantizeHudCoord(aimStick.knobX)},${quantizeHudCoord(aimStick.knobY)},${aimStick.firing ? 1 : 0},${aimStick.cancelled ? 1 : 0}`
       : 'a:0',
     critFlash
-      ? `c:${Math.round(critFlash.x)},${Math.round(critFlash.y)},${Math.round(critFlash.alpha * 20)}`
+      ? `c:${quantizeHudCoord(critFlash.x)},${quantizeHudCoord(critFlash.y)},${Math.round(critFlash.alpha * 10)}`
       : 'c:0',
     damageArc
-      ? `d:${Math.round(damageArc.angleRad * 20)},${Math.round(damageArc.alpha * 20)}`
+      ? `d:${Math.round(damageArc.angleRad * 16)},${Math.round(damageArc.alpha * 10)}`
       : 'd:0',
   ];
 
@@ -424,7 +438,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
     for (let i = 0; i < damageFloats.length; i += 1) {
       const f = damageFloats[i]!;
       parts.push(
-        `${f.id}:${Math.round(f.x)},${Math.round(f.y)},${Math.round(f.alpha * 20)}`,
+        `${f.id}:${quantizeHudCoord(f.x)},${quantizeHudCoord(f.y)},${Math.round(f.alpha * 10)}`,
       );
     }
   }
@@ -454,11 +468,11 @@ function computeHudSignature(input: WxHudDrawInput): string {
     );
     for (let i = 0; i < loot.bagSlots.length; i += 1) {
       const s = loot.bagSlots[i]!;
-      parts.push(s.uid, s.countText ?? '', s.wanted ? 'w' : '');
+      parts.push(s.uid, s.valueText ?? '', s.countText ?? '', s.wanted ? 'w' : '');
     }
     for (let i = 0; i < loot.safeboxSlots.length; i += 1) {
       const s = loot.safeboxSlots[i]!;
-      parts.push('sb', s.uid, s.countText ?? '');
+      parts.push('sb', s.uid, s.valueText ?? '', s.countText ?? '');
     }
     for (let i = 0; i < loot.containerSlots.length; i += 1) {
       const s = loot.containerSlots[i]!;
@@ -466,6 +480,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
         s.uid,
         s.revealed ? 'r' : String(Math.round(s.revealProgress * 20)),
         s.taken ? 't' : 'o',
+        s.valueText ?? '',
         s.wanted ? 'w' : '',
       );
     }
@@ -512,6 +527,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
     parts.push(
       'S',
       settlement.title,
+      settlement.readOnlyNotice ?? '',
       settlement.totalValueText ?? '',
       settlement.overflowCashText ?? '',
       settlement.floorCashText ?? '',
@@ -540,6 +556,7 @@ export class WxHudCanvas {
   private width: number;
   private height: number;
   private dpr: number;
+  private safeArea: SafeAreaInsets;
   private capsuleInsets: CapsuleSafeInsets;
   private lastSignature = '';
   private lastLayout: WxHudLayoutSnapshot;
@@ -551,12 +568,19 @@ export class WxHudCanvas {
     height: number,
     dpr: number,
     menuRect?: WxMenuButtonRect | null,
+    safeArea: SafeAreaInsets = ZERO_SAFE_AREA_INSETS,
   ) {
     this.createOffscreen = createOffscreen;
     this.width = Math.max(320, Math.floor(width));
     this.height = Math.max(240, Math.floor(height));
     this.dpr = Math.max(1, Math.min(dpr || 1, 2));
-    this.capsuleInsets = computeCapsuleSafeInsets(this.width, this.height, menuRect);
+    this.safeArea = safeArea;
+    this.capsuleInsets = computeCapsuleSafeInsets(
+      this.width,
+      this.height,
+      menuRect,
+      this.safeArea,
+    );
 
     this.canvas = this.createOffscreen(
       Math.floor(this.width * this.dpr),
@@ -579,6 +603,7 @@ export class WxHudCanvas {
       hudAreaRatio: 0,
       persistentAreaPx: 0,
       activeSticksIncluded: 0,
+      safeArea: this.safeArea,
       capsuleInsets: this.capsuleInsets,
       hitRects: [],
     };
@@ -601,13 +626,20 @@ export class WxHudCanvas {
     height: number,
     dpr: number,
     menuRect?: WxMenuButtonRect | null,
+    safeArea: SafeAreaInsets = this.safeArea,
   ): void {
     this.width = Math.max(320, Math.floor(width));
     this.height = Math.max(240, Math.floor(height));
     this.dpr = Math.max(1, Math.min(dpr || 1, 2));
+    this.safeArea = safeArea;
     this.canvas.width = Math.floor(this.width * this.dpr);
     this.canvas.height = Math.floor(this.height * this.dpr);
-    this.capsuleInsets = computeCapsuleSafeInsets(this.width, this.height, menuRect);
+    this.capsuleInsets = computeCapsuleSafeInsets(
+      this.width,
+      this.height,
+      menuRect,
+      this.safeArea,
+    );
     this.lastSignature = '';
   }
 
@@ -769,7 +801,7 @@ export class WxHudCanvas {
       this.drawMinimapOverlay(ctx, input.minimap, hitRects);
     }
     if (input.hud.paused) {
-      this.drawPauseModal(ctx, input.hud.screen, hitRects);
+      this.drawPauseModal(ctx, input.hud.screen, input.hud.pauseLootWarning, hitRects);
     }
     if (input.settlement !== null) {
       this.drawSettlementModal(ctx, input.settlement, hitRects);
@@ -800,6 +832,7 @@ export class WxHudCanvas {
       hudAreaRatio,
       persistentAreaPx,
       activeSticksIncluded,
+      safeArea: this.safeArea,
       capsuleInsets: this.capsuleInsets,
       hitRects,
     };
@@ -1079,8 +1112,8 @@ export class WxHudCanvas {
   ): void {
     const w = 40;
     const h = 20;
-    const x = 12;
-    const y = this.height - h - 12;
+    const x = Math.max(12, this.safeArea.left + 8);
+    const y = this.height - h - Math.max(12, this.safeArea.bottom + 8);
     persistentRects.push({ x, y, w, h });
     if (ctx) {
       ctx.fillStyle = 'rgba(130, 48, 38, 0.88)';
@@ -1107,9 +1140,12 @@ export class WxHudCanvas {
     const btnW = 136;
     const btnH = 48;
     const gap = 8;
-    const stripW = Math.min(this.width - 20, 348);
+    const stripW = Math.min(
+      Math.max(200, this.width - 20 - this.safeArea.left - this.safeArea.right),
+      348,
+    );
     const stripH = 26;
-    const stripY = this.height - stripH - 4;
+    const stripY = this.height - stripH - Math.max(4, this.safeArea.bottom + 2);
     const stripX = Math.floor((this.width - stripW) * 0.5);
 
     const totalH = badgeH + gap + btnH;
@@ -1222,7 +1258,7 @@ export class WxHudCanvas {
 
     const totalW = items.length * btnW + (items.length - 1) * gap;
     const startX = Math.floor((this.width - totalW) * 0.5);
-    const y = this.height - btnH - 12;
+    const y = this.height - btnH - Math.max(12, this.safeArea.bottom + 6);
 
     for (let i = 0; i < items.length; i += 1) {
       const it = items[i]!;
@@ -1302,8 +1338,13 @@ export class WxHudCanvas {
     const barW = 38;
     const hpH = 5;
     const minY = Math.max(Math.ceil(this.height * 0.16), 60);
-    const bx = Math.max(8, Math.min(this.width - barW - 8, Math.round(pos.x - barW * 0.5)));
-    const by = Math.max(minY, Math.min(this.height - 70, Math.round(pos.y - 12)));
+    const leftPad = Math.max(8, this.safeArea.left + 6);
+    const rightPad = Math.max(8, this.safeArea.right + 6);
+    const bx = Math.max(leftPad, Math.min(this.width - barW - rightPad, Math.round(pos.x - barW * 0.5)));
+    const by = Math.max(
+      minY,
+      Math.min(this.height - Math.max(70, 58 + this.safeArea.bottom), Math.round(pos.y - 12)),
+    );
 
     const showArmor = hud.armorTier > 0 && hud.armorRatio > 0.001;
     const armH = 3;
@@ -1354,7 +1395,7 @@ export class WxHudCanvas {
     const gap = 6;
     const totalW = slotW * 4 + gap * 3;
     const startX = Math.floor((this.width - totalW) * 0.5);
-    const y = this.height - slotH - 10;
+    const y = this.height - slotH - Math.max(10, this.safeArea.bottom + 6);
 
     // Slot 1: Dynamic 4-Weapon Pixel Icon (short_rifle / pump_shotgun / smg / dmr) + Ammo
     const x1 = startX;
@@ -1505,9 +1546,13 @@ export class WxHudCanvas {
       Math.ceil(this.height * 0.16),
     );
 
+    const rightMargin = Math.max(20, this.safeArea.right + 12);
+    const bottomMargin = Math.max(16, this.safeArea.bottom + 8);
+    const bottomLift = Math.max(0, bottomMargin - 16);
+
     const reloadSize = 48;
-    const reloadX = this.width - 20 - reloadSize;
-    const reloadY = Math.max(minActionY, this.height - 144 - reloadSize);
+    const reloadX = this.width - rightMargin - reloadSize;
+    const reloadY = Math.max(minActionY, this.height - (144 + bottomLift) - reloadSize);
     hitRects.push({
       id: 'btn-reload',
       x: reloadX,
@@ -1705,10 +1750,12 @@ export class WxHudCanvas {
     hitRects: WxHudLayoutRect[],
     persistentRects: WxHudAreaRect[],
   ): void {
+    const rightMargin = Math.max(20, this.safeArea.right + 12);
+    const bottomMargin = Math.max(16, this.safeArea.bottom + 8);
     const w = 62;
     const h = 44;
-    const x = this.width - 134 - w - 10;
-    const y = this.height - 76 - h;
+    const x = this.width - rightMargin - 124 - w;
+    const y = this.height - (60 + bottomMargin) - h;
 
     hitRects.push({
       id: 'btn-interact',
@@ -1774,13 +1821,13 @@ export class WxHudCanvas {
   ): void {
     const pillW = 52;
     const pillH = 22;
-    const minX = 12;
-    const maxX = this.width - pillW - 12;
+    const minX = Math.max(12, this.safeArea.left + 8);
+    const maxX = this.width - pillW - Math.max(12, this.safeArea.right + 8);
     const topClearY = Math.max(
       Math.ceil(this.height * 0.168) + 4,
       this.capsuleInsets.pauseRect.y + this.capsuleInsets.pauseRect.h + 12,
     );
-    const maxY = this.height - pillH - 72;
+    const maxY = this.height - pillH - Math.max(72, 62 + this.safeArea.bottom);
 
     const len = Math.hypot(dir.dx, dir.dy);
     const nx = len > 0.001 ? dir.dx / len : 1;
@@ -2193,11 +2240,17 @@ export class WxHudCanvas {
       pad;
 
     const minTopY = Math.max(60, Math.ceil(this.height * 0.16));
+    const bottomPad = Math.max(8, this.safeArea.bottom + 4);
     const panelY = Math.max(
       minTopY,
-      Math.min(this.height - bagH - 8, Math.floor((this.height - bagH) * 0.5)),
+      Math.min(this.height - bagH - bottomPad, Math.floor((this.height - bagH) * 0.5)),
     );
-    const bagX = 12;
+    const estContainerW = pad * 2 + 3 * slotSize + 2 * slotGap;
+    const availSideBudget = Math.max(24, Math.floor(this.width * 0.64 - bagW - estContainerW));
+    const bagX = Math.max(
+      12,
+      Math.min(this.safeArea.left + 8, Math.floor(availSideBudget * 0.5)),
+    );
 
     // P0-4: Left bag/safebox backdrop interception (central 35%+ remains open to close)
     hitRects.push({
@@ -2261,7 +2314,7 @@ export class WxHudCanvas {
             ? {
                 itemId: item.itemId,
                 name: item.name,
-                badgeText: item.countText,
+                badgeText: item.valueText ?? item.countText,
                 isGold: item.isGold,
                 wanted: item.wanted,
               }
@@ -2318,7 +2371,7 @@ export class WxHudCanvas {
             ? {
                 itemId: sbItem.itemId,
                 name: sbItem.name,
-                badgeText: sbItem.countText,
+                badgeText: sbItem.valueText ?? sbItem.countText,
                 isGold: true,
                 wanted: sbItem.wanted,
               }
@@ -2356,8 +2409,10 @@ export class WxHudCanvas {
         (cRows - 1) * slotGap +
         (safeboxBtnH > 0 ? safeboxBtnH + 8 : 0) +
         pad;
-      const cX = this.width - cW - 12;
-      const cY = Math.max(minTopY, Math.min(this.height - cH - 8, panelY));
+      const rightMaxInset = Math.max(12, availSideBudget - bagX);
+      const cX =
+        this.width - cW - Math.max(12, Math.min(this.safeArea.right + 8, rightMaxInset));
+      const cY = Math.max(minTopY, Math.min(this.height - cH - bottomPad, panelY));
 
       // P0-4: Right container panel backdrop interception (scanning cells & 5px gaps hit noop)
       hitRects.push({
@@ -2457,7 +2512,7 @@ export class WxHudCanvas {
             this.drawItemCell(ctx, sx, sy, slotSize, {
               itemId: slot.itemId,
               name: slot.name,
-              badgeText: slot.countText,
+              badgeText: slot.valueText ?? slot.countText,
               isGold: slot.isGold,
               wanted: slot.wanted,
             });
@@ -2508,7 +2563,8 @@ export class WxHudCanvas {
 
     if (hideout.kind === 'stash') {
       const minTopY = Math.max(60, Math.ceil(this.height * 0.16));
-      const maxPanelH = Math.max(160, this.height - minTopY - 8);
+      const bottomPad = Math.max(8, this.safeArea.bottom + 4);
+      const maxPanelH = Math.max(160, this.height - minTopY - bottomPad);
       const cols = hideout.stashCapacity > 16 ? 6 : 4;
       const rows = Math.max(1, Math.ceil(hideout.stashCapacity / cols));
       let slotGap = 5;
@@ -2526,10 +2582,10 @@ export class WxHudCanvas {
       }
       const panelW = stashPad * 2 + cols * slotSize + (cols - 1) * slotGap;
       const panelH = Math.min(targetH, maxPanelH);
-      const x = 14;
+      const x = Math.max(14, this.safeArea.left + 8);
       const y = Math.max(
         minTopY,
-        Math.min(this.height - panelH - 8, Math.floor((this.height - panelH) * 0.5)),
+        Math.min(this.height - panelH - bottomPad, Math.floor((this.height - panelH) * 0.5)),
       );
 
       // P0-4: Stash panel backdrop interception
@@ -2606,13 +2662,14 @@ export class WxHudCanvas {
 
     if (hideout.kind === 'deploy') {
       const minTopY = Math.max(60, Math.ceil(this.height * 0.16));
-      const maxPanelH = Math.max(150, this.height - minTopY - 8);
+      const bottomPad = Math.max(8, this.safeArea.bottom + 4);
+      const maxPanelH = Math.max(150, this.height - minTopY - bottomPad);
       const panelW = 248;
       const panelH = Math.min(160, maxPanelH);
-      const x = this.width - panelW - 16;
+      const x = this.width - panelW - Math.max(16, this.safeArea.right + 8);
       const y = Math.max(
         minTopY,
-        Math.min(this.height - panelH - 8, Math.floor((this.height - panelH) * 0.5)),
+        Math.min(this.height - panelH - bottomPad, Math.floor((this.height - panelH) * 0.5)),
       );
 
       // P0-4: Deploy map picker backdrop interception
@@ -2805,10 +2862,13 @@ export class WxHudCanvas {
     }
 
     const panelH = Math.min(targetH, maxPanelH);
-    const x = this.width - panelW - 12;
+    const x = this.width - panelW - Math.max(12, this.safeArea.right + 8);
     const y = Math.max(
       minTopY,
-      Math.min(this.height - panelH - 8, Math.floor((this.height - panelH) * 0.5)),
+      Math.min(
+        this.height - panelH - Math.max(8, this.safeArea.bottom + 4),
+        Math.floor((this.height - panelH) * 0.5),
+      ),
     );
     const closeSize = Math.min(36, Math.max(28, mHeaderH));
 
@@ -3120,10 +3180,13 @@ export class WxHudCanvas {
 
     const panelW = pad * 2 + cols * cellW + (cols - 1) * gap;
     const panelH = Math.min(targetH, maxPanelH);
-    const x = this.width - panelW - 12;
+    const x = this.width - panelW - Math.max(12, this.safeArea.right + 8);
     const y = Math.max(
       minTopY,
-      Math.min(this.height - panelH - 8, Math.floor((this.height - panelH) * 0.5)),
+      Math.min(
+        this.height - panelH - Math.max(8, this.safeArea.bottom + 4),
+        Math.floor((this.height - panelH) * 0.5),
+      ),
     );
 
     // P0-4: Merchant panel backdrop interception (unaffordable/owned offers & gaps hit noop)
@@ -3326,10 +3389,13 @@ export class WxHudCanvas {
     const closeSize = Math.min(36, Math.max(26, wbHeaderH));
     const panelW = Math.min(340, Math.max(300, this.width - 28));
     const panelH = Math.min(targetH, maxPanelH);
-    const x = this.width - panelW - 12;
+    const x = this.width - panelW - Math.max(12, this.safeArea.right + 8);
     const y = Math.max(
       minTopY,
-      Math.min(this.height - panelH - 8, Math.floor((this.height - panelH) * 0.5)),
+      Math.min(
+        this.height - panelH - Math.max(8, this.safeArea.bottom + 4),
+        Math.floor((this.height - panelH) * 0.5),
+      ),
     );
     const innerW = panelW - pad * 2;
 
@@ -3660,15 +3726,16 @@ export class WxHudCanvas {
   private drawPauseModal(
     ctx: CanvasRenderingContext2D | null,
     screen: HudViewModel['screen'],
+    pauseLootWarning: string | null,
     hitRects: WxHudLayoutRect[],
   ): void {
     const isRaid = screen === 'raid';
-    const cardW = isRaid ? 284 : 220;
-    const cardH = 128;
+    const showLootWarning = isRaid && pauseLootWarning !== null;
+    const cardW = isRaid ? (showLootWarning ? 296 : 284) : 220;
+    const cardH = showLootWarning ? 150 : 128;
     const x = Math.floor((this.width - cardW) * 0.5);
     const y = Math.floor((this.height - cardH) * 0.5);
 
-    // P0-4: Pause modal backdrop interception
     hitRects.push({
       id: 'panel-backdrop-pause',
       x,
@@ -3692,11 +3759,26 @@ export class WxHudCanvas {
       ctx.font = `bold 16px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(COPY_TITLES.paused, x + cardW * 0.5, y + 34);
+      ctx.fillText(COPY_TITLES.paused, x + cardW * 0.5, y + (showLootWarning ? 26 : 34));
+
+      if (showLootWarning && pauseLootWarning !== null) {
+        const warnW = cardW - 24;
+        const warnH = 22;
+        const warnX = x + 12;
+        const warnY = y + 46;
+        ctx.fillStyle = 'rgba(58, 38, 18, 0.78)';
+        fillRoundRect(ctx, warnX, warnY, warnW, warnH, 4);
+        ctx.strokeStyle = 'rgba(240, 182, 66, 0.52)';
+        ctx.lineWidth = 1;
+        strokeRoundRect(ctx, warnX, warnY, warnW, warnH, 4);
+        ctx.fillStyle = '#F8D896';
+        ctx.font = `bold 10.5px ${FONT_FAMILY}`;
+        ctx.fillText(pauseLootWarning, x + cardW * 0.5, warnY + warnH * 0.5 + 0.5, warnW - 10);
+      }
     }
 
     const btnH = 44;
-    const by = y + cardH - btnH - 18;
+    const by = y + cardH - btnH - (showLootWarning ? 16 : 18);
 
     // P1-1: Raid pause has 3 buttons (继续 / 回院 / 重开); Hideout pause has ONLY 继续
     if (isRaid) {
@@ -3820,6 +3902,22 @@ export class WxHudCanvas {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(settlement.title, x + cardW * 0.5, y + 22);
+
+      if (settlement.readOnlyNotice !== null) {
+        const badgeW = 68;
+        const badgeH = 20;
+        const badgeX = x + cardW - badgeW - 10;
+        const badgeY = y + 12;
+        ctx.fillStyle = 'rgba(130, 48, 38, 0.88)';
+        fillRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 5);
+        ctx.strokeStyle = 'rgba(240, 138, 75, 0.65)';
+        ctx.lineWidth = 1;
+        strokeRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 5);
+        ctx.fillStyle = '#F6B384';
+        ctx.font = `bold 10.5px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(settlement.readOnlyNotice, badgeX + badgeW * 0.5, badgeY + badgeH * 0.5);
+      }
 
       // P1-9: Zero-value hiding WITHOUT short-circuiting floorCashText or overflowCashText
       const primaryValue =

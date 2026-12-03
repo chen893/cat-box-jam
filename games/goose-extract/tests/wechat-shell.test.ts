@@ -3,8 +3,13 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { MapDef, SimEvent, WorldSnapshot } from '@goose-extract/core';
-import type { OffscreenCanvasLike } from '@goose-extract/render';
-import { COPY_COMPLIANCE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
+import {
+  GooseRenderer,
+  PCFShadowMap,
+  PCFSoftShadowMap,
+  type OffscreenCanvasLike,
+} from '@goose-extract/render';
+import { COPY_COMPLIANCE, COPY_NOTICES, COPY_SHARE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
 import {
   WxRuntimeMonitors,
   computeCapsuleSafeInsets,
@@ -12,6 +17,7 @@ import {
   createWxStorageAdapter,
   ensureWxCanvasEventShim,
   readWxEnvInfo,
+  resolveSafeAreaInsets,
   resolveWxGlobalRoot,
   type SafeButtonRect,
   type WxCanvas,
@@ -21,6 +27,7 @@ import {
   type WxMemoryWarningResult,
   type WxMenuButtonRect,
   type WxMinigameApi,
+  type WxSafeAreaRect,
   type WxTouchEvent,
   type WxUnhandledRejectionResult,
   type WxUpdateManager,
@@ -31,6 +38,7 @@ import {
   type WechatRendererLike,
 } from '../apps/wechat-game/src/game.ts';
 import {
+  WxHudCanvas,
   computeRectUnionArea,
   getRightStickRestCenter,
 } from '../apps/wechat-game/src/wx-hud-canvas.ts';
@@ -2277,6 +2285,7 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
           ],
           highlightGoldItem: { itemId: 'gold_egg', name: '金鹅蛋', valueText: '$880' },
           bossesDefeatedNames: ['保安队长', '港务铁甲'],
+          readOnlyNotice: null,
           primaryActionLabel: '回院',
           secondaryActionLabel: '重来',
         },
@@ -3687,5 +3696,554 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
       readFileSync(resolve(gameRoot, 'apps/wechat-game/project.config.json'), 'utf8'),
     ) as { miniprogramRoot?: string };
     expect(projectConfig.miniprogramRoot).toBe('../../dist/wechat/');
+  });
+
+  it('honors landscape SafeAreaInsets across controls, joysticks, and resize while keeping <=12% HUD and >=35% loot corridor', () => {
+    const baseHarness = createMockWxApi({
+      width: 852,
+      height: 393,
+      throwOnRead: true,
+    });
+    let curW = 852;
+    let curH = 393;
+    let curSafe: WxSafeAreaRect = {
+      left: 59,
+      top: 0,
+      right: 793,
+      bottom: 372,
+      width: 734,
+      height: 372,
+    };
+
+    const notchedWx: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      getWindowInfo: () => ({
+        windowWidth: curW,
+        windowHeight: curH,
+        screenWidth: curW,
+        screenHeight: curH,
+        pixelRatio: 3,
+        safeArea: curSafe,
+      }),
+      getMenuButtonBoundingClientRect: () => ({
+        left: 696,
+        top: 8,
+        width: 87,
+        height: 32,
+        right: 783,
+        bottom: 40,
+      }),
+    };
+
+    const env = readWxEnvInfo(notchedWx);
+    expect(env.safeArea).toEqual({ top: 0, right: 59, bottom: 21, left: 59 });
+    expect(resolveSafeAreaInsets(844, 390, { left: 999, top: 0, right: 100, bottom: 390 })).toEqual({
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+    });
+
+    const runtime = createWechatGameRuntime(notchedWx, {
+      headless: true,
+      initialSeed: 20260418,
+    });
+
+    const enterBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-enter-title')!;
+    baseHarness.emitTouchStart(enterBtn.x + enterBtn.w * 0.5, enterBtn.y + enterBtn.h * 0.5, 1);
+
+    const hideoutLayout = runtime.getLastHudLayout();
+    expect(hideoutLayout.safeArea).toEqual({ top: 0, right: 59, bottom: 21, left: 59 });
+    expect(hideoutLayout.hudAreaRatio).toBeLessThanOrEqual(0.12);
+    const stashBtn = hideoutLayout.hitRects.find((r) => r.id === 'hideout-stash')!;
+    expect(stashBtn.y + stashBtn.h).toBeLessThanOrEqual(372);
+
+    runtime.session.deployRaid();
+    baseHarness.textDraws.length = 0;
+    runtime.stepFrame(0.016);
+
+    const raidLayout = runtime.getLastHudLayout();
+    expect(raidLayout.hudAreaRatio).toBeLessThanOrEqual(0.12);
+    expect(baseHarness.textDraws.filter((t) => t.y < raidLayout.height * 0.15)).toEqual([]);
+
+    const readOnlyText = baseHarness.textDraws.find((t) => t.text === '只读')!;
+    expect(readOnlyText).toBeDefined();
+    expect(readOnlyText.x).toBeGreaterThanOrEqual(59);
+    expect(readOnlyText.y).toBeLessThanOrEqual(372);
+
+    const reloadBtn = raidLayout.hitRects.find((r) => r.id === 'btn-reload')!;
+    const rollBtn = raidLayout.hitRects.find((r) => r.id === 'btn-roll')!;
+    const bagSlot = raidLayout.hitRects.find((r) => r.id === 'slot-bag')!;
+    expect(reloadBtn.x + reloadBtn.w).toBeLessThanOrEqual(793);
+    expect(rollBtn.x + rollBtn.w).toBeLessThanOrEqual(793);
+    expect(bagSlot.y + bagSlot.h).toBeLessThanOrEqual(372);
+
+    const stickRest = getRightStickRestCenter(curW, curH, raidLayout.safeArea);
+    const reloadDist =
+      Math.hypot(
+        reloadBtn.x + reloadBtn.w * 0.5 - stickRest.x,
+        reloadBtn.y + reloadBtn.h * 0.5 - stickRest.y,
+      ) -
+      reloadBtn.w * 0.5 -
+      stickRest.radius;
+    const rollDist =
+      Math.hypot(
+        rollBtn.x + rollBtn.w * 0.5 - stickRest.x,
+        rollBtn.y + rollBtn.h * 0.5 - stickRest.y,
+      ) -
+      rollBtn.w * 0.5 -
+      stickRest.radius;
+    expect(reloadDist).toBeGreaterThanOrEqual(32);
+    expect(rollDist).toBeGreaterThanOrEqual(32);
+
+    baseHarness.arcDraws.length = 0;
+    baseHarness.emitTouchStart(10, 388, 20);
+    baseHarness.emitTouchStart(845, 388, 21);
+    const stickArcs = baseHarness.arcDraws.filter((a) => a.radius >= 33);
+    expect(stickArcs.length).toBeGreaterThanOrEqual(2);
+    const leftStickArc = stickArcs.find((a) => a.x < curW * 0.5)!;
+    const rightStickArc = stickArcs.find((a) => a.x >= curW * 0.5)!;
+    expect(leftStickArc.x - leftStickArc.radius).toBeGreaterThanOrEqual(59);
+    expect(leftStickArc.y + leftStickArc.radius).toBeLessThanOrEqual(372);
+    expect(rightStickArc.x + rightStickArc.radius).toBeLessThanOrEqual(793);
+    expect(rightStickArc.y + rightStickArc.radius).toBeLessThanOrEqual(372);
+    expect(runtime.getLastHudLayout().hudAreaRatio).toBeLessThanOrEqual(0.12);
+    baseHarness.emitTouchEnd(10, 388, 20);
+    baseHarness.emitTouchEnd(845, 388, 21);
+
+    const world = runtime.session.getWorld();
+    const crate = world.getSnapshot().containers[0]!;
+    baseHarness.emitTouchStart(150, 240, 30);
+    for (let i = 0; i < 160; i += 1) {
+      const snap = world.getSnapshot();
+      if (snap.interactPrompt?.kind === 'container') break;
+      const dx = crate.x - snap.player.x;
+      const dz = crate.z - snap.player.z;
+      const dist = Math.max(0.01, Math.hypot(dx, dz));
+      baseHarness.emitTouchMove(150 + (dx / dist) * 44, 240 + (dz / dist) * 44, 30);
+      runtime.stepFrame(0.03);
+    }
+    baseHarness.emitTouchEnd(150, 240, 30);
+    const interactBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-interact')!;
+    expect(interactBtn.x + interactBtn.w).toBeLessThanOrEqual(793);
+    baseHarness.emitTouchStart(interactBtn.x + 20, interactBtn.y + 20, 31);
+    baseHarness.emitTouchEnd(interactBtn.x + 20, interactBtn.y + 20, 31);
+
+    const lootRects = runtime.getLastHudLayout().hitRects;
+    const bagBackdrop = lootRects.find((r) => r.id === 'panel-backdrop-bag')!;
+    const containerBackdrop = lootRects.find((r) => r.id === 'panel-backdrop-container')!;
+    expect(bagBackdrop.x).toBeGreaterThanOrEqual(59);
+    expect(containerBackdrop.x + containerBackdrop.w).toBeLessThanOrEqual(793);
+    const openCorridorRatio =
+      (containerBackdrop.x - (bagBackdrop.x + bagBackdrop.w)) / curW;
+    expect(openCorridorRatio).toBeGreaterThanOrEqual(0.35);
+
+    curW = 844;
+    curH = 390;
+    curSafe = { left: 47, top: 0, right: 797, bottom: 369 };
+    baseHarness.emitWindowResize(844, 390);
+    expect(runtime.getLastHudLayout().safeArea).toEqual({
+      top: 0,
+      right: 47,
+      bottom: 21,
+      left: 47,
+    });
+
+    runtime.dispose();
+  });
+
+  it('registers WeChat native share menu and callbacks with COPY_SHARE and zero reward side effects', () => {
+    const baseHarness = createMockWxApi();
+    const showShareMenuSpy = vi.fn();
+    let shareAppCb: (() => { title: string }) | null = null;
+    let shareTimelineCb: (() => { title: string }) | null = null;
+    const offShareAppSpy = vi.fn();
+    const offShareTimelineSpy = vi.fn();
+
+    const shareWx: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      showShareMenu: showShareMenuSpy,
+      onShareAppMessage(cb) {
+        shareAppCb = cb;
+      },
+      offShareAppMessage: offShareAppSpy,
+      onShareTimeline(cb) {
+        shareTimelineCb = cb;
+      },
+      offShareTimeline: offShareTimelineSpy,
+    };
+
+    const runtime = createWechatGameRuntime(shareWx, {
+      headless: true,
+      initialSeed: 20260418,
+    });
+
+    expect(showShareMenuSpy).toHaveBeenCalledWith({
+      menus: ['shareAppMessage', 'shareTimeline'],
+    });
+    expect(shareAppCb).not.toBeNull();
+    expect(shareTimelineCb).not.toBeNull();
+
+    const cashBefore = runtime.session.getProfile().cash;
+    const stashBefore = runtime.session.getProfile().stash.length;
+    expect(shareAppCb!()).toEqual({ title: COPY_SHARE.appMessageTitle });
+    expect(shareTimelineCb!()).toEqual({ title: COPY_SHARE.timelineTitle });
+    expect(runtime.session.getProfile().cash).toBe(cashBefore);
+    expect(runtime.session.getProfile().stash.length).toBe(stashBefore);
+
+    runtime.dispose();
+    expect(offShareAppSpy).toHaveBeenCalledTimes(1);
+    expect(offShareTimelineSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('quantizes sub-pixel HUD coordinates to skip redundant full-canvas redraws while keeping structural transitions instant', () => {
+    const harness = createMockWxApi({ width: 844, height: 390, dpr: 2 });
+    const spyRenderer = createSpyRenderer();
+    const runtime = createWechatGameRuntime(harness.wxApi, {
+      headless: true,
+      renderer: spyRenderer,
+      initialScreen: 'raid',
+      initialSeed: 20260418,
+    });
+
+    const hudCanvas = new WxHudCanvas(
+      (_w, _h) => harness.wxApi.createCanvas(),
+      844,
+      390,
+      1.5,
+      null,
+    );
+    const hudVm = runtime.session.getHudViewModel();
+    const baseDraw = {
+      hud: hudVm,
+      loot: null,
+      hideout: null,
+      settlement: null,
+      minimap: null,
+      muted: false,
+      bagOnly: false,
+      moveStick: {
+        active: true,
+        originX: 140.1,
+        originY: 240.1,
+        knobX: 164.1,
+        knobY: 240.1,
+        radius: 38,
+      },
+      aimStick: {
+        active: true,
+        originX: 660.1,
+        originY: 240.1,
+        knobX: 680.1,
+        knobY: 240.1,
+        radius: 38,
+        firing: false,
+        cancelled: false,
+      },
+      critFlash: null,
+      damageArc: null,
+      damageFloats: [{ id: 1, x: 410.1, y: 180.1, text: '24', crit: false, alpha: 0.91 }],
+      extractionDir: { dx: 300.1, dy: 40.02, distanceMeters: 28.1, onScreen: false },
+      playerOverhead: { x: 422.1, y: 194.1, visible: true },
+    };
+
+    expect(hudCanvas.render(baseDraw)).toBe(true);
+    expect(
+      hudCanvas.render({
+        ...baseDraw,
+        moveStick: { ...baseDraw.moveStick, knobX: 164.4, knobY: 240.4 },
+        aimStick: { ...baseDraw.aimStick, knobX: 680.4, knobY: 240.4 },
+        damageFloats: [{ id: 1, x: 410.4, y: 180.4, text: '24', crit: false, alpha: 0.91 }],
+        extractionDir: { dx: 300.8, dy: 40.11, distanceMeters: 28.2, onScreen: false },
+        playerOverhead: { x: 422.4, y: 194.4, visible: true },
+      }),
+    ).toBe(false);
+
+    expect(
+      hudCanvas.render({
+        ...baseDraw,
+        aimStick: { ...baseDraw.aimStick, firing: true },
+      }),
+    ).toBe(true);
+
+    expect(
+      hudCanvas.render({
+        ...baseDraw,
+        aimStick: { ...baseDraw.aimStick, firing: true, knobX: 686.2 },
+      }),
+    ).toBe(true);
+
+    hudCanvas.dispose();
+    runtime.dispose();
+  });
+
+  it('steps quality down from high (dpr 1.5, PCFSoftShadowMap) to balanced (dpr 1, PCFShadowMap) when raid FPS < 46 for >= 3.0s', () => {
+    const baseHarness = createMockWxApi({ width: 844, height: 390, dpr: 2 });
+    const glConsts: Record<string, number> = {
+      POINTS: 0,
+      LINES: 1,
+      LINE_LOOP: 2,
+      LINE_STRIP: 3,
+      TRIANGLES: 4,
+      TRIANGLE_STRIP: 5,
+      TRIANGLE_FAN: 6,
+      VERSION: 0x1f02,
+      SHADING_LANGUAGE_VERSION: 0x8b8c,
+      VENDOR: 0x1f00,
+      RENDERER: 0x1f01,
+      MAX_TEXTURE_IMAGE_UNITS: 0x8872,
+      MAX_VERTEX_TEXTURE_IMAGE_UNITS: 0x8b4c,
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: 0x8b4d,
+      MAX_TEXTURE_SIZE: 0x0d33,
+      MAX_CUBE_MAP_TEXTURE_SIZE: 0x851c,
+      MAX_VERTEX_ATTRIBS: 0x8869,
+      MAX_VERTEX_UNIFORM_VECTORS: 0x8dfb,
+      MAX_VARYING_VECTORS: 0x8dfc,
+      MAX_FRAGMENT_UNIFORM_VECTORS: 0x8dfd,
+      MAX_SAMPLES: 0x8d57,
+      MAX_RENDERBUFFER_SIZE: 0x84e8,
+      MAX_VIEWPORT_DIMS: 0x0d3a,
+      SCISSOR_BOX: 0x0c10,
+      VIEWPORT: 0x0ba2,
+      FRAMEBUFFER_COMPLETE: 0x8cd5,
+    };
+    const glTarget: Record<string, unknown> = {
+      ...glConsts,
+      getContextAttributes: () => ({
+        alpha: false,
+        depth: true,
+        stencil: true,
+        antialias: true,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: false,
+      }),
+      getExtension: () => null,
+      getSupportedExtensions: () => [],
+      getParameter: (pname: number) => {
+        if (pname === 0x1f02) return 'WebGL 2.0';
+        if (pname === 0x8b8c) return 'WebGL GLSL ES 3.00';
+        if (pname === 0x1f00 || pname === 0x1f01) return 'MockWxGL';
+        if (pname === 0x0d3a) return new Int32Array([4096, 4096]);
+        if (pname === 0x0c10 || pname === 0x0ba2) return new Int32Array([0, 0, 844, 390]);
+        if (pname === 0x0d33 || pname === 0x851c || pname === 0x84e8) return 4096;
+        if (pname === 0x8d57) return 4;
+        return 16;
+      },
+      getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 }),
+      getProgramParameter: (_p: unknown, pname: number) => (pname === 0x8b82 ? true : 0),
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      getProgramInfoLog: () => '',
+      checkFramebufferStatus: () => 0x8cd5,
+      createTexture: () => ({}),
+      createBuffer: () => ({}),
+      createProgram: () => ({}),
+      createShader: () => ({}),
+      createFramebuffer: () => ({}),
+      createRenderbuffer: () => ({}),
+      createVertexArray: () => ({}),
+      getUniformLocation: () => ({}),
+      getAttribLocation: () => 0,
+      isContextLost: () => false,
+    };
+    const gl2 = new Proxy(glTarget, {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        return () => {};
+      },
+    });
+
+    let mainCanvas: WxCanvas | null = null;
+    const wxWithGl: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      createCanvas() {
+        const c = baseHarness.wxApi.createCanvas();
+        if (mainCanvas === null) {
+          const origGetCtx = c.getContext.bind(c);
+          mainCanvas = ensureWxCanvasEventShim({
+            width: c.width,
+            height: c.height,
+            getContext(id: string) {
+              if (id === 'webgl2' || id === 'webgl') return gl2;
+              return origGetCtx(id);
+            },
+          });
+          return mainCanvas;
+        }
+        return c;
+      },
+    };
+
+    const runtime = createWechatGameRuntime(wxWithGl, {
+      headless: false,
+      autoStartLoop: false,
+      initialSeed: 20260418,
+    });
+
+    expect(runtime.getQualityTier()).toBe('high');
+    expect(runtime.getLastHudLayout().dpr).toBe(2);
+
+    for (let i = 0; i < 120; i += 1) {
+      runtime.stepFrame(1 / 30);
+    }
+    expect(runtime.getQualityTier()).toBe('high');
+    expect(runtime.getLastHudLayout().dpr).toBe(2);
+
+    runtime.session.deployRaid();
+    for (let i = 0; i < 115; i += 1) {
+      runtime.stepFrame(1 / 30);
+    }
+    expect(runtime.getQualityTier()).toBe('balanced');
+    expect(runtime.getLastHudLayout().dpr).toBe(1);
+
+    const standaloneCanvas = ensureWxCanvasEventShim({
+      width: 844,
+      height: 390,
+      getContext(id: string) {
+        if (id === 'webgl2' || id === 'webgl') return gl2;
+        return null;
+      },
+    } as unknown as WxCanvas);
+    const directRenderer = new GooseRenderer(
+      {
+        canvas: standaloneCanvas,
+        width: 844,
+        height: 390,
+        dpr: 2,
+        platform: {
+          createOffscreenCanvas: (_w, _h) => baseHarness.wxApi.createCanvas(),
+          getViewportMetrics: () => ({ width: 844, height: 390, dpr: 2 }),
+          now: () => 1000,
+        },
+      },
+      runtime.session.getWorld().map,
+    );
+    expect(directRenderer.getQualityTier()).toBe('high');
+    expect(directRenderer.getEffectivePixelRatio()).toBe(1.5);
+    expect(directRenderer.getShadowMapType()).toBe(PCFSoftShadowMap);
+
+    for (let i = 0; i < 32; i += 1) {
+      directRenderer.updateAdaptiveQuality(0.1, true, 36);
+    }
+    expect(directRenderer.getQualityTier()).toBe('balanced');
+    expect(directRenderer.getEffectivePixelRatio()).toBe(1);
+    expect(directRenderer.getShadowMapType()).toBe(PCFShadowMap);
+
+    directRenderer.dispose();
+    runtime.dispose();
+  });
+
+  it('renders item $ value badges in loot/bag/safebox, raid pause loot-loss warning, and settlement 本局未保存 when write-locked', () => {
+    const harness = createMockWxApi({ throwOnRead: true });
+    const runtime = createWechatGameRuntime(harness.wxApi, {
+      headless: true,
+      initialScreen: 'raid',
+      initialSeed: 20260418,
+    });
+
+    const pauseBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-pause')!;
+    harness.textDraws.length = 0;
+    harness.emitTouchStart(pauseBtn.x + 18, pauseBtn.y + 18, 1);
+    harness.emitTouchEnd(pauseBtn.x + 18, pauseBtn.y + 18, 1);
+    expect(
+      harness.textDraws.some((t) => t.text === COPY_NOTICES.pauseLootLossWarning),
+    ).toBe(false);
+    const resumeBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-resume')!;
+    harness.emitTouchStart(resumeBtn.x + 20, resumeBtn.y + 20, 2);
+    harness.emitTouchEnd(resumeBtn.x + 20, resumeBtn.y + 20, 2);
+
+    const world = runtime.session.getWorld();
+    const crate = world.getSnapshot().containers[0]!;
+    harness.emitTouchStart(150, 240, 3);
+    for (let i = 0; i < 160; i += 1) {
+      const snap = world.getSnapshot();
+      if (snap.interactPrompt?.kind === 'container') break;
+      const dx = crate.x - snap.player.x;
+      const dz = crate.z - snap.player.z;
+      const dist = Math.max(0.01, Math.hypot(dx, dz));
+      harness.emitTouchMove(150 + (dx / dist) * 44, 240 + (dz / dist) * 44, 3);
+      runtime.stepFrame(0.03);
+    }
+    harness.emitTouchEnd(150, 240, 3);
+
+    const interactBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-interact')!;
+    harness.emitTouchStart(interactBtn.x + 20, interactBtn.y + 20, 4);
+    harness.emitTouchEnd(interactBtn.x + 20, interactBtn.y + 20, 4);
+
+    harness.textDraws.length = 0;
+    for (let i = 0; i < 45; i += 1) {
+      runtime.stepFrame(0.03);
+    }
+
+    const lootVm = runtime.session.getLootOverlayViewModel(false)!;
+    const expectedValues = lootVm.containerSlots
+      .filter((s) => s.revealed && !s.taken && s.valueText !== null)
+      .map((s) => s.valueText!);
+    expect(expectedValues.length).toBeGreaterThan(0);
+    for (const valText of expectedValues) {
+      expect(harness.textDraws.some((t) => t.text === valText)).toBe(true);
+    }
+
+    const takeAllBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-take-all')!;
+    harness.textDraws.length = 0;
+    harness.emitTouchStart(takeAllBtn.x + 20, takeAllBtn.y + 20, 5);
+    harness.emitTouchEnd(takeAllBtn.x + 20, takeAllBtn.y + 20, 5);
+    const bagAfterTake = runtime.session.getLootOverlayViewModel(false)!;
+    expect(bagAfterTake.bagSlots.length).toBeGreaterThan(0);
+    for (const bagSlot of bagAfterTake.bagSlots) {
+      if (bagSlot.valueText !== null) {
+        expect(harness.textDraws.some((t) => t.text === bagSlot.valueText)).toBe(true);
+      }
+    }
+
+    const closeLootBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-close-loot')!;
+    harness.emitTouchStart(closeLootBtn.x + 18, closeLootBtn.y + 18, 6);
+    harness.emitTouchEnd(closeLootBtn.x + 18, closeLootBtn.y + 18, 6);
+
+    harness.textDraws.length = 0;
+    harness.emitTouchStart(pauseBtn.x + 18, pauseBtn.y + 18, 7);
+    harness.emitTouchEnd(pauseBtn.x + 18, pauseBtn.y + 18, 7);
+    expect(
+      harness.textDraws.some((t) => t.text === COPY_NOTICES.pauseLootLossWarning),
+    ).toBe(true);
+
+    const resumeAfterWarn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-resume')!;
+    harness.emitTouchStart(resumeAfterWarn.x + 20, resumeAfterWarn.y + 20, 8);
+    harness.emitTouchEnd(resumeAfterWarn.x + 20, resumeAfterWarn.y + 20, 8);
+
+    const extractRoute = [
+      { x: 10.5, z: -18.8 },
+      { x: 24.5, z: -21.6 },
+      { x: 30.8, z: -21.8 },
+    ];
+    harness.emitTouchStart(150, 240, 9);
+    let wpIdx = 0;
+    for (let i = 0; i < 600 && wpIdx < extractRoute.length; i += 1) {
+      const snap = world.getSnapshot();
+      if (snap.phase !== 'playing') break;
+      const wp = extractRoute[wpIdx]!;
+      const dx = wp.x - snap.player.x;
+      const dz = wp.z - snap.player.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.45) {
+        wpIdx += 1;
+        continue;
+      }
+      harness.emitTouchMove(150 + (dx / dist) * 44, 240 + (dz / dist) * 44, 9);
+      runtime.stepFrame(0.03);
+    }
+    harness.emitTouchEnd(150, 240, 9);
+
+    harness.textDraws.length = 0;
+    for (let i = 0; i < 160; i += 1) {
+      if (runtime.session.getScreen() === 'settlement') break;
+      runtime.stepFrame(0.03);
+    }
+    expect(runtime.session.getScreen()).toBe('settlement');
+    expect(
+      harness.textDraws.some((t) => t.text === COPY_NOTICES.settlementReadOnlyNotice),
+    ).toBe(true);
+
+    runtime.dispose();
   });
 });

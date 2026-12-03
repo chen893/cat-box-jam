@@ -19,6 +19,7 @@ import {
   MeshStandardMaterial,
   Object3D,
   OrthographicCamera,
+  PCFShadowMap,
   PCFSoftShadowMap,
   PerspectiveCamera,
   Plane,
@@ -322,13 +323,16 @@ const ROOF_DOOR_PEEK_DIST = 2.4;
 const BASE_HELMET_ROLL = 0.244; // 14 degrees signature jaunty tilt (T-P1-4)
 const BASE_HELMET_PITCH = 0.12;
 
-// P2-03 Storm-Night Readability Floor (keeps peak storm tense & moonlit-indigo while silhouettes/crates/cover edges stay crisp on mobile)
-export const STORM_SUN_INTENSITY_FACTOR = 0.50;
-export const STORM_SUN_INTENSITY_FLOOR = 0.84;
-export const STORM_HEMI_INTENSITY_FACTOR = 0.62;
-export const STORM_HEMI_INTENSITY_FLOOR = 0.58;
-export const STORM_EXPOSURE_FACTOR = 0.95;
-export const STORM_FOV_SHADOW_OPACITY_MAX = 0.68;
+export type RenderQualityTier = 'high' | 'balanced';
+export const ADAPTIVE_QUALITY_FPS_THRESHOLD = 46;
+export const ADAPTIVE_QUALITY_HOLD_SEC = 3.0;
+
+export const STORM_SUN_INTENSITY_FACTOR = 0.62;
+export const STORM_SUN_INTENSITY_FLOOR = 1.02;
+export const STORM_HEMI_INTENSITY_FACTOR = 0.74;
+export const STORM_HEMI_INTENSITY_FLOOR = 0.70;
+export const STORM_EXPOSURE_FACTOR = 0.98;
+export const STORM_FOV_SHADOW_OPACITY_MAX = 0.58;
 
 export interface StormLightingResult {
   sunIntensity: number;
@@ -357,7 +361,7 @@ export function computeStormLighting(
     hemiIntensity: Math.max(STORM_HEMI_INTENSITY_FLOOR, rawHemi),
     exposure: theme.exposure * lerp(1.0, STORM_EXPOSURE_FACTOR, storm),
     fovShadowOpacity: lerp(theme.fovShadowOpacity, STORM_FOV_SHADOW_OPACITY_MAX, storm),
-    rimEmissiveIntensity: storm * 0.16,
+    rimEmissiveIntensity: storm * 0.24,
   };
 }
 
@@ -371,11 +375,11 @@ const _scale = new Vector3();
 const _color = new Color();
 const _tmpColorA = new Color();
 const _tmpColorB = new Color();
-const _stormBgColor = new Color(0x121930);
-const _stormSunColor = new Color(0x8ea8eb);
-const _stormHemiSkyColor = new Color(0x5a72b8);
-const _stormHemiGroundColor = new Color(0x343d5c);
-const _stormFovColor = new Color(0x0d1228);
+const _stormBgColor = new Color(0x16203a);
+const _stormSunColor = new Color(0xa8c2f7);
+const _stormHemiSkyColor = new Color(0x7c96d8);
+const _stormHemiGroundColor = new Color(0x525e82);
+const _stormFovColor = new Color(0x0f162e);
 const _sandBgColor = new Color(0x8f5d32);
 const _sandSunColor = new Color(0xffc680);
 const _sandHemiSkyColor = new Color(0xe6ad6d);
@@ -590,6 +594,10 @@ export class GooseRenderer {
   private extractSmokeTimer = 0;
   private lastRenderTimeMs = 0;
   private fpsSmooth = 60;
+  private qualityTier: RenderQualityTier = 'high';
+  private lowFpsAccumSec = 0;
+  private inActiveRaid = false;
+  private externalQualityDriven = false;
   private lastDrawCalls = 0;
   private lastTriangles = 0;
   private disposed = false;
@@ -609,7 +617,7 @@ export class GooseRenderer {
       stencil: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(host.dpr || 1, 2));
+    this.renderer.setPixelRatio(Math.min(host.dpr || 1, 1.5));
     this.renderer.setSize(host.width, host.height, false);
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -996,8 +1004,67 @@ export class GooseRenderer {
     this.host.dpr = dpr || 1;
     this.camera.aspect = this.host.width / this.host.height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(this.host.dpr, 2));
+    this.renderer.setPixelRatio(this.getEffectivePixelRatio());
     this.renderer.setSize(this.host.width, this.host.height, false);
+  }
+
+  getQualityTier(): RenderQualityTier {
+    return this.qualityTier;
+  }
+
+  getEffectivePixelRatio(): number {
+    return this.qualityTier === 'balanced' ? 1 : Math.min(this.host.dpr || 1, 1.5);
+  }
+
+  getShadowMapType(): unknown {
+    return this.renderer.shadowMap.type;
+  }
+
+  setQualityTier(tier: RenderQualityTier): void {
+    if (this.disposed || this.qualityTier === tier) return;
+    this.qualityTier = tier;
+    this.renderer.shadowMap.type = tier === 'balanced' ? PCFShadowMap : PCFSoftShadowMap;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.setPixelRatio(this.getEffectivePixelRatio());
+    this.renderer.setSize(this.host.width, this.host.height, false);
+    this.scene.traverse((obj) => {
+      const maybeMesh = obj as Mesh;
+      const mat = maybeMesh.material;
+      if (Array.isArray(mat)) {
+        for (let i = 0; i < mat.length; i += 1) {
+          mat[i]!.needsUpdate = true;
+        }
+      } else if (mat) {
+        mat.needsUpdate = true;
+      }
+    });
+  }
+
+  updateAdaptiveQuality(
+    dtSec: number,
+    activeRaid: boolean,
+    measuredFps = this.fpsSmooth,
+    fromExternalHost = true,
+  ): RenderQualityTier {
+    if (fromExternalHost) {
+      this.externalQualityDriven = true;
+    }
+    if (this.disposed || this.qualityTier === 'balanced') {
+      return this.qualityTier;
+    }
+    if (!activeRaid) {
+      this.lowFpsAccumSec = 0;
+      return this.qualityTier;
+    }
+    if (measuredFps < ADAPTIVE_QUALITY_FPS_THRESHOLD) {
+      this.lowFpsAccumSec += clamp(dtSec, 0, 0.25);
+      if (this.lowFpsAccumSec >= ADAPTIVE_QUALITY_HOLD_SEC) {
+        this.setQualityTier('balanced');
+      }
+    } else {
+      this.lowFpsAccumSec = Math.max(0, this.lowFpsAccumSec - Math.max(0, dtSec) * 2);
+    }
+    return this.qualityTier;
   }
 
   /**
@@ -1448,6 +1515,8 @@ export class GooseRenderer {
   sync(snapshot: WorldSnapshot, events: readonly SimEvent[], dt: number): void {
     if (this.disposed) return;
     const safeDt = clamp(dt, 0, 0.05);
+    this.inActiveRaid =
+      this.currentMapDef.mode === 'raid' && snapshot.phase === 'playing' && dt > 0;
     const p = snapshot.player;
 
     this.grassUniforms.uTime.value = snapshot.timeSec;
@@ -1989,8 +2058,8 @@ export class GooseRenderer {
     } else {
       const stormRim = this.currentMapDef.mode === 'hideout' ? 0 : clamp(snapshot.stormIntensity ?? 0, 0, 1);
       if (stormRim > 0.01) {
-        rig.material.emissive.setHex(0x223254);
-        rig.material.emissiveIntensity = stormRim * 0.14;
+        rig.material.emissive.setHex(0x384c76);
+        rig.material.emissiveIntensity = stormRim * 0.20;
       } else {
         rig.material.emissive.setRGB(0, 0, 0);
         rig.material.emissiveIntensity = 0;
@@ -2489,8 +2558,8 @@ export class GooseRenderer {
       } else {
         const stormRim = this.currentMapDef.mode === 'hideout' ? 0 : clamp(snapshot.stormIntensity ?? 0, 0, 1);
         if (stormRim > 0.01) {
-          rig.material.emissive.setHex(0x2a3654);
-          rig.material.emissiveIntensity = stormRim * 0.15;
+          rig.material.emissive.setHex(0x3c4f78);
+          rig.material.emissiveIntensity = stormRim * 0.20;
         } else {
           rig.material.emissive.setRGB(0, 0, 0);
           rig.material.emissiveIntensity = 0;
@@ -2812,7 +2881,7 @@ export class GooseRenderer {
 
     // Subtle moonlit crate rim lift during storm night so lootable containers stay unmistakably legible
     if (lighting.rimEmissiveIntensity > 0.001) {
-      this.containerMat.emissive.setHex(0x243456);
+      this.containerMat.emissive.setHex(0x3b4f7a);
       this.containerMat.emissiveIntensity = lighting.rimEmissiveIntensity;
     } else {
       this.containerMat.emissive.setRGB(0, 0, 0);
@@ -3651,8 +3720,16 @@ export class GooseRenderer {
 
     const nowMs = this.platform.now();
     if (this.lastRenderTimeMs > 0 && nowMs > this.lastRenderTimeMs) {
-      const instFps = 1000 / Math.max(1, nowMs - this.lastRenderTimeMs);
-      this.fpsSmooth = lerp(this.fpsSmooth, clamp(instFps, 1, 144), 0.12);
+      const deltaMs = nowMs - this.lastRenderTimeMs;
+      if (deltaMs <= 250) {
+        const instFps = 1000 / Math.max(1, deltaMs);
+        this.fpsSmooth = lerp(this.fpsSmooth, clamp(instFps, 1, 144), 0.12);
+        if (!this.externalQualityDriven) {
+          this.updateAdaptiveQuality(deltaMs / 1000, this.inActiveRaid, this.fpsSmooth, false);
+        }
+      } else if (!this.externalQualityDriven) {
+        this.lowFpsAccumSec = 0;
+      }
     }
     this.lastRenderTimeMs = nowMs;
 
