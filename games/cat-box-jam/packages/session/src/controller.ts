@@ -15,7 +15,6 @@ import {
   FREE_SWAPS_PER_LEVEL,
   FREE_UNDOS_PER_LEVEL,
   getAvailableReviveOptions,
-  getCatHeartsRequired,
   getCheckInRewardForDay,
   getDailyLevel,
   getMainLevel,
@@ -75,6 +74,7 @@ import {
   parsePersistedSave,
   recomputeCurrencyBalances,
   resolveStationRank,
+  STROKES_FOR_BOND_HEART,
   type PersistedActiveRun,
   type PersistedSave,
   type StationRankInfo,
@@ -145,6 +145,17 @@ export interface CatHeartStatus {
   required: number;
   maxed: boolean;
   stampUnlocked: boolean;
+  strokeCount: number;
+  strokesRequired: number;
+  strokeBondEarned: boolean;
+}
+
+export interface StrokeCatResult {
+  recorded: boolean;
+  heartGranted: boolean;
+  heartStatus: CatHeartStatus;
+  justMaxedHeart: boolean;
+  triggeredMilestone: HeartMilestoneReward | null;
 }
 
 export interface FeedCatResult {
@@ -206,6 +217,7 @@ export interface VictorySnapshot {
   challengeVictorySummary?: string | null;
   /** 本局实际新获得的小鱼干；无新增时为 null，渲染层严禁显示 +0 */
   fishTreatsEarned: number | null;
+  cruxBonusEarned?: number;
   winStreak: number;
   winStreakBonus: WinStreakBonusInfo;
   claimedMilestoneChest: ProgressMilestoneChest | null;
@@ -946,8 +958,14 @@ export class GameSessionController {
     if (level.levelNumber === 2) {
       return { kind: 'two_docks', text: '只有 2 个台位' };
     }
-    if (level.cats.some((c) => c.timid) && (level.levelNumber === 21 || level.levelNumber === 0)) {
+    if (
+      level.cats.some((c) => c.timid) &&
+      (level.levelNumber === 7 || level.levelNumber === 21 || level.levelNumber === 0)
+    ) {
       return { kind: 'timid', text: '有猫路过会掉头' };
+    }
+    if (!this.isDailyMode && level.tier === 'crux') {
+      return { kind: 'crux', text: '加急单 · 零救场通关额外 +1 鱼干' };
     }
     return null;
   }
@@ -1198,7 +1216,11 @@ export class GameSessionController {
       return { granted: true, guide };
     }
     if (this.getRemainingFreeHints() <= 0) {
-      return { granted: false, guide: null, reason: 'no_free_left' };
+      if (this.getOwnedHintCount() <= 0) {
+        return { granted: false, guide: null, reason: 'no_free_left' };
+      }
+      this.save.spentBonusHintOps.push(createLedgerOpId('bh'));
+      recomputeCurrencyBalances(this.save);
     }
     this.manualGuideRemainingSteps = 1;
     this.manualGuideStateVersion = this.stateVersion;
@@ -1471,6 +1493,13 @@ export class GameSessionController {
       this.activeMechanicHint = null;
       mechanicHintCleared = true;
     }
+    if (
+      this.activeMechanicHint?.kind === 'crux' &&
+      (hasBoxSealedEarly || nextState.moveCount >= 3)
+    ) {
+      this.activeMechanicHint = null;
+      mechanicHintCleared = true;
+    }
 
     this.telemetry.recordMoveCount(this.state.moveCount);
 
@@ -1583,11 +1612,14 @@ export class GameSessionController {
     const wasFrontierMain = this.isPlayingMainFrontier();
 
     let rawFishTreatsEarned = 0;
+    let cruxBonusEarned = 0;
     let claimedMilestoneChest: ProgressMilestoneChest | null = null;
     let challengeReward: ChallengeVictoryReward | null = null;
     let challengeVictorySummary: string | null = null;
+    const helpsUsed = this.getHelpsUsedInRun();
+    const deadlockRewindUsed = this.deadlockRewindUsedInRun;
+    const hadDeadlockRescue = deadlockRewindUsed || this.state.revivesUsed > 0;
 
-    // 严格隔离 activeChallenge：好友同盘挑战不写入主线通关进度与连胜
     if (this.activeChallenge) {
       const challengeKey = this.currentLevel.id;
       challengeVictorySummary =
@@ -1614,6 +1646,17 @@ export class GameSessionController {
           this.currentLevel.tier,
           this.isDailyMode
         );
+      }
+
+      if (
+        !this.isDailyMode &&
+        this.currentLevel.tier === 'crux' &&
+        !hadDeadlockRescue &&
+        this.save.claimedCruxBonusLevels.indexOf(levelId) === -1
+      ) {
+        this.save.claimedCruxBonusLevels.push(levelId);
+        rawFishTreatsEarned += 1;
+        cruxBonusEarned = 1;
       }
 
       if (wasFrontierMain) {
@@ -1683,18 +1726,14 @@ export class GameSessionController {
     }
 
     let finalConfession = this.bestConfessionInLevel;
-    const helpsUsed = this.getHelpsUsedInRun();
-    const deadlockRewindUsed = this.deadlockRewindUsedInRun;
     const isCleanClear =
-      this.state.revivesUsed === 0 &&
+      !hadDeadlockRescue &&
       !this.usedAidInLevel &&
-      helpsUsed === 0 &&
-      !deadlockRewindUsed;
+      helpsUsed === 0;
     if (isCleanClear && !finalConfession) {
       finalConfession = createCleanClearConfession(this.resolveDominantBreedInLevel());
     }
 
-    const hadDeadlockRescue = deadlockRewindUsed || this.state.revivesUsed > 0;
     const ratingTitle: VictoryRatingTitle =
       !hadDeadlockRescue && helpsUsed === 0
         ? '一气呵成'
@@ -1745,6 +1784,7 @@ export class GameSessionController {
       challengeReward,
       challengeVictorySummary,
       fishTreatsEarned: rawFishTreatsEarned > 0 ? rawFishTreatsEarned : null,
+      cruxBonusEarned,
       winStreak: this.save.winStreak,
       winStreakBonus: getWinStreakBonus(this.save.winStreak),
       claimedMilestoneChest,
@@ -2305,6 +2345,85 @@ export class GameSessionController {
       required: prog.required,
       maxed: prog.maxed,
       stampUnlocked: this.save.claimedCatHeartRewards.indexOf(catId) !== -1,
+      strokeCount: prog.strokeCount,
+      strokesRequired: STROKES_FOR_BOND_HEART,
+      strokeBondEarned: prog.strokeBondEarned,
+    };
+  }
+
+  private settleCatHeartMaxIfReached(catId: LoungeCatId): {
+    justMaxedHeart: boolean;
+    triggeredMilestone: HeartMilestoneReward | null;
+  } {
+    const prog = getCatHeartProgressFromSave(this.save, catId);
+    if (!prog.maxed || this.save.claimedCatHeartRewards.indexOf(catId) !== -1) {
+      return { justMaxedHeart: false, triggeredMilestone: null };
+    }
+    this.save.claimedCatHeartRewards.push(catId);
+    let triggeredMilestone: HeartMilestoneReward | null = null;
+    const maxedCount = this.save.claimedCatHeartRewards.length;
+    for (let i = 0; i < HEART_MILESTONE_REWARDS.length; i++) {
+      const ms = HEART_MILESTONE_REWARDS[i]!;
+      if (
+        maxedCount >= ms.requiredMaxedCats &&
+        this.save.claimedHeartMilestones.indexOf(ms.requiredMaxedCats) === -1
+      ) {
+        this.save.claimedHeartMilestones.push(ms.requiredMaxedCats);
+        triggeredMilestone = ms;
+      }
+    }
+    recomputeCurrencyBalances(this.save);
+    return { justMaxedHeart: true, triggeredMilestone };
+  }
+
+  recordCatStrokeClimax(catId: LoungeCatId): StrokeCatResult {
+    if (!this.isLoungeCatUnlockedNow(catId)) {
+      return {
+        recorded: false,
+        heartGranted: false,
+        heartStatus: this.getCatHeartStatus(catId),
+        justMaxedHeart: false,
+        triggeredMilestone: null,
+      };
+    }
+    const before = getCatHeartProgressFromSave(this.save, catId);
+    if (before.strokeBondEarned || before.maxed) {
+      return {
+        recorded: false,
+        heartGranted: false,
+        heartStatus: this.getCatHeartStatus(catId),
+        justMaxedHeart: false,
+        triggeredMilestone: null,
+      };
+    }
+
+    const nextCount = Math.min(
+      STROKES_FOR_BOND_HEART,
+      (this.save.petStrokeCounts[catId] ?? 0) + 1
+    );
+    this.save.petStrokeCounts[catId] = nextCount;
+
+    let heartGranted = false;
+    let justMaxedHeart = false;
+    let triggeredMilestone: HeartMilestoneReward | null = null;
+
+    if (nextCount >= STROKES_FOR_BOND_HEART) {
+      if (this.save.petStrokeBondCats.indexOf(catId) === -1) {
+        this.save.petStrokeBondCats.push(catId);
+        heartGranted = true;
+      }
+      const maxRes = this.settleCatHeartMaxIfReached(catId);
+      justMaxedHeart = maxRes.justMaxedHeart;
+      triggeredMilestone = maxRes.triggeredMilestone;
+    }
+
+    this.persist();
+    return {
+      recorded: true,
+      heartGranted,
+      heartStatus: this.getCatHeartStatus(catId),
+      justMaxedHeart,
+      triggeredMilestone,
     };
   }
 
@@ -2312,9 +2431,6 @@ export class GameSessionController {
     return this.save.claimedCatHeartRewards.length;
   }
 
-  /**
-   * 撸猫房喂鱼干：1 小鱼干 = 1 颗爱心；已满心猫咪严禁继续扣鱼干（彻底杜绝吞币黑洞）。
-   */
   async feedCatWithFishTreat(catId: LoungeCatId): Promise<FeedCatResult> {
     return (await this.commitLedgerMutation(
       () => this.applyFishTreat(catId),
@@ -2341,9 +2457,8 @@ export class GameSessionController {
       };
     }
 
-    const required = getCatHeartsRequired(catId);
-    const ops = this.save.catHeartFeedOps[catId] ?? [];
-    if (ops.length >= required) {
+    const prog = getCatHeartProgressFromSave(this.save, catId);
+    if (prog.maxed) {
       return {
         consumed: false,
         reason: 'already_maxed',
@@ -2365,42 +2480,21 @@ export class GameSessionController {
       };
     }
 
+    const ops = this.save.catHeartFeedOps[catId] ?? [];
     const opId = createLedgerOpId('tr');
     this.save.spentTreatOps.push(opId);
     ops.push(opId);
     this.save.catHeartFeedOps[catId] = ops;
 
-    let justMaxedHeart = false;
-    let triggeredMilestone: HeartMilestoneReward | null = null;
-
-    if (
-      ops.length >= required &&
-      this.save.claimedCatHeartRewards.indexOf(catId) === -1
-    ) {
-      this.save.claimedCatHeartRewards.push(catId);
-      justMaxedHeart = true;
-
-      const maxedCount = this.save.claimedCatHeartRewards.length;
-      for (let i = 0; i < HEART_MILESTONE_REWARDS.length; i++) {
-        const ms = HEART_MILESTONE_REWARDS[i]!;
-        if (
-          maxedCount >= ms.requiredMaxedCats &&
-          this.save.claimedHeartMilestones.indexOf(ms.requiredMaxedCats) === -1
-        ) {
-          this.save.claimedHeartMilestones.push(ms.requiredMaxedCats);
-          triggeredMilestone = ms;
-        }
-      }
-    }
-
     recomputeCurrencyBalances(this.save);
+    const maxRes = this.settleCatHeartMaxIfReached(catId);
 
     return {
       consumed: true,
       remainingTreats: this.save.fishTreats,
       heartStatus: this.getCatHeartStatus(catId),
-      justMaxedHeart,
-      triggeredMilestone,
+      justMaxedHeart: maxRes.justMaxedHeart,
+      triggeredMilestone: maxRes.triggeredMilestone,
     };
   }
 

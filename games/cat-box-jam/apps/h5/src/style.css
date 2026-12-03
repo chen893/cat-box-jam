@@ -301,6 +301,19 @@ img {
   line-height: 1.1;
 }
 
+.hud-crux-goal {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: #ffe8db;
+  border: 1.5px solid #c9462c;
+  color: #a12c16;
+  font-size: 0.66rem;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
 /* 加急红漆印章斜角标 */
 .hud-crux-badge {
   position: absolute;
@@ -909,6 +922,18 @@ img {
   50% {
     transform: scale(1.12);
   }
+}
+
+.pet-affection-caption {
+  margin: 0;
+  padding: 2.5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.72);
+  border: 1.2px solid rgba(74, 46, 27, 0.22);
+  color: #5c3a21;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.25;
 }
 
 /* 暖奶油猫猫小气泡（彻底替代黑底 Toast） */

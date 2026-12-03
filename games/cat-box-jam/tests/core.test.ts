@@ -203,10 +203,12 @@ describe('2.0 核心玩法状态机（3 选 1 开箱 + 双打包台 + 零猫垫�
 });
 
 describe('三态求解器与全题库', () => {
-  it('60 主线 + 6 章节 + 12 每日残局全部诚实可解，Lv.21 引入胆小猫', () => {
+  it('60 主线 + 6 章节 + 12 每日残局全部诚实可解，第 1 章 Lv.7 前置引入胆小猫', () => {
     expect(MAIN_LEVELS.length).toBe(60);
     expect(LEVEL_CHAPTERS.length).toBe(6);
 
+    const lv7 = getMainLevel(7);
+    expect(lv7.cats.some((c) => Boolean(c.timid))).toBe(true);
     const lv21 = getMainLevel(21);
     expect(lv21.cats.some((c) => Boolean(c.timid))).toBe(true);
 

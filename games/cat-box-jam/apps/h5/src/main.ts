@@ -193,6 +193,25 @@ class CatBoxJamH5App {
         onClimaxMeow: (cat) => {
           this.mediaAudio.playHappyMeow(cat.id);
           this.safeVibrate(14);
+          if (this.petRoomOpen && this.guestPreviewCatId === null) {
+            const strokeRes = this.session.recordCatStrokeClimax(cat.id);
+            this.syncPetRoomUi();
+            if (strokeRes.triggeredMilestone) {
+              this.showPetRoomToast(
+                `${cat.name} 满心！里程碑赠鱼干 ×${strokeRes.triggeredMilestone.fishTreats}`,
+                2600
+              );
+            } else if (strokeRes.justMaxedHeart) {
+              this.showPetRoomToast(`「${cat.name}」顺毛满心！已获专属印章`, 2400);
+            } else if (strokeRes.heartGranted) {
+              this.showPetRoomToast(`「${cat.name}」顺毛超舒服！亲密爱心 +1`, 2400);
+            } else if (strokeRes.recorded) {
+              this.showPetRoomToast(
+                `顺毛好感 ${strokeRes.heartStatus.strokeCount}/${strokeRes.heartStatus.strokesRequired} · 再撸升 1 颗心`,
+                1900
+              );
+            }
+          }
         },
         onNuzzle: (cat) => {
           this.mediaAudio.playPetNuzzle(cat.id);
@@ -675,6 +694,15 @@ class CatBoxJamH5App {
     if (cruxBadge) {
       cruxBadge.hidden = isDaily || level.tier !== 'crux';
     }
+    const cruxGoal = document.getElementById('hud-crux-goal');
+    if (cruxGoal) {
+      const bonusAvailable =
+        !isDaily &&
+        !this.session.getActiveChallenge() &&
+        level.tier === 'crux' &&
+        !this.session.getSave().claimedCruxBonusLevels.includes(level.id);
+      cruxGoal.hidden = !bonusAvailable;
+    }
 
     this.syncPropDock();
   }
@@ -1023,6 +1051,18 @@ class CatBoxJamH5App {
 
     const treats = this.session.getFishTreats();
     const heart = isGuestPreview ? null : this.session.getCatHeartStatus(displayCatId);
+    const captionEl = document.getElementById('pet-affection-caption');
+    if (captionEl) {
+      if (isGuestPreview) {
+        captionEl.textContent = '闯关领养后可顺毛攒心与喂小鱼干';
+      } else if (heart?.maxed) {
+        captionEl.textContent = '已满心 · 可盖专属印章与保存拍立得';
+      } else if (heart && !heart.strokeBondEarned) {
+        captionEl.textContent = `顺毛攒心 ${heart.strokeCount}/${heart.strokesRequired} · 喂小鱼干升满心解锁印章`;
+      } else {
+        captionEl.textContent = '顺毛逗猫解压 · 喂小鱼干升满心解锁印章';
+      }
+    }
     this.btnPetTreat.hidden = isGuestPreview;
     this.btnPetAdoptPlay.hidden = !isGuestPreview;
     this.btnPetTreat.classList.toggle('empty', Boolean(heart?.maxed) || treats <= 0);
@@ -2058,7 +2098,11 @@ class CatBoxJamH5App {
       const lvLabel = snapshot.receipt.isDaily
         ? GAME_COPY.dailyModeName
         : `第 ${snapshot.receipt.level.levelNumber} 关`;
-      levelSubEl.textContent = `${lvLabel} · 装满 ${snapshot.receipt.level.boxes.length} 箱`;
+      const cruxNote =
+        snapshot.cruxBonusEarned && snapshot.cruxBonusEarned > 0
+          ? ` · 加急赏金 +${snapshot.cruxBonusEarned}`
+          : '';
+      levelSubEl.textContent = `${lvLabel} · 装满 ${snapshot.receipt.level.boxes.length} 箱${cruxNote}`;
     }
 
     const rewardRowEl = document.getElementById('victory-reward-row');
@@ -2158,10 +2202,17 @@ class CatBoxJamH5App {
       unlockToast.onclick = null;
       unlockToast.innerHTML = `${SVG_ICONS.giftBox}<span>挑战赏金：鱼干 ×${snapshot.challengeReward.fishTreats}</span>`;
     } else if (snapshot.claimedMilestoneChest) {
+      const chest = snapshot.claimedMilestoneChest;
+      const hintBonusText = chest.bonusHints ? ` · 提示 +${chest.bonusHints}` : '';
       unlockToast.hidden = false;
       unlockToast.disabled = true;
       unlockToast.onclick = null;
-      unlockToast.innerHTML = `${SVG_ICONS.giftBox}<span>开 Lv.${snapshot.claimedMilestoneChest.levelMilestone} 礼盒：鱼干 +${snapshot.claimedMilestoneChest.fishTreats}</span>`;
+      unlockToast.innerHTML = `${SVG_ICONS.giftBox}<span>开 Lv.${chest.levelMilestone} 礼盒：鱼干 +${chest.fishTreats}${hintBonusText}</span>`;
+    } else if (snapshot.cruxBonusEarned && snapshot.cruxBonusEarned > 0) {
+      unlockToast.hidden = false;
+      unlockToast.disabled = true;
+      unlockToast.onclick = null;
+      unlockToast.innerHTML = `${SVG_ICONS.fishTreat}<span>加急零救场赏金：小鱼干 +${snapshot.cruxBonusEarned}</span>`;
     } else {
       unlockToast.hidden = true;
       unlockToast.onclick = null;
@@ -2177,15 +2228,17 @@ class CatBoxJamH5App {
       const justClaimed = snapshot.claimedMilestoneChest;
       chestBar.classList.toggle('claimed', Boolean(justClaimed));
       if (justClaimed) {
+        const hintSuffix = justClaimed.bonusHints ? ` · 提示 +${justClaimed.bonusHints}` : '';
         chestLabel.textContent = `Lv.${justClaimed.levelMilestone} 礼盒已拆开`;
-        chestReward.textContent = `小鱼干 +${justClaimed.fishTreats}`;
+        chestReward.textContent = `小鱼干 +${justClaimed.fishTreats}${hintSuffix}`;
       } else if (status.nextChest) {
         const left = Math.max(
           1,
           status.nextChest.levelMilestone - status.completedMainCount
         );
+        const hintSuffix = status.nextChest.bonusHints ? ` · 提示 +${status.nextChest.bonusHints}` : '';
         chestLabel.textContent = `再通 ${left} 关开 Lv.${status.nextChest.levelMilestone} 礼盒`;
-        chestReward.textContent = `小鱼干 ×${status.nextChest.fishTreats}`;
+        chestReward.textContent = `小鱼干 ×${status.nextChest.fishTreats}${hintSuffix}`;
       } else {
         chestLabel.textContent = '全 60 关礼盒已集齐';
         chestReward.textContent = '总仓大满贯';

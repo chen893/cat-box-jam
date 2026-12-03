@@ -10,22 +10,23 @@ export interface ProgressMilestoneChest {
   readonly isGrand: boolean;
   readonly title: string;
   readonly fishTreats: number;
+  readonly bonusHints?: number;
   readonly stickerLabel: string;
 }
 
 export const PROGRESS_MILESTONE_CHESTS: readonly ProgressMilestoneChest[] = [
-  { levelMilestone: 5, isGrand: false, title: '5 关礼盒', fishTreats: 1, stickerLabel: '5 关印记' },
-  { levelMilestone: 10, isGrand: true, title: '10 关大礼盒', fishTreats: 1, stickerLabel: '第 1 章印记' },
-  { levelMilestone: 15, isGrand: false, title: '15 关礼盒', fishTreats: 1, stickerLabel: '15 关印记' },
-  { levelMilestone: 20, isGrand: true, title: '20 关大礼盒', fishTreats: 1, stickerLabel: '第 2 章印记' },
-  { levelMilestone: 25, isGrand: false, title: '25 关礼盒', fishTreats: 1, stickerLabel: '25 关印记' },
-  { levelMilestone: 30, isGrand: true, title: '30 关大礼盒', fishTreats: 1, stickerLabel: '第 3 章印记' },
-  { levelMilestone: 35, isGrand: false, title: '35 关礼盒', fishTreats: 1, stickerLabel: '35 关印记' },
-  { levelMilestone: 40, isGrand: true, title: '40 关大礼盒', fishTreats: 1, stickerLabel: '第 4 章印记' },
-  { levelMilestone: 45, isGrand: false, title: '45 关礼盒', fishTreats: 1, stickerLabel: '45 关印记' },
-  { levelMilestone: 50, isGrand: true, title: '50 关大礼盒', fishTreats: 1, stickerLabel: '第 5 章印记' },
-  { levelMilestone: 55, isGrand: false, title: '55 关礼盒', fishTreats: 1, stickerLabel: '55 关印记' },
-  { levelMilestone: 60, isGrand: true, title: '60 关通关大礼盒', fishTreats: 2, stickerLabel: '全关通关' },
+  { levelMilestone: 5, isGrand: false, title: '5 关礼盒', fishTreats: 3, bonusHints: 1, stickerLabel: '5 关印记' },
+  { levelMilestone: 10, isGrand: true, title: '10 关大礼盒', fishTreats: 2, bonusHints: 1, stickerLabel: '第 1 章印记' },
+  { levelMilestone: 15, isGrand: false, title: '15 关礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '15 关印记' },
+  { levelMilestone: 20, isGrand: true, title: '20 关大礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '第 2 章印记' },
+  { levelMilestone: 25, isGrand: false, title: '25 关礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '25 关印记' },
+  { levelMilestone: 30, isGrand: true, title: '30 关大礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '第 3 章印记' },
+  { levelMilestone: 35, isGrand: false, title: '35 关礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '35 关印记' },
+  { levelMilestone: 40, isGrand: true, title: '40 关大礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '第 4 章印记' },
+  { levelMilestone: 45, isGrand: false, title: '45 关礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '45 关印记' },
+  { levelMilestone: 50, isGrand: true, title: '50 关大礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '第 5 章印记' },
+  { levelMilestone: 55, isGrand: false, title: '55 关礼盒', fishTreats: 1, bonusHints: 1, stickerLabel: '55 关印记' },
+  { levelMilestone: 60, isGrand: true, title: '60 关通关大礼盒', fishTreats: 2, bonusHints: 1, stickerLabel: '全关通关' },
 ] as const;
 
 export function getMilestoneChestForLevel(levelMilestone: number): ProgressMilestoneChest | null {

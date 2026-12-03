@@ -561,7 +561,8 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(chest5).toBe(true);
     expect(chest10).toBe(true);
     expect(solo.getWinStreak()).toBe(10);
-    expect(solo.getFishTreats()).toBe(13);
+    expect(solo.getOwnedHintCount()).toBe(2);
+    expect(solo.getFishTreats()).toBe(18);
   });
 
   it('提示与撤回角标清晰递增扣费：耗尽免费与每日额度后扣小鱼干，零鱼干时拒绝且撤回不复活免费提示', async () => {
@@ -722,5 +723,76 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     session.loadDailyEndgame('2026-12-03');
     expect(session.isDaily()).toBe(true);
     expect(session.getState().moveCount).toBe(1);
+  });
+
+  it('第 1 章 Lv.7 首遇掉头提示、加急关零救场赏金、5 关礼盒 3 鱼干+提示与撸猫顺毛 3 次升 1 心', async () => {
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WEB_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, 3),
+    });
+    await session.init();
+
+    session.loadMainLevel(7);
+    expect(session.getLevel().cats.some((c) => Boolean(c.timid))).toBe(true);
+    expect(session.getActiveMechanicHint()).toEqual({
+      kind: 'timid',
+      text: '有猫路过会掉头',
+    });
+
+    session.loadMainLevel(4);
+    expect(session.getActiveMechanicHint()).toEqual({
+      kind: 'crux',
+      text: '加急单 · 零救场通关额外 +1 鱼干',
+    });
+    expect(forceDeadEnd(session, 1000)).toBe(true);
+    session.undoToBeforeLastBox(1100);
+    const rescuedCruxWin = playToWin(session, 1200)!;
+    expect(rescuedCruxWin.victorySnapshot?.cruxBonusEarned).toBe(0);
+    expect(rescuedCruxWin.victorySnapshot?.fishTreatsEarned).toBe(1);
+
+    session.loadMainLevel(4, { preserveStreak: true });
+    const cleanCruxReplay = playToWin(session, 2000)!;
+    expect(cleanCruxReplay.victorySnapshot?.cruxBonusEarned).toBe(1);
+    expect(cleanCruxReplay.victorySnapshot?.fishTreatsEarned).toBe(1);
+
+    for (const lvNum of [1, 2, 3, 5]) {
+      session.loadMainLevel(lvNum, { preserveStreak: true });
+      const winOut = playToWin(session, 3000 + lvNum * 500)!;
+      if (lvNum === 5) {
+        expect(winOut.victorySnapshot?.claimedMilestoneChest?.fishTreats).toBe(3);
+        expect(winOut.victorySnapshot?.claimedMilestoneChest?.bonusHints).toBe(1);
+      }
+    }
+    expect(session.getOwnedHintCount()).toBe(1);
+
+    const s1 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s1.recorded).toBe(true);
+    expect(s1.heartGranted).toBe(false);
+    expect(s1.heartStatus.strokeCount).toBe(1);
+    expect(s1.heartStatus.current).toBe(0);
+
+    const s2 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s2.heartStatus.strokeCount).toBe(2);
+    expect(s2.heartStatus.current).toBe(0);
+
+    const s3 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s3.heartGranted).toBe(true);
+    expect(s3.heartStatus.strokeBondEarned).toBe(true);
+    expect(s3.heartStatus.current).toBe(1);
+
+    const s4 = session.recordCatStrokeClimax('orange_tabby');
+    expect(s4.recorded).toBe(false);
+    expect(s4.heartStatus.current).toBe(1);
+
+    expect((await session.feedCatWithFishTreat('orange_tabby')).consumed).toBe(true);
+    const maxFeed = await session.feedCatWithFishTreat('orange_tabby');
+    expect(maxFeed.consumed).toBe(true);
+    expect(maxFeed.justMaxedHeart).toBe(true);
+    expect(maxFeed.heartStatus.maxed).toBe(true);
+
+    const overFeed = await session.feedCatWithFishTreat('orange_tabby');
+    expect(overFeed.consumed).toBe(false);
+    expect(overFeed.reason).toBe('already_maxed');
   });
 });
