@@ -3,6 +3,7 @@ import type { MapDef, MapId, PlayerInput, SimEvent, WeaponId, WorldSnapshot } fr
 import { GooseRenderer, type AimGuideOptions, type OffscreenCanvasLike } from '@goose-extract/render';
 import {
   COPY_BUTTONS,
+  COPY_SHARE,
   GooseSessionController,
   createRollingOpIdGenerator,
 } from '@goose-extract/session';
@@ -15,6 +16,7 @@ import {
   ensureWxGlobalAnimationShim,
   logWxRuntimeError,
   readWxEnvInfo,
+  registerWxNativeShare,
   resolveWxGlobalRoot,
   type WxMinigameApi,
   type WxTouch,
@@ -273,7 +275,14 @@ export function createWechatGameRuntime(
     extractSfx: 'assets/sfx-extract.mp3',
   });
 
-  const metrics = renderPlatform.getViewportMetrics();
+  const initialEnv = readWxEnvInfo(wxApi);
+  const metrics = {
+    width: initialEnv.windowWidth,
+    height: initialEnv.windowHeight,
+    dpr: Math.max(1, Math.min(initialEnv.pixelRatio || 1, 2)),
+    offsetLeft: 0,
+    offsetTop: 0,
+  };
   const menuRect =
     typeof wxApi.getMenuButtonBoundingClientRect === 'function'
       ? wxApi.getMenuButtonBoundingClientRect()
@@ -305,11 +314,13 @@ export function createWechatGameRuntime(
     metrics.height,
     metrics.dpr,
     menuRect,
+    initialEnv.safeArea,
   );
   renderer.setHudOverlayCanvas(hud.getCanvas());
   const monitors = new WxRuntimeMonitors(wxApi, {
     isInRaid: () => session.getScreen() === 'raid',
   });
+  const disposeShare = registerWxNativeShare(wxApi, COPY_SHARE);
 
   let disposed = false;
   let rafId: number | null = null;
@@ -954,13 +965,18 @@ export function createWechatGameRuntime(
         continue;
       }
 
-      // 3. Left half: floating movement joystick (F2)
       if (x < halfWidth && moveTouchId === null) {
         moveTouchId = t.identifier;
         touchOwners.set(t.identifier, { owner: 'move', generation: overlayGeneration });
         const r = currentStickRadius;
-        const originX = clamp(x, r + 8, halfWidth - 16);
-        const originY = clamp(y, Math.ceil(layout.height * 0.16) + r, layout.height - r - 8);
+        const safe = layout.safeArea;
+        const minOriginX = Math.min(halfWidth - 16, r + Math.max(8, safe.left + 6));
+        const originX = clamp(x, minOriginX, halfWidth - 16);
+        const originY = clamp(
+          y,
+          Math.ceil(layout.height * 0.16) + r,
+          layout.height - r - Math.max(8, safe.bottom + 6),
+        );
         moveStick = {
           active: true,
           originX,
@@ -975,16 +991,20 @@ export function createWechatGameRuntime(
         continue;
       }
 
-      // 4. Right half (raid only): full right-half floating aim & fire stick + auto-lock tap/hold
       if (hudVm.screen === 'raid' && x >= halfWidth && aimTouchId === null) {
         aimTouchId = t.identifier;
         touchOwners.set(t.identifier, { owner: 'aim', generation: overlayGeneration });
         const r = currentStickRadius;
-        const originX = clamp(x, halfWidth + 16, layout.width - r - 8);
+        const safe = layout.safeArea;
+        const maxOriginX = Math.max(
+          halfWidth + 16,
+          layout.width - r - Math.max(8, safe.right + 6),
+        );
+        const originX = clamp(x, halfWidth + 16, maxOriginX);
         const originY = clamp(
           y,
           Math.max(r + 44, Math.ceil(layout.height * 0.16) + r),
-          layout.height - r - 8,
+          layout.height - r - Math.max(8, safe.bottom + 6),
         );
         aimStick = {
           active: true,
@@ -1448,7 +1468,7 @@ export function createWechatGameRuntime(
     mainCanvas.width = Math.floor(nextW * nextDpr);
     mainCanvas.height = Math.floor(nextH * nextDpr);
     renderer.resize(nextW, nextH, nextDpr);
-    hud.resize(nextW, nextH, nextDpr, nextMenuRect);
+    hud.resize(nextW, nextH, nextDpr, nextMenuRect, nextEnv.safeArea);
     renderHud(true);
   };
 
@@ -1514,6 +1534,7 @@ export function createWechatGameRuntime(
       rafId = null;
     }
     monitors.dispose();
+    disposeShare();
     wxApi.offTouchStart?.(onTouchStartListener);
     wxApi.offTouchMove?.(onTouchMoveListener);
     wxApi.offTouchEnd?.(onTouchEndListener);

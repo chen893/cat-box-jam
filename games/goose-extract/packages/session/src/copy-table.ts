@@ -111,3 +111,8 @@ export const COPY_COMPLIANCE = {
   healthNoticeFull:
     '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。',
 } as const;
+
+export const COPY_SHARE = {
+  appMessageTitle: '暴躁大鹅摸金：搜箱撤离',
+  timelineTitle: '暴躁大鹅摸金：搜箱撤离',
+} as const;

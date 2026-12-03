@@ -57,12 +57,36 @@ export interface WxTouchEvent {
   readonly timeStamp?: number;
 }
 
+export interface WxSafeAreaRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly width?: number;
+  readonly height?: number;
+}
+
+export interface SafeAreaInsets {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+
+export const ZERO_SAFE_AREA_INSETS: SafeAreaInsets = {
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+};
+
 export interface WxSystemInfo {
   readonly windowWidth: number;
   readonly windowHeight: number;
   readonly screenWidth?: number;
   readonly screenHeight?: number;
   readonly pixelRatio: number;
+  readonly safeArea?: WxSafeAreaRect | null;
 }
 
 export interface WxWindowInfo {
@@ -71,6 +95,7 @@ export interface WxWindowInfo {
   readonly screenWidth?: number;
   readonly screenHeight?: number;
   readonly pixelRatio?: number;
+  readonly safeArea?: WxSafeAreaRect | null;
 }
 
 export interface WxDeviceInfo {
@@ -159,6 +184,20 @@ export type WxAudioPlatformAdapter = AudioPlatformAdapter & {
   createMusicTrack(url: string): WxMusicTrackHandle | null;
 };
 
+export type WxShareMenuType = 'shareAppMessage' | 'shareTimeline';
+
+export interface WxShowShareMenuOption {
+  readonly menus?: readonly WxShareMenuType[];
+}
+
+export interface WxShareAppMessagePayload {
+  readonly title: string;
+}
+
+export interface WxShareTimelinePayload {
+  readonly title: string;
+}
+
 export interface WxMinigameApi {
   createCanvas(): WxCanvas;
   createImage?(): WxImageLike;
@@ -170,6 +209,11 @@ export interface WxMinigameApi {
   setStorageSync(key: string, data: string): void;
   createWebAudioContext?(): AudioContext | null;
   createInnerAudioContext?(): WxInnerAudioContext | null;
+  showShareMenu?(option?: WxShowShareMenuOption): void;
+  onShareAppMessage?(callback: () => WxShareAppMessagePayload): void;
+  offShareAppMessage?(callback: () => WxShareAppMessagePayload): void;
+  onShareTimeline?(callback: () => WxShareTimelinePayload): void;
+  offShareTimeline?(callback: () => WxShareTimelinePayload): void;
   onTouchStart(listener: (event: WxTouchEvent) => void): void;
   onTouchMove(listener: (event: WxTouchEvent) => void): void;
   onTouchEnd(listener: (event: WxTouchEvent) => void): void;
@@ -369,8 +413,39 @@ export interface WxResolvedEnvInfo {
   readonly screenWidth: number;
   readonly screenHeight: number;
   readonly pixelRatio: number;
+  readonly safeArea: SafeAreaInsets;
   readonly platform?: string;
   readonly benchmarkLevel?: number;
+}
+
+export function resolveSafeAreaInsets(
+  windowWidth: number,
+  windowHeight: number,
+  safeArea?: WxSafeAreaRect | null,
+): SafeAreaInsets {
+  if (
+    !safeArea ||
+    !Number.isFinite(safeArea.left) ||
+    !Number.isFinite(safeArea.right) ||
+    !Number.isFinite(safeArea.top) ||
+    !Number.isFinite(safeArea.bottom) ||
+    safeArea.right <= safeArea.left ||
+    safeArea.bottom <= safeArea.top
+  ) {
+    return ZERO_SAFE_AREA_INSETS;
+  }
+  const safeW = Math.max(1, windowWidth);
+  const safeH = Math.max(1, windowHeight);
+  const maxHorizontal = Math.min(96, Math.floor(safeW * 0.2));
+  const maxVertical = Math.min(48, Math.floor(safeH * 0.15));
+  const left = Math.max(0, Math.min(maxHorizontal, Math.round(safeArea.left)));
+  const right = Math.max(0, Math.min(maxHorizontal, Math.round(safeW - safeArea.right)));
+  const top = Math.max(0, Math.min(maxVertical, Math.round(safeArea.top)));
+  const bottom = Math.max(0, Math.min(maxVertical, Math.round(safeH - safeArea.bottom)));
+  if (left === 0 && right === 0 && top === 0 && bottom === 0) {
+    return ZERO_SAFE_AREA_INSETS;
+  }
+  return { top, right, bottom, left };
 }
 
 export function readWxEnvInfo(wxApi: WxMinigameApi): WxResolvedEnvInfo {
@@ -410,6 +485,7 @@ export function readWxEnvInfo(wxApi: WxMinigameApi): WxResolvedEnvInfo {
       screenWidth: Math.max(1, winInfo.screenWidth || width),
       screenHeight: Math.max(1, winInfo.screenHeight || height),
       pixelRatio: dpr,
+      safeArea: resolveSafeAreaInsets(width, height, winInfo.safeArea),
       platform: devInfo?.platform,
       benchmarkLevel: devInfo?.benchmarkLevel,
     };
@@ -432,6 +508,7 @@ export function readWxEnvInfo(wxApi: WxMinigameApi): WxResolvedEnvInfo {
     screenWidth: Math.max(1, sysInfo?.screenWidth || width),
     screenHeight: Math.max(1, sysInfo?.screenHeight || height),
     pixelRatio: sysInfo?.pixelRatio || 1,
+    safeArea: resolveSafeAreaInsets(width, height, sysInfo?.safeArea),
     platform: devInfo?.platform,
     benchmarkLevel: devInfo?.benchmarkLevel,
   };
@@ -739,19 +816,57 @@ export function createWxAudioPlatform(wxApi: WxMinigameApi): WxAudioPlatformAdap
   };
 }
 
-/**
- * Computes top-right safe coordinates for the 36x36 map, mute & pause icon buttons
- * so all three maintain >= 8px clearance with zero overlap against the native WeChat capsule.
- */
+export function registerWxNativeShare(
+  wxApi: WxMinigameApi,
+  copy: { readonly appMessageTitle: string; readonly timelineTitle: string },
+): () => void {
+  const onAppMessage = (): WxShareAppMessagePayload => ({
+    title: copy.appMessageTitle,
+  });
+  const onTimeline = (): WxShareTimelinePayload => ({
+    title: copy.timelineTitle,
+  });
+
+  try {
+    wxApi.showShareMenu?.({ menus: ['shareAppMessage', 'shareTimeline'] });
+  } catch (err) {
+    logWxRuntimeError(wxApi, 'wx.showShareMenu', err);
+  }
+  try {
+    wxApi.onShareAppMessage?.(onAppMessage);
+  } catch (err) {
+    logWxRuntimeError(wxApi, 'wx.onShareAppMessage', err);
+  }
+  try {
+    wxApi.onShareTimeline?.(onTimeline);
+  } catch (err) {
+    logWxRuntimeError(wxApi, 'wx.onShareTimeline', err);
+  }
+
+  let disposed = false;
+  return (): void => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      wxApi.offShareAppMessage?.(onAppMessage);
+      wxApi.offShareTimeline?.(onTimeline);
+    } catch {}
+  };
+}
+
 export function computeCapsuleSafeInsets(
   screenWidth: number,
   screenHeight: number,
   menuRect?: WxMenuButtonRect | null,
+  safeArea: SafeAreaInsets = ZERO_SAFE_AREA_INSETS,
 ): CapsuleSafeInsets {
   const safeW = Math.max(320, Math.floor(screenWidth));
   const safeH = Math.max(240, Math.floor(screenHeight));
   const btn = TOP_ACTION_BTN_SIZE;
   const tripleWidth = btn * 3 + TOP_ACTION_BTN_GAP * 2;
+  const edgeLeft = Math.max(EDGE_MARGIN, safeArea.left + 8);
+  const edgeRight = Math.max(EDGE_MARGIN, safeArea.right + 8);
+  const edgeTop = Math.max(EDGE_MARGIN, safeArea.top + 8);
 
   const hasValidCapsule =
     menuRect !== undefined &&
@@ -764,8 +879,8 @@ export function computeCapsuleSafeInsets(
     menuRect.height > 0;
 
   if (!hasValidCapsule) {
-    const rightEdge = safeW - EDGE_MARGIN;
-    const y = EDGE_MARGIN;
+    const rightEdge = safeW - edgeRight;
+    const y = edgeTop;
     const pauseRect: SafeButtonRect = { x: rightEdge - btn, y, w: btn, h: btn };
     const muteRect: SafeButtonRect = {
       x: pauseRect.x - TOP_ACTION_BTN_GAP - btn,
@@ -781,7 +896,7 @@ export function computeCapsuleSafeInsets(
     };
     return {
       safeTop: y,
-      safeRight: EDGE_MARGIN,
+      safeRight: edgeRight,
       mapRect,
       muteRect,
       pauseRect,
@@ -805,13 +920,14 @@ export function computeCapsuleSafeInsets(
         : menuRect.top + menuRect.height,
   };
 
-  // Prefer placing the three 36x36 icon buttons (map | mute | pause) horizontally to the left
-  // of the native capsule with at least CAPSULE_MIN_SAFE_GAP (10px >= 8px) clearance.
-  const leftAnchorRightEdge = Math.floor(normalizedMenu.left - CAPSULE_MIN_SAFE_GAP);
+  const leftAnchorRightEdge = Math.min(
+    safeW - edgeRight,
+    Math.floor(normalizedMenu.left - CAPSULE_MIN_SAFE_GAP),
+  );
   const alignedTop = Math.max(
-    8,
+    Math.max(8, safeArea.top + 6),
     Math.min(
-      safeH - btn - EDGE_MARGIN,
+      safeH - btn - Math.max(EDGE_MARGIN, safeArea.bottom + 8),
       Math.round(normalizedMenu.top + (normalizedMenu.height - btn) * 0.5),
     ),
   );
@@ -822,7 +938,7 @@ export function computeCapsuleSafeInsets(
   let safeRight: number;
   let safeTop: number;
 
-  if (leftAnchorRightEdge - tripleWidth >= EDGE_MARGIN) {
+  if (leftAnchorRightEdge - tripleWidth >= edgeLeft) {
     pauseRect = {
       x: leftAnchorRightEdge - btn,
       y: alignedTop,
@@ -841,16 +957,14 @@ export function computeCapsuleSafeInsets(
       w: btn,
       h: btn,
     };
-    safeRight = Math.max(EDGE_MARGIN, safeW - leftAnchorRightEdge);
+    safeRight = Math.max(edgeRight, safeW - leftAnchorRightEdge);
     safeTop = alignedTop;
   } else {
-    // Fallback for narrow viewports where capsule occupies most of the top-right bar:
-    // drop below capsule bottom by CAPSULE_MIN_SAFE_GAP.
     const belowY = Math.min(
-      safeH - btn - EDGE_MARGIN,
+      safeH - btn - Math.max(EDGE_MARGIN, safeArea.bottom + 8),
       Math.ceil(normalizedMenu.bottom + CAPSULE_MIN_SAFE_GAP),
     );
-    const rightEdge = safeW - EDGE_MARGIN;
+    const rightEdge = safeW - edgeRight;
     pauseRect = { x: rightEdge - btn, y: belowY, w: btn, h: btn };
     muteRect = {
       x: pauseRect.x - TOP_ACTION_BTN_GAP - btn,
@@ -864,7 +978,7 @@ export function computeCapsuleSafeInsets(
       w: btn,
       h: btn,
     };
-    safeRight = EDGE_MARGIN;
+    safeRight = edgeRight;
     safeTop = belowY;
   }
 
