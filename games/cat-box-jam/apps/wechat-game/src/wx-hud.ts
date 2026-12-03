@@ -1,3 +1,4 @@
+import type { PropAccessBadge } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
 import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import { computeWechatPropDockLayout } from './wechat-runtime.ts';
@@ -208,9 +209,35 @@ export function renderWxTopHud(
   }
 }
 
-/**
- * 底部 3 键立体彩色游戏道具坞（撤回天蓝免费 / 换箱蜜桃免费 / 提示暖金）
- */
+type WxPropBadgeView =
+  | { kind: 'text'; text: string; bg: string }
+  | { kind: 'video'; bg: string };
+
+function mapPropBadgeToWxView(
+  spec: PropAccessBadge,
+  enabled: boolean
+): WxPropBadgeView {
+  if (!enabled) {
+    return {
+      kind: 'text',
+      text: spec.kind === 'video' ? '看视频' : spec.text,
+      bg: '#9E8D7A',
+    };
+  }
+  switch (spec.kind) {
+    case 'video':
+      return { kind: 'video', bg: '#EA731D' };
+    case 'fish':
+      return { kind: 'text', text: spec.text, bg: '#C66A12' };
+    case 'insufficient_fish':
+      return { kind: 'text', text: spec.text, bg: '#9E8D7A' };
+    case 'owned':
+    case 'free_level':
+    case 'daily_quota':
+      return { kind: 'text', text: spec.text, bg: '#2F9E53' };
+  }
+}
+
 export function renderWxBottomPropDock(
   params: WxHudRenderContext,
   buttons: HitRect[]
@@ -219,7 +246,6 @@ export function renderWxBottomPropDock(
     ctx,
     metrics,
     session,
-    hasRewardedAdUnit,
     nowMs,
     onUndoTap,
     onRewindBoxTap,
@@ -234,30 +260,13 @@ export function renderWxBottomPropDock(
     metrics.windowHeight,
     metrics.bottomSafePx
   );
-  const quotaLeft = session.getDailyReviveQuotaRemaining();
-
-  type BadgeSpec =
-    | { kind: 'text'; text: string; bg: string }
-    | { kind: 'video'; bg: string };
-
-  const resolveHintBadge = (freeCount: number): BadgeSpec => {
-    if (freeCount > 0) {
-      return { kind: 'text', text: String(freeCount), bg: '#2F9E53' };
-    }
-    if (hasRewardedAdUnit) {
-      return { kind: 'video', bg: '#EA731D' };
-    }
-    return quotaLeft > 0
-      ? { kind: 'text', text: `免${quotaLeft}`, bg: '#2F9E53' }
-      : { kind: 'text', text: '已满', bg: '#9E8D7A' };
-  };
 
   const drawPropPill = (
     rect: { x: number; y: number; w: number; h: number },
     label: string,
     variant: TactilePillVariant,
     enabled: boolean,
-    badge: BadgeSpec,
+    badge: WxPropBadgeView,
     drawIcon: (ix: number, iy: number) => void,
     action: () => void
   ): void => {
@@ -285,10 +294,12 @@ export function renderWxBottomPropDock(
     ctx.fillText(label, startX + iconSize + contentGap, midY + 0.5);
     ctx.globalAlpha = 1;
 
-    // 高对比深描边角标
     const bh = 18;
+    ctx.font = wxFont(900, 10);
     const bw =
-      badge.kind === 'video' ? 18 : Math.max(18, badge.text.length * 8 + 9);
+      badge.kind === 'video'
+        ? 18
+        : Math.max(18, Math.ceil(ctx.measureText(badge.text).width) + 10);
     const bx = rect.x + rect.w - bw + 3;
     const by = ry - 6;
 
@@ -312,22 +323,24 @@ export function renderWxBottomPropDock(
     ctx.restore();
   };
 
+  const canUndo = isPlaying && session.canUndoLastMove();
   drawPropPill(
     dock.undoBtn,
     GAME_COPY.propUndo,
     'sky',
-    isPlaying && session.canUndoLastMove(),
-    { kind: 'text', text: '免', bg: '#2F9E53' },
+    canUndo,
+    mapPropBadgeToWxView(session.getPropAccessBadge('undo'), canUndo),
     (ix, iy) => drawIconUndo(ctx, ix, iy, 19, WX_INK),
     onUndoTap
   );
 
+  const canRewindBox = isPlaying && session.canUndoToBeforeLastBox();
   drawPropPill(
     dock.rewindBoxBtn,
     GAME_COPY.propUndoBox,
     'peach',
-    isPlaying && session.canUndoToBeforeLastBox(),
-    { kind: 'text', text: '免', bg: '#2F9E53' },
+    canRewindBox,
+    mapPropBadgeToWxView(session.getPropAccessBadge('swap'), canRewindBox),
     (ix, iy) => drawIconRewindBox(ctx, ix, iy, 19, WX_INK),
     onRewindBoxTap
   );
@@ -337,7 +350,7 @@ export function renderWxBottomPropDock(
     GAME_COPY.propHint,
     'sunny',
     isPlaying,
-    resolveHintBadge(session.getRemainingFreeHints()),
+    mapPropBadgeToWxView(session.getPropAccessBadge('hint'), isPlaying),
     (ix, iy) => drawIconHint(ctx, ix, iy, 19, WX_INK),
     onHintTap
   );

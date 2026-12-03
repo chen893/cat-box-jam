@@ -33,6 +33,7 @@ import {
   DeadEndReviveCache,
   InboundQueryTracker,
   type ParsedWechatInboundQuery,
+  resolveWechatExecutableReviveChoices,
   TerminalOverlayDelayController,
 } from './wechat-runtime.ts';
 import {
@@ -695,6 +696,134 @@ export async function bootstrapWechatGame(
     );
   };
 
+  const enterMainCampaignFromHub = (): void => {
+    const targetLv = session.getHomeMainLevelNumber();
+    const needMainSwitch =
+      session.isDaily() ||
+      session.getActiveChallenge() !== null ||
+      session.getState().status === 'won' ||
+      session.getLevel().levelNumber !== targetLv;
+    if (needMainSwitch) {
+      session.resumeOrStartMainCampaign();
+      resetStageView();
+    }
+    loungeOpen = false;
+    activeModal = 'none';
+    if (rewardedAdUnitId) {
+      rewardedVideo.preload(rewardedAdUnitId);
+    }
+  };
+
+  const executeWxPropAction = (kind: 'undo' | 'swap' | 'hint'): void => {
+    if (kind === 'undo' && !session.canUndoLastMove()) {
+      renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
+      return;
+    }
+    if (kind === 'swap' && !session.canUndoToBeforeLastBox()) {
+      renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
+      return;
+    }
+    if (kind === 'hint' && session.getState().status !== 'playing') {
+      renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
+      return;
+    }
+
+    if (rewardedAdUnitId) {
+      if (kind === 'hint') {
+        const freeRes = session.requestFreeManualGuide();
+        if (freeRes.granted) {
+          renderer.setTutorialTarget(freeRes.guide);
+          return;
+        }
+        if (freeRes.reason === 'budget_exceeded') {
+          renderer.triggerTransientPill(GAME_COPY.toastHintBudget);
+          return;
+        }
+        if (freeRes.reason === 'no_move') {
+          renderer.triggerTransientPill(GAME_COPY.toastHintNone);
+          return;
+        }
+        if (freeRes.reason === 'unavailable') {
+          renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
+          return;
+        }
+        void executeWxPureIaaPlacement(
+          'hint_step',
+          '看完视频才可获取指引',
+          '视频加载失败，请稍后重试',
+          GAME_COPY.toastDailyQuotaEmpty
+        );
+        return;
+      }
+
+      const freeCount =
+        kind === 'undo'
+          ? session.getRemainingFreeUndos()
+          : session.getRemainingFreeSwaps();
+      renderer.setInspectedDock(null);
+      renderer.setReserveOpen(false);
+      if (freeCount > 0) {
+        void session.usePropWithAllowanceOrCost(kind, Date.now()).then((res) => {
+          if (res.applied && res.transition) {
+            handleTransition(res.transition);
+          }
+        });
+        return;
+      }
+      void executeWxPureIaaPlacement(
+        kind === 'undo' ? 'undo_step' : 'rewind_box',
+        kind === 'undo' ? '看完视频才可撤回' : '看完视频才可退回换箱',
+        '视频加载失败，请稍后重试',
+        GAME_COPY.toastDailyQuotaEmpty
+      );
+      return;
+    }
+
+    if (kind === 'hint') {
+      void session.usePropWithAllowanceOrCost('hint', Date.now()).then((res) => {
+        if (res.applied && res.guide) {
+          renderer.setTutorialTarget(res.guide);
+          if (res.costKind === 'fish') {
+            renderer.triggerTransientPill(GAME_COPY.toastFishSpentHint);
+          }
+          return;
+        }
+        const msg =
+          res.reason === 'budget_exceeded'
+            ? GAME_COPY.toastHintBudget
+            : res.reason === 'no_move'
+              ? GAME_COPY.toastHintNone
+              : res.reason === 'no_treats'
+                ? GAME_COPY.toastFishInsufficient
+                : GAME_COPY.toastActionUnavailable;
+        renderer.triggerTransientPill(msg);
+      });
+      return;
+    }
+
+    renderer.setInspectedDock(null);
+    renderer.setReserveOpen(false);
+    void session.usePropWithAllowanceOrCost(kind, Date.now()).then((res) => {
+      if (res.applied && res.transition) {
+        handleTransition(res.transition);
+        if (res.costKind === 'fish') {
+          renderer.triggerTransientPill(
+            kind === 'undo' ? GAME_COPY.toastFishSpentUndo : GAME_COPY.toastFishSpentSwap
+          );
+        }
+        return;
+      }
+      const msg =
+        res.reason === 'no_treats'
+          ? GAME_COPY.toastFishInsufficient
+          : GAME_COPY.toastActionUnavailable;
+      renderer.triggerTransientPill(msg);
+      if (session.getState().status === 'lost') {
+        api.showToast?.({ title: msg, icon: 'none' });
+      }
+    });
+  };
+
   const confirmSwitchWithStreak = (key: string): boolean => {
     const now = Date.now();
     if (
@@ -761,6 +890,10 @@ export async function bootstrapWechatGame(
             resetStageView();
           },
           onLaunchDaily: () => {
+            if (!session.isDailyUnlocked()) {
+              api.showToast?.({ title: GAME_COPY.toastDailyLocked, icon: 'none' });
+              return;
+            }
             if (!session.isDaily() && !confirmSwitchWithStreak('daily')) return;
             loungeOpen = false;
             activeModal = 'none';
@@ -881,9 +1014,9 @@ export async function bootstrapWechatGame(
           onAdoptAndPlay: () => {
             wxGuestPreviewCatId = null;
             petRoomOpen = false;
-            loungeOpen = false;
             mediaAudio.setPetRoomAmbience(false);
             petRenderer.setCat(selectedLoungeCatId);
+            enterMainCampaignFromHub();
           },
           onFeedTreat: async (catId) => {
             const res = await session.feedCatWithFishTreat(catId);
@@ -966,20 +1099,17 @@ export async function bootstrapWechatGame(
           },
           onToggleMute: toggleMasterMute,
           onStartPlay: () => {
-            loungeOpen = false;
-            activeModal = 'none';
-            if (rewardedAdUnitId) {
-              rewardedVideo.preload(rewardedAdUnitId);
-            }
+            enterMainCampaignFromHub();
           },
           onOpenLevels: () => {
-            const curLv = session.getLevel();
-            if (!session.isDaily() && curLv.levelNumber > 0) {
-              selectedChapterId = getLevelChapter(curLv.levelNumber).id;
-            }
+            selectedChapterId = getLevelChapter(session.getHomeMainLevelNumber()).id;
             activeModal = 'levels';
           },
           onStartDaily: () => {
+            if (!session.isDailyUnlocked()) {
+              api.showToast?.({ title: GAME_COPY.toastDailyLocked, icon: 'none' });
+              return;
+            }
             if (!session.isDaily() && !confirmSwitchWithStreak('daily')) return;
             loungeOpen = false;
             activeModal = 'none';
@@ -1077,49 +1207,13 @@ export async function bootstrapWechatGame(
         resetStageView();
       },
       onUndoTap: () => {
-        if (!session.canUndoLastMove()) {
-          renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
-          return;
-        }
-        renderer.setInspectedDock(null);
-        renderer.setReserveOpen(false);
-        const out = session.undoLastStep(Date.now());
-        handleTransition(out);
+        executeWxPropAction('undo');
       },
       onRewindBoxTap: () => {
-        if (!session.canUndoToBeforeLastBox()) {
-          renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
-          return;
-        }
-        renderer.setInspectedDock(null);
-        renderer.setReserveOpen(false);
-        const out = session.undoToBeforeLastBox(Date.now());
-        handleTransition(out);
+        executeWxPropAction('swap');
       },
       onHintTap: () => {
-        const freeRes = session.requestFreeManualGuide();
-        if (freeRes.granted) {
-          renderer.setTutorialTarget(freeRes.guide);
-          return;
-        }
-        if (freeRes.reason === 'budget_exceeded') {
-          renderer.triggerTransientPill(GAME_COPY.toastHintBudget);
-          return;
-        }
-        if (freeRes.reason === 'no_move') {
-          renderer.triggerTransientPill(GAME_COPY.toastHintNone);
-          return;
-        }
-        if (freeRes.reason === 'unavailable') {
-          renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
-          return;
-        }
-        void executeWxPureIaaPlacement(
-          'hint_step',
-          '看完视频才可获取指引',
-          '视频加载失败，请稍后重试',
-          GAME_COPY.toastDailyQuotaEmpty
-        );
+        executeWxPropAction('hint');
       },
     };
 
@@ -1246,7 +1340,7 @@ export async function bootstrapWechatGame(
           session.getSessionId(),
           session.getStateVersion(),
           st.status,
-          () => session.getExecutableReviveOptions()
+          () => resolveWechatExecutableReviveChoices(session, Boolean(rewardedAdUnitId))
         );
         renderWxDeadEndModal(
           {
@@ -1258,18 +1352,29 @@ export async function bootstrapWechatGame(
             adBusy: rewardedVideo.isInFlight(),
             retryArmed: deadEndRetryArmed,
             onRewindBox: () => {
-              renderer.setInspectedDock(null);
-              renderer.setReserveOpen(false);
-              const out = session.undoToBeforeLastBox(Date.now());
-              handleTransition(out);
+              executeWxPropAction('swap');
             },
-            onSelectRevive: async (placement, isFreeOnce, usesDailyQuotaFallback) => {
-              if (isFreeOnce || usesDailyQuotaFallback) {
-                const r = await session.commitDirectPlacement(
-                  placement,
-                  Date.now(),
-                  usesDailyQuotaFallback
-                );
+            onSelectRevive: async (placement, isFreeOnce) => {
+              if (!rewardedAdUnitId) {
+                const res = await session.usePropWithAllowanceOrCost('revive', Date.now());
+                if (res.applied && res.transition) {
+                  handleTransition(res.transition);
+                  if (res.costKind === 'fish') {
+                    renderer.triggerTransientPill(GAME_COPY.toastFishSpentRevive);
+                  }
+                } else {
+                  api.showToast?.({
+                    title:
+                      res.reason === 'no_treats'
+                        ? GAME_COPY.toastFishInsufficient
+                        : GAME_COPY.deadEndReviveFailed,
+                    icon: 'none',
+                  });
+                }
+                return;
+              }
+              if (isFreeOnce) {
+                const r = await session.commitDirectPlacement(placement, Date.now(), false);
                 if (r.applied && r.transition) {
                   handleTransition(r.transition);
                 } else {

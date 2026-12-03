@@ -1,11 +1,14 @@
 import {
+  applyVerifiedExpandDockRevive,
   encodeChallengeToken,
+  getAvailableReviveOptions,
   normalizeLoungeCatId,
   parseChallengeToken,
+  PROP_FISH_COST,
   type GameStatus,
   type LoungeCatId,
 } from '@cat-box-jam/core';
-import type { ExecutableReviveChoice } from '@cat-box-jam/session';
+import type { ExecutableReviveChoice, GameSessionController } from '@cat-box-jam/session';
 import type { WxShareAppMessagePayload } from './wx-types.ts';
 
 export const DEAD_END_MODAL_DELAY_MS = 260;
@@ -62,42 +65,80 @@ export interface WechatReviveButtonViewModel {
   badgeText: string;
   isFree: boolean;
   usesDailyQuotaFallback: boolean;
+  usesFish: boolean;
 }
 
-/**
- * 过滤微信壳当前可展示的复活方案（最多 2 项）：
- * - 已配置流量主广告位时：全部保留（首救限免或看视频）；
- * - 未配置流量主广告位时：优雅回退每日限免额度（3 次/日），额度耗尽则仅保留限免项，绝不展示无响应按钮。
- */
+export function resolveWechatExecutableReviveChoices(
+  session: GameSessionController,
+  hasRewardedAdUnit: boolean
+): ExecutableReviveChoice[] {
+  const base = session.getExecutableReviveOptions();
+  if (base.length > 0) {
+    return base;
+  }
+  const st = session.getState();
+  if (
+    st.status !== 'lost' ||
+    hasRewardedAdUnit ||
+    session.getDailyReviveQuotaRemaining() > 0 ||
+    session.getFishTreats() < PROP_FISH_COST
+  ) {
+    return base;
+  }
+  const expandOpt = getAvailableReviveOptions(st).find((o) => o.type === 'expand_dock');
+  if (!expandOpt || !applyVerifiedExpandDockRevive(st).changed) {
+    return base;
+  }
+  return [
+    {
+      ...expandOpt,
+      directFree: true,
+      directBadgeText: `${PROP_FISH_COST}鱼干`,
+      usesFish: true,
+    },
+  ];
+}
+
 export function filterWechatReviveChoices(
   choices: readonly ExecutableReviveChoice[],
   hasRewardedAdUnit: boolean,
-  dailyQuotaRemaining = 0
+  dailyQuotaRemaining = 0,
+  fishTreats = 0
 ): ExecutableReviveChoice[] {
   return choices
     .filter(
       (choice) =>
-        choice.isFreeOnce || hasRewardedAdUnit || dailyQuotaRemaining > 0
+        choice.isFreeOnce ||
+        Boolean(choice.usesFish) ||
+        hasRewardedAdUnit ||
+        dailyQuotaRemaining > 0 ||
+        fishTreats >= PROP_FISH_COST
     )
     .slice(0, 2);
 }
 
-/**
- * 将可执行复活方案映射为微信 Canvas 弹窗清晰的双行文案与纯 IAA 角标（限免 / 免费N / 看视频）。
- */
 export function formatWechatReviveChoice(
   choice: ExecutableReviveChoice,
   hasRewardedAdUnit = true,
-  dailyQuotaRemaining = 0
+  dailyQuotaRemaining = 0,
+  fishTreats = 0
 ): WechatReviveButtonViewModel {
   const isFreeOnce = Boolean(choice.isFreeOnce);
-  const usesDailyQuotaFallback = !isFreeOnce && !hasRewardedAdUnit;
+  const usesDailyQuotaFallback =
+    !isFreeOnce && !hasRewardedAdUnit && dailyQuotaRemaining > 0 && !choice.usesFish;
+  const usesFish =
+    !isFreeOnce &&
+    !hasRewardedAdUnit &&
+    !usesDailyQuotaFallback &&
+    (Boolean(choice.usesFish) || fishTreats >= PROP_FISH_COST);
   const isFree = isFreeOnce || usesDailyQuotaFallback;
   const badgeText = isFreeOnce
     ? '限免'
     : usesDailyQuotaFallback
       ? `免费 ${Math.max(1, dailyQuotaRemaining)}`
-      : '看视频';
+      : usesFish
+        ? `${PROP_FISH_COST}鱼干`
+        : '看视频';
   return {
     choice,
     title: '加开第 3 打包台',
@@ -105,6 +146,7 @@ export function formatWechatReviveChoice(
     badgeText,
     isFree,
     usesDailyQuotaFallback,
+    usesFish,
   };
 }
 

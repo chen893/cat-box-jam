@@ -1203,8 +1203,29 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
           ) as unknown as CanvasRenderingContext2D,
       }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
 
+    const unlockedDailyStore = new Map<string, string>([
+      [
+        'cat-box-jam-v5',
+        JSON.stringify({
+          completedLevelIds: ['lv-01', 'lv-02', 'lv-03', 'lv-04', 'lv-05'],
+          currentLevelNumber: 6,
+          tutorialCompleted: true,
+        }),
+      ],
+    ]);
     const wxApi = createMockWxApi({
       createCanvas: makeStubCanvas,
+      getStorage: ({ key, success, fail }) => {
+        if (unlockedDailyStore.has(key)) {
+          success?.({ data: unlockedDailyStore.get(key) });
+        } else {
+          fail?.({ errMsg: 'getStorage:fail data not found' });
+        }
+      },
+      setStorage: ({ key, data, success }) => {
+        unlockedDailyStore.set(key, data);
+        success?.();
+      },
       getLaunchOptionsSync: () => ({ query: { challenge: 'L3-play' } }),
       onShow: (cb) => {
         onShowCb = cb;
@@ -1543,7 +1564,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         )
       );
       probeRenderer.setState(createGameState(MAIN_LEVELS[0]!));
-      const candRect = probeRenderer.getLayout()!.candidateRects[0]!;
+      const candRect = probeRenderer.getCandidateSlotRect(0)!;
       probeRenderer.stopLoop();
 
       const hintX = propDock.hintBtn.x + propDock.hintBtn.w * 0.5;

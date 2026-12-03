@@ -627,10 +627,12 @@ export function renderWxDeadEndModal(
 
   const st = session.getState();
   const dailyQuotaRemaining = session.getDailyReviveQuotaRemaining();
+  const fishTreats = session.getFishTreats();
   const visibleChoices = filterWechatReviveChoices(
     allChoices,
     hasRewardedAdUnit,
-    dailyQuotaRemaining
+    dailyQuotaRemaining,
+    fishTreats
   );
   const canRewindBox = session.canUndoToBeforeLastBox();
   const hasStreakWarn = session.shouldWarnWinStreakBreak();
@@ -640,32 +642,54 @@ export function renderWxDeadEndModal(
     title: string;
     subtitle: string;
     badgeText: string;
-    isFree: boolean;
+    badgeTone: 'free' | 'paid' | 'empty';
     isLockedByAd: boolean;
     onTap: () => void;
   }
 
   const actionSlots: ActionSlot[] = [];
   if (canRewindBox) {
+    const swapBadge = session.getPropAccessBadge('swap');
+    const isFreeSwap =
+      swapBadge.kind === 'free_level' ||
+      swapBadge.kind === 'daily_quota' ||
+      swapBadge.kind === 'owned';
+    const badgeLabel =
+      swapBadge.kind === 'free_level' && swapBadge.count > 0 ? '免费' : swapBadge.text;
+    const subtitle =
+      swapBadge.kind === 'free_level' || swapBadge.kind === 'daily_quota'
+        ? '免费回到上一次开箱前重选'
+        : swapBadge.kind === 'fish'
+          ? '消耗 1 小鱼干回到选箱前'
+          : '回到上一次开箱前重选';
     actionSlots.push({
       title: GAME_COPY.deadEndRewindBox,
-      subtitle: '免费回到上一次开箱前重选',
-      badgeText: '免费',
-      isFree: true,
-      isLockedByAd: false,
+      subtitle,
+      badgeText: badgeLabel,
+      badgeTone: isFreeSwap
+        ? 'free'
+        : swapBadge.kind === 'insufficient_fish'
+          ? 'empty'
+          : 'paid',
+      isLockedByAd: adBusy && swapBadge.kind === 'video',
       onTap: onRewindBox,
     });
   }
   for (const choice of visibleChoices) {
     if (actionSlots.length >= 2) break;
-    const vm = formatWechatReviveChoice(choice, hasRewardedAdUnit, dailyQuotaRemaining);
+    const vm = formatWechatReviveChoice(
+      choice,
+      hasRewardedAdUnit,
+      dailyQuotaRemaining,
+      fishTreats
+    );
     const placement: AdPlacement = 'revive_expand_dock';
     actionSlots.push({
       title: vm.title,
       subtitle: vm.subtitle,
       badgeText: vm.badgeText,
-      isFree: vm.isFree,
-      isLockedByAd: adBusy && !vm.isFree,
+      badgeTone: vm.isFree ? 'free' : 'paid',
+      isLockedByAd: adBusy && !vm.isFree && hasRewardedAdUnit,
       onTap: () =>
         onSelectRevive(placement, Boolean(choice.isFreeOnce), vm.usesDailyQuotaFallback),
     });
@@ -776,11 +800,17 @@ export function renderWxDeadEndModal(
       const badgeX = rect.x + rect.w - badgeW - 10;
       const badgeY = rect.y + (rect.h - badgeH) * 0.5;
 
-      ctx.fillStyle = slot.isFree ? '#2F9E53' : WX_INK;
+      ctx.fillStyle =
+        slot.badgeTone === 'free'
+          ? '#2F9E53'
+          : slot.badgeTone === 'empty'
+            ? '#9E8D7A'
+            : WX_INK;
       roundRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 12);
       ctx.fill();
 
-      ctx.fillStyle = slot.isFree ? '#FFFFFF' : '#FFE8A3';
+      ctx.fillStyle =
+        slot.badgeTone === 'free' || slot.badgeTone === 'empty' ? '#FFFFFF' : '#FFE8A3';
       ctx.font = wxFont(900, 11);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -808,7 +838,7 @@ export function renderWxDeadEndModal(
     const fallbackNote =
       st.revivesUsed >= st.maxRevives
         ? GAME_COPY.deadEndNoReviveLimit
-        : !hasRewardedAdUnit && dailyQuotaRemaining <= 0
+        : !hasRewardedAdUnit && dailyQuotaRemaining <= 0 && fishTreats <= 0
           ? GAME_COPY.deadEndNoQuota
           : GAME_COPY.deadEndUnsolvable;
     ctx.fillText(fallbackNote, modal.card.x + modal.card.w * 0.5, modal.emptyHintY);

@@ -275,9 +275,7 @@ export function renderWxHomeHub(
     layout.loungeBoxH
   );
 
-  // 4. 饱满立体焦糖主 CTA
-  const lv = session.getLevel();
-  const playLabel = session.isDaily() ? '继续残局' : `开始游戏 Lv.${lv.levelNumber}`;
+  const playLabel = session.getHomePrimaryCtaLabel();
   const playW = Math.min(268, Math.round(w * 0.74));
   const playH = 54;
   const playX = Math.round((w - playW) * 0.5);
@@ -302,11 +300,12 @@ export function renderWxHomeHub(
   ctx.fillStyle = '#FFFFFF';
   ctx.fillText(playLabel, ctaStartX + triSize + 9, layout.playY + playH * 0.5 + 0.5);
 
-  // 5. 底部 4 个彩色圆角立体游戏图标按钮（选关 / 残局 / 容器 / 撸猫）
+  const dailyStatus = session.getDailyHubStatus();
   const navItems: Array<{
     label: string;
     variant: TactilePillVariant;
     dot: boolean;
+    cornerBadge?: 'daily_locked' | 'daily_done';
     drawIcon: (cx: number, cy: number) => void;
     action: () => void;
   }> = [
@@ -318,9 +317,17 @@ export function renderWxHomeHub(
       action: onOpenLevels,
     },
     {
-      label: GAME_COPY.navDaily,
-      variant: 'peach',
+      label:
+        dailyStatus.unlocked && dailyStatus.inProgressToday
+          ? '残局·续'
+          : GAME_COPY.navDaily,
+      variant: dailyStatus.unlocked ? 'peach' : 'muted',
       dot: false,
+      cornerBadge: !dailyStatus.unlocked
+        ? 'daily_locked'
+        : dailyStatus.completedToday
+          ? 'daily_done'
+          : undefined,
       drawIcon: (cx, cy) => drawIconDailyStar(ctx, cx, cy, 22, WX_INK),
       action: onStartDaily,
     },
@@ -358,7 +365,40 @@ export function renderWxHomeHub(
     });
     drawTactilePill(ctx, bx, navBoxY, boxSize, boxSize, 16, item.variant, false);
     item.drawIcon(cx, navBoxY + boxSize * 0.5);
-    if (item.dot) {
+    if (item.cornerBadge === 'daily_locked') {
+      const tagW = 30;
+      const tagH = 16;
+      const tagX = bx + boxSize - tagW + 6;
+      const tagY = navBoxY - 5;
+      ctx.fillStyle = '#EFE3CF';
+      ctx.strokeStyle = WX_INK;
+      ctx.lineWidth = 1.4;
+      roundRectPath(ctx, tagX, tagY, tagW, tagH, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#6E5036';
+      ctx.font = wxFont(900, 9.5);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('Lv.5', tagX + tagW * 0.5, tagY + tagH * 0.5 + 0.5);
+    } else if (item.cornerBadge === 'daily_done') {
+      const doneCx = bx + boxSize - 3;
+      const doneCy = navBoxY + 3;
+      ctx.fillStyle = '#2F9E53';
+      ctx.strokeStyle = '#FFFAF0';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(doneCx, doneCy, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(doneCx - 3.2, doneCy + 0.2);
+      ctx.lineTo(doneCx - 0.8, doneCy + 2.6);
+      ctx.lineTo(doneCx + 3.4, doneCy - 2.2);
+      ctx.stroke();
+    } else if (item.dot) {
       ctx.fillStyle = '#FF4D4F';
       ctx.strokeStyle = '#FFFAF0';
       ctx.lineWidth = 1.8;
@@ -367,7 +407,7 @@ export function renderWxHomeHub(
       ctx.fill();
       ctx.stroke();
     }
-    ctx.fillStyle = WX_INK;
+    ctx.fillStyle = item.cornerBadge === 'daily_locked' ? '#7E6751' : WX_INK;
     ctx.font = wxFont(900, 12);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

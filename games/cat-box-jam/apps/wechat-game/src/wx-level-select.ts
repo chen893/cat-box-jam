@@ -1,4 +1,4 @@
-import { getDailyLevel, LEVEL_CHAPTERS, MAIN_LEVELS } from '@cat-box-jam/core';
+import { LEVEL_CHAPTERS, MAIN_LEVELS } from '@cat-box-jam/core';
 import { roundRectPath } from '@cat-box-jam/render';
 import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
 import type { WxHostMetrics } from './wx-adapter.ts';
@@ -62,32 +62,63 @@ export function renderWxLevelSelectModal(
     onClose
   );
 
-  // 今日残局快捷条
   const padX = 16;
   const dailyY = cardY + 34;
   const dailyH = 44;
-  const todayDailyDone = session.getSave().completedLevelIds.includes(getDailyLevel().id);
-  drawTactilePill(ctx, cardX + padX, dailyY, cardW - padX * 2, dailyH, 14, 'sunny', false);
+  const dailyStatus = session.getDailyHubStatus();
+  drawTactilePill(
+    ctx,
+    cardX + padX,
+    dailyY,
+    cardW - padX * 2,
+    dailyH,
+    14,
+    dailyStatus.unlocked ? 'sunny' : 'muted',
+    false
+  );
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = WX_INK_DEEP;
-  ctx.font = wxFont(900, 13.5);
-  ctx.fillText(GAME_COPY.dailyModeName, cardX + padX + 14, dailyY + dailyH * 0.5 + 0.5);
+  ctx.fillStyle = dailyStatus.unlocked ? WX_INK_DEEP : '#7C5C43';
+  ctx.font = wxFont(900, 13);
+  const dailyTitleText = !dailyStatus.unlocked
+    ? `${GAME_COPY.dailyModeName} · 通第 5 关解锁`
+    : dailyStatus.completedToday
+      ? `${GAME_COPY.dailyModeName}（已通）`
+      : dailyStatus.inProgressToday
+        ? `${GAME_COPY.dailyModeName}（进行中）`
+        : GAME_COPY.dailyModeName;
+  ctx.fillText(dailyTitleText, cardX + padX + 14, dailyY + dailyH * 0.5 + 0.5);
 
   const dailyBtn = {
-    x: cardX + cardW - padX - 80,
+    x: cardX + cardW - padX - 84,
     y: dailyY + 7,
-    w: 70,
+    w: 74,
     h: 30,
   };
   buttons.push({ ...dailyBtn, action: onLaunchDaily });
-  drawTactilePill(ctx, dailyBtn.x, dailyBtn.y, dailyBtn.w, dailyBtn.h, 12, 'primary', false);
-  ctx.fillStyle = '#FFFFFF';
+  drawTactilePill(
+    ctx,
+    dailyBtn.x,
+    dailyBtn.y,
+    dailyBtn.w,
+    dailyBtn.h,
+    12,
+    dailyStatus.unlocked ? 'primary' : 'cream',
+    false
+  );
+  ctx.fillStyle = dailyStatus.unlocked ? '#FFFFFF' : '#7C5C43';
   ctx.font = wxFont(900, 11.5);
   ctx.textAlign = 'center';
+  const dailyBtnLabel = !dailyStatus.unlocked
+    ? 'Lv.5 解锁'
+    : dailyStatus.completedToday
+      ? GAME_COPY.levelDailyReplay
+      : dailyStatus.inProgressToday
+        ? '继续'
+        : GAME_COPY.levelDailyPlay;
   ctx.fillText(
-    todayDailyDone ? GAME_COPY.levelDailyReplay : GAME_COPY.levelDailyPlay,
+    dailyBtnLabel,
     dailyBtn.x + dailyBtn.w * 0.5,
     dailyBtn.y + dailyBtn.h * 0.5 + 0.5
   );
@@ -134,6 +165,7 @@ export function renderWxLevelSelectModal(
   );
   const completedIds = session.getSave().completedLevelIds;
   const currentLevel = session.getLevel();
+  const mainLevelNum = session.getHomeMainLevelNumber();
 
   const gridY = tabY + (tabH + tabGap) * 2 + 12;
   const cellGap = 7;
@@ -147,7 +179,10 @@ export function renderWxLevelSelectModal(
     const gy = gridY + row * (cellH + cellGap);
     const isUnlocked = session.isMainLevelUnlocked(lv.levelNumber);
     const isDone = completedIds.includes(lv.id);
-    const isCurrent = !session.isDaily() && currentLevel.levelNumber === lv.levelNumber;
+    const isCurrent =
+      !session.isDaily() && !session.getActiveChallenge()
+        ? currentLevel.levelNumber === lv.levelNumber
+        : mainLevelNum === lv.levelNumber;
     const isCrux = lv.tier === 'crux';
 
     if (isUnlocked) {
