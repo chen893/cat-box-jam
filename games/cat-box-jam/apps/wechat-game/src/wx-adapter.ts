@@ -344,6 +344,143 @@ export function setupWxShareMenu(
   return { menuEnabled, callbackRegistered };
 }
 
+export interface WxRuntimeGuardsHandle {
+  notifyIdle: () => void;
+  dispose: () => void;
+}
+
+function formatWxRuntimeError(err: unknown): string {
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) {
+    return err.stack ? `${err.message}\n${err.stack}` : err.message;
+  }
+  if (err && typeof err === 'object') {
+    const maybeMsg = (err as { message?: unknown }).message;
+    const maybeStack = (err as { stack?: unknown }).stack;
+    if (typeof maybeMsg === 'string' || typeof maybeStack === 'string') {
+      return [maybeMsg, maybeStack]
+        .filter((part): part is string => typeof part === 'string' && part.length > 0)
+        .join('\n');
+    }
+  }
+  return String(err);
+}
+
+export function logWxRuntimeError(api: WxGameGlobal, tag: string, err: unknown): void {
+  try {
+    api.getRealtimeLogManager?.().error(tag, formatWxRuntimeError(err));
+  } catch {
+  }
+}
+
+export function setupWxRuntimeGuards(
+  api: WxGameGlobal,
+  isBusy: () => boolean
+): WxRuntimeGuardsHandle {
+  let disposed = false;
+  let pendingUpdate = false;
+  let updatePrompted = false;
+  const updateManager = (() => {
+    try {
+      return api.getUpdateManager?.() ?? null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const tryPromptReadyUpdate = (): void => {
+    if (disposed || !pendingUpdate || updatePrompted || !updateManager || isBusy()) {
+      return;
+    }
+    updatePrompted = true;
+    pendingUpdate = false;
+    if (typeof api.showModal !== 'function') {
+      return;
+    }
+    try {
+      api.showModal({
+        title: '发现新版本',
+        content: '新版本已准备就绪，是否立即重启更新？',
+        confirmText: '立即更新',
+        cancelText: '稍后',
+        success: (res) => {
+          if (res?.confirm) {
+            try {
+              updateManager.applyUpdate();
+            } catch (err) {
+              logWxRuntimeError(api, 'wx_apply_update_failed', err);
+            }
+          }
+        },
+      });
+    } catch (err) {
+      logWxRuntimeError(api, 'wx_update_modal_failed', err);
+    }
+  };
+
+  if (updateManager) {
+    try {
+      updateManager.onUpdateReady(() => {
+        if (disposed || updatePrompted) return;
+        pendingUpdate = true;
+        tryPromptReadyUpdate();
+      });
+      updateManager.onUpdateFailed?.(() => {});
+    } catch (err) {
+      logWxRuntimeError(api, 'wx_update_hook_failed', err);
+    }
+  }
+
+  const onErrorCb = (err: string | { message?: string; stack?: string }): void => {
+    logWxRuntimeError(api, 'wx_on_error', err);
+  };
+  const onRejectionCb = (res: { reason: unknown }): void => {
+    logWxRuntimeError(api, 'wx_unhandled_rejection', res?.reason);
+  };
+  const onMemoryCb = (): void => {
+    try {
+      api.triggerGC?.();
+    } catch {
+    }
+  };
+
+  try {
+    api.onError?.(onErrorCb);
+  } catch {
+  }
+  try {
+    api.onUnhandledRejection?.(onRejectionCb);
+  } catch {
+  }
+  try {
+    api.onMemoryWarning?.(onMemoryCb);
+  } catch {
+  }
+
+  return {
+    notifyIdle: () => {
+      tryPromptReadyUpdate();
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      pendingUpdate = false;
+      try {
+        api.offError?.(onErrorCb);
+      } catch {
+      }
+      try {
+        api.offUnhandledRejection?.(onRejectionCb);
+      } catch {
+      }
+      try {
+        api.offMemoryWarning?.(onMemoryCb);
+      } catch {
+      }
+    },
+  };
+}
+
 /**
  * 微信小游戏面单导出：在离屏 Canvas 绘制后导出临时 PNG 并保存相册（拒权/失败绝不阻断继续游戏）
  */

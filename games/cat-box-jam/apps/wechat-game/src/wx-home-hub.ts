@@ -24,6 +24,10 @@ import {
 
 const HEALTH_ADVICE_1 = '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。';
 const HEALTH_ADVICE_2 = '适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。';
+export const WX_AGE_NOTICE_TITLE = '适龄提示（8+）';
+export const WX_AGE_NOTICE_CONTENT =
+  '1. 本游戏为轻度休闲益智单机解谜游戏，适用于年满 8 周岁及以上的用户，建议未成年人在家长监护下使用游戏产品。\n2. 游戏画面温馨明快，仅含卡通猫咪装箱与互动收集，无暴力恐怖内容、无陌生人社交聊天、无充值内购系统。';
+export const WX_WRITE_LOCK_BADGE_TEXT = '存档只读保护中 · 重启可恢复';
 
 export interface WxHomeHubLayout {
   loungeBoxX: number;
@@ -87,6 +91,8 @@ export interface WxHomeHubRenderParams {
   onStartDaily: () => void;
   onOpenContainers: () => void;
   onOpenPetRoom: () => void;
+  onOpenAgeNotice?: () => void;
+  onTapWriteLockNotice?: () => void;
 }
 
 /**
@@ -111,6 +117,8 @@ export function renderWxHomeHub(
     onStartDaily,
     onOpenContainers,
     onOpenPetRoom,
+    onOpenAgeNotice,
+    onTapWriteLockNotice,
   } = params;
 
   const w = metrics.windowWidth;
@@ -221,7 +229,30 @@ export function renderWxHomeHub(
   ctx.fillStyle = titleGrad;
   ctx.fillText(gameTitle, w * 0.5, layout.headerY + 24);
 
-  if (streak >= 2) {
+  if (session.isStorageWriteLocked()) {
+    ctx.font = wxFont(800, 11);
+    const sw = Math.min(w - 32, ctx.measureText(WX_WRITE_LOCK_BADGE_TEXT).width + 24);
+    const sx = (w - sw) * 0.5;
+    const sy = layout.headerY + 52;
+    if (onTapWriteLockNotice) {
+      buttons.push({
+        x: sx,
+        y: sy - 2,
+        w: sw,
+        h: 26,
+        action: onTapWriteLockNotice,
+      });
+    }
+    ctx.fillStyle = 'rgba(255, 243, 224, 0.92)';
+    ctx.strokeStyle = 'rgba(184, 92, 20, 0.48)';
+    ctx.lineWidth = 1.4;
+    roundRectPath(ctx, sx, sy, sw, 22, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#9E3500';
+    ctx.textAlign = 'center';
+    ctx.fillText(WX_WRITE_LOCK_BADGE_TEXT, w * 0.5, sy + 11.5);
+  } else if (streak >= 2) {
     const subText = `${streak} 连胜`;
     ctx.font = wxFont(900, 12);
     const sw = ctx.measureText(subText).width + 32;
@@ -354,6 +385,15 @@ export function renderWxHomeHub(
 
   const bX = Math.max(10, w * 0.5 - 154);
   const bY = layout.footerY - 9;
+  if (onOpenAgeNotice) {
+    buttons.push({
+      x: Math.max(4, bX - 8),
+      y: layout.footerY - 18,
+      w: 36,
+      h: 32,
+      action: onOpenAgeNotice,
+    });
+  }
   ctx.fillStyle = '#2E9E5B';
   roundRectPath(ctx, bX, bY, 20, 18, 4.5);
   ctx.fill();
