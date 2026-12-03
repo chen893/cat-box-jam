@@ -37,8 +37,7 @@
 
 | 单元 | 角色 / 模型 | Worktree / 分支 | 核心交付 | 状态 |
 | --- | --- | --- | --- | --- |
-| G1 | Owner (`8fc2436e`) | `g1-wx-runtime-guard` (`feat/goose-wx-runtime-guard`) | 微信画布与 `self` 垫片、健康忠告+12+、主循环防冻结、热更/GC 守卫 | 代码完成（`78a6363`、`0272717`，127 测全绿） |
-| V-G1 | Verifier (`gpt-6.2-sol`) | `g1-wx-runtime-guard` (`0272717`) | 跨模型审查 G1 diff 并重跑 `pnpm check:all` | 验收运行中 |
-| G2 | Owner (`791840e8`) | `g2-touch-ux-polish` (`feat/goose-touch-ux-polish`) | H5 摇杆死锁修复、横屏 `safeArea`、HUD 降频与自适应降级、原生分享、物品 `$` 价值与夜视/重开提醒 | 开发运行中 |
-| C1 | Owner (`bf06b57b`) | `c1-wx-standalone-slim` (`feat/cbj-wx-standalone-slim`) | `onShow` 防重放、零隐私 API 单机门禁、PNG 量化瘦身与懒加载、多指与热更容错 | 开发运行中 |
-| C2 | Owner (`abcdacaa`) | `c2-core-ux-pacing` (`feat/cbj-core-ux-pacing`) | 砍死遥测、首页主按钮防劫持、前章机制递进、提示上限修复、诚实评价、鱼干出口、货架原地补位 | 开发运行中 |
+| G1 | Owner (`8fc2436e`) + Verifier (`deepseek-v4-pro`) | `g1-wx-runtime-guard` (`feat/goose-wx-runtime-guard`) | 微信画布与 `self` 垫片、健康忠告+12+、主循环防冻结、热更/GC 守卫 | 已验证合入 `main`（`2d2b386`） |
+| C1 | Owner (`bf06b57b`) + Verifier (`deepseek-v4-pro`) | `c1-wx-standalone-slim` (`feat/cbj-wx-standalone-slim`) | `onShow` 防重放、零隐私 API 单机门禁、PNG 量化瘦身与懒加载、多指与热更容错 | 已验证合入 `main`（`d6583f0`，包体 `1.43 MB`） |
+| G2 | Owner (`791840e8`) | `g2-touch-ux-polish` (`feat/goose-touch-ux-polish`) | H5 摇杆死锁修复、横屏 `safeArea`、HUD 降频与自适应降级、原生分享、物品 `$` 价值与夜视/重开提醒 | 已完成 3/4 个提交（`8db5bf6`..`cf1ced7`），收尾中 |
+| C2 | Owner (`abcdacaa`) | `c2-core-ux-pacing` (`feat/cbj-core-ux-pacing`) | 砍死遥测、首页主按钮防劫持、前章机制递进、提示上限修复、诚实评价、鱼干出口、货架原地补位 | 已完成 2/3 个提交（`f47cd22`..`3a181f5`），收尾中 |
