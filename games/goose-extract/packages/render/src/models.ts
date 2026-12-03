@@ -968,7 +968,9 @@ export function buildStaticWorld(
         addSandbagGeometry(o, propsBucket);
         break;
       case 'cargo_stack':
-        addCargoStackGeometry(o, propsBucket, isSnowMap);
+        if (map.mode !== 'hideout' || o.id === 'hideout_stash_box') {
+          addCargoStackGeometry(o, propsBucket, isSnowMap);
+        }
         break;
       case 'pine_tree':
         addPineTreeGeometry(o, propsBucket, propsBucket, innerPineCol, innerPineRow, isSnowMap);
@@ -2403,8 +2405,7 @@ export function buildHideoutStations(
         staticParts.push(makeCharPart(fw, fh, fd, wx, ly, wz, col, row, tiltX, mYaw, 0));
       }
 
-      // Cozy small round/square wooden stool resting beside the mirror (low & non-blocking)
-      const [stoolX, stoolZ] = toWorld(-0.78, 0.38);
+      const [stoolX, stoolZ] = toWorld(0.38, 0.28);
       staticParts.push(makeCharPart(0.46, 0.08, 0.46, stoolX, 0.38, stoolZ, 2, 3, 0, 0.22, 0));
       staticParts.push(makeCharPart(0.08, 0.36, 0.08, stoolX - 0.15, 0.18, stoolZ - 0.15, 2, 1));
       staticParts.push(makeCharPart(0.08, 0.36, 0.08, stoolX + 0.15, 0.18, stoolZ - 0.15, 2, 1));
@@ -2439,9 +2440,8 @@ export function buildHideoutStations(
         proximity: 0,
       });
     } else if (st.kind === 'merchant') {
-      // --- 5th Hideout Station: Black-Market Merchant Goose Stall (SW corner awning + sunglasses merchant goose!) ---
-      const vx = sx - 0.85;
-      const vz = sz + 0.72;
+      const vx = sx - 0.95;
+      const vz = sz + 0.92;
       // Rustic timber + steel market stall counter & side shelves (merged into staticParts => 0 extra DC!)
       staticParts.push(makeCharPart(2.05, 0.86, 0.84, vx, 0.43, vz, 2, 3, 0, 0.22, 0));
       staticParts.push(makeCharPart(2.14, 0.10, 0.94, vx, 0.88, vz, 2, 1, 0, 0.22, 0));
