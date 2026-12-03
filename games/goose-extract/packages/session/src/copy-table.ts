@@ -116,3 +116,8 @@ export const COPY_SHARE = {
   appMessageTitle: '暴躁大鹅摸金：搜箱撤离',
   timelineTitle: '暴躁大鹅摸金：搜箱撤离',
 } as const;
+
+export const COPY_NOTICES = {
+  pauseLootLossWarning: '回院/重开将丢失背包物资，保险箱保留',
+  settlementReadOnlyNotice: '本局未保存',
+} as const;

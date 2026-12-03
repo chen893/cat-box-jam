@@ -480,7 +480,7 @@ class GooseH5App {
       this.minimapView.isOpen() ? this.session.getMinimapViewModel() : null,
       dt,
     );
-    this.overlayView.syncPause(hudVm.paused, hudVm.screen);
+    this.overlayView.syncPause(hudVm.paused, hudVm.screen, hudVm.pauseLootWarning);
     this.overlayView.syncLoot(lootVm);
     this.overlayView.syncHideout(hideoutVm);
     this.overlayView.syncSettlement(this.session.getSettlementViewModel());

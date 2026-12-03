@@ -393,6 +393,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
     hud.cosmetic.featherColor,
     hud.cosmetic.helmetStyle,
     hud.paused ? '1' : '0',
+    hud.pauseLootWarning ?? '',
     muted ? '1' : '0',
     bagOnly ? '1' : '0',
     hud.readOnlyNotice ?? '',
@@ -467,11 +468,11 @@ function computeHudSignature(input: WxHudDrawInput): string {
     );
     for (let i = 0; i < loot.bagSlots.length; i += 1) {
       const s = loot.bagSlots[i]!;
-      parts.push(s.uid, s.countText ?? '', s.wanted ? 'w' : '');
+      parts.push(s.uid, s.valueText ?? '', s.countText ?? '', s.wanted ? 'w' : '');
     }
     for (let i = 0; i < loot.safeboxSlots.length; i += 1) {
       const s = loot.safeboxSlots[i]!;
-      parts.push('sb', s.uid, s.countText ?? '');
+      parts.push('sb', s.uid, s.valueText ?? '', s.countText ?? '');
     }
     for (let i = 0; i < loot.containerSlots.length; i += 1) {
       const s = loot.containerSlots[i]!;
@@ -479,6 +480,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
         s.uid,
         s.revealed ? 'r' : String(Math.round(s.revealProgress * 20)),
         s.taken ? 't' : 'o',
+        s.valueText ?? '',
         s.wanted ? 'w' : '',
       );
     }
@@ -525,6 +527,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
     parts.push(
       'S',
       settlement.title,
+      settlement.readOnlyNotice ?? '',
       settlement.totalValueText ?? '',
       settlement.overflowCashText ?? '',
       settlement.floorCashText ?? '',
@@ -798,7 +801,7 @@ export class WxHudCanvas {
       this.drawMinimapOverlay(ctx, input.minimap, hitRects);
     }
     if (input.hud.paused) {
-      this.drawPauseModal(ctx, input.hud.screen, hitRects);
+      this.drawPauseModal(ctx, input.hud.screen, input.hud.pauseLootWarning, hitRects);
     }
     if (input.settlement !== null) {
       this.drawSettlementModal(ctx, input.settlement, hitRects);
@@ -2311,7 +2314,7 @@ export class WxHudCanvas {
             ? {
                 itemId: item.itemId,
                 name: item.name,
-                badgeText: item.countText,
+                badgeText: item.valueText ?? item.countText,
                 isGold: item.isGold,
                 wanted: item.wanted,
               }
@@ -2368,7 +2371,7 @@ export class WxHudCanvas {
             ? {
                 itemId: sbItem.itemId,
                 name: sbItem.name,
-                badgeText: sbItem.countText,
+                badgeText: sbItem.valueText ?? sbItem.countText,
                 isGold: true,
                 wanted: sbItem.wanted,
               }
@@ -2509,7 +2512,7 @@ export class WxHudCanvas {
             this.drawItemCell(ctx, sx, sy, slotSize, {
               itemId: slot.itemId,
               name: slot.name,
-              badgeText: slot.countText,
+              badgeText: slot.valueText ?? slot.countText,
               isGold: slot.isGold,
               wanted: slot.wanted,
             });
@@ -3723,15 +3726,16 @@ export class WxHudCanvas {
   private drawPauseModal(
     ctx: CanvasRenderingContext2D | null,
     screen: HudViewModel['screen'],
+    pauseLootWarning: string | null,
     hitRects: WxHudLayoutRect[],
   ): void {
     const isRaid = screen === 'raid';
-    const cardW = isRaid ? 284 : 220;
-    const cardH = 128;
+    const showLootWarning = isRaid && pauseLootWarning !== null;
+    const cardW = isRaid ? (showLootWarning ? 296 : 284) : 220;
+    const cardH = showLootWarning ? 150 : 128;
     const x = Math.floor((this.width - cardW) * 0.5);
     const y = Math.floor((this.height - cardH) * 0.5);
 
-    // P0-4: Pause modal backdrop interception
     hitRects.push({
       id: 'panel-backdrop-pause',
       x,
@@ -3755,11 +3759,26 @@ export class WxHudCanvas {
       ctx.font = `bold 16px ${FONT_FAMILY}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(COPY_TITLES.paused, x + cardW * 0.5, y + 34);
+      ctx.fillText(COPY_TITLES.paused, x + cardW * 0.5, y + (showLootWarning ? 26 : 34));
+
+      if (showLootWarning && pauseLootWarning !== null) {
+        const warnW = cardW - 24;
+        const warnH = 22;
+        const warnX = x + 12;
+        const warnY = y + 46;
+        ctx.fillStyle = 'rgba(58, 38, 18, 0.78)';
+        fillRoundRect(ctx, warnX, warnY, warnW, warnH, 4);
+        ctx.strokeStyle = 'rgba(240, 182, 66, 0.52)';
+        ctx.lineWidth = 1;
+        strokeRoundRect(ctx, warnX, warnY, warnW, warnH, 4);
+        ctx.fillStyle = '#F8D896';
+        ctx.font = `bold 10.5px ${FONT_FAMILY}`;
+        ctx.fillText(pauseLootWarning, x + cardW * 0.5, warnY + warnH * 0.5 + 0.5, warnW - 10);
+      }
     }
 
     const btnH = 44;
-    const by = y + cardH - btnH - 18;
+    const by = y + cardH - btnH - (showLootWarning ? 16 : 18);
 
     // P1-1: Raid pause has 3 buttons (继续 / 回院 / 重开); Hideout pause has ONLY 继续
     if (isRaid) {
@@ -3883,6 +3902,22 @@ export class WxHudCanvas {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(settlement.title, x + cardW * 0.5, y + 22);
+
+      if (settlement.readOnlyNotice !== null) {
+        const badgeW = 68;
+        const badgeH = 20;
+        const badgeX = x + cardW - badgeW - 10;
+        const badgeY = y + 12;
+        ctx.fillStyle = 'rgba(130, 48, 38, 0.88)';
+        fillRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 5);
+        ctx.strokeStyle = 'rgba(240, 138, 75, 0.65)';
+        ctx.lineWidth = 1;
+        strokeRoundRect(ctx, badgeX, badgeY, badgeW, badgeH, 5);
+        ctx.fillStyle = '#F6B384';
+        ctx.font = `bold 10.5px ${FONT_FAMILY}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(settlement.readOnlyNotice, badgeX + badgeW * 0.5, badgeY + badgeH * 0.5);
+      }
 
       // P1-9: Zero-value hiding WITHOUT short-circuiting floorCashText or overflowCashText
       const primaryValue =

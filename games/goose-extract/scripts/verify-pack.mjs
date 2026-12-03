@@ -485,6 +485,7 @@ function checkCopyTableAndSlop(errors) {
       { name: 'COPY_TITLES', maxLen: 4 },
       { name: 'COPY_GOALS', maxLen: 12 },
       { name: 'COPY_SHARE', maxLen: 18 },
+      { name: 'COPY_NOTICES', maxLen: 22 },
     ];
 
     for (const t of tables) {

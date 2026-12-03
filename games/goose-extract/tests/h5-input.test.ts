@@ -1,10 +1,19 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { GooseWorld, createBusAlleyMap } from '../packages/core/src/index.ts';
+import { GooseWorld, createBusAlleyMap, getItemDef } from '../packages/core/src/index.ts';
+import { COPY_NOTICES } from '../packages/session/src/index.ts';
 import {
   InputController,
   type InputControllerElements,
   type InputControllerHooks,
 } from '../apps/h5/src/input/input-controller.ts';
+import {
+  OverlayView,
+  type OverlayViewCallbacks,
+  type OverlayViewElements,
+} from '../apps/h5/src/ui/overlay-view.ts';
 
 type ListenerFn = (event: unknown) => void;
 
@@ -464,5 +473,293 @@ describe('H5 InputController touch-vs-pointer joystick ownership', () => {
     expect(overlayOpen).toBe(false);
     expect(closeOverlayCount).toBe(1);
     expect(controller.buildInput(true).firing).toBe(false);
+  });
+
+  it('renders H5 OverlayView loot $ badges, raid pause loot-loss warning, and settlement write-lock notice', () => {
+    const gameRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+    const html = readFileSync(resolve(gameRoot, 'apps/h5/index.html'), 'utf8');
+    expect(html).toContain('id="pause-loot-warning"');
+    expect(html).toContain('id="settle-readonly-notice"');
+
+    interface DomNodeStub {
+      tagName: string;
+      className: string;
+      textContent: string;
+      hidden: boolean;
+      disabled: boolean;
+      type: string;
+      src: string;
+      width: number;
+      height: number;
+      alt: string;
+      dataset: Record<string, string>;
+      style: Record<string, string>;
+      children: DomNodeStub[];
+      classList: { toggle: (token: string, force?: boolean) => void };
+      appendChild: (child: DomNodeStub) => DomNodeStub;
+      replaceChildren: (...nodes: DomNodeStub[]) => void;
+      setAttribute: (k: string, v: string) => void;
+      addEventListener: () => void;
+      blur: () => void;
+      scrollHeight: number;
+      clientHeight: number;
+      scrollTop: number;
+    }
+
+    function makeNode(tagName = 'div'): DomNodeStub {
+      const classes = new Set<string>();
+      const node: DomNodeStub = {
+        tagName,
+        className: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        type: '',
+        src: '',
+        width: 0,
+        height: 0,
+        alt: '',
+        dataset: {},
+        style: {},
+        children: [],
+        classList: {
+          toggle(token: string, force?: boolean) {
+            if (force === undefined ? !classes.has(token) : force) classes.add(token);
+            else classes.delete(token);
+            node.className = Array.from(classes).join(' ');
+          },
+        },
+        appendChild(child: DomNodeStub) {
+          if (child.tagName === '#fragment') {
+            node.children.push(...child.children);
+          } else {
+            node.children.push(child);
+          }
+          return child;
+        },
+        replaceChildren(...nodes: DomNodeStub[]) {
+          node.children = [];
+          for (const n of nodes) node.appendChild(n);
+        },
+        setAttribute() {},
+        addEventListener() {},
+        blur() {},
+        scrollHeight: 0,
+        clientHeight: 0,
+        scrollTop: 0,
+      };
+      return node;
+    }
+
+    function collectTexts(root: DomNodeStub): string[] {
+      const out: string[] = [];
+      if (root.textContent) out.push(root.textContent);
+      for (const ch of root.children) {
+        out.push(...collectTexts(ch));
+      }
+      return out;
+    }
+
+    const prevRaf = (globalThis as Record<string, unknown>)['requestAnimationFrame'];
+    const prevCancelRaf = (globalThis as Record<string, unknown>)['cancelAnimationFrame'];
+    (globalThis as Record<string, unknown>)['requestAnimationFrame'] = () => 1;
+    (globalThis as Record<string, unknown>)['cancelAnimationFrame'] = () => {};
+    (globalThis as Record<string, unknown>)['document'] = {
+      hidden: false,
+      addEventListener: docTarget.addEventListener,
+      removeEventListener: docTarget.removeEventListener,
+      createElement: (tag: string) => makeNode(tag),
+      createElementNS: (_ns: string, tag: string) => makeNode(tag),
+      createDocumentFragment: () => makeNode('#fragment'),
+    };
+
+    try {
+      const ovEls = {
+        lootOverlay: makeNode(),
+        bagPanel: makeNode(),
+        bagTitle: makeNode(),
+        bagCap: makeNode(),
+        btnCloseBag: makeNode('button'),
+        safeboxTitle: makeNode(),
+        safeboxCap: makeNode(),
+        safeboxGrid: makeNode(),
+        bagGrid: makeNode(),
+        containerPanel: makeNode(),
+        containerTitle: makeNode(),
+        btnTakeAll: makeNode('button'),
+        takeAllLabel: makeNode(),
+        btnCloseLoot: makeNode('button'),
+        containerGrid: makeNode(),
+        hideoutOverlay: makeNode(),
+        stashPanel: makeNode(),
+        stashTitle: makeNode(),
+        stashCap: makeNode(),
+        btnCloseStash: makeNode('button'),
+        stashGrid: makeNode(),
+        workbenchPanel: makeNode(),
+        workbenchTitle: makeNode(),
+        workbenchCash: makeNode(),
+        btnCloseWorkbench: makeNode('button'),
+        workbenchBody: makeNode(),
+        merchantPanel: makeNode(),
+        merchantTitle: makeNode(),
+        merchantCash: makeNode(),
+        btnCloseMerchant: makeNode('button'),
+        btnClearJunk: makeNode('button'),
+        clearJunkLabel: makeNode(),
+        clearJunkVal: makeNode(),
+        merchantGrid: makeNode(),
+        mirrorPanel: makeNode(),
+        mirrorTitle: makeNode(),
+        btnCloseMirror: makeNode('button'),
+        mirrorBody: makeNode(),
+        deployPanel: makeNode(),
+        deployTitle: makeNode(),
+        btnCloseDeploy: makeNode('button'),
+        deployBody: makeNode(),
+        flyLayer: makeNode(),
+        pauseModal: makeNode(),
+        pauseTitle: makeNode(),
+        pauseLootWarning: makeNode('p'),
+        pauseActions: makeNode(),
+        btnResume: makeNode('button'),
+        btnPauseHideout: makeNode('button'),
+        btnRestartPause: makeNode('button'),
+        settlementModal: makeNode(),
+        settleTitle: makeNode(),
+        settleReadonlyNotice: makeNode('p'),
+        settleHighlightGold: makeNode(),
+        settleGoldIcon: makeNode('img'),
+        settleGoldName: makeNode(),
+        settleGoldVal: makeNode(),
+        settleValueRow: makeNode(),
+        settleCashIcon: makeNode('img'),
+        settleValue: makeNode(),
+        settleBosses: makeNode(),
+        settleExtraRow: makeNode(),
+        settleSafeboxSection: makeNode(),
+        settleSafeboxTitle: makeNode(),
+        settleSafeboxGrid: makeNode(),
+        settleGrid: makeNode(),
+        btnSettleHideout: makeNode('button'),
+        btnSettleRetry: makeNode('button'),
+      };
+
+      const cb: OverlayViewCallbacks = {
+        getCashTargetPoint: () => ({ x: 0, y: 0 }),
+        onCloseLoot: () => {},
+        onTakeLootSlot: () => false,
+        onTakeAllLoot: () => [],
+        onTakeLootSlotToSafebox: () => false,
+        onMoveBagToSafebox: () => false,
+        onMoveSafeboxToBag: () => false,
+        onCloseHideout: () => {},
+        onSellStashItem: () => {},
+        onClearJunkStash: () => {},
+        onBuyMerchantOffer: () => {},
+        onBuyBagUpgrade: () => {},
+        onBuyShotgunUpgrade: () => {},
+        onBuySafeboxUpgrade: () => {},
+        onBuyStashUpgrade: () => {},
+        onEquipWeapon: () => {},
+        onToggleWeaponMod: () => {},
+        onClaimGoal: () => {},
+        onSetCosmetic: () => {},
+        onDeployMap: () => {},
+        onResumePause: () => {},
+        onReturnHideout: () => {},
+        onRestartRaid: () => {},
+      };
+
+      const view = new OverlayView(ovEls as unknown as OverlayViewElements, cb);
+
+      view.syncPause(true, 'raid', null);
+      expect(ovEls.pauseLootWarning.hidden).toBe(true);
+      view.syncPause(true, 'raid', COPY_NOTICES.pauseLootLossWarning);
+      expect(ovEls.pauseLootWarning.hidden).toBe(false);
+      expect(ovEls.pauseLootWarning.textContent).toBe(COPY_NOTICES.pauseLootLossWarning);
+
+      const armor2Val = `$${getItemDef('armor_2').value}`;
+      const goldEggVal = `$${getItemDef('gold_egg').value}`;
+      const armor1Val = `$${getItemDef('armor_1').value}`;
+      view.syncLoot({
+        bagOnly: false,
+        containerLabel: '军火箱',
+        bagCountText: '1/9',
+        bagMaxSlots: 9,
+        bagSlots: [
+          {
+            uid: 'b1',
+            itemId: 'armor_1',
+            name: '轻甲',
+            countText: null,
+            valueText: armor1Val,
+            isGold: false,
+            wanted: false,
+          },
+        ],
+        safeboxCountText: '1/1',
+        safeboxMaxSlots: 1,
+        safeboxSlots: [
+          {
+            uid: 'sb1',
+            itemId: 'gold_egg',
+            name: '金鹅蛋',
+            countText: null,
+            valueText: goldEggVal,
+            isGold: true,
+            wanted: false,
+          },
+        ],
+        containerSlots: [
+          {
+            uid: 'c1',
+            itemId: 'armor_2',
+            name: '战甲',
+            countText: null,
+            valueText: armor2Val,
+            isGold: false,
+            revealed: true,
+            taken: false,
+            revealProgress: 1,
+            wanted: false,
+          },
+        ],
+        canTakeAnyRevealedLoot: true,
+      });
+
+      expect(collectTexts(ovEls.bagGrid)).toContain(armor1Val);
+      expect(collectTexts(ovEls.safeboxGrid)).toContain(goldEggVal);
+      expect(collectTexts(ovEls.containerGrid)).toContain(armor2Val);
+
+      view.syncSettlement({
+        title: '行动受挫',
+        extracted: false,
+        totalValueNumber: 0,
+        totalValueText: null,
+        overflowCashText: null,
+        floorCashText: null,
+        items: [],
+        safeboxItems: [],
+        highlightGoldItem: null,
+        bossesDefeatedNames: [],
+        readOnlyNotice: COPY_NOTICES.settlementReadOnlyNotice,
+        primaryActionLabel: '回院',
+        secondaryActionLabel: '重来',
+      });
+      expect(ovEls.settleReadonlyNotice.hidden).toBe(false);
+      expect(ovEls.settleReadonlyNotice.textContent).toBe('本局未保存');
+    } finally {
+      if (prevRaf === undefined) {
+        delete (globalThis as Record<string, unknown>)['requestAnimationFrame'];
+      } else {
+        (globalThis as Record<string, unknown>)['requestAnimationFrame'] = prevRaf;
+      }
+      if (prevCancelRaf === undefined) {
+        delete (globalThis as Record<string, unknown>)['cancelAnimationFrame'];
+      } else {
+        (globalThis as Record<string, unknown>)['cancelAnimationFrame'] = prevCancelRaf;
+      }
+    }
   });
 });

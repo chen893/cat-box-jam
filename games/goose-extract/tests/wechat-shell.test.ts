@@ -9,7 +9,7 @@ import {
   PCFSoftShadowMap,
   type OffscreenCanvasLike,
 } from '@goose-extract/render';
-import { COPY_COMPLIANCE, COPY_SHARE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
+import { COPY_COMPLIANCE, COPY_NOTICES, COPY_SHARE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
 import {
   WxRuntimeMonitors,
   computeCapsuleSafeInsets,
@@ -2285,6 +2285,7 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
           ],
           highlightGoldItem: { itemId: 'gold_egg', name: '金鹅蛋', valueText: '$880' },
           bossesDefeatedNames: ['保安队长', '港务铁甲'],
+          readOnlyNotice: null,
           primaryActionLabel: '回院',
           secondaryActionLabel: '重来',
         },
@@ -4129,6 +4130,120 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
     expect(directRenderer.getShadowMapType()).toBe(PCFShadowMap);
 
     directRenderer.dispose();
+    runtime.dispose();
+  });
+
+  it('renders item $ value badges in loot/bag/safebox, raid pause loot-loss warning, and settlement 本局未保存 when write-locked', () => {
+    const harness = createMockWxApi({ throwOnRead: true });
+    const runtime = createWechatGameRuntime(harness.wxApi, {
+      headless: true,
+      initialScreen: 'raid',
+      initialSeed: 20260418,
+    });
+
+    const pauseBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-pause')!;
+    harness.textDraws.length = 0;
+    harness.emitTouchStart(pauseBtn.x + 18, pauseBtn.y + 18, 1);
+    harness.emitTouchEnd(pauseBtn.x + 18, pauseBtn.y + 18, 1);
+    expect(
+      harness.textDraws.some((t) => t.text === COPY_NOTICES.pauseLootLossWarning),
+    ).toBe(false);
+    const resumeBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-resume')!;
+    harness.emitTouchStart(resumeBtn.x + 20, resumeBtn.y + 20, 2);
+    harness.emitTouchEnd(resumeBtn.x + 20, resumeBtn.y + 20, 2);
+
+    const world = runtime.session.getWorld();
+    const crate = world.getSnapshot().containers[0]!;
+    harness.emitTouchStart(150, 240, 3);
+    for (let i = 0; i < 160; i += 1) {
+      const snap = world.getSnapshot();
+      if (snap.interactPrompt?.kind === 'container') break;
+      const dx = crate.x - snap.player.x;
+      const dz = crate.z - snap.player.z;
+      const dist = Math.max(0.01, Math.hypot(dx, dz));
+      harness.emitTouchMove(150 + (dx / dist) * 44, 240 + (dz / dist) * 44, 3);
+      runtime.stepFrame(0.03);
+    }
+    harness.emitTouchEnd(150, 240, 3);
+
+    const interactBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-interact')!;
+    harness.emitTouchStart(interactBtn.x + 20, interactBtn.y + 20, 4);
+    harness.emitTouchEnd(interactBtn.x + 20, interactBtn.y + 20, 4);
+
+    harness.textDraws.length = 0;
+    for (let i = 0; i < 45; i += 1) {
+      runtime.stepFrame(0.03);
+    }
+
+    const lootVm = runtime.session.getLootOverlayViewModel(false)!;
+    const expectedValues = lootVm.containerSlots
+      .filter((s) => s.revealed && !s.taken && s.valueText !== null)
+      .map((s) => s.valueText!);
+    expect(expectedValues.length).toBeGreaterThan(0);
+    for (const valText of expectedValues) {
+      expect(harness.textDraws.some((t) => t.text === valText)).toBe(true);
+    }
+
+    const takeAllBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-take-all')!;
+    harness.textDraws.length = 0;
+    harness.emitTouchStart(takeAllBtn.x + 20, takeAllBtn.y + 20, 5);
+    harness.emitTouchEnd(takeAllBtn.x + 20, takeAllBtn.y + 20, 5);
+    const bagAfterTake = runtime.session.getLootOverlayViewModel(false)!;
+    expect(bagAfterTake.bagSlots.length).toBeGreaterThan(0);
+    for (const bagSlot of bagAfterTake.bagSlots) {
+      if (bagSlot.valueText !== null) {
+        expect(harness.textDraws.some((t) => t.text === bagSlot.valueText)).toBe(true);
+      }
+    }
+
+    const closeLootBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-close-loot')!;
+    harness.emitTouchStart(closeLootBtn.x + 18, closeLootBtn.y + 18, 6);
+    harness.emitTouchEnd(closeLootBtn.x + 18, closeLootBtn.y + 18, 6);
+
+    harness.textDraws.length = 0;
+    harness.emitTouchStart(pauseBtn.x + 18, pauseBtn.y + 18, 7);
+    harness.emitTouchEnd(pauseBtn.x + 18, pauseBtn.y + 18, 7);
+    expect(
+      harness.textDraws.some((t) => t.text === COPY_NOTICES.pauseLootLossWarning),
+    ).toBe(true);
+
+    const resumeAfterWarn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-resume')!;
+    harness.emitTouchStart(resumeAfterWarn.x + 20, resumeAfterWarn.y + 20, 8);
+    harness.emitTouchEnd(resumeAfterWarn.x + 20, resumeAfterWarn.y + 20, 8);
+
+    const extractRoute = [
+      { x: 10.5, z: -18.8 },
+      { x: 24.5, z: -21.6 },
+      { x: 30.8, z: -21.8 },
+    ];
+    harness.emitTouchStart(150, 240, 9);
+    let wpIdx = 0;
+    for (let i = 0; i < 600 && wpIdx < extractRoute.length; i += 1) {
+      const snap = world.getSnapshot();
+      if (snap.phase !== 'playing') break;
+      const wp = extractRoute[wpIdx]!;
+      const dx = wp.x - snap.player.x;
+      const dz = wp.z - snap.player.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist <= 0.45) {
+        wpIdx += 1;
+        continue;
+      }
+      harness.emitTouchMove(150 + (dx / dist) * 44, 240 + (dz / dist) * 44, 9);
+      runtime.stepFrame(0.03);
+    }
+    harness.emitTouchEnd(150, 240, 9);
+
+    harness.textDraws.length = 0;
+    for (let i = 0; i < 160; i += 1) {
+      if (runtime.session.getScreen() === 'settlement') break;
+      runtime.stepFrame(0.03);
+    }
+    expect(runtime.session.getScreen()).toBe('settlement');
+    expect(
+      harness.textDraws.some((t) => t.text === COPY_NOTICES.settlementReadOnlyNotice),
+    ).toBe(true);
+
     runtime.dispose();
   });
 });

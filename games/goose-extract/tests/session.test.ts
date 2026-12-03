@@ -40,6 +40,7 @@ import {
 import {
   COPY_BUTTONS,
   COPY_GOALS,
+  COPY_NOTICES,
   COPY_TITLES,
   GooseSessionController,
   PROFILE_STORAGE_KEY,
@@ -2503,5 +2504,99 @@ describe('GooseSessionController — Iter 6 Sol Audit Regression Suite (P0-01, P
     const opB959 = genB.next('buy_office_key', 959);
     expect(opB959).not.toBe(opAt959);
     expect(genB.next('buy_office_key', 960)).toBe(opB959);
+  });
+
+  it('exposes item $ valueText on revealed loot/bag/safebox slots, raid pauseLootWarning only with unextracted bag/cash, and settlement readOnlyNotice only when write-locked', () => {
+    const session = new GooseSessionController({
+      storage: createMemoryStorageAdapter(),
+      initialScreen: 'raid',
+      initialSeed: 20260418,
+    });
+
+    expect(session.getHudViewModel().pauseLootWarning).toBeNull();
+
+    const world = session.getWorld();
+    const crate = world.getSnapshot().containers[0]!;
+    steerSessionTo(session, [{ x: crate.x, z: crate.z }], 300);
+    expect(world.openContainer(crate.id)).toBe(true);
+
+    const beforeReveal = session.getLootOverlayViewModel(false)!;
+    for (const slot of beforeReveal.containerSlots) {
+      if (!slot.revealed) {
+        expect(slot.valueText).toBeNull();
+      }
+    }
+
+    for (let i = 0; i < 45; i += 1) {
+      session.step(DT, IDLE_INPUT);
+    }
+
+    const revealedVm = session.getLootOverlayViewModel(false)!;
+    const revealedNonCash = revealedVm.containerSlots.filter(
+      (s) => s.revealed && !s.taken && s.itemId !== 'cash',
+    );
+    expect(revealedNonCash.length).toBeGreaterThan(0);
+    for (const slot of revealedNonCash) {
+      expect(slot.valueText).toBe(`$${getItemDef(slot.itemId).value}`);
+    }
+
+    const firstSlot = revealedNonCash[0]!;
+    expect(session.takeLootSlotToSafebox(firstSlot.uid)).toBe(true);
+    expect(session.getLootOverlayViewModel(false)!.safeboxSlots[0]!.valueText).toBe(
+      `$${getItemDef(firstSlot.itemId).value}`,
+    );
+    if (session.getWorld().getSnapshot().player.bag.length === 0 && session.getWorld().getSnapshot().player.cash === 0) {
+      expect(session.getHudViewModel().pauseLootWarning).toBeNull();
+    }
+
+    session.takeAllRevealedLoot();
+    const afterTakeVm = session.getLootOverlayViewModel(true)!;
+    for (const b of afterTakeVm.bagSlots) {
+      expect(b.valueText).toBe(`$${getItemDef(b.itemId).value}`);
+    }
+    expect(session.getHudViewModel().pauseLootWarning).toBe(COPY_NOTICES.pauseLootLossWarning);
+
+    const normalStub = createControlledWorldStub({
+      phase: 'extracted',
+      settlement: makeSettlement({
+        runId: 'run_settle_normal',
+        extracted: true,
+        rawCashCarried: 80,
+      }),
+    });
+    const normalSettleSession = new GooseSessionController({
+      storage: createMemoryStorageAdapter(),
+      initialScreen: 'raid',
+      worldFactory: () => normalStub.world,
+    });
+    normalSettleSession.commitRunSettlement();
+    expect(normalSettleSession.getSettlementViewModel()!.readOnlyNotice).toBeNull();
+
+    const brokenStorage: StorageAdapter = {
+      read() {
+        throw new Error('storage read failure');
+      },
+      write() {
+        throw new Error('storage write failure');
+      },
+    };
+    const lockedStub = createControlledWorldStub({
+      phase: 'defeated',
+      settlement: makeSettlement({
+        runId: 'run_settle_locked',
+        extracted: false,
+        rawCashCarried: 40,
+      }),
+    });
+    const lockedSession = new GooseSessionController({
+      storage: brokenStorage,
+      initialScreen: 'raid',
+      worldFactory: () => lockedStub.world,
+    });
+    expect(lockedSession.isReadOnlyLocked).toBe(true);
+    lockedSession.commitRunSettlement();
+    expect(lockedSession.getSettlementViewModel()!.readOnlyNotice).toBe(
+      COPY_NOTICES.settlementReadOnlyNotice,
+    );
   });
 });

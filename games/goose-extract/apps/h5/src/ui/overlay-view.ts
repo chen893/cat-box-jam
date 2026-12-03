@@ -211,12 +211,14 @@ export interface OverlayViewElements {
   readonly flyLayer: HTMLElement;
   readonly pauseModal: HTMLElement;
   readonly pauseTitle: HTMLElement;
+  readonly pauseLootWarning: HTMLElement;
   readonly pauseActions: HTMLElement;
   readonly btnResume: HTMLButtonElement;
   readonly btnPauseHideout: HTMLButtonElement;
   readonly btnRestartPause: HTMLButtonElement;
   readonly settlementModal: HTMLElement;
   readonly settleTitle: HTMLElement;
+  readonly settleReadonlyNotice: HTMLElement;
   readonly settleHighlightGold: HTMLElement;
   readonly settleGoldIcon: HTMLImageElement;
   readonly settleGoldName: HTMLElement;
@@ -315,12 +317,14 @@ export function queryOverlayElements(): OverlayViewElements {
     flyLayer: getEl<HTMLElement>('fly-layer'),
     pauseModal: getEl<HTMLElement>('pause-modal'),
     pauseTitle: getEl<HTMLElement>('pause-title'),
+    pauseLootWarning: getEl<HTMLElement>('pause-loot-warning'),
     pauseActions: getEl<HTMLElement>('pause-actions'),
     btnResume: getEl<HTMLButtonElement>('btn-resume'),
     btnPauseHideout: getEl<HTMLButtonElement>('btn-pause-hideout'),
     btnRestartPause: getEl<HTMLButtonElement>('btn-restart-pause'),
     settlementModal: getEl<HTMLElement>('settlement-modal'),
     settleTitle: getEl<HTMLElement>('settle-title'),
+    settleReadonlyNotice: getEl<HTMLElement>('settle-readonly-notice'),
     settleHighlightGold: getEl<HTMLElement>('settle-highlight-gold'),
     settleGoldIcon: getEl<HTMLImageElement>('settle-gold-icon'),
     settleGoldName: getEl<HTMLElement>('settle-gold-name'),
@@ -422,12 +426,23 @@ export class OverlayView {
     }
   }
 
-  public syncPause(paused: boolean, screen: AppScreen): void {
+  public syncPause(
+    paused: boolean,
+    screen: AppScreen,
+    pauseLootWarning: string | null = null,
+  ): void {
     const show = paused && screen !== 'settlement';
     const isRaid = screen === 'raid';
     this.el.btnPauseHideout.hidden = !isRaid;
     this.el.btnRestartPause.hidden = !isRaid;
     this.el.pauseActions.classList.toggle('pause-actions-single', !isRaid);
+    if (isRaid && pauseLootWarning !== null) {
+      this.el.pauseLootWarning.textContent = pauseLootWarning;
+      this.el.pauseLootWarning.hidden = false;
+    } else {
+      this.el.pauseLootWarning.textContent = '';
+      this.el.pauseLootWarning.hidden = true;
+    }
     this.el.pauseModal.hidden = !show;
   }
 
@@ -449,7 +464,7 @@ export class OverlayView {
     this.el.btnCloseBag.hidden = !vm.bagOnly;
 
     const safeboxSig = `${vm.safeboxMaxSlots}|${vm.safeboxSlots
-      .map((s) => `${s.uid}:${s.itemId}:${s.countText ?? ''}:${s.wanted ? 1 : 0}`)
+      .map((s) => `${s.uid}:${s.itemId}:${s.valueText ?? ''}:${s.countText ?? ''}:${s.wanted ? 1 : 0}`)
       .join(',')}`;
     if (safeboxSig !== this.lastSafeboxSig) {
       this.lastSafeboxSig = safeboxSig;
@@ -457,7 +472,7 @@ export class OverlayView {
     }
 
     const bagSig = `${vm.bagMaxSlots}|${vm.bagSlots
-      .map((s) => `${s.uid}:${s.itemId}:${s.countText ?? ''}:${s.wanted ? 1 : 0}`)
+      .map((s) => `${s.uid}:${s.itemId}:${s.valueText ?? ''}:${s.countText ?? ''}:${s.wanted ? 1 : 0}`)
       .join(',')}`;
     if (bagSig !== this.lastBagSig) {
       this.lastBagSig = bagSig;
@@ -488,7 +503,7 @@ export class OverlayView {
     const containerSig = `${label}|${bagFull ? 1 : 0}|${vm.containerSlots
       .map(
         (s) =>
-          `${s.uid}:${s.revealed ? 1 : 0}:${s.taken ? 1 : 0}:${s.countText ?? ''}:${s.wanted ? 1 : 0}`,
+          `${s.uid}:${s.revealed ? 1 : 0}:${s.taken ? 1 : 0}:${s.valueText ?? ''}:${s.countText ?? ''}:${s.wanted ? 1 : 0}`,
       )
       .join(',')}`;
     if (containerSig !== this.lastContainerSig) {
@@ -587,7 +602,7 @@ export class OverlayView {
       return;
     }
 
-    const sig = `${vm.extracted ? 1 : 0}|${vm.totalValueNumber}|${vm.totalValueText ?? ''}|${vm.overflowCashText ?? ''}|${vm.floorCashText ?? ''}|${vm.items.length}|${vm.safeboxItems.length}|${vm.highlightGoldItem?.itemId ?? ''}|${vm.bossesDefeatedNames.join(',')}`;
+    const sig = `${vm.extracted ? 1 : 0}|${vm.totalValueNumber}|${vm.totalValueText ?? ''}|${vm.overflowCashText ?? ''}|${vm.floorCashText ?? ''}|${vm.items.length}|${vm.safeboxItems.length}|${vm.highlightGoldItem?.itemId ?? ''}|${vm.bossesDefeatedNames.join(',')}|${vm.readOnlyNotice ?? ''}`;
     if (sig === this.lastSettlementSig && !this.el.settlementModal.hidden) {
       return;
     }
@@ -598,6 +613,14 @@ export class OverlayView {
     this.el.settleTitle.className = vm.extracted
       ? 'settle-title extracted'
       : 'settle-title defeated';
+
+    if (vm.readOnlyNotice !== null) {
+      this.el.settleReadonlyNotice.textContent = vm.readOnlyNotice;
+      this.el.settleReadonlyNotice.hidden = false;
+    } else {
+      this.el.settleReadonlyNotice.textContent = '';
+      this.el.settleReadonlyNotice.hidden = true;
+    }
 
     // Top highlight gold trophy showcase
     if (vm.highlightGoldItem !== null) {
@@ -782,10 +805,11 @@ export class OverlayView {
       label.textContent = item.name;
       cell.appendChild(label);
 
-      if (item.countText !== null) {
+      const badgeText = item.valueText ?? item.countText;
+      if (badgeText !== null) {
         const qty = document.createElement('span');
-        qty.className = 'inv-cell-qty';
-        qty.textContent = item.countText;
+        qty.className = item.valueText !== null ? 'inv-cell-qty inv-cell-val' : 'inv-cell-qty';
+        qty.textContent = badgeText;
         cell.appendChild(qty);
       }
 
@@ -847,10 +871,11 @@ export class OverlayView {
       label.textContent = item.name;
       cell.appendChild(label);
 
-      if (item.countText !== null) {
+      const badgeText = item.valueText ?? item.countText;
+      if (badgeText !== null) {
         const qty = document.createElement('span');
-        qty.className = 'inv-cell-qty';
-        qty.textContent = item.countText;
+        qty.className = item.valueText !== null ? 'inv-cell-qty inv-cell-val' : 'inv-cell-qty';
+        qty.textContent = badgeText;
         cell.appendChild(qty);
       }
 
@@ -966,10 +991,11 @@ export class OverlayView {
       label.textContent = slot.name;
       cell.appendChild(label);
 
-      if (slot.countText !== null) {
+      const badgeText = slot.valueText ?? slot.countText;
+      if (badgeText !== null) {
         const qty = document.createElement('span');
-        qty.className = 'inv-cell-qty';
-        qty.textContent = slot.countText;
+        qty.className = slot.valueText !== null ? 'inv-cell-qty inv-cell-val' : 'inv-cell-qty';
+        qty.textContent = badgeText;
         cell.appendChild(qty);
       }
 
