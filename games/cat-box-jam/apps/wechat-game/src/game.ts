@@ -198,10 +198,10 @@ export async function bootstrapWechatGame(
   });
   let selectedLoungeCatId: LoungeCatId = session.getFeaturedCatId();
   let wxGuestPreviewCatId: LoungeCatId | null = null;
+  let petRoomOpen = false;
   loungeRenderer.setCat(selectedLoungeCatId);
   loungeRenderer.setContainerSkin(session.getSelectedContainer());
 
-  // 独立全屏撸猫室画布
   const petCanvas = api.createCanvas();
   const petHost: BoardCanvasHost = {
     getLogicalSize: () => ({
@@ -238,9 +238,33 @@ export async function bootstrapWechatGame(
         mediaAudio.playPetTrill();
       }
     },
-    onClimaxMeow: () => {
+    onClimaxMeow: (cat) => {
       mediaAudio.playHappyMeow();
       api.vibrateShort?.({ type: 'light' });
+      if (petRoomOpen && wxGuestPreviewCatId === null) {
+        const strokeRes = session.recordCatStrokeClimax(cat.id);
+        if (strokeRes.triggeredMilestone) {
+          api.showToast?.({
+            title: `${cat.name} 满心！里程碑赠鱼干 ×${strokeRes.triggeredMilestone.fishTreats}`,
+            icon: 'success',
+          });
+        } else if (strokeRes.justMaxedHeart) {
+          api.showToast?.({
+            title: `「${cat.name}」顺毛满心！已获专属印章`,
+            icon: 'success',
+          });
+        } else if (strokeRes.heartGranted) {
+          api.showToast?.({
+            title: `「${cat.name}」顺毛超舒服！亲密爱心 +1`,
+            icon: 'success',
+          });
+        } else if (strokeRes.recorded) {
+          api.showToast?.({
+            title: `顺毛好感 ${strokeRes.heartStatus.strokeCount}/${strokeRes.heartStatus.strokesRequired} · 再撸升 1 颗心`,
+            icon: 'none',
+          });
+        }
+      }
     },
     onNuzzle: () => {
       mediaAudio.playPetNuzzle();
@@ -249,9 +273,7 @@ export async function bootstrapWechatGame(
   petRenderer.setCat(selectedLoungeCatId);
 
   let activeButtons: HitRect[] = [];
-  // 打开小游戏直接落点在无框绘本主页（零冗余 8+ 开屏页），点主钮进入关卡
   let loungeOpen = session.getPendingTerminalModal() === null;
-  let petRoomOpen = false;
   let petRailPage = 0;
   let activeModal: ActiveModalKind = 'none';
   let selectedChapterId = 1;

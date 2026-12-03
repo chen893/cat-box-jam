@@ -41,9 +41,6 @@ export interface WxPetRoomRenderParams {
   onChangePage: (page: number) => void;
 }
 
-/**
- * 纯净撸猫房（彻底移除泥泞黑棕底框与「亲密 0/3」文字墙：无框描边猫名 + 饱满红心 + 迷你印章 + 浮动大金鱼干圆钮）
- */
 export function renderWxPetRoom(
   params: WxPetRoomRenderParams,
   buttons: HitRect[]
@@ -141,7 +138,6 @@ export function renderWxPetRoom(
       drawHeartIcon(ctx, firstHeartX + i * heartGap, heartY, 8, i < heartStatus.current);
     }
 
-    // 爱心末尾分隔线 + 迷你印章图标（彻底删除「亲密 0/3」）
     const sepX = firstHeartX + (heartStatus.required - 1) * heartGap + 14;
     ctx.strokeStyle = 'rgba(74, 46, 27, 0.24)';
     ctx.lineWidth = 1.2;
@@ -154,6 +150,32 @@ export function renderWxPetRoom(
 
     drawIconStampSeal(ctx, sepX + 15, heartY, 19, heartStatus.maxed);
   }
+
+  const affectionCaption = isGuestPreview
+    ? '闯关领养后可顺毛攒心与喂小鱼干'
+    : heartStatus.maxed
+      ? '已满心 · 可盖专属印章与保存拍立得'
+      : !heartStatus.strokeBondEarned
+        ? `顺毛攒心 ${heartStatus.strokeCount}/${heartStatus.strokesRequired} · 喂小鱼干升满心解锁印章`
+        : '顺毛逗猫解压 · 喂小鱼干升满心解锁印章';
+  const captionY = isGuestPreview ? topCy + 30 : topCy + 62;
+  ctx.font = wxFont(800, 10.5);
+  const capW = Math.min(
+    w - 28,
+    Math.ceil(ctx.measureText(affectionCaption).width) + 20
+  );
+  const capH = 20;
+  const capX = (w - capW) * 0.5;
+  ctx.fillStyle = 'rgba(255, 250, 240, 0.78)';
+  ctx.strokeStyle = 'rgba(74, 46, 27, 0.2)';
+  ctx.lineWidth = 1.2;
+  roundRectPath(ctx, capX, captionY - capH * 0.5, capW, capH, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#5A3921';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(affectionCaption, w * 0.5, captionY + 0.5);
   ctx.restore();
 
   // 3. 底部纤细磨砂猫栏 + 栏上方浮动拍立得与大金小鱼干圆钮

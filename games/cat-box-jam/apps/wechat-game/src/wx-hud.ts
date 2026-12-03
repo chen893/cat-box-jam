@@ -121,19 +121,32 @@ export function renderWxTopHud(
   drawCircleSurface(ctx, soundCx, cy, btnR, 'cream');
   drawSpeakerIcon(ctx, soundCx, cy, session.isMuted(), compact ? 18 : 20);
 
-  // 3. 居中立体关卡木牌（仅每日残局显示「残局」徽章，主线直接干净显示 Lv.N）
   const level = session.getLevel();
   const streak = session.getWinStreak();
   const isDaily = session.isDaily();
   const isCrux = !isDaily && level.tier === 'crux';
+  const cruxBonusAvailable =
+    isCrux &&
+    !session.getActiveChallenge() &&
+    !session.getSave().claimedCruxBonusLevels.includes(level.id);
+
+  const cruxGoalText = '+1鱼干';
+  ctx.font = wxFont(900, 10.5);
+  const cruxGoalW = cruxBonusAvailable
+    ? Math.ceil(ctx.measureText(cruxGoalText).width) + 12
+    : 0;
 
   const lvLabel = isDaily ? GAME_COPY.dailyModeName : `Lv.${level.levelNumber}`;
   ctx.font = wxFont(900, compact ? 15 : 16);
   const lvW = ctx.measureText(lvLabel).width;
   const streakW = streak >= 2 ? (streak >= 10 ? 44 : 38) : 0;
+  const contentW =
+    lvW +
+    (cruxGoalW > 0 ? cruxGoalW + 5 : 0) +
+    (streakW > 0 ? streakW + 6 : 0);
   const plaqueW = Math.min(
-    restartCx - btnR - (homeCx + btnR) - 16,
-    Math.max(82, lvW + 28 + (streakW > 0 ? streakW + 6 : 0))
+    restartCx - btnR - (homeCx + btnR) - 14,
+    Math.max(82, contentW + 24)
   );
   const plaqueH = 34;
   const plaqueX = Math.round((w - plaqueW) * 0.5);
@@ -141,16 +154,33 @@ export function renderWxTopHud(
 
   drawTactilePill(ctx, plaqueX, plaqueY, plaqueW, plaqueH, 17, 'cream', false);
 
-  const contentW = lvW + (streakW > 0 ? streakW + 6 : 0);
   let cursorX = w * 0.5 - contentW * 0.5;
   ctx.fillStyle = WX_INK_DEEP;
   ctx.font = wxFont(900, compact ? 15 : 16);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(lvLabel, cursorX, cy + 0.5);
-  cursorX += lvW + 6;
+  cursorX += lvW;
+
+  if (cruxGoalW > 0) {
+    cursorX += 5;
+    const goalH = 19;
+    ctx.fillStyle = '#FFF1CC';
+    ctx.strokeStyle = '#D97A16';
+    ctx.lineWidth = 1.3;
+    roundRectPath(ctx, cursorX, cy - goalH * 0.5, cruxGoalW, goalH, 9.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#A84700';
+    ctx.font = wxFont(900, 10.5);
+    ctx.textAlign = 'center';
+    ctx.fillText(cruxGoalText, cursorX + cruxGoalW * 0.5, cy + 0.5);
+    ctx.textAlign = 'left';
+    cursorX += cruxGoalW;
+  }
 
   if (streak >= 2) {
+    cursorX += 6;
     const pillH = 20;
     ctx.fillStyle = '#FFE49E';
     ctx.strokeStyle = WX_INK;

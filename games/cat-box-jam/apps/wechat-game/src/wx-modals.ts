@@ -219,7 +219,8 @@ export function renderWxVictoryModal(
     snapshot?.newlyUnlockedSkin ||
       snapshot?.newlyUnlockedCat ||
       snapshot?.claimedMilestoneChest ||
-      snapshot?.challengeReward
+      snapshot?.challengeReward ||
+      (snapshot?.cruxBonusEarned && snapshot.cruxBonusEarned > 0)
   );
   const fishTreatsEarned = snapshot?.fishTreatsEarned ?? null;
   const hasFishReward = fishTreatsEarned !== null && fishTreatsEarned > 0;
@@ -271,14 +272,15 @@ export function renderWxVictoryModal(
 
   drawLoungeCatAvatar(ctx, stampCatId, avatarCx, avatarCy + 1, 29);
 
-  // 右上斜角红章（与面单印章文案同源）
   if (snapshot) {
-    const badge = resolveStampBadge(snapshot.receipt);
+    const stampTitle = snapshot.receipt.isDaily
+      ? resolveStampBadge(snapshot.receipt).title
+      : (snapshot.ratingTitle ?? resolveStampBadge(snapshot.receipt).title);
     ctx.save();
     ctx.translate(avatarCx + 56, avatarCy - 18);
     ctx.rotate(-0.14);
     ctx.font = wxFont(900, 11);
-    const bw = Math.max(66, Math.ceil(ctx.measureText(badge.title).width + 16));
+    const bw = Math.max(66, Math.ceil(ctx.measureText(stampTitle).width + 16));
     const bh = 22;
     ctx.fillStyle = '#FFF3EC';
     ctx.strokeStyle = '#D94338';
@@ -289,11 +291,10 @@ export function renderWxVictoryModal(
     ctx.fillStyle = '#B92D22';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(badge.title, 0, 0.6);
+    ctx.fillText(stampTitle, 0, 0.6);
     ctx.restore();
   }
 
-  // 精简过关一行字（以封箱数为正向进度指标，不展示无区分度的步数）
   const metaY = cursorY + 92;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -303,8 +304,12 @@ export function renderWxVictoryModal(
     const levelLabel = snapshot.receipt.isDaily
       ? GAME_COPY.dailyModeName
       : `第 ${snapshot.receipt.level.levelNumber} 关`;
+    const cruxNote =
+      snapshot.cruxBonusEarned && snapshot.cruxBonusEarned > 0
+        ? ` · 加急赏金 +${snapshot.cruxBonusEarned}`
+        : '';
     ctx.fillText(
-      `${levelLabel} · 装满 ${snapshot.receipt.level.boxes.length} 箱`,
+      `${levelLabel} · 装满 ${snapshot.receipt.level.boxes.length} 箱${cruxNote}`,
       w * 0.5,
       metaY
     );
@@ -368,8 +373,16 @@ export function renderWxVictoryModal(
     } else if (snapshot.challengeReward) {
       ctx.fillText(`破关赏金：小鱼干 +${snapshot.challengeReward.fishTreats}`, w * 0.5, pillY + 14.5);
     } else if (snapshot.claimedMilestoneChest) {
+      const chest = snapshot.claimedMilestoneChest;
+      const hintBonusText = chest.bonusHints ? ` · 提示 +${chest.bonusHints}` : '';
       ctx.fillText(
-        `开启 ${snapshot.claimedMilestoneChest.levelMilestone} 关礼盒：鱼干 +${snapshot.claimedMilestoneChest.fishTreats}`,
+        `开 Lv.${chest.levelMilestone} 礼盒：鱼干 +${chest.fishTreats}${hintBonusText}`,
+        w * 0.5,
+        pillY + 14.5
+      );
+    } else if (snapshot.cruxBonusEarned && snapshot.cruxBonusEarned > 0) {
+      ctx.fillText(
+        `加急零救场赏金：小鱼干 +${snapshot.cruxBonusEarned}`,
         w * 0.5,
         pillY + 14.5
       );
@@ -395,21 +408,21 @@ export function renderWxVictoryModal(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = WX_INK;
-    ctx.font = wxFont(900, 11.5);
+    ctx.font = wxFont(900, 11);
     const leftText = justClaimed
-      ? `累计 ${justClaimed.levelMilestone} 关礼盒已开`
+      ? `Lv.${justClaimed.levelMilestone} 礼盒已拆开`
       : chestStatus.nextChest
-        ? `再通 ${Math.max(1, chestStatus.nextChest.levelMilestone - chestStatus.completedMainCount)} 关开 ${chestStatus.nextChest.levelMilestone} 关礼盒`
+        ? `再通 ${Math.max(1, chestStatus.nextChest.levelMilestone - chestStatus.completedMainCount)} 关开 Lv.${chestStatus.nextChest.levelMilestone} 礼盒`
         : '全 60 关礼盒已集齐';
     ctx.fillText(leftText, barX + 11, barY + 13.5);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = justClaimed ? '#1B5E20' : '#C65300';
-    ctx.font = wxFont(900, 11.5);
+    ctx.font = wxFont(900, 11);
     const rightText = justClaimed
-      ? `小鱼干 +${justClaimed.fishTreats}`
+      ? `鱼干 +${justClaimed.fishTreats}${justClaimed.bonusHints ? ` · 提示 +${justClaimed.bonusHints}` : ''}`
       : chestStatus.nextChest
-        ? `鱼干 ×${chestStatus.nextChest.fishTreats}`
+        ? `鱼干 ×${chestStatus.nextChest.fishTreats}${chestStatus.nextChest.bonusHints ? ` · 提示 +${chestStatus.nextChest.bonusHints}` : ''}`
         : '大满贯';
     ctx.fillText(rightText, barX + barW - 11, barY + 13.5);
 

@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { MAIN_LEVELS, createGameState } from '@cat-box-jam/core';
 import {
   BoardRenderer,
+  PetCatRenderer,
   type BoardCanvasHost,
   type CanvasLike,
 } from '@cat-box-jam/render';
 import {
+  GAME_COPY,
   GameSessionController,
+  MemoryStorageAdapter,
   WECHAT_GAME_PLATFORM_POLICY,
   type ExecutableReviveChoice,
 } from '@cat-box-jam/session';
@@ -16,6 +19,8 @@ import {
   WX_AGE_NOTICE_TITLE,
   WX_WRITE_LOCK_BADGE_TEXT,
 } from '../apps/wechat-game/src/wx-home-hub.ts';
+import { renderWxTopHud } from '../apps/wechat-game/src/wx-hud.ts';
+import { renderWxVictoryModal } from '../apps/wechat-game/src/wx-modals.ts';
 import {
   buildWechatSharePayload,
   CompositeFrameLoop,
@@ -27,6 +32,7 @@ import {
   formatWechatReviveChoice,
   InboundQueryTracker,
   parseWechatInboundQuery,
+  resolveWechatExecutableReviveChoices,
   TERMINAL_ANIM_SETTLE_PAD_MS,
   TerminalOverlayDelayController,
   VICTORY_MODAL_DELAY_MS,
@@ -1684,6 +1690,851 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
       handle.stop();
     } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  it('主页主 CTA 防劫持与今日残局 Lv.5 门禁：未满 5 关拦截提示，满 5 关跨残局保留主线按钮与章节焦点', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const drawnTexts: string[] = [];
+    const toasts: string[] = [];
+    const store = new Map<string, string>();
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+    let shareCb: (() => WxShareAppMessagePayload) | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              fillText: (text: string) => {
+                drawnTexts.push(String(text));
+              },
+              measureText: (text: string) => ({ width: String(text).length * 10 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      getStorage: ({ key, success, fail }) => {
+        if (store.has(key)) success?.({ data: store.get(key) });
+        else fail?.({ errMsg: 'getStorage:fail data not found' });
+      },
+      setStorage: ({ key, data, success }) => {
+        store.set(key, data);
+        success?.();
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+      onShareAppMessage: (cb) => {
+        shareCb = cb;
+      },
+      showToast: ({ title }) => {
+        toasts.push(title);
+      },
+    });
+
+    const flushFrame = (now = 5000) => {
+      drawnTexts.length = 0;
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const handleA = await bootstrapWechatGame(wxApi);
+      flushFrame(5016);
+      expect(drawnTexts).toContain('开始游戏 Lv.1');
+      expect(drawnTexts).toContain('Lv.5');
+
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      const navSpan = Math.min(316, metrics.windowWidth - 28);
+      const slotW = navSpan / 4;
+      const navLeft = (metrics.windowWidth - navSpan) * 0.5;
+      const levelsCx = navLeft + slotW * 0.5;
+      const dailyCx = navLeft + slotW * 1.5;
+
+      onTouchStartCb!({ touches: [{ clientX: dailyCx, clientY: homeLayout.navY + 24 }] });
+      expect(toasts).toContain(GAME_COPY.toastDailyLocked);
+
+      onTouchStartCb!({ touches: [{ clientX: levelsCx, clientY: homeLayout.navY + 24 }] });
+      flushFrame(5032);
+      expect(drawnTexts).toContain(`${GAME_COPY.dailyModeName} · 通第 5 关解锁`);
+      expect(drawnTexts).toContain('Lv.5 解锁');
+      handleA.stop();
+
+      const cleared11Ids = Array.from({ length: 11 }, (_, i) =>
+        `lv-${String(i + 1).padStart(2, '0')}`
+      );
+      const storeB = new Map<string, string>([
+        [
+          'cat-box-jam-v5',
+          JSON.stringify({
+            completedLevelIds: cleared11Ids,
+            currentLevelNumber: 12,
+            tutorialCompleted: true,
+          }),
+        ],
+      ]);
+      const wxApiB = createMockWxApi({
+        createCanvas: makeStubCanvas,
+        getStorage: ({ key, success, fail }) => {
+          if (storeB.has(key)) success?.({ data: storeB.get(key) });
+          else fail?.({ errMsg: 'getStorage:fail data not found' });
+        },
+        setStorage: ({ key, data, success }) => {
+          storeB.set(key, data);
+          success?.();
+        },
+        onTouchStart: (cb) => {
+          onTouchStartCb = cb;
+        },
+        onShareAppMessage: (cb) => {
+          shareCb = cb;
+        },
+        showToast: ({ title }) => {
+          toasts.push(title);
+        },
+      });
+      toasts.length = 0;
+
+      const handleB = await bootstrapWechatGame(wxApiB);
+      flushFrame(6016);
+      expect(drawnTexts).toContain('开始游戏 Lv.12');
+      expect(drawnTexts).not.toContain('Lv.5');
+
+      onTouchStartCb!({ touches: [{ clientX: dailyCx, clientY: homeLayout.navY + 24 }] });
+      flushFrame(6032);
+      expect(shareCb!().title).toContain('今日残局');
+      await new Promise((r) => setTimeout(r, 0));
+
+      const boardOffsetY = metrics.topSafePx + 44 + 4;
+      const propDock = computeWechatPropDockLayout(
+        metrics.windowWidth,
+        metrics.windowHeight,
+        metrics.bottomSafePx
+      );
+      const probe = new BoardRenderer(
+        makeStubCanvas(),
+        createWxBoardHost(
+          createMockWxApi(),
+          metrics,
+          boardOffsetY,
+          undefined,
+          propDock.reservedBottomPx
+        )
+      );
+      const seedSession = new GameSessionController({
+        storage: new WxStorageAdapter(wxApiB),
+        policy: WECHAT_GAME_PLATFORM_POLICY,
+      });
+      await seedSession.init();
+      probe.setState(seedSession.getState());
+      const slot0 = probe.getCandidateSlotRect(0)!;
+      probe.stopLoop();
+
+      onTouchStartCb!({
+        touches: [
+          {
+            clientX: slot0.x + slot0.w * 0.5,
+            clientY: boardOffsetY + slot0.y + slot0.h * 0.5,
+          },
+        ],
+      });
+      await new Promise((r) => setTimeout(r, 0));
+
+      onTouchStartCb!({ touches: [{ clientX: 33, clientY: metrics.topSafePx + 22 }] });
+      flushFrame(6048);
+      expect(drawnTexts).toContain('开始游戏 Lv.12');
+      expect(drawnTexts).not.toContain('继续残局');
+      expect(drawnTexts).toContain('残局·续');
+
+      onTouchStartCb!({ touches: [{ clientX: levelsCx, clientY: homeLayout.navY + 24 }] });
+      flushFrame(6064);
+      expect(drawnTexts).toContain('12');
+
+      const closeCardW = Math.min(346, metrics.windowWidth - 20);
+      const closeCardH = Math.min(
+        356,
+        metrics.windowHeight - metrics.topSafePx - Math.max(16, metrics.bottomSafePx + 8) - 24
+      );
+      const closeCardX = Math.round((metrics.windowWidth - closeCardW) * 0.5);
+      const closeCardY = Math.max(
+        metrics.topSafePx + 22,
+        Math.round((metrics.windowHeight - closeCardH) * 0.5)
+      );
+      onTouchStartCb!({
+        touches: [{ clientX: closeCardX + closeCardW - 8, clientY: closeCardY + 2 }],
+      });
+      flushFrame(6080);
+
+      onTouchStartCb!({
+        touches: [
+          { clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.playY + 26 },
+        ],
+      });
+      flushFrame(6096);
+      expect(drawnTexts).toContain('Lv.12');
+      expect(shareCb!().title).not.toContain('今日残局');
+
+      handleB.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  it('无广告单机道具角标与鱼干抵扣：撤回/换箱/提示按免费额度、每日限免、1 小鱼干与鱼干不足诚实递进，死局扩台同步支持鱼干兜底', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const drawnTexts: string[] = [];
+    const store = new Map<string, string>();
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              fillText: (text: string) => {
+                drawnTexts.push(String(text));
+              },
+              measureText: (text: string) => ({ width: String(text).length * 10 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const prepSession = new GameSessionController({
+      storage: {
+        getItem: async (k) => store.get(k) ?? null,
+        setItem: async (k, v) => {
+          store.set(k, v);
+        },
+      },
+      policy: {
+        ...WECHAT_GAME_PLATFORM_POLICY,
+        reviveGateMode: 'daily_quota',
+        dailyFreeReviveQuota: 3,
+      },
+    });
+    await prepSession.init();
+    for (const move of prepSession.getWinningMoves()) {
+      if (move.type === 'box') prepSession.openCandidateBox(move.candidateIndex, 100);
+      else prepSession.tapCatDirect(move.catId, 100);
+    }
+    await prepSession.feedCatWithFishTreat('orange_tabby');
+    prepSession.advanceAfterVictory();
+    await prepSession.flushPersist();
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      getStorage: ({ key, success, fail }) => {
+        if (store.has(key)) success?.({ data: store.get(key) });
+        else fail?.({ errMsg: 'getStorage:fail data not found' });
+      },
+      setStorage: ({ key, data, success }) => {
+        store.set(key, data);
+        success?.();
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+    });
+
+    const flushFrame = (now = 7000) => {
+      drawnTexts.length = 0;
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi);
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      flushFrame(7016);
+
+      onTouchStartCb!({
+        touches: [
+          { clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.playY + 26 },
+        ],
+      });
+      flushFrame(7032);
+      expect(drawnTexts).toContain('免2');
+      expect(drawnTexts).toContain('免1');
+      expect(drawnTexts).toContain('×1');
+
+      const dock = computeWechatPropDockLayout(
+        metrics.windowWidth,
+        metrics.windowHeight,
+        metrics.bottomSafePx
+      );
+      const boardOffsetY = metrics.topSafePx + 44 + 4;
+      const probe = new BoardRenderer(
+        makeStubCanvas(),
+        createWxBoardHost(
+          createMockWxApi(),
+          metrics,
+          boardOffsetY,
+          undefined,
+          dock.reservedBottomPx
+        )
+      );
+      probe.setState(createGameState(MAIN_LEVELS[1]!));
+      const candRect = probe.getCandidateSlotRect(0)!;
+      probe.stopLoop();
+
+      const tapCand = () => {
+        onTouchStartCb!({
+          touches: [
+            {
+              clientX: candRect.x + candRect.w * 0.5,
+              clientY: boardOffsetY + candRect.y + candRect.h * 0.5,
+            },
+          ],
+        });
+      };
+      const tapUndo = () => {
+        onTouchStartCb!({
+          touches: [
+            {
+              clientX: dock.undoBtn.x + dock.undoBtn.w * 0.5,
+              clientY: dock.undoBtn.y + dock.undoBtn.h * 0.5,
+            },
+          ],
+        });
+      };
+      const tapHint = () => {
+        onTouchStartCb!({
+          touches: [
+            {
+              clientX: dock.hintBtn.x + dock.hintBtn.w * 0.5,
+              clientY: dock.hintBtn.y + dock.hintBtn.h * 0.5,
+            },
+          ],
+        });
+      };
+
+      tapCand();
+      tapUndo();
+      await new Promise((r) => setTimeout(r, 0));
+      tapCand();
+      tapUndo();
+      await new Promise((r) => setTimeout(r, 0));
+
+      tapHint();
+      await new Promise((r) => setTimeout(r, 0));
+      tapCand();
+      flushFrame(7048);
+      expect(drawnTexts).toContain('免3');
+
+      tapUndo();
+      await new Promise((r) => setTimeout(r, 0));
+      tapCand();
+      tapUndo();
+      await new Promise((r) => setTimeout(r, 0));
+      tapCand();
+      tapUndo();
+      await new Promise((r) => setTimeout(r, 0));
+      flushFrame(7080);
+      expect(drawnTexts).toContain('1鱼干');
+
+      tapHint();
+      await new Promise((r) => setTimeout(r, 0));
+      tapCand();
+      flushFrame(7096);
+      expect(drawnTexts).toContain('鱼干不足');
+      expect(drawnTexts).not.toContain('已满');
+
+      const paidChoices = [makeChoice(false)];
+      expect(filterWechatReviveChoices(paidChoices, false, 0, 2)).toHaveLength(1);
+      const fishVm = formatWechatReviveChoice(paidChoices[0]!, false, 0, 2);
+      expect(fishVm.badgeText).toBe('1鱼干');
+      expect(fishVm.usesFish).toBe(true);
+      expect(fishVm.isFree).toBe(false);
+
+      const lostSession = new GameSessionController({
+        storage: new MemoryStorageAdapter(),
+        policy: {
+          ...WECHAT_GAME_PLATFORM_POLICY,
+          reviveGateMode: 'daily_quota',
+          dailyFreeReviveQuota: 0,
+        },
+      });
+      await lostSession.init();
+      expect(lostSession.getFishTreats()).toBe(1);
+      lostSession.loadMainLevel(14);
+      for (let step = 0; step < 30 && lostSession.getState().status === 'playing'; step++) {
+        const st = lostSession.getState();
+        if (st.docks.length < st.maxDocks && st.candidates.length > 0) {
+          lostSession.openCandidateBox(st.candidates.length - 1, 20 + step);
+          continue;
+        }
+        const enterable = st.cats.find((c) => {
+          const r = lostSession.tapCatDirect(c.id, 20 + step);
+          return !r.ignored && r.events.some((e) => e.type === 'cat_entered_box');
+        });
+        if (!enterable) break;
+      }
+      if (lostSession.getState().status === 'lost') {
+        const resolved = resolveWechatExecutableReviveChoices(lostSession, false);
+        expect(resolved).toHaveLength(1);
+        expect(resolved[0]!.usesFish).toBe(true);
+        const revOut = await lostSession.usePropWithAllowanceOrCost('revive', 500);
+        expect(revOut.applied).toBe(true);
+        expect(revOut.costKind).toBe('fish');
+        expect(lostSession.getFishTreats()).toBe(0);
+      }
+
+      handle.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  it('加急关 +1鱼干 顶栏徽章、结算评价（一气呵成/稳扎稳打/顺利封箱）、Lv.5 礼盒 +3鱼干+1提示 与加急赏金完整对齐', async () => {
+    const drawnTexts: string[] = [];
+    const stubCtx = new Proxy(
+      {
+        fillText: (text: string) => {
+          drawnTexts.push(String(text));
+        },
+        measureText: (text: string) => ({ width: String(text).length * 10 }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+      },
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop as keyof typeof target];
+          return () => {};
+        },
+      }
+    ) as unknown as CanvasRenderingContext2D;
+
+    const storage = new MemoryStorageAdapter();
+    const session = new GameSessionController({
+      storage,
+      policy: {
+        ...WECHAT_GAME_PLATFORM_POLICY,
+        reviveGateMode: 'daily_quota',
+        dailyFreeReviveQuota: 3,
+      },
+    });
+    await session.init();
+
+    for (const move of session.getWinningMoves()) {
+      if (move.type === 'box') session.openCandidateBox(move.candidateIndex, 800);
+      else session.tapCatDirect(move.catId, 800);
+    }
+
+    const cruxLevel = MAIN_LEVELS.find((lv) => lv.tier === 'crux')!;
+    session.loadMainLevel(cruxLevel.levelNumber, { preserveStreak: true });
+    const metrics = {
+      windowWidth: 375,
+      windowHeight: 667,
+      pixelRatio: 2,
+      topSafePx: 48,
+      bottomSafePx: 0,
+    };
+
+    drawnTexts.length = 0;
+    renderWxTopHud(
+      {
+        ctx: stubCtx,
+        metrics,
+        hudBarH: 44,
+        session,
+        loungeOpen: false,
+        restartArmed: false,
+        restartWarnStreak: false,
+        hasRewardedAdUnit: false,
+        nowMs: 1000,
+        onToggleMute: () => {},
+        onOpenHome: () => {},
+        onRestartTap: () => {},
+        onUndoTap: () => {},
+        onRewindBoxTap: () => {},
+        onHintTap: () => {},
+      },
+      []
+    );
+    expect(drawnTexts).toContain('+1鱼干');
+    expect(drawnTexts).toContain(GAME_COPY.levelCruxBadge);
+
+    let cruxOut = null;
+    for (const move of session.getWinningMoves()) {
+      cruxOut =
+        move.type === 'box'
+          ? session.openCandidateBox(move.candidateIndex, 1200)
+          : session.tapCatDirect(move.catId, 1200);
+    }
+    const cruxSnap = cruxOut!.victorySnapshot!;
+    expect(cruxSnap.cruxBonusEarned).toBe(1);
+    expect(cruxSnap.ratingTitle).toBe('一气呵成');
+
+    drawnTexts.length = 0;
+    renderWxVictoryModal(
+      {
+        ctx: stubCtx,
+        metrics,
+        snapshot: cruxSnap,
+        activeStampCatId: 'orange_tabby',
+        onEquipSkin: () => {},
+        onEquipStampCat: () => {},
+        onShareReceipt: () => {},
+        onNextLevel: () => {},
+      },
+      []
+    );
+    expect(drawnTexts).toContain('一气呵成');
+    expect(drawnTexts.some((t) => t.includes('加急赏金 +1'))).toBe(true);
+    expect(drawnTexts).toContain('加急零救场赏金：小鱼干 +1');
+
+    session.loadMainLevel(cruxLevel.levelNumber);
+    drawnTexts.length = 0;
+    renderWxTopHud(
+      {
+        ctx: stubCtx,
+        metrics,
+        hudBarH: 44,
+        session,
+        loungeOpen: false,
+        restartArmed: false,
+        restartWarnStreak: false,
+        hasRewardedAdUnit: false,
+        nowMs: 2000,
+        onToggleMute: () => {},
+        onOpenHome: () => {},
+        onRestartTap: () => {},
+        onUndoTap: () => {},
+        onRewindBoxTap: () => {},
+        onHintTap: () => {},
+      },
+      []
+    );
+    expect(drawnTexts).not.toContain('+1鱼干');
+
+    const chestSession = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WECHAT_GAME_PLATFORM_POLICY,
+    });
+    await chestSession.init();
+    let lv5Snap = null;
+    for (let lv = 1; lv <= 5; lv++) {
+      chestSession.loadMainLevel(lv, { preserveStreak: true });
+      if (lv === 2) {
+        chestSession.requestFreeManualGuide();
+      }
+      let out = null;
+      for (const move of chestSession.getWinningMoves()) {
+        out =
+          move.type === 'box'
+            ? chestSession.openCandidateBox(move.candidateIndex, lv * 500)
+            : chestSession.tapCatDirect(move.catId, lv * 500);
+      }
+      if (lv === 2) {
+        drawnTexts.length = 0;
+        renderWxVictoryModal(
+          {
+            ctx: stubCtx,
+            metrics,
+            snapshot: out!.victorySnapshot!,
+            activeStampCatId: 'orange_tabby',
+            onEquipSkin: () => {},
+            onEquipStampCat: () => {},
+            onShareReceipt: () => {},
+            onNextLevel: () => {},
+          },
+          []
+        );
+        expect(drawnTexts).toContain('稳扎稳打');
+        expect(drawnTexts.some((t) => t.includes('鱼干 ×3 · 提示 +1'))).toBe(true);
+      }
+      if (lv === 5) {
+        lv5Snap = out!.victorySnapshot!;
+      }
+    }
+    expect(lv5Snap?.claimedMilestoneChest?.fishTreats).toBe(3);
+    expect(lv5Snap?.claimedMilestoneChest?.bonusHints).toBe(1);
+    expect(chestSession.getOwnedHintCount()).toBe(1);
+
+    drawnTexts.length = 0;
+    renderWxVictoryModal(
+      {
+        ctx: stubCtx,
+        metrics,
+        snapshot: lv5Snap,
+        activeStampCatId: 'orange_tabby',
+        onEquipSkin: () => {},
+        onEquipStampCat: () => {},
+        onShareReceipt: () => {},
+        onNextLevel: () => {},
+      },
+      []
+    );
+    expect(drawnTexts).toContain('Lv.5 礼盒已拆开');
+    expect(drawnTexts).toContain('鱼干 +3 · 提示 +1');
+
+    drawnTexts.length = 0;
+    renderWxVictoryModal(
+      {
+        ctx: stubCtx,
+        metrics,
+        snapshot: { ...lv5Snap!, newlyUnlockedSkin: null, newlyUnlockedCat: null },
+        activeStampCatId: 'orange_tabby',
+        onEquipSkin: () => {},
+        onEquipStampCat: () => {},
+        onShareReceipt: () => {},
+        onNextLevel: () => {},
+      },
+      []
+    );
+    expect(drawnTexts).toContain('开 Lv.5 礼盒：鱼干 +3 · 提示 +1');
+  });
+
+  it('撸猫房 3 次顺毛高潮攒心与好感提示：实测触控顺毛满 3 次升 1 颗心并落盘，访客试撸不记好感', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const drawnTexts: string[] = [];
+    const toasts: string[] = [];
+    const store = new Map<string, string>();
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+    let onTouchMoveCb: ((e: WxTouchEvent) => void) | null = null;
+    let onTouchEndCb: ((e: WxTouchEvent) => void) | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              fillText: (text: string) => {
+                drawnTexts.push(String(text));
+              },
+              measureText: (text: string) => ({ width: String(text).length * 10 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      getStorage: ({ key, success, fail }) => {
+        if (store.has(key)) success?.({ data: store.get(key) });
+        else fail?.({ errMsg: 'getStorage:fail data not found' });
+      },
+      setStorage: ({ key, data, success }) => {
+        store.set(key, data);
+        success?.();
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+      onTouchMove: (cb) => {
+        onTouchMoveCb = cb;
+      },
+      onTouchEnd: (cb) => {
+        onTouchEndCb = cb;
+      },
+      showToast: ({ title }) => {
+        toasts.push(title);
+      },
+    });
+
+    let nowClock = 9000;
+    const dateSpy = vi.spyOn(Date, 'now').mockImplementation(() => nowClock);
+
+    const flushFrame = (dtMs = 32) => {
+      nowClock += dtMs;
+      drawnTexts.length = 0;
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(nowClock);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi);
+      flushFrame(16);
+
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      const navSpan = Math.min(316, metrics.windowWidth - 28);
+      const slotW = navSpan / 4;
+      const navLeft = (metrics.windowWidth - navSpan) * 0.5;
+      const petRoomCx = navLeft + slotW * 3.5;
+
+      onTouchStartCb!({ touches: [{ clientX: petRoomCx, clientY: homeLayout.navY + 24 }] });
+      flushFrame(16);
+      expect(drawnTexts).toContain('顺毛攒心 0/3 · 喂小鱼干升满心解锁印章');
+
+      const probePet = new PetCatRenderer(makeStubCanvas(), {
+        getLogicalSize: () => ({ width: metrics.windowWidth, height: metrics.windowHeight }),
+        getDevicePixelRatio: () => metrics.pixelRatio,
+        clientToCanvasLogical: (x, y) => ({ x, y }),
+        createOffscreenCanvas: () => null,
+        now: () => nowClock,
+        requestAnimationFrame: () => 1,
+        cancelAnimationFrame: () => {},
+        isHidden: () => false,
+        onVisibilityChange: () => () => {},
+      });
+      const zone = probePet.getStrokeZoneLogical();
+
+      const performClimaxStroke = () => {
+        onTouchStartCb!({ touches: [{ clientX: zone.headX, clientY: zone.spineY }] });
+        for (let pass = 0; pass < 6; pass++) {
+          const reverse = pass % 2 === 1;
+          for (let step = 0; step <= 18; step++) {
+            const t = reverse ? 1 - step / 18 : step / 18;
+            const x = zone.headX + (zone.rumpX - zone.headX) * t;
+            onTouchMoveCb!({ touches: [{ clientX: x, clientY: zone.spineY }] });
+            flushFrame(34);
+          }
+        }
+        onTouchEndCb!({ touches: [] });
+        for (let settle = 0; settle < 35; settle++) {
+          flushFrame(34);
+        }
+      };
+
+      performClimaxStroke();
+      expect(toasts).toContain('顺毛好感 1/3 · 再撸升 1 颗心');
+      expect(drawnTexts).toContain('顺毛攒心 1/3 · 喂小鱼干升满心解锁印章');
+
+      performClimaxStroke();
+      expect(toasts).toContain('顺毛好感 2/3 · 再撸升 1 颗心');
+      expect(drawnTexts).toContain('顺毛攒心 2/3 · 喂小鱼干升满心解锁印章');
+
+      performClimaxStroke();
+      expect(toasts).toContain('「大橘」顺毛超舒服！亲密爱心 +1');
+      expect(drawnTexts).toContain('顺毛逗猫解压 · 喂小鱼干升满心解锁印章');
+
+      await new Promise((r) => setTimeout(r, 0));
+      const checkSession = new GameSessionController({
+        storage: new WxStorageAdapter(wxApi),
+        policy: WECHAT_GAME_PLATFORM_POLICY,
+      });
+      await checkSession.init();
+      const heart = checkSession.getCatHeartStatus('orange_tabby');
+      expect(heart.strokeBondEarned).toBe(true);
+      expect(heart.current).toBe(1);
+      handle.stop();
+
+      const guestStore = new Map<string, string>();
+      const guestWx = createMockWxApi({
+        createCanvas: makeStubCanvas,
+        getLaunchOptionsSync: () => ({ query: { cat: 'siamese_cat' } }),
+        getStorage: ({ key, success, fail }) => {
+          if (guestStore.has(key)) success?.({ data: guestStore.get(key) });
+          else fail?.({ errMsg: 'getStorage:fail data not found' });
+        },
+        setStorage: ({ key, data, success }) => {
+          guestStore.set(key, data);
+          success?.();
+        },
+        onTouchStart: (cb) => {
+          onTouchStartCb = cb;
+        },
+        onTouchMove: (cb) => {
+          onTouchMoveCb = cb;
+        },
+        onTouchEnd: (cb) => {
+          onTouchEndCb = cb;
+        },
+      });
+      const guestHandle = await bootstrapWechatGame(guestWx);
+      flushFrame(16);
+      expect(drawnTexts).toContain('闯关领养后可顺毛攒心与喂小鱼干');
+      performClimaxStroke();
+      await new Promise((r) => setTimeout(r, 0));
+      const guestCheck = new GameSessionController({
+        storage: new WxStorageAdapter(guestWx),
+        policy: WECHAT_GAME_PLATFORM_POLICY,
+      });
+      await guestCheck.init();
+      const guestHeart = guestCheck.getCatHeartStatus('siamese_cat');
+      expect(guestHeart.strokeCount).toBe(0);
+      expect(guestHeart.strokeBondEarned).toBe(false);
+      expect(guestHeart.current).toBe(0);
+      guestHandle.stop();
+    } finally {
+      dateSpy.mockRestore();
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancelRaf;
     }
