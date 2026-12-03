@@ -21,6 +21,7 @@ import {
 } from '@goose-extract/render';
 import {
   COPY_BUTTONS,
+  COPY_COMPLIANCE,
   COPY_TITLES,
   type HideoutOverlayViewModel,
   type HudViewModel,
@@ -1101,19 +1102,24 @@ export class WxHudCanvas {
     hitRects: WxHudLayoutRect[],
     persistentRects: WxHudAreaRect[],
   ): void {
-    // R-P0-1: Pure voxel-style lower-center title & enter CTA (zero 2D emblem sticker, never blocks center 3D goose + gosling)
     const badgeW = 188;
     const badgeH = 40;
     const btnW = 136;
     const btnH = 48;
-    const gap = 10;
+    const gap = 8;
+    const stripW = Math.min(this.width - 20, 348);
+    const stripH = 26;
+    const stripY = this.height - stripH - 4;
+    const stripX = Math.floor((this.width - stripW) * 0.5);
 
     const totalH = badgeH + gap + btnH;
-    const minTopY = Math.max(Math.ceil(this.height * 0.62), Math.ceil(this.height * 0.15) + 40);
-    const badgeY = Math.min(
-      this.height - totalH - 14,
-      Math.max(minTopY, Math.floor(this.height * 0.66)),
+    const minTopY = Math.max(
+      Math.ceil(this.height * 0.62),
+      Math.ceil(this.height * 0.72) - (badgeH + gap),
+      Math.ceil(this.height * 0.15) + 40,
     );
+    const maxBadgeY = Math.max(Math.ceil(this.height * 0.15) + 20, stripY - totalH - 6);
+    const badgeY = Math.min(maxBadgeY, Math.max(minTopY, Math.floor(this.height * 0.62)));
     const badgeX = Math.floor((this.width - badgeW) * 0.5);
     const btnX = Math.floor((this.width - btnW) * 0.5);
     const btnY = badgeY + badgeH + gap;
@@ -1129,6 +1135,7 @@ export class WxHudCanvas {
     persistentRects.push(
       { x: badgeX, y: badgeY, w: badgeW, h: badgeH },
       { x: btnX, y: btnY, w: btnW, h: btnH },
+      { x: stripX, y: stripY, w: stripW, h: stripH },
     );
 
     if (ctx) {
@@ -1152,6 +1159,37 @@ export class WxHudCanvas {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(COPY_BUTTONS.enter, btnX + btnW * 0.5, btnY + btnH * 0.5);
+
+      ctx.fillStyle = 'rgba(14, 17, 21, 0.78)';
+      fillRoundRect(ctx, stripX, stripY, stripW, stripH, 4);
+      ctx.strokeStyle = 'rgba(200, 186, 152, 0.24)';
+      ctx.lineWidth = 1;
+      strokeRoundRect(ctx, stripX, stripY, stripW, stripH, 4);
+
+      const ageW = 28;
+      const ageH = 20;
+      const ageX = stripX + 4;
+      const ageY = stripY + Math.floor((stripH - ageH) * 0.5);
+      ctx.fillStyle = 'rgba(42, 108, 66, 0.94)';
+      fillRoundRect(ctx, ageX, ageY, ageW, ageH, 3);
+      ctx.strokeStyle = 'rgba(156, 228, 178, 0.72)';
+      ctx.lineWidth = 1;
+      strokeRoundRect(ctx, ageX, ageY, ageW, ageH, 3);
+      ctx.fillStyle = COLOR_TEXT_MAIN;
+      ctx.font = `bold 10px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(COPY_COMPLIANCE.ageBadge, ageX + ageW * 0.5, ageY + ageH * 0.5 + 0.5);
+
+      const noticeLeft = ageX + ageW + 5;
+      const noticeMaxW = Math.max(80, stripW - ageW - 13);
+      const noticeCenterX = noticeLeft + noticeMaxW * 0.5;
+      ctx.fillStyle = 'rgba(232, 226, 212, 0.86)';
+      ctx.font = `9.5px ${FONT_FAMILY}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(COPY_COMPLIANCE.healthNoticeLine1, noticeCenterX, stripY + 8, noticeMaxW);
+      ctx.fillText(COPY_COMPLIANCE.healthNoticeLine2, noticeCenterX, stripY + 19, noticeMaxW);
     }
   }
 

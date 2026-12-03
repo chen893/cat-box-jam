@@ -1,7 +1,10 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { MapDef, SimEvent, WorldSnapshot } from '@goose-extract/core';
 import type { OffscreenCanvasLike } from '@goose-extract/render';
-import { PROFILE_STORAGE_KEY } from '@goose-extract/session';
+import { COPY_COMPLIANCE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
 import {
   WxRuntimeMonitors,
   computeCapsuleSafeInsets,
@@ -3598,5 +3601,91 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
     const standaloneMonitors = new WxRuntimeMonitors(modernWx);
     expect(standaloneMonitors.pendingUpdate).toBe(false);
     standaloneMonitors.dispose();
+  });
+
+  it('renders 48-char health notice and 12+ badge on title cover bottom strip only and keeps single public/game.json', () => {
+    const expectedNotice =
+      '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。';
+    expect(COPY_COMPLIANCE.ageBadge).toBe('12+');
+    expect(COPY_COMPLIANCE.healthNoticeLine1 + COPY_COMPLIANCE.healthNoticeLine2).toBe(
+      expectedNotice,
+    );
+    expect(COPY_COMPLIANCE.healthNoticeFull).toBe(expectedNotice);
+
+    for (const vp of [
+      { width: 844, height: 390 },
+      { width: 667, height: 375 },
+    ]) {
+      const harness = createMockWxApi(vp);
+      const runtime = createWechatGameRuntime(harness.wxApi, {
+        headless: true,
+        initialSeed: 20260418,
+      });
+
+      const titleLayout = runtime.getLastHudLayout();
+      expect(titleLayout.hudAreaRatio).toBeLessThanOrEqual(0.12);
+      expect(harness.textDraws.filter((t) => t.y < titleLayout.height * 0.15)).toEqual([]);
+
+      const ageDraw = harness.textDraws.find((t) => t.text === '12+');
+      const line1Draw = harness.textDraws.find((t) => t.text === COPY_COMPLIANCE.healthNoticeLine1);
+      const line2Draw = harness.textDraws.find((t) => t.text === COPY_COMPLIANCE.healthNoticeLine2);
+      expect(ageDraw).toBeDefined();
+      expect(line1Draw).toBeDefined();
+      expect(line2Draw).toBeDefined();
+      expect(ageDraw!.y).toBeGreaterThanOrEqual(titleLayout.height * 0.85);
+      expect(line1Draw!.y).toBeGreaterThanOrEqual(titleLayout.height * 0.85);
+      expect(line2Draw!.y).toBeGreaterThanOrEqual(titleLayout.height * 0.85);
+
+      const enterBtn = titleLayout.hitRects.find((r) => r.id === 'btn-enter-title')!;
+      harness.textDraws.length = 0;
+      harness.emitTouchStart(enterBtn.x + enterBtn.w * 0.5, enterBtn.y + enterBtn.h * 0.5, 1);
+
+      expect(runtime.session.getHudViewModel().titleCoverVisible).toBe(false);
+      expect(harness.textDraws.some((t) => t.text === '12+')).toBe(false);
+      expect(
+        harness.textDraws.some(
+          (t) =>
+            t.text === COPY_COMPLIANCE.healthNoticeLine1 ||
+            t.text === COPY_COMPLIANCE.healthNoticeLine2,
+        ),
+      ).toBe(false);
+
+      runtime.session.deployRaid();
+      harness.textDraws.length = 0;
+      runtime.stepFrame(0.016);
+      expect(runtime.getLastHudLayout().hudAreaRatio).toBeLessThanOrEqual(0.12);
+      expect(harness.textDraws.some((t) => t.text === '12+')).toBe(false);
+      expect(
+        harness.textDraws.some(
+          (t) =>
+            t.text === COPY_COMPLIANCE.healthNoticeLine1 ||
+            t.text === COPY_COMPLIANCE.healthNoticeLine2,
+        ),
+      ).toBe(false);
+
+      runtime.dispose();
+    }
+
+    const gameRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+    const h5Html = readFileSync(resolve(gameRoot, 'apps/h5/index.html'), 'utf8');
+    const h5HudSrc = readFileSync(resolve(gameRoot, 'apps/h5/src/ui/hud-view.ts'), 'utf8');
+    expect(h5Html).toContain('id="title-age-badge"');
+    expect(h5Html).toContain('id="title-health-line1"');
+    expect(h5Html).toContain('id="title-health-line2"');
+    expect(h5HudSrc).toContain('COPY_COMPLIANCE.ageBadge');
+    expect(h5HudSrc).toContain('COPY_COMPLIANCE.healthNoticeLine1');
+    expect(h5HudSrc).toContain('COPY_COMPLIANCE.healthNoticeLine2');
+
+    expect(existsSync(resolve(gameRoot, 'apps/wechat-game/game.json'))).toBe(false);
+    const publicGameJsonPath = resolve(gameRoot, 'apps/wechat-game/public/game.json');
+    expect(existsSync(publicGameJsonPath)).toBe(true);
+    const publicGameJson = JSON.parse(readFileSync(publicGameJsonPath, 'utf8')) as {
+      deviceOrientation?: string;
+    };
+    expect(publicGameJson.deviceOrientation).toBe('landscape');
+    const projectConfig = JSON.parse(
+      readFileSync(resolve(gameRoot, 'apps/wechat-game/project.config.json'), 'utf8'),
+    ) as { miniprogramRoot?: string };
+    expect(projectConfig.miniprogramRoot).toBe('../../dist/wechat/');
   });
 });

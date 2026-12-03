@@ -1,6 +1,7 @@
 import type { ArmorTier, HideoutStationKind, ItemKind, WeaponId } from '@goose-extract/core';
 import {
   COPY_BUTTONS,
+  COPY_COMPLIANCE,
   COPY_TITLES,
   type HideoutOverlayKind,
   type HudViewModel,
@@ -73,6 +74,9 @@ export interface HudViewElements {
   readonly titleCover: HTMLElement;
   readonly titleText: HTMLElement;
   readonly btnEnterGame: HTMLButtonElement;
+  readonly titleAgeBadge: HTMLElement;
+  readonly titleHealthLine1: HTMLElement;
+  readonly titleHealthLine2: HTMLElement;
   readonly rotateHintText: HTMLElement;
   readonly interactPromptBtn: HTMLButtonElement;
   readonly interactLabel: HTMLElement;
@@ -174,6 +178,9 @@ export function queryHudElements(): HudViewElements {
     titleCover: getEl<HTMLElement>('title-cover'),
     titleText: getEl<HTMLElement>('title-text'),
     btnEnterGame: getEl<HTMLButtonElement>('btn-enter-game'),
+    titleAgeBadge: getEl<HTMLElement>('title-age-badge'),
+    titleHealthLine1: getEl<HTMLElement>('title-health-line1'),
+    titleHealthLine2: getEl<HTMLElement>('title-health-line2'),
     rotateHintText: getEl<HTMLElement>('rotate-hint-text'),
     interactPromptBtn: getEl<HTMLButtonElement>('interact-prompt'),
     interactLabel: getEl<HTMLElement>('interact-label'),
@@ -280,6 +287,9 @@ export class HudView {
     // Populate copy from single cross-platform copy-table (keep tactile SVGs intact on touch buttons)
     this.el.titleText.textContent = COPY_TITLES.gameTitle;
     this.el.btnEnterGame.textContent = COPY_BUTTONS.enter;
+    this.el.titleAgeBadge.textContent = COPY_COMPLIANCE.ageBadge;
+    this.el.titleHealthLine1.textContent = COPY_COMPLIANCE.healthNoticeLine1;
+    this.el.titleHealthLine2.textContent = COPY_COMPLIANCE.healthNoticeLine2;
     this.el.rotateHintText.textContent = COPY_TITLES.rotateHint;
     this.el.stickAimCancel.textContent = COPY_BUTTONS.cancel;
     this.el.btnTouchRoll.setAttribute('aria-label', COPY_BUTTONS.roll);
