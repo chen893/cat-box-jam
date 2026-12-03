@@ -25,6 +25,11 @@ export interface TouchAimGuideState {
   readonly lockedEnemyId: string | null;
 }
 
+interface StickOwner {
+  readonly source: 'touch' | 'pointer';
+  readonly id: number;
+}
+
 export interface InputControllerElements {
   readonly root: HTMLElement;
   readonly canvasHost: HTMLElement;
@@ -132,17 +137,19 @@ export class InputController {
   private pendingRoll = false;
   private pendingReload = false;
 
-  // Left half-screen floating move joystick (strict touch.identifier / pointerId isolation)
-  private movePointerId: number | null = null;
-  private moveTouchSource: 'touch' | 'pointer' | null = null;
+  private moveOwner: StickOwner | null = null;
+  private moveStartX = 0;
+  private moveStartY = 0;
+  private movePointerDragged = false;
   private moveOriginX = 0;
   private moveOriginY = 0;
   private moveStickX = 0;
   private moveStickZ = 0;
 
-  // Right half-screen floating aim/fire joystick (strict touch.identifier / pointerId isolation)
-  private aimPointerId: number | null = null;
-  private aimTouchSource: 'touch' | 'pointer' | null = null;
+  private aimOwner: StickOwner | null = null;
+  private aimStartX = 0;
+  private aimStartY = 0;
+  private aimPointerDragged = false;
   private aimOriginX = 0;
   private aimOriginY = 0;
   private aimDownTimeMs = 0;
@@ -159,8 +166,8 @@ export class InputController {
   private aimStickFiring = false;
   private lockedEnemyId: string | null = null;
 
-  // Timestamp of last native TouchEvent to deduplicate synthetic follow-up PointerEvents on real phones
   private lastNativeTouchMs = -10000;
+  private lastPointerOverlayCloseMs = -10000;
 
   private aimWorldX = 6;
   private aimWorldZ = 0;
@@ -251,7 +258,7 @@ export class InputController {
     ) {
       return null;
     }
-    if (this.aimPointerId === null) {
+    if (this.aimOwner === null) {
       return null;
     }
     return {
@@ -275,10 +282,10 @@ export class InputController {
 
     this.el.touchLayer.hidden = blocked;
     if (blocked) {
-      if (this.movePointerId !== null) {
+      if (this.moveOwner !== null) {
         this.resetMoveStick();
       }
-      if (this.aimPointerId !== null) {
+      if (this.aimOwner !== null) {
         this.resetAimStick(true);
       }
     }
@@ -327,7 +334,7 @@ export class InputController {
     const p = snap.player;
 
     if (this.touchMode) {
-      if (this.aimPointerId !== null) {
+      if (this.aimOwner !== null) {
         this.refreshActiveAimState(snap);
       } else {
         this.lockedEnemyId = null;
@@ -640,7 +647,11 @@ export class InputController {
     clientY: number,
     source: 'touch' | 'pointer',
   ): void {
-    if (this.movePointerId !== null) {
+    if (this.moveOwner !== null) {
+      if (source === 'touch' && this.moveOwner.source === 'pointer' && !this.movePointerDragged) {
+        this.moveOwner = { source: 'touch', id: touchId };
+        this.updateMoveStick(clientX, clientY);
+      }
       return;
     }
     if (
@@ -654,8 +665,10 @@ export class InputController {
       this.hooks.onCloseOverlay();
     }
 
-    this.movePointerId = touchId;
-    this.moveTouchSource = source;
+    this.moveOwner = { source, id: touchId };
+    this.moveStartX = clientX;
+    this.moveStartY = clientY;
+    this.movePointerDragged = false;
 
     const vw = Math.max(200, window.innerWidth);
     const vh = Math.max(200, window.innerHeight);
@@ -697,8 +710,8 @@ export class InputController {
   }
 
   private resetMoveStick(): void {
-    this.movePointerId = null;
-    this.moveTouchSource = null;
+    this.moveOwner = null;
+    this.movePointerDragged = false;
     this.moveStickX = 0;
     this.moveStickZ = 0;
     this.el.stickMoveKnob.style.transform = 'translate3d(0, 0, 0)';
@@ -773,7 +786,12 @@ export class InputController {
     source: 'touch' | 'pointer',
     fromStickEl = false,
   ): void {
-    if (this.aimPointerId !== null) {
+    if (this.aimOwner !== null) {
+      if (source === 'touch' && this.aimOwner.source === 'pointer' && !this.aimPointerDragged) {
+        this.aimOwner = { source: 'touch', id: touchId };
+        this.aimDownTimeMs = performance.now();
+        this.updateAimStick(clientX, clientY);
+      }
       return;
     }
     if (
@@ -785,14 +803,19 @@ export class InputController {
     }
     if (this.hooks.isOverlayOpen()) {
       this.hooks.onCloseOverlay();
+      if (source === 'pointer') {
+        this.lastPointerOverlayCloseMs = performance.now();
+      }
       return;
     }
     if (!fromStickEl && this.isPointInsideActionButton(clientX, clientY, 6)) {
       return;
     }
 
-    this.aimPointerId = touchId;
-    this.aimTouchSource = source;
+    this.aimOwner = { source, id: touchId };
+    this.aimStartX = clientX;
+    this.aimStartY = clientY;
+    this.aimPointerDragged = false;
     this.aimDownTimeMs = performance.now();
     this.aimPullRatio = 0;
     this.aimDragged = false;
@@ -908,8 +931,8 @@ export class InputController {
     if (forceCancelTap || !isWeaponReady(this.hooks.getSnapshot())) {
       this.pendingTapFire = false;
     }
-    this.aimPointerId = null;
-    this.aimTouchSource = null;
+    this.aimOwner = null;
+    this.aimPointerDragged = false;
     this.aimPullRatio = 0;
     this.aimStickFiring = false;
     this.aimDragged = false;
@@ -979,7 +1002,7 @@ export class InputController {
         this.startFloatingMoveStick(t.identifier, t.clientX, t.clientY, 'touch');
       } else if (this.hooks.isOverlayOpen()) {
         this.hooks.onCloseOverlay();
-      } else {
+      } else if (performance.now() - this.lastPointerOverlayCloseMs >= 80) {
         this.startFloatingAimStick(t.identifier, t.clientX, t.clientY, 'touch');
       }
     }
@@ -1017,10 +1040,10 @@ export class InputController {
 
     for (let i = 0; i < e.changedTouches.length; i += 1) {
       const t = e.changedTouches[i]!;
-      if (this.moveTouchSource === 'touch' && t.identifier === this.movePointerId) {
+      if (this.moveOwner?.source === 'touch' && t.identifier === this.moveOwner.id) {
         this.updateMoveStick(t.clientX, t.clientY);
         handledStick = true;
-      } else if (this.aimTouchSource === 'touch' && t.identifier === this.aimPointerId) {
+      } else if (this.aimOwner?.source === 'touch' && t.identifier === this.aimOwner.id) {
         this.updateAimStick(t.clientX, t.clientY);
         handledStick = true;
       }
@@ -1036,19 +1059,18 @@ export class InputController {
 
     for (let i = 0; i < e.changedTouches.length; i += 1) {
       const t = e.changedTouches[i]!;
-      if (this.moveTouchSource === 'touch' && t.identifier === this.movePointerId) {
+      if (this.moveOwner?.source === 'touch' && t.identifier === this.moveOwner.id) {
         this.resetMoveStick();
-      } else if (this.aimTouchSource === 'touch' && t.identifier === this.aimPointerId) {
+      } else if (this.aimOwner?.source === 'touch' && t.identifier === this.aimOwner.id) {
         this.finishAimStickTapOrRelease();
       }
     }
 
-    // Only clear remaining sticks when literally zero touches remain on screen
     if (e.touches.length === 0) {
-      if (this.movePointerId !== null) {
+      if (this.moveOwner !== null) {
         this.resetMoveStick();
       }
-      if (this.aimPointerId !== null) {
+      if (this.aimOwner !== null) {
         this.finishAimStickTapOrRelease();
       }
     }
@@ -1059,26 +1081,22 @@ export class InputController {
 
     for (let i = 0; i < e.changedTouches.length; i += 1) {
       const t = e.changedTouches[i]!;
-      if (this.moveTouchSource === 'touch' && t.identifier === this.movePointerId) {
+      if (this.moveOwner?.source === 'touch' && t.identifier === this.moveOwner.id) {
         this.resetMoveStick();
-      } else if (this.aimTouchSource === 'touch' && t.identifier === this.aimPointerId) {
+      } else if (this.aimOwner?.source === 'touch' && t.identifier === this.aimOwner.id) {
         this.resetAimStick(true);
       }
     }
 
     if (e.touches.length === 0) {
-      if (this.movePointerId !== null) {
+      if (this.moveOwner !== null) {
         this.resetMoveStick();
       }
-      if (this.aimPointerId !== null) {
+      if (this.aimOwner !== null) {
         this.resetAimStick(true);
       }
     }
   };
-
-  // =========================================================================
-  // Mouse + Synthetic PointerEvent Fallback (strict pointerId isolation)
-  // =========================================================================
 
   private readonly handleCanvasPointerDown = (e: PointerEvent): void => {
     this.hooks.onFirstUserGesture();
@@ -1099,6 +1117,7 @@ export class InputController {
         e.preventDefault();
         if (this.hooks.isOverlayOpen()) {
           this.hooks.onCloseOverlay();
+          this.lastPointerOverlayCloseMs = performance.now();
         } else {
           this.startFloatingAimStick(e.pointerId, e.clientX, e.clientY, 'pointer');
         }
@@ -1193,17 +1212,28 @@ export class InputController {
 
   private readonly handleWindowPointerMove = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') {
-      if (this.isRecentNativeTouch()) {
+      const ownsMove = this.moveOwner?.source === 'pointer' && e.pointerId === this.moveOwner.id;
+      const ownsAim = this.aimOwner?.source === 'pointer' && e.pointerId === this.aimOwner.id;
+      if (!ownsMove && !ownsAim) {
+        if (!this.isRecentNativeTouch() && !this.touchMode) {
+          this.setTouchMode(true);
+        }
         return;
       }
       if (!this.touchMode) {
         this.setTouchMode(true);
       }
-      if (this.moveTouchSource === 'pointer' && e.pointerId === this.movePointerId) {
+      if (ownsMove) {
         e.preventDefault();
+        if (Math.hypot(e.clientX - this.moveStartX, e.clientY - this.moveStartY) > 6) {
+          this.movePointerDragged = true;
+        }
         this.updateMoveStick(e.clientX, e.clientY);
-      } else if (this.aimTouchSource === 'pointer' && e.pointerId === this.aimPointerId) {
+      } else if (ownsAim) {
         e.preventDefault();
+        if (Math.hypot(e.clientX - this.aimStartX, e.clientY - this.aimStartY) > 6) {
+          this.aimPointerDragged = true;
+        }
         this.updateAimStick(e.clientX, e.clientY);
       }
       return;
@@ -1221,10 +1251,9 @@ export class InputController {
 
   private readonly handleWindowPointerUp = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') {
-      // Strictly match pointerId only — NEVER kill another active finger!
-      if (this.moveTouchSource === 'pointer' && e.pointerId === this.movePointerId) {
+      if (this.moveOwner?.source === 'pointer' && e.pointerId === this.moveOwner.id) {
         this.resetMoveStick();
-      } else if (this.aimTouchSource === 'pointer' && e.pointerId === this.aimPointerId) {
+      } else if (this.aimOwner?.source === 'pointer' && e.pointerId === this.aimOwner.id) {
         this.finishAimStickTapOrRelease();
       }
       return;
@@ -1262,10 +1291,9 @@ export class InputController {
 
   private readonly handleWindowPointerCancel = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') {
-      // Strictly match pointerId only — NEVER kill another active finger!
-      if (this.moveTouchSource === 'pointer' && e.pointerId === this.movePointerId) {
+      if (this.moveOwner?.source === 'pointer' && e.pointerId === this.moveOwner.id) {
         this.resetMoveStick();
-      } else if (this.aimTouchSource === 'pointer' && e.pointerId === this.aimPointerId) {
+      } else if (this.aimOwner?.source === 'pointer' && e.pointerId === this.aimOwner.id) {
         this.resetAimStick(true);
       }
       return;
