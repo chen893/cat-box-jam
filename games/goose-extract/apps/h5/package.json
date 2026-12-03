@@ -1,0 +1,12 @@
+{
+  "name": "@goose-extract/h5",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@goose-extract/audio": "workspace:*",
+    "@goose-extract/core": "workspace:*",
+    "@goose-extract/render": "workspace:*",
+    "@goose-extract/session": "workspace:*"
+  }
+}

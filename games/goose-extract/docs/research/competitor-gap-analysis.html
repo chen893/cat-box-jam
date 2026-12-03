@@ -1,0 +1,1302 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《暴躁大鹅摸金》竞品完整体验深度调研与实机差距对比报告</title>
+  <style>
+    :root {
+      --bg: #f8f6f1;
+      --surface: #ffffff;
+      --surface-soft: #f2efe8;
+      --ink: #1b222a;
+      --ink-muted: #55606e;
+      --border: #e3ded3;
+      --accent: #c96f1e;
+      --accent-soft: #fdf2e6;
+      --good: #1f7a4f;
+      --good-bg: #eaf6f0;
+      --gap: #b9382c;
+      --gap-bg: #fceeed;
+      --info: #255d8f;
+      --info-bg: #edf4fb;
+      --radius: 12px;
+      --shadow: 0 2px 10px rgba(27, 34, 42, 0.05);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sticky Header Nav */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(248, 246, 241, 0.92);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 800;
+      font-size: 15px;
+      letter-spacing: 0.02em;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #f2d3b1;
+    }
+    .nav-links {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      text-decoration: none;
+      color: var(--ink-muted);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 8px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-links a:hover {
+      background: var(--surface);
+      color: var(--accent);
+    }
+
+    /* Main Container */
+    .container {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 28px 24px 80px;
+    }
+
+    /* Hero */
+    .hero {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px 36px;
+      box-shadow: var(--shadow);
+      margin-bottom: 32px;
+    }
+    .hero-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+    .hero h1 {
+      margin: 0 0 12px;
+      font-size: 30px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+    .hero-meta {
+      font-size: 13px;
+      color: var(--ink-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 22px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    /* Summary Grid */
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .summary-card {
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+    }
+    .summary-card.good { background: var(--good-bg); border-color: #c3e6d3; }
+    .summary-card.gap { background: var(--gap-bg); border-color: #f0c9c5; }
+    .summary-card.info { background: var(--info-bg); border-color: #c9dff3; }
+    .summary-card h3 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .summary-card.good h3 { color: var(--good); }
+    .summary-card.gap h3 { color: var(--gap); }
+    .summary-card.info h3 { color: var(--info); }
+    .summary-card p, .summary-card ul {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+    .summary-card ul { padding-left: 18px; }
+    .summary-card li { margin-bottom: 4px; }
+
+    /* Top 5 Gaps Strip */
+    .top5-grid {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 12px;
+      margin-top: 18px;
+    }
+    .top5-item {
+      background: var(--surface);
+      border: 1px solid #ecc6c2;
+      border-top: 3px solid var(--gap);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .top5-num {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--gap);
+      margin-bottom: 4px;
+    }
+    .top5-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      line-height: 1.35;
+    }
+    .top5-desc {
+      font-size: 12px;
+      color: var(--ink-muted);
+      line-height: 1.45;
+    }
+
+    /* Section Headers */
+    .section {
+      margin-top: 44px;
+      scroll-margin-top: 72px;
+    }
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+      border-bottom: 2px solid var(--ink);
+      padding-bottom: 10px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: -0.01em;
+    }
+    .section-sub {
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    /* 7 Systems Overview Grid */
+    .sys-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 18px;
+    }
+    .sys-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .sys-card.full { grid-column: 1 / -1; }
+    .sys-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 800;
+      margin: 0;
+    }
+    .sys-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--ink);
+      color: #fff;
+    }
+    .sys-body {
+      font-size: 13.5px;
+      color: #2d3744;
+    }
+    .sys-body ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+    }
+    .sys-body li { margin-bottom: 5px; }
+
+    /* Side-by-Side Comparison Cards */
+    .compare-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+      margin-bottom: 24px;
+    }
+    .compare-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .compare-header h3 {
+      margin: 0;
+      font-size: 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .dim-pill {
+      font-size: 12px;
+      font-weight: 800;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+    }
+    .severity-tag {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 8px;
+    }
+    .sev-high { background: var(--gap-bg); color: var(--gap); border: 1px solid #f0c9c5; }
+    .sev-mid { background: var(--accent-soft); color: var(--accent); border: 1px solid #f2d3b1; }
+    .sev-lead { background: var(--good-bg); color: var(--good); border: 1px solid #c3e6d3; }
+
+    .shot-pair {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .shot-triple {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .shot-box {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #14181e;
+      display: flex;
+      flex-direction: column;
+    }
+    .shot-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+      color: var(--ink);
+    }
+    .shot-label.comp { background: #edf3f9; color: #1b4b76; }
+    .shot-label.ours { background: #fdf3e7; color: #9a5111; }
+    .shot-img-wrap {
+      position: relative;
+      background: #10141a;
+      aspect-ratio: 16 / 9;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+    .shot-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.2s ease;
+    }
+    .shot-img-wrap:hover img { transform: scale(1.02); }
+    .zoom-hint {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      font-size: 11px;
+      background: rgba(16, 20, 26, 0.72);
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 6px;
+      pointer-events: none;
+    }
+    .shot-cap {
+      padding: 9px 12px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      line-height: 1.5;
+    }
+
+    .verdict-row {
+      display: grid;
+      grid-template-columns: 1fr 1.6fr;
+      gap: 14px;
+      margin-top: 4px;
+    }
+    .verdict-box {
+      border-radius: 10px;
+      padding: 14px 16px;
+      font-size: 13.5px;
+    }
+    .verdict-box.good {
+      background: var(--good-bg);
+      border: 1px solid #c3e6d3;
+    }
+    .verdict-box.gap {
+      background: var(--gap-bg);
+      border: 1px solid #f0c9c5;
+    }
+    .verdict-box h4 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+    }
+    .verdict-box.good h4 { color: var(--good); }
+    .verdict-box.gap h4 { color: var(--gap); }
+    .verdict-box ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+    .verdict-box li { margin-bottom: 5px; }
+
+    /* Tables */
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      padding: 13px 16px;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      background: var(--surface-soft);
+      font-weight: 800;
+      font-size: 13px;
+      color: var(--ink);
+    }
+    tr:last-child td { border-bottom: none; }
+    .col-do { background: rgba(31, 122, 79, 0.04); }
+    .col-dont { background: rgba(185, 56, 44, 0.04); }
+
+    /* Roadmap Cards */
+    .roadmap-group {
+      margin-bottom: 22px;
+    }
+    .roadmap-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      font-weight: 800;
+      padding: 6px 14px;
+      border-radius: 10px;
+      margin-bottom: 12px;
+    }
+    .p0-label { background: var(--gap); color: #fff; }
+    .p1-label { background: var(--accent); color: #fff; }
+    .p2-label { background: var(--info); color: #fff; }
+
+    .rm-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 14px;
+    }
+    .rm-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+    .rm-card h4 {
+      margin: 0 0 6px;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .rm-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-soft);
+      color: var(--ink);
+      border: 1px solid var(--border);
+    }
+    .rm-detail {
+      font-size: 13px;
+      color: #2d3744;
+      margin: 0 0 8px;
+    }
+    .rm-roi {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--good);
+      background: var(--good-bg);
+      padding: 6px 10px;
+      border-radius: 8px;
+    }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 200;
+      background: rgba(12, 16, 22, 0.9);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      padding: 24px;
+    }
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 82vh;
+      border-radius: 10px;
+      box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .lightbox-cap {
+      color: #e6ebf2;
+      font-size: 14px;
+      margin-top: 12px;
+      max-width: 80vw;
+      text-align: center;
+    }
+    .lightbox-close {
+      position: fixed;
+      top: 18px;
+      right: 24px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 8px;
+      padding: 6px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .lightbox-close:hover { background: rgba(255, 255, 255, 0.26); }
+
+    footer {
+      margin-top: 48px;
+      padding-top: 18px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    @media (max-width: 1024px) {
+      .summary-grid, .sys-grid, .shot-pair, .shot-triple, .verdict-row, .rm-grid {
+        grid-template-columns: 1fr;
+      }
+      .top5-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 640px) {
+      .top5-grid { grid-template-columns: 1fr; }
+      .hero { padding: 20px; }
+      .hero h1 { font-size: 22px; }
+    }
+    @media print {
+      .topbar, .zoom-hint, .lightbox { display: none !important; }
+      body { background: #ffffff; font-size: 10px; line-height: 1.38; }
+      .container { max-width: 100%; padding: 0; }
+      .hero { box-shadow: none; padding: 14px 18px; margin-bottom: 10px; break-inside: avoid; }
+      .hero h1 { font-size: 19px; }
+      .summary-grid { display: grid !important; grid-template-columns: repeat(3, 1fr) !important; gap: 8px; }
+      .compare-card { box-shadow: none; margin-bottom: 10px; break-inside: auto; page-break-inside: auto; }
+      .compare-header { padding: 8px 12px; break-after: avoid; page-break-after: avoid; }
+      .shot-pair { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px; padding: 8px 12px; break-inside: avoid; page-break-inside: avoid; }
+      .shot-cap { padding: 5px 7px; font-size: 9.5px; }
+      .verdict-row { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 8px; padding: 6px 12px 10px; break-inside: avoid; page-break-inside: avoid; }
+      .verdict-box { padding: 7px 9px; }
+      .table-wrap { box-shadow: none; break-inside: auto; }
+      tr { break-inside: avoid; page-break-inside: avoid; }
+      .section { margin-bottom: 12px; }
+      .shot-img-wrap img { max-height: 150px; object-fit: cover; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span>《暴躁大鹅摸金》竞品体验与差距调研</span>
+        <span class="brand-tag">实机双图横屏对照版</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#summary">核心结论</a>
+        <a href="#panorama">竞品 7 大系统</a>
+        <a href="#comparison">竞品 vs 我方实机对比</a>
+        <a href="#boundaries">补齐 vs 克制红线</a>
+        <a href="#roadmap">P0-P2 路线图</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- HERO & SUMMARY -->
+    <section id="summary" class="hero">
+      <div class="hero-kicker">Competitor Experience &amp; Gap Analysis · 2026-12-03</div>
+      <h1>竞品完整体验深度调研 × 《暴躁大鹅摸金》逐维度差距对比</h1>
+      <div class="hero-meta">
+        <span><strong>对标竞品：</strong>《逃离鸭科夫》（Steam PVE 搜打撤爆款）·《ZERO Sievert》·《荒野乱斗》/《元气骑士》/《修狗地铁逃生》</span>
+        <span><strong>我方评估基线：</strong>最新 V3 迭代（原生多指双摇杆 + 4 张主题大地图 · 60 FPS · 双包 &lt; 0.80 MB · 实机取证自 <code>mobile_v3_screenshots/</code> 与 <code>iter2_screenshots/</code>）</span>
+        <span><strong>提示：</strong>点击任意截图可全屏放大核验细节</span>
+      </div>
+
+      <div class="summary-grid">
+        <div class="summary-card info">
+          <h3>🔥 竞品为什么让人上头？</h3>
+          <p>它们卖的不是“一局俯视角射击”，而是<strong>“明确目标出门 → 立体大地图探索 → 摸大金锁进保险箱 → 干翻命名 Boss / 顶着夜袭风暴撤离 → 回家找商人买卖、起高甲改枪、解锁新图”</strong>的滚雪球正反馈；移动端标杆再用<strong>浮动双摇杆 + 地面预瞄线 + 单点自瞄快射</strong>彻底消除操控阻力。</p>
+        </div>
+        <div class="summary-card good">
+          <h3>✅ 我方已经做对了什么？</h3>
+          <ul>
+            <li><strong>视觉品味与零 AI 味减噪</strong>：3D 像素微缩暖黄昏箱庭、顶部 15% 零文字、零广告误触。</li>
+            <li><strong>无黑屏透视翻箱 + 紧凑 4 点位小院</strong>：中央 52.8% 实景裸露、5 步可达全设施、绝不跑腿坐牢。</li>
+            <li><strong>公平生态与轻量跨端</strong>：双阵营真实感知交火、声波纹预警零偷袭、微信首包仅 0.69 MB。</li>
+          </ul>
+        </div>
+        <div class="summary-card gap">
+          <h3>⚠️ 最核心的真实定性</h3>
+          <p>当前版本是<strong>审美与工程完成度极高的“10 分钟精品底座”</strong>，但一旦玩家连续玩超过 3 局，就会因为<strong>成长线见底、无花钱出口、无保险箱/护甲博弈、地图偏小缺导引、无 Boss 与天黑高潮</strong>而迅速失去再开下一局的动力。</p>
+        </div>
+      </div>
+
+      <div class="top5-grid">
+        <div class="top5-item">
+          <div class="top5-num">核心缺口 01</div>
+          <div class="top5-title">成长 10 分钟见底，有钱无处花</div>
+          <div class="top5-desc">仅 2 把枪、2 项升级、2 条一次性短目标、无商人购买循环，3 把即毕业。</div>
+        </div>
+        <div class="top5-item">
+          <div class="top5-num">核心缺口 02</div>
+          <div class="top5-title">地图偏小同质，局内缺导引</div>
+          <div class="top5-desc">双图共享水泥墙与橙纸箱；无小地图/边缘罗盘箭，新手摸黑找箱与撤离点。</div>
+        </div>
+        <div class="top5-item">
+          <div class="top5-num">核心缺口 03</div>
+          <div class="top5-title">缺保险箱/护甲/雷/轻改枪</div>
+          <div class="top5-desc">摸到金物无法锁进安全箱保底，头盔纯装饰无减伤，缺投掷物与改枪深度。</div>
+        </div>
+        <div class="top5-item">
+          <div class="top5-num">核心缺口 04</div>
+          <div class="top5-title">局内缺 Boss 与天黑高潮</div>
+          <div class="top5-desc">无强压迫命名 Boss 爆金包，未落地 2.5 分钟转深蓝夜袭，撤离结算偏平淡。</div>
+        </div>
+        <div class="top5-item">
+          <div class="top5-num">核心缺口 05</div>
+          <div class="top5-title">双摇杆缺预瞄线与双态手感</div>
+          <div class="top5-desc">缺地面弹道/扇形预瞄引导线、缺单点自瞄快射与拉回取消、缺爆头飘字。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PART 2: COMPETITOR PANORAMA -->
+    <section id="panorama" class="section">
+      <div class="section-head">
+        <h2>一、竞品完整体验与 7 大核心系统全景拆解</h2>
+        <span class="section-sub">《逃离鸭科夫》×《ZERO Sievert》× 移动端横屏双摇杆与微信搜打撤标杆</span>
+      </div>
+
+      <div class="sys-grid">
+        <div class="sys-card">
+          <h3 class="sys-title"><span class="sys-badge">01</span> 操控与战斗手感</h3>
+          <div class="sys-body">
+            <ul>
+              <li><strong>《荒野乱斗》/《元气骑士》</strong>：左右全区浮动摇杆（落指即圆心）+ <strong>地面直观预瞄引导线</strong>（一眼看清射程与散射角）+ <strong>轻点自动锁敌快射 / 拖拽精瞄 / 拉回中心取消射击</strong>，多指并发零冲突。</li>
+              <li><strong>《逃离鸭科夫》</strong>：俯视角 2D 精准瞄准爆头 + 连射扩圈压枪 + 清晰伤害飘字（<code>8.6</code>），让俯视角也有极强射击精通空间。</li>
+            </ul>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label comp"><span>《荒野乱斗》移动端横屏双摇杆标杆</span><span>App Store 官方实机</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/brawlstars-mobile-combat.jpg" alt="荒野乱斗移动端战斗实机" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">掩体草丛清晰分区，脚下绿/红敌我光环与头顶血条 0.2 秒可读，右侧主攻+大招双摇杆手感极顺。</div>
+          </div>
+        </div>
+
+        <div class="sys-card">
+          <h3 class="sys-title"><span class="sys-badge">02</span> 地图规模、地标纵深与探索导引</h3>
+          <div class="sys-body">
+            <ul>
+              <li><strong>《逃离鸭科夫》5 张递进大地图</strong>：<code>零号区 → 仓库区 → 农场镇 → J-Lab 实验室 → 风暴区</code>，区域间通过炸墙/滑索/门卡连通，配备地图 Tab 与右下角实时距离标（<code>08 M</code>）。</li>
+              <li><strong>《ZERO Sievert》</strong>：5 大程序生成生态区（森林/营地/商场/沼泽/扎科夫），火车点进出 + 战术网格地图导引。</li>
+            </ul>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label comp"><span>《逃离鸭科夫》多层次山地/吊桥/木码头大地图</span><span>Steam 官方实机</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-map-wilderness-verticality.jpg" alt="逃离鸭科夫多层次地形" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">石阶高差、木吊桥、渔港木码头与围墙院落形成强烈空间锚点，玩家靠地标即可规划路线。</div>
+          </div>
+        </div>
+
+        <div class="sys-card">
+          <h3 class="sys-title"><span class="sys-badge">03</span> 战利品、安全箱、护甲分层与改枪</h3>
+          <div class="sys-body">
+            <ul>
+              <li><strong>完整纸娃娃装备 + 宠物安全箱</strong>：《鸭科夫》提供双主武器 + 近战 + 头盔 + 1~4 级防弹衣 + 图腾 + <strong>宠物随行保险箱槽</strong>，局内摸到显卡/神秘钥匙立刻锁进保险箱稳赚不赔。</li>
+              <li><strong>武器改装与投掷物</strong>：《鸭科夫》与《ZERO Sievert》均支持瞄具/枪口/握把/弹匣改装，辅以毒气弹/电击雷/手雷破局；《修狗地铁逃生》更是把“爆大金 → 塞保险箱”提纯为第一多巴胺来源。</li>
+            </ul>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label comp"><span>《逃离鸭科夫》完整装备槽 + 宠物安全箱 + 投掷物/大金</span><span>Steam 官方实机</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-equipment-pet-safebox.jpg" alt="逃离鸭科夫装备与宠物安全箱" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">双主武器/4级甲/图腾 + 中间宠物 2 格安全箱 + 毒气/电击雷/大金；顶部直切背包/属性/任务/地图/钥匙。</div>
+          </div>
+        </div>
+
+        <div class="sys-card">
+          <h3 class="sys-title"><span class="sys-badge">04</span> 局内生态、Boss 遭遇战与动态压迫</h3>
+          <div class="sys-body">
+            <ul>
+              <li><strong>多阵营混战劝架</strong>：敌对 AI 彼此自动交火，玩家可隔墙听枪声“渔翁得利舔双份包”。</li>
+              <li><strong>命名 Boss + 昼夜风暴压迫</strong>：矮鸭、劳登、急速团长、路障、拉扎尔等 Boss 必掉门卡与重装；<code>Storm: Phase I</code> 风暴/夜袭前期逼着新手抓紧撤离，后期全装大佬主动留夜反杀刷神装。</li>
+            </ul>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label comp"><span>《逃离鸭科夫》风暴夜袭 Boss 激战 + 飘字伤害</span><span>Steam 官方实机</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-boss-storm-combat.jpg" alt="逃离鸭科夫风暴Boss战" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">风暴变色氛围 + 紫色异怪弹道 + <code>8.6</code> 飘字 + 右下 <code>08 M</code> 距离标，战斗张力拉满。</div>
+          </div>
+        </div>
+
+        <div class="sys-card full">
+          <h3 class="sys-title"><span class="sys-badge">05~07</span> 藏身处商人任务、视听爽点与商业化正反镜鉴</h3>
+          <div class="sys-body">
+            <ul>
+              <li><strong>藏身处 &amp; 商人/任务驱动</strong>：《鸭科夫》把仓库、枪桌、蓝图研究站、健身房、靶场及多位 NPC 商人实体化放进 3D 地堡，配几十条递进任务与 <code>N</code> 键材料追踪；野外还有局内行商/黑市直接销赃补给。但玩家差评同样尖锐：<strong>地堡跑腿太远、任务滞后于探索、单一稀缺材料（如酸奶）看脸卡进度</strong>。</li>
+              <li><strong>情绪演出与动物反差萌</strong>：开箱悬念揭晓、金物钟琴与撤离总估值跳数是核心爽点；动物主角（鸭/鹅）端步枪戴歪盔天然消解叙事失调并自带传播力。</li>
+              <li><strong>微信小游戏反面差评红线（TapTap/小红书）</strong>：“玩 5 分钟看 15 分钟强制广告”、“礼包/充值钮紧贴摇杆激战误触跳转”、“后期数值逼氪刮痧”、“网络 460 断线回档大金白摸”。</li>
+            </ul>
+          </div>
+          <div class="shot-triple">
+            <div class="shot-box">
+              <div class="shot-label comp"><span>《逃离鸭科夫》3D 藏身处地堡</span><span>既有参考</span></div>
+              <div class="shot-img-wrap" onclick="openLightbox(this)">
+                <img src="../refs/04-walkable-hideout.jpg" alt="逃离鸭科夫藏身处" />
+                <span class="zoom-hint">点击放大</span>
+              </div>
+              <div class="shot-cap">枪桌、工作台、健身房与 NPC 空间化分布，但也带来反复跑腿槽点。</div>
+            </div>
+            <div class="shot-box">
+              <div class="shot-label comp"><span>《ZERO Sievert》配件与 14 页仓库</span><span>Steam 官方实机</span></div>
+              <div class="shot-img-wrap" onclick="openLightbox(this)">
+                <img src="./competitor_gap_assets/zerosievert-stash-modding.jpg" alt="ZERO Sievert 仓库与改枪" />
+                <span class="zoom-hint">点击放大</span>
+              </div>
+              <div class="shot-cap">多把可改装武器深度极佳，但细密格子与 14 页整理被差评批“上班坐牢”。</div>
+            </div>
+            <div class="shot-box">
+              <div class="shot-label comp"><span>《逃离鸭科夫》护甲头盔实体梯度</span><span>Steam 官方实机</span></div>
+              <div class="shot-img-wrap" onclick="openLightbox(this)">
+                <img src="./competitor_gap_assets/duckov-armor-tier-showcase.jpg" alt="逃离鸭科夫护甲梯度" />
+                <span class="zoom-hint">点击放大</span>
+              </div>
+              <div class="shot-cap">头盔与防弹衣从 1 级到 4 级既有数值减伤又有肉眼可见的武装蜕变。</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PART 3: SIDE-BY-SIDE COMPARISON -->
+    <section id="comparison" class="section">
+      <div class="section-head">
+        <h2>二、「竞品截图 vs 我方当前实机截图」7 维度逐项差距对比</h2>
+        <span class="section-sub">左栏：竞品标杆实机 · 右栏：《暴躁大鹅摸金》Iter 2 终局实机 · 精准定位玩家真实体验缺失</span>
+      </div>
+
+      <!-- DIM 1 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 1</span> 移动端横屏双摇杆操控与战斗手感</h3>
+          <span class="severity-tag sev-mid">V3 已大改多指与瞄准线 · 仍缺飘字与取消</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《荒野乱斗》横屏触控对战</span><span>App Store 官方</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/brawlstars-mobile-combat.jpg" alt="荒野乱斗横屏对战" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">全区浮动双摇杆 + 地面弹道/扇形预瞄引导线 + 轻点自动锁敌快射 + 拉回中心取消开火 + 脚下敌我光环。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方最新 V3：三指并发 + 地面瞄准光束</span><span>02b-multitouch-aim-guide.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/mobile_v3_screenshots/02b-multitouch-aim-guide.png" alt="我方V3三指并发双摇杆与地面瞄准光束" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">V3 已升级原生 TouchEvent 三指并发不断触、左移自动跟转、右半屏 96px 准星浮动摇杆、28% 低阈连射、按住自动锁敌与 3D 地面瞄准光束。</div>
+          </div>
+        </div>
+        <div class="verdict-row">
+          <div class="verdict-box good">
+            <h4>✅ 我方 V3 最新已补齐</h4>
+            <ul>
+              <li>原生 <code>TouchEvent</code> 独立追踪每根手指，移动 + 翻滚 + 瞄准开火并发不断触。</li>
+              <li>左移自动转视野、右半屏全区浮动开火、自动锁敌快射与 3D 地面瞄准引导线均已落地。</li>
+            </ul>
+          </div>
+          <div class="verdict-box gap">
+            <h4>❌ 仍残留的体感缺失</h4>
+            <ul>
+              <li><strong>短霰弹缺扇形预瞄覆盖面 &amp; 拖回圆心取消开火</strong>：当前地面引导线为单束射线，尚未按霰弹扇角呈现覆盖面。</li>
+              <li><strong>缺轻量命中/爆头飘字反馈</strong>：交火视觉正反馈层次仍不如《鸭科夫》带伤害跳字爽快。</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- DIM 2 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 2</span> 地图规模、专属地标与玩法机制差异化</h3>
+          <span class="severity-tag sev-high">P0 核心痛点 · 4 图已换肤但机制仍同质</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《逃离鸭科夫》大型工业港货场</span><span>Steam 官方</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-map-freight-yard.jpg" alt="逃离鸭科夫大型货场" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">巨型龙门吊、可透视铁丝网围栏、红砖大厂房、油罐车与叉车群构成独一无二的战术地标与纵深。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方最新 V3：《南港旧货场》84×62m</span><span>03-map-freight-yard.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/mobile_v3_screenshots/03-map-freight-yard.png" alt="我方V3南港海水码头" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">已换成深蓝像素海水外围 + 蓝灰码头板 + 黄黑警戒线，但建筑与障碍仍沿用灰水泥墙和橙白纸箱，缺龙门吊与港口专属机制。</div>
+          </div>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方最新 V3：《荒漠油站》88×64m</span><span>04-map-desert-depot.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/mobile_v3_screenshots/04-map-desert-depot.png" alt="我方V3沙站荒漠油站" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">已切换金红荒漠沙地与落日橘光，但仍由相同灰墙与小怪构成，缺加油站罩棚、可引爆油桶、沙尘暴等荒漠专属玩法。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方最新 V3：《雪岭哨所》84×62m</span><span>05-map-snow-outpost.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/mobile_v3_screenshots/05-map-snow-outpost.png" alt="我方V3雪岭凛冬哨所" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">已切换像素雪原与覆霜雪松，但玩法与货巷一致，缺冰面滑行区、暖炉据点与雪地狙击 Boss 等专属机制。</div>
+          </div>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《逃离鸭科夫》室外视野与遮挡层次</span><span>01-outdoor-stealth-fov.jpg</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../refs/01-outdoor-stealth-fov.jpg" alt="鸭科夫室外视野" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">配可切战术地图 Tab 与右下撤离距离标记，探索既有未知紧张感又不盲目绕圈。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：地图 1《巴士货巷》72×54m</span><span>06-map1-cold-start.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/06-map1-cold-start.png" alt="我方地图1首屏" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">4 张图面积虽已大幅扩容，但核心玩法仍停留在“同一套积木 + 同一批小怪 + 绿圈撤离”，且缺按需小地图与距离数字标。</div>
+          </div>
+        </div>
+        <div class="verdict-row">
+          <div class="verdict-box good">
+            <h4>✅ 我方 V3 最新已补齐</h4>
+            <ul>
+              <li>已扩容至 4 张 72×54m~88×64m 大图并分化 4 套地表/海水/荒漠/雪原光照主题，新增边缘撤离方位小箭头。</li>
+              <li>4×4 Bayer 高墙/屋顶透视与哑光微缩质感保持稳健。</li>
+            </ul>
+          </div>
+          <div class="verdict-box gap">
+            <h4>❌ 当前最痛的核心缺失（用户实测一针见血）</h4>
+            <ul>
+              <li><strong>“只是背景换色，玩法还是同一张图”</strong>：4 张图共享同一套灰墙/集装箱/橙白纸箱/保安鹅/野狗，缺少每张图独有的大件地标、可引爆油桶/透视铁丝网/拉闸撤离/沙尘暴/冰面滑行等专属机制与专属 Boss。</li>
+              <li><strong>大地图仍缺可呼出极简战术小地图与距离标（如 <code>28m</code>）</strong>：88×64m 大图仅靠边缘小箭仍难规划钥匙房与搜刮路线。</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- DIM 3 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 3</span> 战利品深度、安全箱（保险箱）、护甲与改枪</h3>
+          <span class="severity-tag sev-high">P0 痛点 · 缺搜打撤贪婪博弈三件套</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《逃离鸭科夫》装备/安全箱/投掷物/大金</span><span>Steam 官方</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-equipment-pet-safebox.jpg" alt="鸭科夫装备安全箱" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">双主武器、4 级甲、宠物 2 格安全箱、毒气/电击雷与高价大金共同驱动“满载心跳撤离”的贪婪博弈。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：红砖屋保险柜出金与 9 格背包</span><span>09c-safe-loot.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/09c-safe-loot.png" alt="我方保险柜出金" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">无黑屏居中透视翻箱 + <code>旧矿卡</code>金标体验极佳，但左侧只有纯 9 格杂物袋——无保险箱格、无护甲位、无投掷物与配件。</div>
+          </div>
+        </div>
+        <div class="verdict-row">
+          <div class="verdict-box good">
+            <h4>✅ 我方已做对</h4>
+            <ul>
+              <li>无黑屏居中透视翻箱（52.8% 实景露出）+ 歪头啄箱大鹅细节满分。</li>
+              <li>手机大格 ≥48px、现金直入钱包不占格、移动即秒关，完全不坐牢。</li>
+            </ul>
+          </div>
+          <div class="verdict-box gap">
+            <h4>❌ 当前具体缺失（玩家真实体感）</h4>
+            <ul>
+              <li><strong>缺 1~2 格随身安全箱（保险箱）</strong>：摸出<code>旧矿卡</code>等大金后无法立刻锁进保底格，少了搜打撤最解压的“稳赚落袋”爽点。</li>
+              <li><strong>缺护甲实体减伤与投掷物</strong>：没有 1~3 级防弹衣，也没有手雷/烟雾弹等攻防博弈道具。</li>
+              <li><strong>武器池与改枪深度单薄</strong>：全游戏仅 2 把枪（短步枪/短霰弹），局内搜不到新枪与瞄具/弹匣/消音器等轻改枪配件，开箱惊喜度迅速疲劳。</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- DIM 4 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 4</span> 局内高潮生态、Boss 遭遇战与撤离结算演出</h3>
+          <span class="severity-tag sev-high">P0 痛点 · 缺命名 Boss 与天黑压迫</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《逃离鸭科夫》风暴夜袭 Boss 激战</span><span>Steam 官方</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-boss-storm-combat.jpg" alt="鸭科夫风暴Boss战" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">动态风暴夜袭 + 强压迫 Boss 战 + 飘字伤害 + 右下 <code>08 M</code> 撤离提示，把局内中后段心跳推至高潮。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：集装箱短巷交火实机</span><span>10-door-roof-and-combat.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/10-door-roof-and-combat.png" alt="我方集装箱交火" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">双阵营真感知火拼与弹孔反馈很扎实，但全程光影恒定、只有普通巡逻怪，缺少压轴命名 Boss 爆金战。</div>
+          </div>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：绿烟撤离圈 3→2→1 读秒</span><span>11-extract-and-settlement.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/11-extract-and-settlement.png" alt="我方撤离绿烟圈" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">柔雾淡出绿烟 + 心跳读秒清爽好看，但如果能在天黑夜巡猎手逼近时踩进此圈，情绪张力将翻倍。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：撤离结算弹窗</span><span>11b-settlement.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/11b-settlement.png" alt="我方撤离结算页" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">结算页仅静态显示 <code>$137</code> + <code>旧电池</code>，缺“总带出估值飙升滚动动画”与“大金特写高光”，成就感偏平淡。</div>
+          </div>
+        </div>
+        <div class="verdict-row">
+          <div class="verdict-box good">
+            <h4>✅ 我方已做对</h4>
+            <ul>
+              <li>保安鹅 vs 野狗真实感知交火（不演戏），声波纹 + 低通闷响提前预警零偷袭。</li>
+              <li>受挫保底保留永久武器/升级 + 50% 当局现金，低挫败设计非常友好。</li>
+            </ul>
+          </div>
+          <div class="verdict-box gap">
+            <h4>❌ 当前具体缺失（玩家真实体感）</h4>
+            <ul>
+              <li><strong>缺 100% 驻守高危区的命名 Boss</strong>：无大体型重装 Boss、无红招预警对抗、无“干掉 Boss 舔神装钥匙包”的核心高潮节点。</li>
+              <li><strong>缺“2.5 分钟黄昏 → 深蓝夜景”动态压迫</strong>：知乎调研早已提炼的节奏神技尚未落地，单局后半段缺紧迫感。</li>
+              <li><strong>结算爆金爽感演出不足</strong>：缺乏总估值滚表与大金高亮战报卡，削弱满载而归的炫耀感。</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- DIM 5 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 5</span> 藏身处生态、商人交易与局外成长深度</h3>
+          <span class="severity-tag sev-high">P0/P1 核心 · 10 分钟毕业且有钱没处花</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《逃离鸭科夫》多设施 + NPC 藏身处</span><span>04-walkable-hideout.jpg</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../refs/04-walkable-hideout.jpg" alt="鸭科夫藏身处" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">仓库、改枪台、健身房、NPC 商人任务链形成几十小时长线成长动力（但空间过大容易跑腿累）。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：暖黄昏 4 点位大鹅值班小院</span><span>04-hideout-overview.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/04-hideout-overview.png" alt="我方大鹅值班小院" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">一屏全览 5 步可达 + 底部 2 字直达钮堪称移动端最优解！但院内缺商人 NPC，功能承载过于单薄。</div>
+          </div>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：工作台（仅 2 项升级 + 2 条目标）</span><span>final-01-workbench-fixed.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/final-01-workbench-fixed.png" alt="我方工作台终版" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">布局极清爽且支持钞票兜底，但全部内容只有“扩格背囊 / 短管霰弹”2 升级 + 2 条一次性任务，3 把清空。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：12 格仓库箱（仅支持卖出）</span><span>final-02-stash-fixed.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/final-02-stash-fixed.png" alt="我方仓库箱" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">防误卖微标非常贴心，但 12 格天花板极低，且全院无“花钱买装备/买药/买雷/买钥匙”的商店出口。</div>
+          </div>
+        </div>
+        <div class="verdict-row">
+          <div class="verdict-box good">
+            <h4>✅ 我方已做对</h4>
+            <ul>
+              <li>紧凑一屏小院 + 底部快捷钮，完美根治《鸭科夫》地堡跑腿痛点。</li>
+              <li>升级支持“材料或钞票兜底”+ 防误卖二次确认，绝不卡死玩家。</li>
+            </ul>
+          </div>
+          <div class="verdict-box gap">
+            <h4>❌ 当前具体缺失（玩家真实体感）</h4>
+            <ul>
+              <li><strong>彻底断掉“花钱消费闭环”</strong>：院里没有“杂货黑商鹅”，赚到 `$1,000` 后买不到护甲、急救箱、手雷、门卡钥匙与新枪配件。</li>
+              <li><strong>局外成长 10 分钟见底</strong>：工作台固定 2 升级 + 2 目标做完即空，缺分阶段滚动短任务链（12~15 条）与仓库扩容（24~36 格）。</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- DIM 6 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 6</span> 外观换装 vs 装备可视化成长</h3>
+          <span class="severity-tag sev-mid">P1 提升 · 头盔纯皮肤与实力脱节</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label comp"><span>竞品标杆：《逃离鸭科夫》多级头盔/防弹衣显形</span><span>Steam 官方</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="./competitor_gap_assets/duckov-armor-tier-showcase.jpg" alt="鸭科夫护甲梯度" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">从工地帽到战术重盔/防弹背心，装备升级直接外显为角色视觉威慑力与真实抗伤能力。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方现状：旧木小镜 6 键纯外观换装</span><span>05c-hideout-mirror.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/05c-hideout-mirror.png" alt="我方小镜子换装" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">0 滑条 6 键换装极其干脆好用，但 3 顶头盔全部免费且 0 防护属性，缺少“打赢 Boss 穿神装”的荣耀外显。</div>
+          </div>
+        </div>
+        <div class="verdict-row">
+          <div class="verdict-box good">
+            <h4>✅ 我方已做对</h4>
+            <ul>
+              <li>拒绝 PC 复杂滑条，6 键单点即刻在活体小院中央预览换装，零学习成本。</li>
+            </ul>
+          </div>
+          <div class="verdict-box gap">
+            <h4>❌ 当前具体缺失（玩家真实体感）</h4>
+            <ul>
+              <li><strong>外观与战斗成长完全割裂</strong>：建议把防弹背心/重盔外观与实战护甲等级挂钩，并把部分稀有羽色/勋章帽绑定到 Boss 首杀与金物收集成就。</li>
+            </ul>
+          </div>
+        </div>
+      </article>
+
+      <!-- DIM 7 -->
+      <article class="compare-card">
+        <div class="compare-header">
+          <h3><span class="dim-pill">维度 7</span> 冷启动第一印象与跨端克制度（我方领先项）</h3>
+          <span class="severity-tag sev-lead">核心护城河 · 后续迭代严禁退化</span>
+        </div>
+        <div class="shot-pair">
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方领先项：冷启动活体 3D 实景封面</span><span>01-touch-cold-start.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/iter2_screenshots/01-touch-cold-start.png" alt="我方冷启动封面" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">无黑幕、无 AI 拼盘大厅、无弹窗广告，首帧即暖黄昏活体小院 + 单颗 <code>进入</code> 钮，第一印象远超微信同类换皮竞品。</div>
+          </div>
+          <div class="shot-box">
+            <div class="shot-label ours"><span>我方最新 V3：四大主题地图 2×2 选图直出</span><span>01-4map-select.png</span></div>
+            <div class="shot-img-wrap" onclick="openLightbox(this)">
+              <img src="../../qa_reports/mobile_v3_screenshots/01-4map-select.png" alt="我方V3四图选图直出" />
+              <span class="zoom-hint">点击放大</span>
+            </div>
+            <div class="shot-cap">2×2 零层级直出非常利落；后续可在每张图卡片微角补极简风险星级与 Boss/特色产出示标（不超 4 字），提升出征期待感。</div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <!-- PART 4: DO VS DON'T BOUNDARIES -->
+    <section id="boundaries" class="section">
+      <div class="section-head">
+        <h2>三、“必须补齐的缺口” vs “刻意不做以防坐牢的克制边界”</h2>
+        <span class="section-sub">吸收降低阻力与放大爽感的核心机制，坚决拦截 PC 硬核坐牢与微信小游戏恶臭套路</span>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width: 14%;">体验维度</th>
+              <th style="width: 43%;">✅ 必须立刻吸收机制补齐（高爽感 ROI）</th>
+              <th style="width: 43%;">⛔ 坚决不抄的坐牢项与红线（一票否决）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>操控与战斗</strong></td>
+              <td class="col-do">全右半屏浮动摇杆 + <strong>地面半透明弹道/扇形预瞄引导线</strong>；<strong>轻点自动锁敌快射</strong> + 拖拽精瞄 + <strong>拉回中心取消</strong>；轻量命中/爆头飘字。</td>
+              <td class="col-dont">8 格 PC 快捷栏与多键切弹种；强粘滞乱吸目标的智障自瞄；墙后/视野外无声学预警冷枪秒杀。</td>
+            </tr>
+            <tr>
+              <td><strong>地图与导引</strong></td>
+              <td class="col-do">扩建地标差异化（港口吊车/夜市/地库）+ <strong>锁闭钥匙房</strong>；<strong>屏幕边缘撤离方向箭 + 距离微标（如 <code>28m</code>）</strong> + 按需点开轻量战术小地图。</td>
+              <td class="col-dont">大而空、空跑 3 分钟无箱子的注水地图；常驻遮挡右上角 25% 视野的巨型雷达。</td>
+            </tr>
+            <tr>
+              <td><strong>装备与博弈</strong></td>
+              <td class="col-do"><strong>1~2 格随身安全箱（保险箱）</strong>保大金；<strong>1~3 级防弹衣实体减伤槽</strong> + <strong>投掷物槽（手雷/烟雾弹）</strong>；<strong>5~6 把枪 + 3 槽轻改枪</strong>（瞄具/弹匣/枪口）。</td>
+              <td class="col-dont">口渴/饥饿/辐射/流血 4 生存条；小数点 <code>kg</code> 负重龟速；10+ 种穿甲弹口径；27~72 格细密网格与 14 页仓库“整理坐牢”。</td>
+            </tr>
+            <tr>
+              <td><strong>局内高潮</strong></td>
+              <td class="col-do">每图 1 名 <strong>100% 驻守的命名 Boss</strong>（红招预警、必爆钥匙/大金）；<strong>2.5 分钟黄昏→深蓝夜袭压迫</strong>；结算页<strong>总估值滚表 + 大金高光卡</strong>。</td>
+              <td class="col-dont">概率刷新 Boss 导致跑 5 把撞不见卡任务；死一次清光全部永久装备的高挫败重罚。</td>
+            </tr>
+            <tr>
+              <td><strong>藏身处与经济</strong></td>
+              <td class="col-do">一屏小院内新增 <strong>1 名“黑市商鹅”</strong>（买甲/药/雷/钥匙/配件 + 每局刷新特惠）；<strong>12~15 条分阶段滚动短任务</strong> + 任务急需物翻箱星标；仓库扩至 24~36 格。</td>
+              <td class="col-dont">庞大迷宫地堡反复跑腿找 6 个 NPC；单一低概率杂物卡死升级无兜底；钓鱼等偏离摸金循环的鸡肋副玩法。</td>
+            </tr>
+            <tr>
+              <td><strong>商业化与 UI</strong></td>
+              <td class="col-do">仅在非战斗节点提供完全自愿的温和激励（如受挫自愿保 1 件指定战利品）；死守 <code>HUD ≤ 12%</code>、顶栏 15% 零文字、按钮 ≤ 2 字。</td>
+              <td class="col-dont">玩 5 分钟看 15 分钟强制广告；摇杆/开火热区 24px 内塞礼包充值跳转；付费数值逼氪卖神装。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- PART 5: ROADMAP -->
+    <section id="roadmap" class="section">
+      <div class="section-head">
+        <h2>四、按玩家爽感 ROI 排序的下一阶段补齐路线图（P0 / P1 / P2）</h2>
+        <span class="section-sub">先立住“搜打撤核心爽点与顺手操控”，再扩中线成长深度，最后叠加分享与轻商业化</span>
+      </div>
+
+      <div class="roadmap-group">
+        <div class="roadmap-label p0-label">P0 · 立刻补齐（质变级：从 10 分钟精品 Demo 跃升为 2 小时上头完整版）</div>
+        <div class="rm-grid">
+          <div class="rm-card">
+            <h4><span class="rm-code">P0-1</span> 移动端双摇杆“荒野乱斗级”手感升级</h4>
+            <p class="rm-detail">全右半屏浮动摇杆 + 地面半透明弹道/扇形预瞄引导线 + 轻点自动锁敌快射 + 拉回中心取消射击 + 命中/爆头轻量飘字 + 多指并发严格防冲突。</p>
+            <div class="rm-roi">爽感 ROI：彻底消除手机端盲射与贴脸手忙脚乱，上手 10 秒立刻上头。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P0-2</span> 随身安全箱 + 护甲/投掷物 3 槽博弈</h4>
+            <p class="rm-detail">新增 <strong>1→2 格随身保险箱</strong>（局内摸大金一键锁入死也不掉）；新增 <strong>1~3 级防弹衣实减伤槽</strong>（带角色外观显形）与 <strong>手雷/烟雾弹快捷槽</strong>。</p>
+            <div class="rm-roi">爽感 ROI：瞬间补齐搜打撤最上头的“起甲进图 → 摸大金锁保险箱 → 投雷破局”核心闭环。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P0-3</span> 命名 Boss 遭遇战 + 2.5 分钟天黑夜袭压迫</h4>
+            <p class="rm-detail">《货巷》加<strong>《保安大队长》</strong>、《南港》加<strong>《铁甲叉车鹅》</strong>（100% 驻守警区、强红招预警、必爆钥匙/大金）；2.5 分钟黄昏平滑转深蓝夜景 + 夜巡猎手逼撤。</p>
+            <div class="rm-roi">爽感 ROI：打破单局平淡曲线，制造 Boss 爆金与踩点撤离的手心冒汗高潮。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P0-4</span> 局内轻量化空间导引（罗盘箭 + 呼出小地图）</h4>
+            <p class="rm-detail">屏幕边缘极简撤离点方向箭 + 底部微距标（如 <code>32m</code>）；增加 1 颗按需点开的半透明极简战术小地图（标出已探区/Boss 警区/撤离点），严守顶部 15% 净空。</p>
+            <div class="rm-roi">爽感 ROI：根治新手局内瞎转焦虑，让“带着目标规划撤离路线”真正成立。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="roadmap-group">
+        <div class="roadmap-label p1-label">P1 · 中线留存扩容（撑起 5~10 小时滚雪球成长循环）</div>
+        <div class="rm-grid">
+          <div class="rm-card">
+            <h4><span class="rm-code">P1-1</span> 小院“杂货黑商鹅”与花钱闭环</h4>
+            <p class="rm-detail">一屏小院内新增实体商鹅（不切房间），支持买护甲/急救箱/手雷/门卡钥匙/配件，每局刷新 2 件黑市特惠；仓库可升级至 24~36 格 + 一键整理。</p>
+            <div class="rm-roi">爽感 ROI：打通“赚大钱 → 买高装 → 进高危图爆更大金”的经济飞轮。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P1-2</span> 5~6 把差异化枪械 + 3 槽轻改枪</h4>
+            <p class="rm-detail">扩充冲锋枪、精准半自动步枪、重型连喷等；每把枪配 <strong>瞄具 / 弹匣 / 枪口</strong> 3 个直觉轻配件槽（无数值小作文，直观看射程/弹容/消音）。</p>
+            <div class="rm-roi">爽感 ROI：每次回院都有新枪与新配装体验，彻底告别 10 分钟毕业。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P1-3</span> 第 3 张强差异新图 + 钥匙房 + 既有图翻新</h4>
+            <p class="rm-detail">给《南港》补龙门吊/货车/水岸标志地标并加<strong>锁闭钥匙房</strong>；新增视觉迥异的第 3 图（如<strong>《老街夜市》</strong>或<strong>《地下车库》</strong>）。</p>
+            <div class="rm-roi">爽感 ROI：打破水泥墙同质化，用新生态与开钥匙房摸金拉高持续探索欲。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P1-4</span> 分阶段滚动任务链（12~15 条短委托）</h4>
+            <p class="rm-detail">3 阶段自动接续委托（同屏仍仅显 2 条 ≤12 字短目标），串联解锁商鹅货架、2 格保险箱与新地图；翻箱对任务急需物打极简星标防误卖。</p>
+            <div class="rm-roi">爽感 ROI：每局出门都有明确目标，且零卡材料坐牢负反馈。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="roadmap-group">
+        <div class="roadmap-label p2-label">P2 · 长线口碑、分享传播与温和商业化预埋</div>
+        <div class="rm-grid">
+          <div class="rm-card">
+            <h4><span class="rm-code">P2-1</span> 爆金结算估值滚表 &amp; 大金图鉴成就装扮</h4>
+            <p class="rm-detail">撤离结算展示总估值滚动跳数 + 最高单品大金特写卡；击败 Boss 或集齐藏品解锁专属成就金盔/羽色，适配微信战绩卡片分享。</p>
+            <div class="rm-roi">爽感 ROI：放大满载撤离的情绪峰值与好友炫耀自传播。</div>
+          </div>
+          <div class="rm-card">
+            <h4><span class="rm-code">P2-2</span> 实体小跟班宠物（承载安全箱）&amp; 零骚扰自愿激励</h4>
+            <p class="rm-detail">背着小铁盒的蠢萌小鹅仔随行承载 1~2 格保险箱；仅在结算受挫页或黑市刷新处预埋完全自愿的激励视频选项，死守零强制广告红线。</p>
+            <div class="rm-roi">爽感 ROI：兼顾天然破圈萌点与用户零反感的微信长线变现基础。</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>《暴躁大鹅摸金（Goose Extract）》竞品体验与差距调研专家报告 · 配套 Markdown 见同目录 <code>competitor-gap-analysis.md</code></span>
+      <span>所有截图均来自 Steam/App Store 官方公开素材与本项目 Iter 2 实机取证，本地相对路径零外链依赖。</span>
+    </footer>
+  </main>
+
+  <!-- Fullscreen Lightbox -->
+  <div id="lightbox" class="lightbox" onclick="closeLightbox(event)">
+    <button class="lightbox-close" onclick="closeLightbox(event, true)">关闭 (ESC)</button>
+    <img id="lb-img" src="" alt="" />
+    <div id="lb-cap" class="lightbox-cap"></div>
+  </div>
+
+  <script>
+    function openLightbox(wrap) {
+      const img = wrap.querySelector('img');
+      const box = wrap.closest('.shot-box');
+      const title = box ? box.querySelector('.shot-label')?.innerText.replace(/\n/g, ' · ') : '';
+      const cap = box ? box.querySelector('.shot-cap')?.innerText : '';
+      document.getElementById('lb-img').src = img.src;
+      document.getElementById('lb-img').alt = img.alt;
+      document.getElementById('lb-cap').textContent = [title, cap].filter(Boolean).join(' — ');
+      document.getElementById('lightbox').classList.add('open');
+    }
+    function closeLightbox(e, force) {
+      if (force || e.target.id === 'lightbox') {
+        document.getElementById('lightbox').classList.remove('open');
+      }
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') document.getElementById('lightbox').classList.remove('open');
+    });
+  </script>
+</body>
+</html>

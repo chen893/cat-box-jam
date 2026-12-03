@@ -1,0 +1,37 @@
+{
+  "started_at": "2026-12-03T10:49:41.554698+08:00",
+  "route": "native-generate",
+  "task_id": "img_63b8816300be44d8",
+  "model": "image-2.6",
+  "size_hint": "1024x1024",
+  "aspect": "1:1",
+  "background": "transparent",
+  "quality": "high",
+  "prompt": "Chunky 3D voxel pixel art style angry white tactical goose wearing a slightly tilted olive steel military helmet and dark tactical backpack, holding a compact short rifle, standing proudly beside a gleaming golden egg, warm sunset rim lighting, indie game emblem illustration, centered composition, bold clean silhouette, zero text, no letters, no watermark",
+  "saved_files": [
+    {
+      "index": 0,
+      "path": "/Users/chen/Documents/ChatGPT/微信游戏/games/goose-extract/assets_raw/goose-emblem-raw.png",
+      "bytes": 1141543,
+      "detected_format": "png",
+      "width": 1254,
+      "height": 1254,
+      "bit_depth": 8,
+      "color_type": 6,
+      "has_alpha": true,
+      "mode": "RGBA",
+      "min_alpha": 0,
+      "max_alpha": 255,
+      "has_transparent_pixels": true,
+      "corners_alpha": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "corners_transparent": true,
+      "transparency_ok": true
+    }
+  ],
+  "ended_at": "2026-12-03T10:50:08.019400+08:00"
+}

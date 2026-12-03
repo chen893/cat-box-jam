@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.qa-screenshots/
+qa_reports/
+*.log
+
+# 大体积调研 PDF 与竞品参考截图只留本地
+docs/research/*.pdf
+taste_standards/**/*.pdf
+taste_standards/**/assets/ref-*

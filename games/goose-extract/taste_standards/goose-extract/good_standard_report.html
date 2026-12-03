@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>好标准与品味校准报告 | 《暴躁大鹅摸金》后续迭代（大地图·藏身处·移动端）</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 13mm 13mm 15mm 13mm;
+    }
+
+    :root {
+      --bg: #ffffff;
+      --surface: #f7f6f3;
+      --ink: #18181b;
+      --muted: #52525b;
+      --border: #e4e4e7;
+      --accent: #1d4ed8;
+      --pass-bg: #ecfdf5;
+      --pass-ink: #065f46;
+      --fail-bg: #fef2f2;
+      --fail-ink: #991b1b;
+      --warn-bg: #fffbeb;
+      --warn-ink: #92400e;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+      font-size: 12.5px;
+      line-height: 1.52;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+
+    .page {
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    header.cover {
+      border-bottom: 2px solid var(--ink);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+
+    .eyebrow {
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    h1 {
+      margin: 0 0 6px 0;
+      font-size: 21px;
+      line-height: 1.25;
+      font-weight: 700;
+    }
+
+    .summary {
+      margin: 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    h2 {
+      margin: 20px 0 9px 0;
+      padding-bottom: 4px;
+      border-bottom: 1px solid var(--border);
+      font-size: 15.5px;
+      font-weight: 700;
+      break-after: avoid;
+    }
+
+    h3 {
+      margin: 0 0 5px 0;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+
+    p {
+      margin: 0 0 6px 0;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 13px;
+      break-inside: avoid;
+    }
+
+    .card ul,
+    .priority-list {
+      margin: 6px 0 0 0;
+      padding-left: 18px;
+    }
+
+    .card li,
+    .priority-list li {
+      margin-bottom: 4px;
+    }
+
+    .evidence-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px;
+      margin-bottom: 12px;
+      break-inside: avoid;
+    }
+
+    .evidence-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 7px;
+    }
+
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .tag-pass {
+      background: var(--pass-bg);
+      color: var(--pass-ink);
+    }
+
+    .tag-fail {
+      background: var(--fail-bg);
+      color: var(--fail-ink);
+    }
+
+    .tag-warn {
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+
+    .evidence-body {
+      display: grid;
+      grid-template-columns: 1.18fr 1fr;
+      gap: 11px;
+      align-items: start;
+    }
+
+    .dual-img {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    figure {
+      margin: 0;
+    }
+
+    figure img {
+      display: block;
+      width: 100%;
+      max-height: 210px;
+      object-fit: cover;
+      object-position: center;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #14171f;
+    }
+
+    .dual-img figure img {
+      max-height: 150px;
+    }
+
+    figcaption {
+      margin-top: 4px;
+      font-size: 10.5px;
+      color: var(--muted);
+    }
+
+    .split-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 8px;
+      font-size: 11.5px;
+    }
+
+    .split-table th,
+    .split-table td {
+      border: 1px solid var(--border);
+      padding: 5px 7px;
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .split-table th {
+      background: var(--surface);
+      font-weight: 600;
+    }
+
+    .standard-item {
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--accent);
+      border-radius: 6px;
+      padding: 9px 11px;
+      margin-bottom: 10px;
+      break-inside: avoid;
+    }
+
+    .standard-meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 7px;
+      font-size: 11.5px;
+    }
+
+    .meta-box {
+      border-radius: 6px;
+      padding: 7px 9px;
+    }
+
+    .meta-box.avoid {
+      background: var(--fail-bg);
+      color: var(--fail-ink);
+    }
+
+    .meta-box.boundary {
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+
+    .redline-list {
+      margin: 6px 0 0 0;
+      padding-left: 18px;
+    }
+
+    .redline-list li {
+      margin-bottom: 5px;
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="cover">
+      <div class="eyebrow">Human Good Standard &amp; Taste Calibration · Stage 2+ Iteration Brief</div>
+      <h1>《暴躁大鹅摸金》后续迭代：人类视角好标准</h1>
+      <p class="summary">
+        核心结论：以「88%+ 裸露 3D 微缩场景、无黑屏透视翻箱、零废话空间叙事、低挫败短局循环」为不可动摇基准；在拓展大地图、可走动藏身处与移动端触控时，只吸收标杆降低人类阻力的交互机制，严禁把系统复杂度、文字墙或参考产品的视觉表皮带回游戏。
+      </p>
+    </header>
+
+    <section>
+      <h2>1. 核心场景、自身定位与取舍优先级</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>人类 3 秒任务与自身定位</h3>
+          <ul>
+            <li><strong>核心场景</strong>：微信小游戏横屏手机（如 844×390）与 Web 端 3~5 分钟碎片局，覆盖「藏身处整备 → 进图摸金 → 绕墙/火拼 → 翻箱 → 撤离成长」完整循环。</li>
+            <li><strong>3 秒目标</strong>：进图首帧 3 秒内不读文字即看清“大鹅在哪、哪堵墙挡视线、箱子与危险在何处”；回藏身处 3 秒内一眼识别“仓库 / 工作台 / 出发门”。</li>
+            <li><strong>最大阻力</strong>：满屏 AI 味标题与数值卡片、空旷无遮挡平推地图、开箱黑屏中断战场感知、手机小格误触与广告诱导、以及“单材料卡任务 / 死一次清光装备”的高挫败负反馈。</li>
+            <li><strong>自身定位</strong>：3D 像素微缩玩具风、暴躁白鹅肢体喜剧、零服务器纯 PVE 单机、首包 ≤ 4 MB / Draw Call ≤ 45 轻量跨端架构。</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>冲突裁决优先级</h3>
+          <ol class="priority-list">
+            <li><strong>信息直达高于表达完整</strong>：宁可删去 40% 次要说明、属性词条与副标题，也要让角色、遮挡边界与主动作在 3 秒内无字可读。</li>
+            <li><strong>认知减负高于功能丰富</strong>：每多加一个生存条（如口渴/饥饿/多弹种）或多余二级弹窗，必须先证明其不拖慢 3 分钟手机单局节奏，否则直接砍掉。</li>
+            <li><strong>机制迁移高于表皮复刻</strong>：只抽象标杆解决视觉降噪、视野遮挡与空间整备的交互机制，严禁复制其配色盘、黄鸭剪影、组件外观或文案腔调。</li>
+            <li><strong>反例红线高于正向赞美</strong>：直接把 Steam / TapTap / 小红书 1~3 星高频吐槽和本仓库早期失败截图写成可证伪红线。</li>
+          </ol>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. 品味参考、真实差评与反抄袭机制拆解</h2>
+
+      <article class="evidence-card">
+        <div class="evidence-head">
+          <h3>标杆 1A：《逃离鸭科夫》室外遮挡光锥与无黑屏透视翻箱（直接竞品）</h3>
+          <span class="tag tag-pass">正向品味参考</span>
+        </div>
+        <div class="dual-img">
+          <figure>
+            <img src="assets/ref-duckov-fov.jpg" alt="逃离鸭科夫室外遮挡与极简HUD" />
+            <figcaption>图 1（assets/ref-duckov-fov.jpg）：顶栏 100% 留白，仅留头顶细血条、准星旁弹药数与底部快捷槽，脚下柔光圈与扇形视野被墙角利落截断。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/ref-duckov-loot.jpg" alt="逃离鸭科夫居中透视翻箱界面" />
+            <figcaption>图 2（assets/ref-duckov-loot.jpg）：翻箱不弹黑底遮罩，角色与 3D 战场居中完整露出，左右半透明暗灰分栏仅放图标+短名+纯数字。</figcaption>
+          </figure>
+        </div>
+        <p style="margin-top:7px;"><strong>真实人类 1~3 星差评（Steam / 社区）</strong>：前期背包与仓库容量卡死产生“整理坐牢”焦虑；任务触发滞后于探索导致“刚清完图又刷回旧地跑腿”；部分后期地图过大跑图枯燥、低配机刷怪掉帧。</p>
+        <table class="split-table">
+          <thead>
+            <tr>
+              <th>可迁移机制（学什么）</th>
+              <th>禁止复刻表皮（绝不抄什么）</th>
+              <th>本产品语境转译（怎么落地）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>顶部净空 + 世界空间轻反馈（细血条/准星余弹）+ 居中透视翻箱，让玩家翻箱时仍能肉眼警觉逼近威胁并随时逃离。</td>
+              <td>禁止复刻其光滑无纹理纯色低模质感、27 格超密 PC 背包、左下角水分/体力双圈、具体枪械弹种列表与黄鸭角色外观。</td>
+              <td>采用 3D 清晰像素纹理（放大最近邻/缩小预滤）+ 暴躁白鹅与 4×4 Bayer 高墙透视窗；手机端精简为左 3×3 / 右 2×3 大格（≥48px）与现金不占格，砍掉水分/负重/多弹种。</td>
+            </tr>
+          </tbody>
+        </table>
+      </article>
+
+      <article class="evidence-card">
+        <div class="evidence-head">
+          <h3>标杆 1B：《逃离鸭科夫》可走动 3D 藏身处（直接竞品 · 指导阶段 2 整备区）</h3>
+          <span class="tag tag-pass">正向品味参考</span>
+        </div>
+        <div class="evidence-body">
+          <figure>
+            <img src="assets/ref-duckov-hideout.jpg" alt="逃离鸭科夫可走动藏身处" />
+            <figcaption>图 3（assets/ref-duckov-hideout.jpg）：藏身处即实体可走动房间，靠枪桌、健身区与通道直接表达功能，全屏右上仅留一行操作开关。</figcaption>
+          </figure>
+          <div>
+            <p><strong>降噪观察</strong>：用空间分区替代“大厅 6 按钮 + 红点 Tab 栏”，玩家不需要阅读菜单层级，走到对应设施面前即触发单一操作。</p>
+            <p><strong>真实人类吐槽</strong>：地堡面积过大且缺少快捷直达时，在仓库、工作台与出门点之间反复跑腿在碎片局里显得拖沓。</p>
+          </div>
+        </div>
+        <table class="split-table">
+          <thead>
+            <tr>
+              <th>可迁移机制（学什么）</th>
+              <th>禁止复刻表皮（绝不抄什么）</th>
+              <th>本产品语境转译（怎么落地）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>空间化整备：把仓库、升级与出征映射为同一视野内的实体物件，进房 3 秒内无需文字菜单即可直达。</td>
+              <td>禁止照搬冷灰工业地堡磁砖、铁丝网隔间布局、健身房 NPC 或复杂多建筑蓝图树。</td>
+              <td>阶段 2 做一屏全览的紧凑“大鹅小院/值班室据点”，仅设 3 个 5 步可达的实体点（仓库箱 / 升级台 / 出发铁门），支持直接走过去也支持单点快捷切入，杜绝反复跑腿。</td>
+            </tr>
+          </tbody>
+        </table>
+      </article>
+
+      <article class="evidence-card">
+        <div class="evidence-head">
+          <h3>标杆 2：《ZERO Sievert（零希沃特）》俯视角像素视野与废土遮挡（直接竞品）</h3>
+          <span class="tag tag-pass">正向品味参考</span>
+        </div>
+        <div class="evidence-body">
+          <figure>
+            <img src="assets/ref-zerosievert-steam.png" alt="ZERO Sievert Steam 商店实机截屏" />
+            <figcaption>图 4（assets/ref-zerosievert-steam.png）：公开 Steam 商店实机图。强对比手电扇形光锥切过水泥围墙转角，但左上角并排 4 个生存状态图标（雷/饥/渴/辐射）显著增加认知负担。</figcaption>
+          </figure>
+          <div>
+            <p><strong>降噪观察</strong>：像素材质 + 强对比手电光锥 + 路灯点光池，仅凭明暗轮廓就建立极强的“拐角未知危险”张力。</p>
+            <p><strong>真实人类 1~3 星差评（Steam）</strong>：新手零指引被视野外敌人隔草偷袭秒杀；背包与仓库整理繁琐如“上班坐牢”；分不清哪些杂物留作基建、哪些该卖钱，极易误卖卡进度。</p>
+          </div>
+        </div>
+        <table class="split-table">
+          <thead>
+            <tr>
+              <th>可迁移机制（学什么）</th>
+              <th>禁止复刻表皮（绝不抄什么）</th>
+              <th>本产品语境转译（怎么落地）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>方向性扇形照明与围墙遮挡对比，以及“先听见/看见线索再遭遇敌人”的紧张感节奏。</td>
+              <td>禁止复刻其暗沉压抑末日色盘、2D 扁平像素界面壳子、多维生存状态图标（饥饿/口渴/辐射/流血）与视野外冷枪秒杀数值。</td>
+              <td>保持暖黄昏微缩色调；墙后敌对交火必发声波纹与低通闷响提前预警，绝不视野外无预告秒杀；任务所需杂物在翻箱格上给极简微标提示，避免新手误卖坐牢。</td>
+            </tr>
+          </tbody>
+        </table>
+      </article>
+
+      <article class="evidence-card">
+        <div class="evidence-head">
+          <h3>标杆 3：《Untitled Goose Game（捣蛋鹅）》零对白肢体喜剧（跨界类比）</h3>
+          <span class="tag tag-pass">跨界品味参考</span>
+        </div>
+        <div class="evidence-body">
+          <figure>
+            <img src="assets/ref-goosegame-steam.png" alt="Untitled Goose Game Steam 商店实机截屏" />
+            <figcaption>图 5（assets/ref-goosegame-steam.png）：公开 Steam 商店实机图。全屏零常驻 HUD，白鹅与互动道具（木桶、套圈、围栏）凭清晰轮廓与低频干净地面一眼读懂。</figcaption>
+          </figure>
+          <div>
+            <p><strong>降噪观察</strong>：素净低频地面托起高辨识度白鹅主体与少数可交互物件；角色情绪完全通过伸脖、小步摇摆、低头啄物与一声嘎叫传递，不需要台词气泡。</p>
+            <p><strong>只借用机制</strong>：仅借其“零文字肢体喜剧 + 白鹅姿态/嘎叫反馈”，不借其纯解谜慢节奏。</p>
+          </div>
+        </div>
+        <table class="split-table">
+          <thead>
+            <tr>
+              <th>可迁移机制（学什么）</th>
+              <th>禁止复刻表皮（绝不抄什么）</th>
+              <th>本产品语境转译（怎么落地）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>素净地面突出白鹅剪影；用急停脖颈惯性、翻箱啄动与变调鹅叫替代情绪文字提示。</td>
+              <td>禁止复刻其无纹理平涂英伦田园画风、清淡莫兰迪粉彩配色与手写体任务便签 UI。</td>
+              <td>在 3D 像素微缩货场里给暴躁白鹅配歪戴墨绿钢盔、二阶阻尼弹簧长脖与受击爆像素白羽，用视觉反差与 2 路防叠音鹅叫撑起记忆点。</td>
+            </tr>
+          </tbody>
+        </table>
+      </article>
+
+      <article class="evidence-card">
+        <div class="evidence-head">
+          <h3>反面教材 vs 我方当前基线：彻底告别“AI 味堆砌大厅”</h3>
+          <span class="tag tag-fail">反面警示对照</span>
+        </div>
+        <div class="dual-img">
+          <figure>
+            <img src="assets/anti-cluttered-lobby.png" alt="早期自研项目堆砌反面实机截图" />
+            <figcaption>图 6（assets/anti-cluttered-lobby.png · 反面样本）：左上巨型标题副标、右上战力 309 胶囊、左下 AI 写实厚涂卡片与方块 3D 串台、右下 5 颗并排按钮与空旷无遮挡广场——典型 AI 味重灾区。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/ours-v2-cold-start.png" alt="暴躁大鹅摸金阶段1 V2 实机冷启动截图" />
+            <figcaption>图 7（assets/ours-v2-cold-start.png · 我方 V2 基线）：顶部零文字、常驻 HUD &lt; 4%、松林围墙与暖光锥构成真实遮挡层次。后续所有迭代严禁退回图 6 的堆砌态。</figcaption>
+          </figure>
+        </div>
+        <p style="margin-top:7px;"><strong>微信小游戏同类真实差评（TapTap / 小红书，如《修狗地铁逃生》等）</strong>：“玩 5 分钟看 15 分钟强制广告”；“密密麻麻充值/礼包按钮紧贴操作区，激战时频繁误触跳转外部 App”；“前期送神装后面纯数值逼氪”；“手机小屏虚拟摇杆僵硬、点不到拾取键”。</p>
+      </article>
+
+      <article class="evidence-card">
+        <div class="evidence-head">
+          <h3>我方最新 V3 实机现状补全（藏身处 · 多指双摇杆 · 四大主题地图）</h3>
+          <span class="tag tag-good">当前实机基线</span>
+        </div>
+        <div class="dual-img">
+          <figure>
+            <img src="assets/ours-v3-cold-start.png" alt="我方V3冷启动活体3D小院封面" />
+            <figcaption>图 8（assets/ours-v3-cold-start.png）：冷启动活体 3D 暖黄昏小院微封面，顶栏 15% 零文字，中下仅单颗「进入」按钮。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/ours-v3-workbench.png" alt="我方V3工作台2x2免滚面板" />
+            <figcaption>图 9（assets/ours-v3-workbench.png）：小院工作台 2×2 双列免滚同览，严格避让右上静音/暂停钮并保留 60% 活体 3D 小院。</figcaption>
+          </figure>
+        </div>
+        <div class="dual-img" style="margin-top:8px;">
+          <figure>
+            <img src="assets/ours-v3-mirror.png" alt="我方V3旧木小镜6键换装" />
+            <figcaption>图 10（assets/ours-v3-mirror.png）：小院旧木小镜 6 键实时换装（3 羽色 × 3 头盔，0 滑条，彻底隔离图 5 白框滑条表皮）。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/ours-v3-multitouch.png" alt="我方V3三指并发双摇杆与3D瞄准光束" />
+            <figcaption>图 11（assets/ours-v3-multitouch.png）：原生 TouchEvent 三指并发双摇杆 + 右半屏 96px 准星浮动瞄准 + 3D 地面瞄准光束。</figcaption>
+          </figure>
+        </div>
+        <div class="dual-img" style="margin-top:8px;">
+          <figure>
+            <img src="assets/ours-v3-harbor.png" alt="我方V3南港海水码头" />
+            <figcaption>图 12（assets/ours-v3-harbor.png · 南港 84×62m）：蓝灰码头与深蓝像素海水外围，但障碍与敌人玩法仍待补足港口专属地标与机制。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/ours-v3-desert.png" alt="我方V3沙站荒漠油站" />
+            <figcaption>图 13（assets/ours-v3-desert.png · 沙站 88×64m）：金红荒漠沙地与落日橘光；需继续补齐可爆油桶、沙尘暴与命名 Boss 破除“换色同质”。</figcaption>
+          </figure>
+        </div>
+        <div class="dual-img" style="margin-top:8px;">
+          <figure>
+            <img src="assets/ours-v3-snow.png" alt="我方V3雪岭凛冬哨所" />
+            <figcaption>图 14（assets/ours-v3-snow.png · 雪岭 84×62m）：像素雪原与覆霜雪松；需补冰面滑行、暖炉据点与雪地 Boss 差异化玩法。</figcaption>
+          </figure>
+          <figure>
+            <img src="assets/ours-loot-open.png" alt="我方无黑屏居中透视翻箱" />
+            <figcaption>图 15（assets/ours-loot-open.png）：居中裸露 52.8%+ 活体 3D 战场与歪头啄箱大鹅；后续需补 1~2 格随身安全箱、护甲槽与投掷物。</figcaption>
+          </figure>
+        </div>
+      </article>
+    </section>
+
+    <section>
+      <h2>3. 后续迭代 5 条核心好标准与一票否决红线</h2>
+
+      <article class="standard-item">
+        <h3>标准 1. 屏幕 88%+ 留给 3D 实景，顶栏零文字噪点</h3>
+        <p>战斗与探索态常驻 UI 总面积 ≤ 12%（计入可见触控摇杆与按钮），屏幕顶部 15% 高度区域不出现任何关卡名、战力分、任务长句或横幅；参考实拍图 1（ref-duckov-fov.jpg）与图 7（ours-v2-cold-start.png）。</p>
+        <div class="standard-meta">
+          <div class="meta-box avoid">
+            <strong>反面避坑案例</strong><br />
+            图 6（anti-cluttered-lobby.png）顶部堆放标题副标与战力胶囊，且微信小游戏差评痛批“周边塞满礼包/广告按钮导致战斗误触”。
+          </div>
+          <div class="meta-box boundary">
+            <strong>反抄袭边界</strong><br />
+            借用图 1 的顶部净空与世界空间细血条机制；禁用其左下双生存圈与 8 格 PC 快捷栏，改用手机友好的 3 格核心底栏。
+          </div>
+        </div>
+      </article>
+
+      <article class="standard-item">
+        <h3>标准 2. 无黑屏透视交互，手机拇指零误触</h3>
+        <p>翻箱、开背包与进藏身处操作时，画面中央 ≥ 35% 宽度持续露出活体 3D 场景与大鹅；交互格 ≥ 48×48px，顶部功能与关闭热区 ≥ 34px，现金直入钱包不占格，移动或点空白即秒关；参考图 2（ref-duckov-loot.jpg）与实拍图 8（assets/ours-loot-open.png）。</p>
+        <div class="standard-meta">
+          <div class="meta-box avoid">
+            <strong>反面避坑案例</strong><br />
+            《ZERO Sievert》差评痛批“仓储整理坐牢”，微信搜打撤小游戏差评痛批“小屏按钮过密误触跳转”。
+          </div>
+          <div class="meta-box boundary">
+            <strong>反抄袭边界</strong><br />
+            借用图 2 的居中透视双栏机制；不抄其 27 格细密网格与 kg 负重条，转为 3×3 / 2×3 大格与单点快拿。
+          </div>
+        </div>
+      </article>
+
+      <article class="standard-item">
+        <h3>标准 3. 空间自解释遮挡与零预告秒杀免疫</h3>
+        <p>新增大地图任意直线无遮视距 ≤ 18m，全高实墙/载具与半高掩体分区明确，进屋屋顶与背身前景墙均走 4×4 Bayer 像素透视；墙后敌人严格隐藏模型但必发声波纹与低通闷响预警；参考图 1、图 4（ref-zerosievert-steam.png）与图 7。</p>
+        <div class="standard-meta">
+          <div class="meta-box avoid">
+            <strong>反面避坑案例</strong><br />
+            《ZERO Sievert》差评吐槽“隔草被视野外敌人冷枪秒杀”，以及旧作空旷小圆台无遮挡平推导致玩 2 把即腻。
+          </div>
+          <div class="meta-box boundary">
+            <strong>反抄袭边界</strong><br />
+            借用图 4 的扇形光锥遮挡对比机制；抛弃其暗沉废土色盘与多维生存条，保持暖黄昏 3D 像素箱庭与公平声学预警。
+          </div>
+        </div>
+      </article>
+
+      <article class="standard-item">
+        <h3>标准 4. 紧凑空间化藏身处 + 无坐牢轻成长闭环</h3>
+        <p>阶段 2 藏身处做成一屏可见的 3 点位可走动小据点（仓库箱 / 工作台 / 出发门，5 步内可达），任务随当前已解锁区域同步开放、同屏仅列 1~2 条 ≤ 12 字短目标，所有基建材料具备明确地标产出或通用钞票兜底；参考图 3（ref-duckov-hideout.jpg）。</p>
+        <div class="standard-meta">
+          <div class="meta-box avoid">
+            <strong>反面避坑案例</strong><br />
+            《逃离鸭科夫》差评吐槽“刚清完图才刷旧区跑腿任务、单一材料卡升级、大藏身处反复跑腿浪费时间”。
+          </div>
+          <div class="meta-box boundary">
+            <strong>反抄袭边界</strong><br />
+            借用图 3 的实体空间整备替代网页菜单机制；不抄其冷灰铁丝网地堡布局与复杂多建筑系统，做适合微信 3 分钟碎片局的 3 点位小院。
+          </div>
+        </div>
+      </article>
+
+      <article class="standard-item">
+        <h3>标准 5. 统一 3D 像素材质与零对白大鹅肢体喜剧</h3>
+        <p>全场景 3D 物件、落地接触影与 2D 背包图标锁定同一像素调色板与哑光材质（放大最近邻、缩小预滤防闪烁）；角色性格靠急停长脖弹簧、翻箱啄动、钢盔穿装显形与防叠音鹅叫传达，不靠台词弹窗；参考图 5（ref-goosegame-steam.png）与图 7。</p>
+        <div class="standard-meta">
+          <div class="meta-box avoid">
+            <strong>反面避坑案例</strong><br />
+            图 6 混拼写实 AI 厚涂图标与低模方块 3D 导致一眼出戏；粗制微信小游戏滑冰平移、换皮建模遭玩家差评“廉价粗糙”。
+          </div>
+          <div class="meta-box boundary">
+            <strong>反抄袭边界</strong><br />
+            借用图 5 的零对白白鹅肢体喜剧机制；不抄其平涂童话田园画风，坚守 3D 像素微缩货场与暴躁钢盔大鹅自有签名。
+          </div>
+        </div>
+      </article>
+
+      <div class="card">
+        <h3>一票否决红线清单（后续迭代命中任意 1 条即打回）</h3>
+        <ul class="redline-list">
+          <li><strong>1:1 表皮复刻红线</strong>：角色剪影、配色盘、藏身处房间栅格或组件外观与《逃离鸭科夫》《ZERO Sievert》《Untitled Goose Game》任一参考高度雷同，遮掉标题仍会被认成原产品。</li>
+          <li><strong>AI 味回潮红线</strong>：屏幕顶部 15% 冒出标题/战力/波次文字、常驻 HUD 超 12%、按钮超 2 字、物品名超 4 字、出现 &gt;15 字教程墙或数值词条小作文、零值拼出 <code>+0</code>。</li>
+          <li><strong>广告与误触红线</strong>：操作热区（摇杆/开火/翻箱）周边 24px 内放置任何诱导跳转或付费/广告弹窗按钮，或强迫单局必看多段广告才能正常推进。</li>
+          <li><strong>坐牢负反馈红线</strong>：引入口渴/饥饿/多弹种/小数负重；出现单一低概率杂物卡死任务且无保底获取途径；墙后敌人隔墙透视或无声波/声学预警直接秒杀。</li>
+          <li><strong>画风与性能击穿红线</strong>：2D 图标与 3D 场景画风串台、物体脚底无接触影悬空、开启全屏后处理、稳态 Draw Call &gt; 45 或微信首包超 4.0 MB。</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

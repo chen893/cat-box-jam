@@ -1,0 +1,13 @@
+{
+  "name": "@goose-extract/render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@goose-extract/core": "workspace:*",
+    "three": "0.162.0"
+  }
+}

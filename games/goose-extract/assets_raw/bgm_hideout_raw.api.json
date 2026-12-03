@@ -1,0 +1,22 @@
+{
+  "version": "1.0",
+  "endpoint": "https://openspeech.bytedance.com/api/v3/tts/create",
+  "model": "seed-audio-1.0",
+  "char_count_raw": 216,
+  "started_at": "2026-12-03T10:49:52.793488+08:00",
+  "ended_at": "2026-12-03T10:50:10.582773+08:00",
+  "request_id": "2577976b-1c48-47d6-bf86-ea4e105ac9aa",
+  "log_id": "20261203104952203C1B3D3F2B318C3649",
+  "duration": 16.5,
+  "original_duration": 16.5,
+  "request": {
+    "model": "seed-audio-1.0",
+    "text_prompt": "Warm cozy golden hour indie game hideout background music, playful acoustic guitar strumming, quirky plucked upright bass, light wooden percussion, relaxed tactical camp atmosphere, clean instrumental loop, no vocals",
+    "audio_config": {
+      "format": "mp3",
+      "sample_rate": 44100,
+      "enable_subtitle": false
+    }
+  },
+  "audio_bytes": 265448
+}

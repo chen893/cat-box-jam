@@ -1,0 +1,22 @@
+{
+  "version": "1.0",
+  "endpoint": "https://openspeech.bytedance.com/api/v3/tts/create",
+  "model": "seed-audio-1.0",
+  "char_count_raw": 203,
+  "started_at": "2026-12-03T10:50:03.831958+08:00",
+  "ended_at": "2026-12-03T10:50:49.636313+08:00",
+  "request_id": "9b0c4a33-a5e7-4895-9f20-6973d2421f99",
+  "log_id": "20261203105003A82343267ACD2A8C0B28",
+  "duration": 16.5,
+  "original_duration": 16.5,
+  "request": {
+    "model": "seed-audio-1.0",
+    "text_prompt": "Tense stealth tactical extraction game background music, minimalist low synth bass pulse, crisp muted military snare ticks, subtle suspenseful atmosphere, clean instrumental loop, no vocals, not too loud",
+    "audio_config": {
+      "format": "mp3",
+      "sample_rate": 44100,
+      "enable_subtitle": false
+    }
+  },
+  "audio_bytes": 265448
+}

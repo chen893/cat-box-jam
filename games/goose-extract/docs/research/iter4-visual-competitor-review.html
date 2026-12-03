@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《暴躁大鹅摸金》Iter 4 实机图评 vs 竞品对照（一眼看懂好与坏）</title>
+  <style>
+    :root {
+      --bg: #0f141c;
+      --card: #171f2b;
+      --card-2: #1d2736;
+      --border: #2a374b;
+      --text: #eef3fa;
+      --muted: #9eb0c7;
+      --good: #22c55e;
+      --good-bg: rgba(34, 197, 94, 0.12);
+      --bad: #f43f5e;
+      --bad-bg: rgba(244, 63, 94, 0.14);
+      --gold: #f59e0b;
+      --gold-bg: rgba(245, 158, 11, 0.14);
+      --blue: #38bdf8;
+      --blue-bg: rgba(56, 189, 248, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 28px 40px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    .hero {
+      background: linear-gradient(135deg, #182334, #121a26);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      letter-spacing: 0.2px;
+    }
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .kpi {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+    }
+    .kpi .num { font-size: 20px; font-weight: 800; }
+    .kpi .lbl { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .kpi.good .num { color: var(--good); }
+    .kpi.bad .num { color: var(--bad); }
+    .kpi.gold .num { color: var(--gold); }
+    .kpi.blue .num { color: var(--blue); }
+
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 18px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .sec-head h2 {
+      margin: 0;
+      font-size: 18px;
+    }
+    .tag {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .tag-good { background: var(--good-bg); color: var(--good); border: 1px solid rgba(34,197,94,0.35); }
+    .tag-bad { background: var(--bad-bg); color: var(--bad); border: 1px solid rgba(244,63,94,0.38); }
+    .tag-mix { background: var(--gold-bg); color: var(--gold); border: 1px solid rgba(245,158,11,0.4); }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+    .shot-box {
+      background: #0d1219;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      position: relative;
+    }
+    .shot-label {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 7px 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #141c27;
+      border-bottom: 1px solid var(--border);
+    }
+    .shot-label .ours { color: var(--blue); }
+    .shot-label .comp { color: var(--gold); }
+    .shot-box img {
+      display: block;
+      width: 100%;
+      height: 240px;
+      object-fit: cover;
+      background: #0a0e14;
+    }
+    .shot-box.contain img { object-fit: contain; }
+    .mini-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 6px;
+      background: #0d1219;
+    }
+    .mini-grid img {
+      width: 100%;
+      height: 116px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+    .verdict-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 10px;
+    }
+    .pill {
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .pill strong { display: block; margin-bottom: 3px; font-size: 12px; }
+    .pill.good { background: var(--good-bg); border: 1px solid rgba(34,197,94,0.3); }
+    .pill.good strong { color: var(--good); }
+    .pill.bad { background: var(--bad-bg); border: 1px solid rgba(244,63,94,0.32); }
+    .pill.bad strong { color: var(--bad); }
+    .pill.comp { background: var(--blue-bg); border: 1px solid rgba(56,189,248,0.3); }
+    .pill.comp strong { color: var(--blue); }
+
+    .hidden-bugs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .bug-card {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--bad);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 13px;
+    }
+    .bug-card .b-title { font-weight: 700; color: #ffd4dc; margin-bottom: 3px; }
+    .bug-card .b-fix { color: #86efac; font-size: 12px; margin-top: 4px; }
+
+    @media print {
+      @page { size: A4 landscape; margin: 9mm; }
+      body { background: #ffffff; color: #111827; padding: 0; }
+      .hero, .section, .kpi, .shot-box, .bug-card {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #d1d5db !important;
+      }
+      .hero p, .kpi .lbl { color: #4b5563 !important; }
+      .shot-label { background: #f3f4f6 !important; border-color: #d1d5db !important; }
+      .shot-label .ours { color: #0369a1 !important; }
+      .shot-label .comp { color: #b45309 !important; }
+      .compare-grid { grid-template-columns: 1fr 1fr !important; }
+      .verdict-bar { grid-template-columns: 1fr 1fr 1fr !important; }
+      .hidden-bugs { grid-template-columns: 1fr 1fr !important; }
+      .pill.good { background: #ecfdf5 !important; border-color: #86efac !important; }
+      .pill.good strong { color: #15803d !important; }
+      .pill.bad { background: #fff1f2 !important; border-color: #fda4af !important; }
+      .pill.bad strong { color: #be123c !important; }
+      .pill.comp { background: #eff6ff !important; border-color: #93c5fd !important; }
+      .pill.comp strong { color: #1d4ed8 !important; }
+      .bug-card .b-title { color: #9f1239 !important; }
+      .bug-card .b-fix { color: #15803d !important; }
+      .shot-box img { height: 205px; }
+      .mini-grid img { height: 98px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <h1>《暴躁大鹅摸金》Iter 4 实机图评 vs 竞品对照（一图看懂好与坏）</h1>
+    <p>把黑盒实机截屏（Subagent A）+ 白盒源码方法论审查浓缩成 6 组可视化图卡：左侧看我方现状，右侧看《逃离鸭科夫》《荒野乱斗》怎么做的，底部红/绿/蓝三栏直接下判断。</p>
+    <div class="kpi-row">
+      <div class="kpi good"><div class="num">9.23% / 0字</div><div class="lbl">手机激战 HUD 面积 ≤12% · 顶栏零文字</div></div>
+      <div class="kpi good"><div class="num">0 报错</div><div class="lbl">多指零断触 · 0 控制台错误 · 0 404</div></div>
+      <div class="kpi bad"><div class="num">2 显性 + 7 隐性</div><div class="lbl">黑盒抓出 UI 重叠/小地图 · 白盒抓出经济/DC雷</div></div>
+      <div class="kpi blue"><div class="num">4路修复中</div><div class="lbl">Wave 3 已并行开修全部 P0/P1 问题</div></div>
+    </div>
+  </div>
+
+  <!-- Card 1: Hideout Merchant & Workbench Overlap -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>1. 安全屋浮层排版（黑市 / 工作台）：一眼看出的底栏重叠问题</h2>
+      <span class="tag tag-bad">黑盒实拍抓现行 · 必改</span>
+    </div>
+    <div class="compare-grid">
+      <div class="shot-box">
+        <div class="shot-label"><span class="ours">我方实机（844×390 横屏）</span><span>左：黑市 / 右：工作台</span></div>
+        <div class="mini-grid">
+          <img src="../../qa_reports/iter4_screenshots/03-mobile-merchant.png" alt="我方黑市" />
+          <img src="../../qa_reports/iter4_screenshots/04-mobile-workbench.png" alt="我方工作台" />
+        </div>
+      </div>
+      <div class="shot-box">
+        <div class="shot-label"><span class="comp">竞品标杆：《逃离鸭科夫》</span><span>浮层严格止于底栏上方</span></div>
+        <img src="competitor_gap_assets/duckov-hideout-base.jpg" alt="逃离鸭科夫浮层留白" />
+      </div>
+    </div>
+    <div class="verdict-bar">
+      <div class="pill good"><strong>✅ 好在哪里</strong>小院 5 点位一屏可达（仓库/整备/黑市/换装/出发），戴墨镜商鹅摊位有辨识度，4 枪 + 3 配件 + 2 条滚动短目标结构清晰。</div>
+      <div class="pill bad"><strong>❌ 坏在哪里（看图底边！）</strong>黑市和工作台浮层底部直接压住下方「换装 / 出发」按钮 28px；且购买/升级按钮仅 28–32px 高，手机容易点偏。</div>
+      <div class="pill comp"><strong>🎯 竞品怎么做的</strong>看右图：左右悬浮窗与底部快捷栏之间留出明显空隙（绝不互压），中间 3D 角色全程透气可见。→ <b>Wave 3 已设 `bottom: 68px` 彻底分离。</b></div>
+    </div>
+  </div>
+
+  <!-- Card 2: Loot & Safebox -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>2. 翻箱与「随身金框保险箱」：贪婪博弈核心已成型</h2>
+      <span class="tag tag-mix">H5 清晰可用 · 微信端防死锁修复中</span>
+    </div>
+    <div class="compare-grid">
+      <div class="shot-box">
+        <div class="shot-label"><span class="ours">我方实机：背包 + 金框保险箱</span><span>0/1 可升 0/2</span></div>
+        <img src="../../qa_reports/iter4_screenshots/14-mobile-loot-safebox.png" alt="我方随身保险箱" />
+      </div>
+      <div class="shot-box">
+        <div class="shot-label"><span class="comp">竞品标杆：《逃离鸭科夫》</span><span>安全箱 + 装备区独立高光</span></div>
+        <img src="competitor_gap_assets/duckov-equipment-pet-safebox.jpg" alt="鸭科夫安全箱" />
+      </div>
+    </div>
+    <div class="verdict-bar">
+      <div class="pill good"><strong>✅ 好在哪里</strong>金框「保险箱 0/1」视觉一眼识别，底栏背包角标同步显示保险箱计数，带出大金的安全感直接拉满（死也不掉）。</div>
+      <div class="pill bad"><strong>❌ 坏在哪里</strong>H5 容器「存入」小钮仅 18px 高；微信端白盒查出“保险箱满格时禁点背包格导致双满死锁”且“点格子缝隙会误关面板”。</div>
+      <div class="pill comp"><strong>🎯 竞品怎么做的</strong>允许大金一键顶替保险箱内低价值物品，且点击面板内部空白绝不误关窗口。→ <b>Wave 3 已给微信补齐底板拦截与满格原子互换。</b></div>
+    </div>
+  </div>
+
+  <!-- Card 3: Mobile Multi-touch, Aim Cancel, Grenade -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>3. 手机横屏双摇杆、拖回取消与手雷爆破：手感飞跃</h2>
+      <span class="tag tag-good">黑盒实测零断触 · 体验大升级</span>
+    </div>
+    <div class="compare-grid">
+      <div class="shot-box">
+        <div class="shot-label"><span class="ours">我方实机：多指开火 / 拖回取消 / 手雷爆破</span><span>3 个关键帧</span></div>
+        <div class="mini-grid">
+          <img src="../../qa_reports/iter4_screenshots/10-mobile-multitouch-aim.png" alt="多指瞄准开火" />
+          <img src="../../qa_reports/iter4_screenshots/11-mobile-aim-cancel.png" alt="右摇杆拖回取消" />
+        </div>
+      </div>
+      <div class="shot-box">
+        <div class="shot-label"><span class="comp">竞品标杆：《荒野乱斗》</span><span>手游双摇杆 + 方向预瞄 + 中心取消</span></div>
+        <img src="competitor_gap_assets/brawlstars-mobile-combat.jpg" alt="荒野乱斗双摇杆" />
+      </div>
+    </div>
+    <div class="verdict-bar">
+      <div class="pill good"><strong>✅ 好在哪里</strong>左移 + 翻滚 + 右摇杆 360° 瞄准开火零断触，激光预瞄被墙精准截断；拖回中心亮灰标「取消」松手不开枪；手雷落地红圈+爆炸清脆。</div>
+      <div class="pill bad"><strong>❌ 坏在哪里</strong>白盒查出 2 处隐蔽视觉穿帮：① 红油桶爆炸动画倒放且圆环仅 2.6m（真实伤害 4.2m）；② 爆炸伤害和连锁穿实心墙。</div>
+      <div class="pill comp"><strong>🎯 竞品怎么做的</strong>爆炸波纹必须严格与致死圈 1:1 对齐且被实墙挡住，玩家看圈躲伤害才觉得公平。→ <b>Wave 3 已改为向外扩散 4.2m + 墙体视线拦截。</b></div>
+    </div>
+  </div>
+
+  <!-- Card 4: On-Demand Tactical Minimap -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>4. 按需战术小地图：看懂 Boss、金库与撤离距离</h2>
+      <span class="tag tag-mix">信息一眼懂 · 关闭手势修复中</span>
+    </div>
+    <div class="compare-grid">
+      <div class="shot-box">
+        <div class="shot-label"><span class="ours">我方实机：按需呼出战术地图</span><span>不占顶 15% · 标注 Boss/金库/撤离</span></div>
+        <img src="../../qa_reports/iter4_screenshots/13-mobile-minimap.png" alt="我方战术地图" />
+      </div>
+      <div class="shot-box">
+        <div class="shot-label"><span class="comp">竞品参考：《逃离鸭科夫》</span><span>顶栏纯图标切换 + 清晰空间感</span></div>
+        <img src="competitor_gap_assets/duckov-extra-2.jpg" alt="鸭科夫大巴旁界面" />
+      </div>
+    </div>
+    <div class="verdict-bar">
+      <div class="pill good"><strong>✅ 好在哪里</strong>默认隐藏不挡 3D 画面，一点即开：白色朝向扇面、红色「保安队长」Boss 圈、金色锁门、绿色撤离点 + `53m / 64m` 距离清晰到离谱！</div>
+      <div class="pill bad"><strong>❌ 坏在哪里</strong>黑盒实测：小地图遮罩盖住了右上地图钮，点遮罩空白或再点图标关不掉（只能点小 ×）；微信端 Boss 移动时红点会冻结。</div>
+      <div class="pill comp"><strong>🎯 竞品怎么做的</strong>开图/关图必须是同一个位置一键来回切，点屏幕外空白秒关。→ <b>Wave 3 已补齐点遮罩秒关 + 顶栏层级提升 + Boss 坐标刷新。</b></div>
+    </div>
+  </div>
+
+  <!-- Card 5: 4 Distinct Maps vs Competitor Landmarks -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>5. 4 张大地图差异化（南港 / 沙站 / 雪岭）：彻底告别“换皮感”</h2>
+      <span class="tag tag-mix">视觉一眼区分 · 龙门吊穿模与 DC 优化中</span>
+    </div>
+    <div class="compare-grid">
+      <div class="shot-box">
+        <div class="shot-label"><span class="ours">我方实机：南港(红油桶) / 沙站 / 雪岭(冰湖篝火) / 手雷</span><span>4 图各具机制</span></div>
+        <div class="mini-grid">
+          <img src="../../qa_reports/iter4_screenshots/07-mobile-raid-freight-yard.png" alt="南港" />
+          <img src="../../qa_reports/iter4_screenshots/08-mobile-raid-desert-depot.png" alt="沙站" />
+          <img src="../../qa_reports/iter4_screenshots/09-mobile-raid-snow-outpost.png" alt="雪岭冰湖篝火" />
+          <img src="../../qa_reports/iter4_screenshots/12-mobile-grenade-explosion.png" alt="手雷爆破" />
+        </div>
+      </div>
+      <div class="shot-box">
+        <div class="shot-label"><span class="comp">竞品标杆：《逃离鸭科夫》</span><span>蓝龙门吊 + 透视铁丝网 + 集装箱</span></div>
+        <img src="competitor_gap_assets/duckov-extra-7.jpg" alt="鸭科夫工业港口" />
+      </div>
+    </div>
+    <div class="verdict-bar">
+      <div class="pill good"><strong>✅ 好在哪里</strong>南港冷蓝水域+黄黑警戒线+红油桶、沙站红金荒漠、雪岭晶莹冰湖+暖橙篝火，4 张图不仅配色不同，还各有冰面滑行/沙尘暴/油桶/龙门吊和专属 Boss！</div>
+      <div class="pill bad"><strong>❌ 坏在哪里</strong>白盒查出两处硬伤：① 南港龙门吊上方多画了一块灰色油毡房顶穿模；② 真实 Draw Call 达 51–72（超微信小游戏 ≤45 预算）。</div>
+      <div class="pill comp"><strong>🎯 竞品怎么做的</strong>大型工业地标用干净的透空钢架结构+共享贴图合批，视觉震撼又省性能。→ <b>Wave 3 已去掉穿模顶盖，并合批容器/静态图集把 DC 压回 ≤45。</b></div>
+    </div>
+  </div>
+
+  <!-- Card 6: Hidden Bugs Found by White-box Review -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>6. 截图看不见、但玩 10 分钟就会踩的 6 个“暗雷”（白盒方法论扫出）</h2>
+      <span class="tag tag-bad">全部已排入 Wave 3 同步修复</span>
+    </div>
+    <div class="hidden-bugs">
+      <div class="bug-card">
+        <div class="b-title">💣 暗雷 1：黑市刷钱套利漏洞（买门卡白赚 $170）</div>
+        <div>花 $180 买「门卡」立刻能去工作台领「带出金物」奖励 $350，不用出门白赚 $170。</div>
+        <div class="b-fix">✅ 修复：金物目标严格排除钥匙与护甲，彻底封死套利。</div>
+      </div>
+      <div class="bug-card">
+        <div class="b-title">💣 暗雷 2：黑市 $160 急救箱买了永远带不进局</div>
+        <div>买完躺仓库既不能用也不带进局，点「清仓」还会被当垃圾 $110 贱卖倒亏 $50。</div>
+        <div class="b-fix">✅ 修复：出发自动带出仓库急救箱入背包 + 清仓永久保护急救箱。</div>
+      </div>
+      <div class="bug-card">
+        <div class="b-title">💣 暗雷 3：带钥匙进局，暂停点「回院/重开」钥匙直接蒸发</div>
+        <div>刚出门没开锁想换图，一退出价值 $240 的钥匙就没了。</div>
+        <div class="b-fix">✅ 修复：未结算退出/重开自动把未用钥匙和急救箱原样退回仓库。</div>
+      </div>
+      <div class="bug-card">
+        <div class="b-title">💣 暗雷 4：雪岭 Boss 在视野外狙击时不显示红激光</div>
+        <div>玩家背对雪岭猎手时看不到红色瞄准线，突然莫名掉大半血（极挫败）。</div>
+        <div class="b-fix">✅ 修复：Boss 激光红线与冲锋预警圈跳过视野裁剪，永远先预警再开枪。</div>
+      </div>
+      <div class="bug-card">
+        <div class="b-title">💣 暗雷 5：黑市受损 3 级重甲会被误买 1 级轻甲降级</div>
+        <div>花 $520 买的重甲只掉 10 点耐久，误点 $160 轻甲直接被覆盖成 1 级甲；2 雷买雷包被吞 $60。</div>
+        <div class="b-fix">✅ 修复：严禁低级甲覆盖高级甲；缺 1 颗手雷只收半价 $60。</div>
+      </div>
+      <div class="bug-card">
+        <div class="b-title">💣 暗雷 6：微信端暂停缺「回院」、双端漏传防双击 opId</div>
+        <div>微信端进局后点暂停只能重开回不了院；手抖双击购买可能扣两次钱。</div>
+        <div class="b-fix">✅ 修复：补齐微信「回院」+ 大院隐藏「重开」+ 双端全量透传 `opId` 防双击。</div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

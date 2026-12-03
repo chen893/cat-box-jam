@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#191b20" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>暴躁大鹅摸金</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' rx='3' fill='%231b1d22'/%3E%3Cpath d='M6 2h4v1h2v2h1v5h-1v2h-2v1H6v-1H4v-2H3V5h1V3h2z' fill='%23221d21'/%3E%3Cpath d='M6 3h4v1h1v1h1v5h-1v1h-1v1H6v-1H5v-1H4V5h1V4h1z' fill='%23f3efe4'/%3E%3Cpath d='M6 4h2v1H6v2H5V5h1z' fill='%23fff8e8'/%3E%3Cpath d='M10 6h1v4h-1v1H7v-1h2V9h1z' fill='%23d7d0c0'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="game-root" class="game-root">
+      <!-- 3D WebGL 挂载容器 -->
+      <div id="canvas-host" class="canvas-host"></div>
+
+      <!-- 3D 世界坐标投影层：头顶血甲条 / 暴击红金 X / 伤害飘字池 / 撤离方位箭 / 受击红弧 / PC 交互短钮 -->
+      <div id="world-layer" class="world-layer" aria-hidden="true">
+        <div id="player-hp-bar" class="player-hp-bar" hidden>
+          <div id="player-hp-lag" class="player-hp-lag"></div>
+          <div id="player-hp-fill" class="player-hp-fill"></div>
+          <div id="player-armor-fill" class="player-armor-fill" hidden></div>
+        </div>
+
+        <div id="world-crit-x" class="world-crit-x" hidden></div>
+
+        <!-- 轻量 16 节点世界坐标伤害飘字对象池（严格裁剪在 y >= 16% 以下） -->
+        <div id="dmg-float-layer" class="dmg-float-layer" aria-hidden="true"></div>
+
+        <!-- 边缘翡翠绿撤离方位箭 + 精确米数微标（严格避开顶部 15% 安全区） -->
+        <div id="extract-arrow" class="extract-arrow" hidden>
+          <span id="extract-arrow-tip" class="extract-arrow-tip"></span>
+          <span id="extract-arrow-dist" class="extract-arrow-dist"></span>
+        </div>
+
+        <!-- 受击红色方向预警弧（380ms 零文字，PC 与触控双端可见） -->
+        <div id="hit-arc" class="hit-arc" hidden>
+          <svg class="hit-arc-svg" viewBox="-72 -72 144 144" width="144" height="144">
+            <defs>
+              <radialGradient id="hit-arc-grad" cx="0%" cy="50%" r="100%">
+                <stop offset="62%" stop-color="#ff3b28" stop-opacity="0.18" />
+                <stop offset="86%" stop-color="#ff3b28" stop-opacity="0.86" />
+                <stop offset="100%" stop-color="#ff7a45" stop-opacity="0.98" />
+              </radialGradient>
+            </defs>
+            <path
+              class="hit-arc-fill"
+              d="M 48.86 -38.17 A 62 62 0 0 1 48.86 38.17 L 39.40 30.78 A 50 50 0 0 0 39.40 -30.78 Z"
+              fill="url(#hit-arc-grad)"
+            />
+            <path
+              class="hit-arc-edge"
+              d="M 48.07 -37.55 A 61 61 0 0 1 48.07 37.55"
+              fill="none"
+              stroke="#ff6c4a"
+              stroke-width="2.4"
+              stroke-linecap="square"
+            />
+          </svg>
+        </div>
+
+        <button
+          id="interact-prompt"
+          type="button"
+          class="interact-prompt"
+          hidden
+        >
+          <span class="key-cap interact-key">E</span>
+          <span id="interact-label" class="interact-label"></span>
+        </button>
+      </div>
+
+      <!-- Boss 压迫血条（严格位于顶部 15% 以下，仅 Boss 在视野或警戒范围内浮现） -->
+      <div id="boss-bar" class="boss-bar" hidden>
+        <span id="boss-name" class="boss-name"></span>
+        <div class="boss-track">
+          <div id="boss-hp-lag" class="boss-hp-lag"></div>
+          <div id="boss-hp-fill" class="boss-hp-fill"></div>
+        </div>
+      </div>
+
+      <!-- 冷启动活体 3D 实景微封面（零黑幕、顶栏 15% 零字、中下清爽标题 + 进入钮，100% 不遮挡 3D 主角与小鹅仔） -->
+      <div id="title-cover" class="title-cover" hidden>
+        <div class="title-badge">
+          <span id="title-text" class="title-text"></span>
+        </div>
+        <button id="btn-enter-game" type="button" class="title-enter-btn"></button>
+      </div>
+
+      <!-- PC 动态像素准星（战局自动显示并跟随鼠标） -->
+      <div id="crosshair" class="crosshair" aria-hidden="true" hidden>
+        <span class="ch-dot"></span>
+        <span class="ch-arm ch-top"></span>
+        <span class="ch-arm ch-bottom"></span>
+        <span class="ch-arm ch-left"></span>
+        <span class="ch-arm ch-right"></span>
+        <span id="ch-crit" class="ch-crit" hidden></span>
+        <svg
+          id="ch-reload-svg"
+          class="ch-reload-svg"
+          viewBox="0 0 36 36"
+          hidden
+        >
+          <circle class="ch-reload-bg" cx="18" cy="18" r="14" />
+          <circle
+            id="ch-reload-arc"
+            class="ch-reload-arc"
+            cx="18"
+            cy="18"
+            r="14"
+          />
+        </svg>
+        <span id="ch-ammo" class="ch-ammo"></span>
+      </div>
+
+      <!-- 右上角极小纯图标按钮（顶部 15% 严格零文字，视觉 36px，热区 44x44px） -->
+      <div class="top-actions">
+        <button
+          id="btn-minimap"
+          type="button"
+          class="icon-btn"
+          aria-label="地图"
+          hidden
+        >
+          <svg viewBox="0 0 20 20" width="15" height="15">
+            <path
+              d="M2.5 4.8L7.3 3.2L12.7 5.2L17.5 3.5V15.2L12.7 16.8L7.3 14.8L2.5 16.5Z"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M7.3 3.2V14.8M12.7 5.2V16.8"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.3"
+            />
+          </svg>
+        </button>
+
+        <button
+          id="btn-mute"
+          type="button"
+          class="icon-btn"
+          aria-label="静音"
+        >
+          <svg id="icon-sound-on" viewBox="0 0 20 20" width="15" height="15">
+            <path
+              d="M3 7.5h3.2L10.5 4v12l-4.3-3.5H3z"
+              fill="currentColor"
+            />
+            <path
+              d="M13.2 6.8a4.5 4.5 0 0 1 0 6.4M15.4 4.6a7.6 7.6 0 0 1 0 10.8"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+          <svg
+            id="icon-sound-off"
+            viewBox="0 0 20 20"
+            width="15"
+            height="15"
+            hidden
+          >
+            <path
+              d="M3 7.5h3.2L10.5 4v12l-4.3-3.5H3z"
+              fill="currentColor"
+            />
+            <path
+              d="M13.2 7.2l4 5.6M17.2 7.2l-4 5.6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+
+        <button
+          id="btn-pause"
+          type="button"
+          class="icon-btn"
+          aria-label="暂停"
+        >
+          <svg viewBox="0 0 20 20" width="14" height="14">
+            <rect x="4.5" y="3.5" width="3.5" height="13" rx="0.5" fill="currentColor" />
+            <rect x="12" y="3.5" width="3.5" height="13" rx="0.5" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- 撤离绿色读秒环（仅 extractTimer > 0 时浮现） -->
+      <div id="extract-ring" class="extract-ring" hidden>
+        <svg viewBox="0 0 48 48" width="46" height="46">
+          <circle class="extract-track" cx="24" cy="24" r="19" />
+          <circle id="extract-arc" class="extract-arc" cx="24" cy="24" r="19" />
+        </svg>
+        <span id="extract-sec" class="extract-sec"></span>
+      </div>
+
+      <!-- 底部居中极简快捷栏（实战：4 槽 / 小院：5 点位直达钮，去除重复底栏红血条） -->
+      <div id="hotbar" class="hotbar" hidden>
+        <div id="raid-slots" class="hotbar-group" hidden>
+          <button
+            id="slot-weapon"
+            type="button"
+            class="hot-slot hot-slot-active"
+            aria-label="武器"
+          >
+            <span class="slot-key">1</span>
+            <img
+              id="hud-weapon-icon"
+              class="pixel-icon"
+              alt=""
+              width="24"
+              height="24"
+            />
+            <span id="hud-ammo" class="slot-val"></span>
+          </button>
+
+          <button
+            id="slot-heal"
+            type="button"
+            class="hot-slot hot-slot-dim"
+            aria-label="回血"
+          >
+            <span class="slot-key">2</span>
+            <img
+              id="hud-heal-icon"
+              class="pixel-icon"
+              alt=""
+              width="24"
+              height="24"
+            />
+            <span id="hud-heal-count" class="slot-badge" hidden></span>
+          </button>
+
+          <button
+            id="slot-grenade"
+            type="button"
+            class="hot-slot hot-slot-dim"
+            aria-label="手雷"
+          >
+            <span class="slot-key">G</span>
+            <img
+              id="hud-grenade-icon"
+              class="pixel-icon"
+              alt=""
+              width="22"
+              height="22"
+            />
+            <span id="hud-grenade-count" class="slot-badge" hidden></span>
+          </button>
+
+          <button
+            id="slot-bag"
+            type="button"
+            class="hot-slot"
+            aria-label="背包"
+          >
+            <span class="slot-key">B</span>
+            <img
+              id="hud-bag-icon"
+              class="pixel-icon"
+              alt=""
+              width="22"
+              height="22"
+            />
+            <span id="hud-safebox-badge" class="slot-safe-badge"></span>
+            <span id="hud-bag-count" class="slot-val"></span>
+          </button>
+        </div>
+
+        <div id="hideout-slots" class="hotbar-group">
+          <button
+            id="btn-hideout-stash"
+            type="button"
+            class="hideout-quick-btn"
+          ></button>
+          <button
+            id="btn-hideout-workbench"
+            type="button"
+            class="hideout-quick-btn"
+          ></button>
+          <button
+            id="btn-hideout-merchant"
+            type="button"
+            class="hideout-quick-btn"
+          ></button>
+          <button
+            id="btn-hideout-mirror"
+            type="button"
+            class="hideout-quick-btn"
+          ></button>
+          <button
+            id="btn-hideout-deploy"
+            type="button"
+            class="hideout-quick-btn hideout-quick-deploy"
+          ></button>
+        </div>
+
+        <!-- 现金胶囊：cash === 0 时严格隐藏 -->
+        <div id="hud-cash" class="cash-pill" hidden>
+          <img
+            id="hud-cash-icon"
+            class="pixel-icon cash-icon"
+            alt=""
+            width="16"
+            height="16"
+          />
+          <span id="hud-cash-val" class="cash-val"></span>
+        </div>
+
+        <!-- 只读提示（仅存储异常锁只读时出现，位于底栏避免污染顶部 15%） -->
+        <span id="hud-readonly" class="readonly-pill" hidden></span>
+      </div>
+
+      <!-- 3A 横屏双拇指触控层 -->
+      <div id="touch-layer" class="touch-layer" hidden>
+        <div id="stick-move" class="touch-stick touch-stick-left">
+          <div id="stick-move-knob" class="touch-knob"></div>
+        </div>
+
+        <div id="stick-aim" class="touch-stick touch-stick-right">
+          <span class="aim-reticle" aria-hidden="true"></span>
+          <span id="stick-aim-cancel" class="aim-cancel-badge" aria-hidden="true"></span>
+          <div id="stick-aim-knob" class="touch-knob"></div>
+        </div>
+
+        <button
+          id="touch-interact-btn"
+          type="button"
+          class="touch-interact-btn"
+          hidden
+        ></button>
+
+        <button
+          id="btn-roll"
+          type="button"
+          class="touch-mini-btn touch-btn-roll"
+          aria-label="翻滚"
+        >
+          <svg class="touch-btn-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M4.2 16.5c2.2-3.2 5.4-4.8 9.2-4.8h2.6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+            />
+            <path
+              d="M12.2 7.4L16.7 11.7L12.2 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M16.5 7.4L20.8 11.7L16.5 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.1"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button
+          id="btn-reload"
+          type="button"
+          class="touch-mini-btn touch-btn-reload"
+          aria-label="换弹"
+        >
+          <svg class="touch-btn-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              d="M6.2 8.2A7 7 0 0 1 18.2 7.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+            />
+            <path
+              d="M18.6 4.4v3.6h-3.6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M17.8 15.8A7 7 0 0 1 5.8 16.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+            />
+            <path
+              d="M5.4 19.6V16h3.6"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M10.2 8.4h3.6l-.5 7.2h-2.6z"
+              fill="currentColor"
+            />
+            <path
+              d="M10.8 7.1h2.4"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+
+      <!-- 无黑屏透视翻箱与背包（含随身金框保险箱，中央 >= 35% 裸露活体 3D 场景） -->
+      <div id="loot-overlay" class="loot-overlay" hidden>
+        <section id="bag-panel" class="loot-panel loot-panel-left">
+          <header class="loot-header">
+            <div class="loot-header-main">
+              <span id="bag-title" class="loot-title"></span>
+              <span id="bag-cap" class="loot-cap"></span>
+            </div>
+            <button
+              id="btn-close-bag"
+              type="button"
+              class="panel-close"
+              aria-label="关闭"
+              hidden
+            >
+              ×
+            </button>
+          </header>
+
+          <!-- 随身金框保险箱区 -->
+          <div id="safebox-section" class="safebox-section">
+            <div class="safebox-head">
+              <span id="safebox-title" class="safebox-title"></span>
+              <span id="safebox-cap" class="safebox-cap"></span>
+            </div>
+            <div id="safebox-grid" class="safebox-grid"></div>
+          </div>
+
+          <div id="bag-grid" class="loot-grid bag-grid"></div>
+          <div class="panel-scroll-fade" aria-hidden="true">
+            <span class="scroll-fade-chevron"></span>
+          </div>
+        </section>
+
+        <section
+          id="container-panel"
+          class="loot-panel loot-panel-right"
+          hidden
+        >
+          <header class="loot-header">
+            <span id="container-title" class="loot-title"></span>
+            <div class="loot-header-actions">
+              <button
+                id="btn-take-all"
+                type="button"
+                class="header-action-btn"
+                hidden
+              >
+                <span id="take-all-label" class="header-action-pill"></span>
+              </button>
+              <button
+                id="btn-close-loot"
+                type="button"
+                class="panel-close"
+                aria-label="关闭"
+              >
+                ×
+              </button>
+            </div>
+          </header>
+          <div id="container-grid" class="loot-grid container-grid"></div>
+          <div class="panel-scroll-fade" aria-hidden="true">
+            <span class="scroll-fade-chevron"></span>
+          </div>
+        </section>
+      </div>
+
+      <!-- 小院无黑屏透视 5 站面板：仓库箱 / 工作台 / 黑市商鹅 / 小镜子 / 选图出发 -->
+      <div id="hideout-overlay" class="loot-overlay" hidden>
+        <section id="stash-panel" class="loot-panel loot-panel-left stash-panel" hidden>
+          <header class="loot-header">
+            <div class="loot-header-main">
+              <span id="stash-title" class="loot-title"></span>
+              <span id="stash-cap" class="loot-cap"></span>
+            </div>
+            <button
+              id="btn-close-stash"
+              type="button"
+              class="panel-close"
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+          <div id="stash-grid" class="loot-grid stash-grid"></div>
+          <div class="panel-scroll-fade" aria-hidden="true">
+            <span class="scroll-fade-chevron"></span>
+          </div>
+        </section>
+
+        <section
+          id="workbench-panel"
+          class="loot-panel loot-panel-right workbench-panel"
+          hidden
+        >
+          <header class="loot-header">
+            <div class="loot-header-main">
+              <span id="workbench-title" class="loot-title"></span>
+              <span id="workbench-cash" class="wallet-pill"></span>
+            </div>
+            <button
+              id="btn-close-workbench"
+              type="button"
+              class="panel-close"
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+          <div id="workbench-body" class="workbench-body"></div>
+          <div class="panel-scroll-fade" aria-hidden="true">
+            <span class="scroll-fade-chevron"></span>
+          </div>
+        </section>
+
+        <section
+          id="merchant-panel"
+          class="loot-panel loot-panel-right merchant-panel"
+          hidden
+        >
+          <header class="loot-header">
+            <div class="loot-header-main">
+              <span id="merchant-title" class="loot-title"></span>
+              <span id="merchant-cash" class="wallet-pill"></span>
+            </div>
+            <div class="loot-header-actions">
+              <span id="clear-junk-val" class="merchant-junk-val" hidden></span>
+              <button id="btn-clear-junk" type="button" class="header-action-btn">
+                <span id="clear-junk-label" class="header-action-pill"></span>
+              </button>
+              <button
+                id="btn-close-merchant"
+                type="button"
+                class="panel-close"
+                aria-label="关闭"
+              >
+                ×
+              </button>
+            </div>
+          </header>
+          <div id="merchant-grid" class="merchant-grid"></div>
+          <div class="panel-scroll-fade" aria-hidden="true">
+            <span class="scroll-fade-chevron"></span>
+          </div>
+        </section>
+
+        <section
+          id="mirror-panel"
+          class="loot-panel loot-panel-right mirror-panel"
+          hidden
+        >
+          <header class="loot-header">
+            <span id="mirror-title" class="loot-title"></span>
+            <button
+              id="btn-close-mirror"
+              type="button"
+              class="panel-close"
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+          <div id="mirror-body" class="mirror-body"></div>
+          <div class="panel-scroll-fade" aria-hidden="true">
+            <span class="scroll-fade-chevron"></span>
+          </div>
+        </section>
+
+        <section
+          id="deploy-panel"
+          class="loot-panel deploy-panel"
+          hidden
+        >
+          <header class="loot-header">
+            <span id="deploy-title" class="loot-title"></span>
+            <button
+              id="btn-close-deploy"
+              type="button"
+              class="panel-close"
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+          <div id="deploy-body" class="deploy-body"></div>
+        </section>
+      </div>
+
+      <!-- 按需呼出极简半透明战术小地图（严禁常驻，仅按 M 或右上图标打开） -->
+      <div id="minimap-overlay" class="minimap-overlay" hidden>
+        <section class="minimap-card">
+          <header class="loot-header">
+            <span id="minimap-title" class="loot-title"></span>
+            <button
+              id="btn-close-minimap"
+              type="button"
+              class="panel-close"
+              aria-label="关闭"
+            >
+              ×
+            </button>
+          </header>
+          <div class="minimap-body">
+            <canvas id="minimap-canvas" class="minimap-canvas"></canvas>
+          </div>
+        </section>
+      </div>
+
+      <!-- 飞入背包像素动画层 -->
+      <div id="fly-layer" class="fly-layer" aria-hidden="true"></div>
+
+      <!-- 极简暂停浮层（零口诀，仅已暂停 + 继续/回院/重开） -->
+      <div id="pause-modal" class="modal-backdrop" hidden>
+        <div class="compact-card pause-card">
+          <h2 id="pause-title" class="modal-title"></h2>
+          <div id="pause-actions" class="pause-actions">
+            <button id="btn-resume" type="button" class="primary-btn"></button>
+            <button
+              id="btn-pause-hideout"
+              type="button"
+              class="ghost-btn"
+            ></button>
+            <button
+              id="btn-restart-pause"
+              type="button"
+              class="ghost-btn"
+            ></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 极简结算浮层（0.55s 估值滚动 + 大金高光框 + 安全箱独立展示 + Boss 战绩 + 回院/重来） -->
+      <div id="settlement-modal" class="modal-backdrop" hidden>
+        <div class="compact-card settle-card">
+          <h2 id="settle-title" class="settle-title"></h2>
+
+          <div id="settle-highlight-gold" class="settle-highlight-gold" hidden>
+            <img
+              id="settle-gold-icon"
+              class="pixel-icon"
+              alt=""
+              width="24"
+              height="24"
+            />
+            <span id="settle-gold-name" class="settle-gold-name"></span>
+            <span id="settle-gold-val" class="settle-gold-val"></span>
+          </div>
+
+          <div id="settle-value-row" class="settle-value-row" hidden>
+            <img
+              id="settle-cash-icon"
+              class="pixel-icon"
+              alt=""
+              width="18"
+              height="18"
+            />
+            <span id="settle-value" class="settle-value"></span>
+          </div>
+
+          <div id="settle-bosses" class="settle-bosses" hidden></div>
+          <div id="settle-extra-row" class="settle-extra-row" hidden></div>
+
+          <div id="settle-safebox-section" class="settle-safebox-section" hidden>
+            <span id="settle-safebox-title" class="settle-safebox-title"></span>
+            <div id="settle-safebox-grid" class="settle-safebox-grid"></div>
+          </div>
+
+          <div id="settle-grid" class="settle-grid" hidden></div>
+          <div class="settle-actions">
+            <button
+              id="btn-settle-hideout"
+              type="button"
+              class="primary-btn"
+            ></button>
+            <button
+              id="btn-settle-retry"
+              type="button"
+              class="ghost-btn"
+            ></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 手机竖屏旋转提示层（纯 CSS 媒体查询控制，横屏 100% 零干扰） -->
+      <div id="rotate-overlay" class="rotate-overlay" aria-live="polite">
+        <div class="rotate-card">
+          <svg
+            class="rotate-icon"
+            viewBox="0 0 48 48"
+            width="44"
+            height="44"
+            aria-hidden="true"
+          >
+            <rect
+              x="14"
+              y="6"
+              width="20"
+              height="34"
+              rx="3"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+            />
+            <circle cx="24" cy="35" r="1.5" fill="currentColor" />
+            <path
+              d="M38 18a14 14 0 0 1-4 18"
+              fill="none"
+              stroke="#e8a948"
+              stroke-width="2.2"
+              stroke-linecap="round"
+            />
+            <path
+              d="M37 14l1 5 5-1"
+              fill="none"
+              stroke="#e8a948"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span id="rotate-hint-text" class="rotate-hint-text"></span>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

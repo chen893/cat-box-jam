@@ -1,0 +1,39 @@
+{
+  "name": "goose-extract-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "《暴躁大鹅摸金（Goose Extract）》3D 像素微缩俯视角 PVE 搜打撤小游戏",
+  "scripts": {
+    "dev": "vite --config apps/h5/vite.config.ts --mode web",
+    "build:web": "vite build --config apps/h5/vite.config.ts --mode web",
+    "build:wechat": "vite build --config apps/wechat-game/vite.config.ts --mode wechat",
+    "build": "pnpm typecheck && pnpm build:web && pnpm build:wechat",
+    "preview": "vite preview --config apps/h5/vite.config.ts --mode web --port 4176 --strictPort",
+    "typecheck:core": "tsc -p packages/core/tsconfig.json --noEmit",
+    "typecheck:session": "tsc -p packages/session/tsconfig.json --noEmit",
+    "typecheck:audio": "tsc -p packages/audio/tsconfig.json --noEmit",
+    "typecheck:render": "tsc -p packages/render/tsconfig.json --noEmit",
+    "typecheck:h5": "tsc -p apps/h5/tsconfig.json --noEmit",
+    "typecheck:wechat": "tsc -p apps/wechat-game/tsconfig.json --noEmit",
+    "typecheck": "pnpm typecheck:core && pnpm typecheck:session && pnpm typecheck:audio && pnpm typecheck:render && pnpm typecheck:h5 && pnpm typecheck:wechat",
+    "test:unit": "vitest run",
+    "verify:pack": "node scripts/verify-pack.mjs",
+    "check:all": "pnpm typecheck && pnpm test:unit && pnpm build && pnpm verify:pack"
+  },
+  "devDependencies": {
+    "@goose-extract/audio": "workspace:*",
+    "@goose-extract/core": "workspace:*",
+    "@goose-extract/render": "workspace:*",
+    "@goose-extract/session": "workspace:*",
+    "@types/three": "0.162.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.8"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

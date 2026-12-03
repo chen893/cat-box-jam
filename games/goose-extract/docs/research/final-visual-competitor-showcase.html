@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>《暴躁大鹅摸金》终版实机验收图鉴 vs 竞品对照（Iter 6 · FINAL PASS）</title>
+  <style>
+    :root {
+      --bg: #0f141c;
+      --card: #171f2b;
+      --card-2: #1d2736;
+      --border: #2a374b;
+      --text: #eef3fa;
+      --muted: #9eb0c7;
+      --good: #22c55e;
+      --good-bg: rgba(34, 197, 94, 0.12);
+      --gold: #f59e0b;
+      --gold-bg: rgba(245, 158, 11, 0.14);
+      --blue: #38bdf8;
+      --blue-bg: rgba(56, 189, 248, 0.12);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px 24px 36px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      line-height: 1.48;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    .hero {
+      background: linear-gradient(135deg, #162436, #111924);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 22px;
+      margin-bottom: 16px;
+    }
+    .hero h1 { margin: 0 0 6px; font-size: 22px; }
+    .hero p { margin: 0; color: var(--muted); font-size: 13.5px; }
+    .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 12px; }
+    .kpi {
+      background: var(--card-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 9px 12px;
+    }
+    .kpi .num { font-size: 19px; font-weight: 800; color: var(--good); }
+    .kpi.gold .num { color: var(--gold); }
+    .kpi.blue .num { color: var(--blue); }
+    .kpi .lbl { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      margin-bottom: 16px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+      margin-bottom: 12px;
+    }
+    .sec-head h2 { margin: 0; font-size: 17px; }
+    .tag {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: var(--good-bg);
+      color: var(--good);
+      border: 1px solid rgba(34,197,94,0.38);
+    }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+    .grid-4 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+    .shot {
+      background: #0d1219;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .shot-cap {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 10px;
+      background: #141c27;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+    }
+    .shot-cap .ours { color: var(--blue); }
+    .shot-cap .comp { color: var(--gold); }
+    .shot img { display: block; width: 100%; height: 220px; object-fit: cover; }
+    .grid-4 .shot img { height: 185px; }
+    .verdict {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .pill {
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+    }
+    .pill strong { display: block; margin-bottom: 2px; font-size: 12px; }
+    .pill.good { background: var(--good-bg); border: 1px solid rgba(34,197,94,0.3); }
+    .pill.good strong { color: var(--good); }
+    .pill.comp { background: var(--blue-bg); border: 1px solid rgba(56,189,248,0.3); }
+    .pill.comp strong { color: var(--blue); }
+
+    @media print {
+      @page { size: A4 landscape; margin: 8mm; }
+      body { background: #ffffff; color: #111827; padding: 0; }
+      .hero, .section, .kpi, .shot {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #d1d5db !important;
+      }
+      .hero p, .kpi .lbl { color: #4b5563 !important; }
+      .shot-cap { background: #f3f4f6 !important; border-color: #d1d5db !important; }
+      .shot-cap .ours { color: #0369a1 !important; }
+      .shot-cap .comp { color: #b45309 !important; }
+      .grid-2, .grid-4, .verdict { grid-template-columns: 1fr 1fr !important; }
+      .kpi-row { grid-template-columns: repeat(4, 1fr) !important; }
+      .pill.good { background: #ecfdf5 !important; border-color: #86efac !important; }
+      .pill.good strong { color: #15803d !important; }
+      .pill.comp { background: #eff6ff !important; border-color: #93c5fd !important; }
+      .pill.comp strong { color: #1d4ed8 !important; }
+      .tag { background: #ecfdf5 !important; color: #15803d !important; border-color: #86efac !important; }
+      .shot img { height: 195px; }
+      .grid-4 .shot img { height: 170px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <h1>《暴躁大鹅摸金》终版实机图鉴 vs 竞品标杆（Iter 6 · 双子 Agent 验收通过）</h1>
+    <p>集中展示 Wave 4 终极重构后的全部实机效果：4 张真·生物群落大地图、纯 3D 像素冷启动与跟班小鹅仔、战术 SVG 零误触双摇杆、一屏 8 藏品墙与 9 格零裁切背包。</p>
+    <div class="kpi-row">
+      <div class="kpi"><div class="num">9.68% / 0字</div><div class="lbl">手机激战 HUD ≤12% · 顶 15% 零文字</div></div>
+      <div class="kpi gold"><div class="num">105 / 105</div><div class="lbl">全量单测绿灯 · 4 图 DC ≤ 45</div></div>
+      <div class="kpi blue"><div class="num">1.20 / 1.11 MB</div><div class="lbl">Web / 微信零 DOM 双包（含 3 轨 BGM）</div></div>
+      <div class="kpi"><div class="num">0 P0 · 0 P1</div><div class="lbl">0 控制台报错 · 0 404 · 鉴赏官 PASS</div></div>
+    </div>
+  </div>
+
+  <!-- 1. True 4-Biome Maps -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>1. 真·4 生物群落首屏盲辨（彻底终结“地图一模一样”）</h2>
+      <span class="tag">✅ 鉴赏官评“超预期” · +0 额外 DC</span>
+    </div>
+    <div class="grid-4">
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">货巷（红砖老街 + 深绿森林松 + 红油桶）</span><span>72×54m</span></div>
+        <img src="../../qa_reports/iter6_screenshots/06-raid-bus-alley.png" alt="货巷" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">南港（蓝龙门吊 + 铁丝网 + 蓝黄海运箱 + 钢板墙）</span><span>84×62m</span></div>
+        <img src="../../qa_reports/iter6_screenshots/07-raid-freight-yard.png" alt="南港" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">沙站（黄土砂岩墙 + 沙漠砖堡 + 沙袋阵 + 红油桶）</span><span>88×64m</span></div>
+        <img src="../../qa_reports/iter6_screenshots/08-raid-desert-depot.png" alt="沙站" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">雪岭（厚雪冰凌原木墙 + 白顶雪松 + 双暖橙篝火）</span><span>84×62m</span></div>
+        <img src="../../qa_reports/iter6_screenshots/09-raid-snow-outpost.png" alt="雪岭" />
+      </div>
+    </div>
+    <div class="verdict">
+      <div class="pill good"><strong>✅ 改透了什么</strong>4 张图各自独占一套 256×256 生物群落立面图集：墙体、箱子、松树、地标全换，不再共用灰水泥墙和橙白纸箱；且各图巡逻增至 10 敌 + 95s 风暴夜袭 + 撤离声波引怪！</div>
+      <div class="pill comp"><strong>🎯 性能与玩法平衡</strong>4 枪重做（短霰弹 95 伤贴脸秒怪、冲锋枪射程 11.5m、精步枪 62 伤+4m 裸视距）；护甲改为真实可打碎损耗；全部 4 图满载 Draw Call 仍严格压在 44~45（≤45 红线）！</div>
+    </div>
+  </div>
+
+  <!-- 2. Cold start + Companion Gosling -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>2. 冷启动画风 100% 统一 & 3D 跟班小鹅仔实体安全箱</h2>
+      <span class="tag">✅ R-P0-1 清零 · 零遮挡穿帮</span>
+    </div>
+    <div class="grid-2">
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">我方终版冷启动（纯 3D 像素小院 + 主角与小鹅仔零遮挡）</span><span>无异画风贴纸</span></div>
+        <img src="../../qa_reports/iter6_screenshots/01-cold-start-clean.png" alt="冷启动终版" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="comp">竞品标杆：《逃离鸭科夫》安全屋与跟班宠物</span><span>画风高度一致</span></div>
+        <img src="competitor_gap_assets/duckov-extra-3.jpg" alt="鸭科夫安全屋" />
+      </div>
+    </div>
+    <div class="verdict">
+      <div class="pill good"><strong>✅ 改透了什么</strong>彻底移除压在主角脸上的 2D 厚涂贴纸，标题与「进入」沉底留出中央活体 3D 小院；背着金锁小铁盒的 3D 跟班小鹅仔全程一路小跑陪战，存大金兴奋连跳冒金星！</div>
+      <div class="pill comp"><strong>🎯 视听氛围升级</strong>合规生成并压制 3 轨精品音频（安全屋暖黄昏吉他 BGM + 战局紧张潜行 BGM + 撤离凯旋号角，仅 210 KB），静音与前后台切换零报错。</div>
+    </div>
+  </div>
+
+  <!-- 3. Mobile SVG Controls & Zero Overlap -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>3. 手机多指触控：战术 SVG 图标 + 满弹暗灰 + 零自炸叠画</h2>
+      <span class="tag">✅ R-P0-2 & R-P1-4 清零 · HUD 9.68%</span>
+    </div>
+    <div class="grid-2">
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">我方多指实拍（浮动右摇杆零叠画 + 战术 SVG + 零误扔雷）</span><span>净距 93~169px</span></div>
+        <img src="../../qa_reports/iter6_screenshots/10-raid-multitouch-no-overlap.png" alt="多指无重叠" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="comp">竞品标杆：《荒野乱斗》手游双摇杆极简符号语言</span><span>全图标无文字墙</span></div>
+        <img src="competitor_gap_assets/brawlstars-mobile-combat.jpg" alt="荒野乱斗" />
+      </div>
+    </div>
+    <div class="verdict">
+      <div class="pill good"><strong>✅ 改透了什么</strong>彻底删除右下多余浮动「雷」钮（统一收口至底栏 46×46 专属手雷槽）；「滚 / 换」全换白色战术 SVG 图标，满弹自动暗灰（0.34）、缺弹自动高亮（1.0）；去除底栏重复红血条！</div>
+      <div class="pill comp"><strong>🎯 翻箱与桌面端同步优化</strong>翻箱开启扩至 3.2m / 关闭滞回 4.2m + 地面金环提示 + 翻箱一键「全收」；桌面端 1280×720 新增动态十字准星与残弹角标（HUD 仅 1.41%）。</div>
+    </div>
+  </div>
+
+  <!-- 4. Zero-Clip UI Overlays -->
+  <div class="section">
+    <div class="sec-head">
+      <h2>4. 小院商业循环 & 战局背包：钱包余额显式化 + 全屏零腰斩裁切</h2>
+      <span class="tag">✅ R-P1-1 & R-P1-2 清零 · +16~20px 呼吸距</span>
+    </div>
+    <div class="grid-4">
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">黑市商鹅（显式 $0 余额 + 底部滚动箭头 + 零压底栏）</span><span>间隙 +16px</span></div>
+        <img src="../../qa_reports/iter6_screenshots/03-merchant-wallet.png" alt="黑市" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">工作台（显式 $0 余额 + 4 枪 3 配件 + 6 滚动目标）</span><span>间隙 +16px</span></div>
+        <img src="../../qa_reports/iter6_screenshots/04-workbench-wallet.png" alt="工作台" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">小镜子（4 羽 + 5 盔 + 8 格藏品墙一屏 100% 完整）</span><span>零裁切</span></div>
+        <img src="../../qa_reports/iter6_screenshots/05-mirror-8trophies.png" alt="小镜子8藏品" />
+      </div>
+      <div class="shot">
+        <div class="shot-cap"><span class="ours">战局背包（金框保险箱 + 9 格 3×3 一屏 100% 完整）</span><span>零裁切</span></div>
+        <img src="../../qa_reports/iter6_screenshots/13-raid-bag-9slots-full.png" alt="9格背包" />
+      </div>
+    </div>
+    <div class="verdict">
+      <div class="pill good"><strong>✅ 改透了什么</strong>黑市/工作台明确标出暖金 `$0` 钱包余额与底部滚箭提示；小镜子 8 格大金/Boss 藏品墙与战局 9 格背包双双一屏完整露出零裁切；底栏仅激活当前打开面板！</div>
+      <div class="pill comp"><strong>🎯 经济与微信双端 100% 对等</strong>封死买门卡领金物套利、急救箱/仓库甲自动带入与暂停归还、双端透传 `opId` 防双击；微信零 DOM 壳同步矢量动作钮、底板防误关与满保险箱原子互换。</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
