@@ -36,6 +36,8 @@ export interface ReceiptPosterInput {
   blameNoteCleared?: boolean;
   allMainCleared?: boolean;
   winStreak?: number;
+  helpsUsed?: number;
+  deadlockRewindUsed?: boolean;
 }
 
 function hashSeed(text: string): number {
@@ -51,28 +53,41 @@ export function resolveStampBadge(input: ReceiptPosterInput): {
   title: string;
   subtitle: string;
 } {
-  const blocked = input.blockedCount ?? 0;
   if (input.isDaily || input.level.levelNumber === 0) {
     return { title: '今日已签收', subtitle: '今日残局' };
   }
-  if (input.level.levelNumber === 60 && input.allMainCleared !== false) {
-    return { title: '全关大满贯', subtitle: '圆满通关' };
+  const helps = Math.max(0, input.helpsUsed ?? 0);
+  const hadDeadlockRescue = Boolean(input.deadlockRewindUsed) || input.revivesUsed > 0;
+  if (!hadDeadlockRescue && helps === 0) {
+    return {
+      title: '一气呵成',
+      subtitle:
+        input.level.levelNumber === 60 && input.allMainCleared !== false
+          ? '全关大满贯'
+          : input.clutchEscape
+            ? '惊险零助通'
+            : '顺滑封箱',
+    };
   }
-  if (input.clutchEscape && input.revivesUsed === 0) {
-    return { title: '极限卡点王', subtitle: '惊险过关' };
+  if (!hadDeadlockRescue && helps <= 2) {
+    return { title: '稳扎稳打', subtitle: '巧用辅助' };
   }
-  if (input.revivesUsed === 0 && blocked === 0) {
-    return { title: '一气呵成', subtitle: '顺滑封箱' };
-  }
-  if (input.revivesUsed > 0) {
-    return { title: '扩台破局', subtitle: '救场过关' };
-  }
-  return { title: '顺利封箱', subtitle: '全部装箱' };
+  return {
+    title: '顺利封箱',
+    subtitle: input.revivesUsed > 0 ? '扩台过关' : '全部装箱',
+  };
 }
 
 function resolvePackingStatusText(input: ReceiptPosterInput): string {
   if (input.revivesUsed > 0) {
     return `救场 ${input.revivesUsed} 次`;
+  }
+  const helps = Math.max(0, input.helpsUsed ?? 0);
+  if (input.deadlockRewindUsed || helps >= 3) {
+    return '顺利封箱';
+  }
+  if (helps >= 1) {
+    return '稳扎稳打';
   }
   if (input.clutchEscape) {
     return '极限过关';

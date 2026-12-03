@@ -563,4 +563,97 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(solo.getWinStreak()).toBe(10);
     expect(solo.getFishTreats()).toBe(13);
   });
+
+  it('提示与撤回角标清晰递增扣费：耗尽免费与每日额度后扣小鱼干，零鱼干时拒绝且撤回不复活免费提示', async () => {
+    const storage = new MemoryStorageAdapter();
+    const policy = { ...WEB_PLATFORM_POLICY, dailyFreeReviveQuota: 2 };
+    const session = new GameSessionController({
+      storage,
+      policy,
+      nowDate: () => new Date(2026, 11, 2),
+    });
+    await session.init();
+
+    playToWin(session, 1000);
+    await session.feedCatWithFishTreat('orange_tabby');
+    expect(session.getFishTreats()).toBe(1);
+
+    session.loadMainLevel(2, { preserveStreak: true });
+    expect(session.getPropAccessBadge('hint').text).toBe('×1');
+    expect(session.getPropAccessBadge('undo').text).toBe('免2');
+    expect(session.getPropAccessBadge('swap').text).toBe('免1');
+
+    const h1 = await session.usePropWithAllowanceOrCost('hint', 2000);
+    expect(h1.applied).toBe(true);
+    expect(h1.costKind).toBe('free');
+    playMove(session, session.getWinningMoves()[0]!, 2100);
+    expect(session.computeTutorialGuide()).toBeNull();
+    expect(session.getPropAccessBadge('hint').text).toBe('免2');
+
+    const u1 = await session.usePropWithAllowanceOrCost('undo', 2200);
+    expect(u1.applied).toBe(true);
+    expect(u1.costKind).toBe('free');
+    expect(session.getPropAccessBadge('undo').text).toBe('免1');
+    expect(session.computeTutorialGuide()).toBeNull();
+
+    const h2 = await session.usePropWithAllowanceOrCost('hint', 2300);
+    expect(h2.costKind).toBe('daily_quota');
+    playMove(session, session.getWinningMoves()[0]!, 2400);
+    expect(session.getPropAccessBadge('hint').text).toBe('免1');
+
+    const h3 = await session.usePropWithAllowanceOrCost('hint', 2500);
+    expect(h3.costKind).toBe('daily_quota');
+    playMove(session, session.getWinningMoves()[0]!, 2600);
+    expect(session.getPropAccessBadge('hint').text).toBe('1鱼干');
+
+    const h4 = await session.usePropWithAllowanceOrCost('hint', 2700);
+    expect(h4.applied).toBe(true);
+    expect(h4.costKind).toBe('fish');
+    expect(session.getFishTreats()).toBe(0);
+    playMove(session, session.getWinningMoves()[0]!, 2800);
+    expect(session.getPropAccessBadge('hint').text).toBe('鱼干不足');
+    expect(session.getPropAccessBadge('hint').text).not.toBe('已满');
+
+    const h5 = await session.usePropWithAllowanceOrCost('hint', 2900);
+    expect(h5.applied).toBe(false);
+    expect(h5.reason).toBe('no_treats');
+    expect(session.computeTutorialGuide()).toBeNull();
+  });
+
+  it('诚实通关评价：零辅助「一气呵成」、1-2 次辅助「稳扎稳打」、>=3 次辅助或死局退回「顺利封箱」', async () => {
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WEB_PLATFORM_POLICY,
+    });
+    await session.init();
+
+    const cleanWin = playToWin(session, 1000)!;
+    expect(cleanWin.victorySnapshot?.ratingTitle).toBe('一气呵成');
+    expect(resolveStampBadge(cleanWin.victorySnapshot!.receipt).title).toBe('一气呵成');
+
+    session.loadMainLevel(2, { preserveStreak: true });
+    expect(session.requestFreeManualGuide().granted).toBe(true);
+    playMove(session, session.getWinningMoves()[0]!, 2000);
+    session.undoLastStep(2050);
+    const twoHelpsWin = playToWin(session, 2100)!;
+    expect(twoHelpsWin.victorySnapshot?.ratingTitle).toBe('稳扎稳打');
+    expect(resolveStampBadge(twoHelpsWin.victorySnapshot!.receipt).title).toBe('稳扎稳打');
+
+    session.loadMainLevel(3, { preserveStreak: true });
+    expect(session.requestFreeManualGuide().granted).toBe(true);
+    playMove(session, session.getWinningMoves()[0]!, 3000);
+    session.undoLastStep(3050);
+    playMove(session, session.getWinningMoves()[0]!, 3100);
+    session.undoToBeforeLastBox(3150);
+    const threeHelpsWin = playToWin(session, 3200)!;
+    expect(threeHelpsWin.victorySnapshot?.ratingTitle).toBe('顺利封箱');
+    expect(resolveStampBadge(threeHelpsWin.victorySnapshot!.receipt).title).toBe('顺利封箱');
+
+    session.loadMainLevel(4);
+    expect(forceDeadEnd(session, 4000)).toBe(true);
+    session.undoToBeforeLastBox(4500);
+    const deadlockRewindWin = playToWin(session, 4600)!;
+    expect(deadlockRewindWin.victorySnapshot?.ratingTitle).toBe('顺利封箱');
+    expect(resolveStampBadge(deadlockRewindWin.victorySnapshot!.receipt).title).toBe('顺利封箱');
+  });
 });

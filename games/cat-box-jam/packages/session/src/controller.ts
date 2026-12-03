@@ -12,6 +12,8 @@ import {
   extractMoveConfession,
   findMatchingDockIndex,
   formatLocalDateSeed,
+  FREE_SWAPS_PER_LEVEL,
+  FREE_UNDOS_PER_LEVEL,
   getAvailableReviveOptions,
   getCatHeartsRequired,
   getCheckInRewardForDay,
@@ -29,7 +31,9 @@ import {
   parseChallengeToken,
   pickBetterConfession,
   PROGRESS_MILESTONE_CHESTS,
+  PROP_FISH_COST,
   resolveFirstClearFishTreats,
+  resolvePropAccessBadge,
   solveStateHonest,
   tapCat,
   tapGridCell,
@@ -48,6 +52,8 @@ import {
   type LoungeCatSpec,
   type MatchConfession,
   type ProgressMilestoneChest,
+  type PropAccessBadge,
+  type PropKind,
   type ReviveOption,
   type ReviveOptionType,
   type SolverMove,
@@ -88,8 +94,24 @@ export interface PendingTerminalModal {
 export interface ExecutableReviveChoice extends ReviveOption {
   /** 是否可通过本地免费额度直接兑现（含首死限免或 Web/小红书每日免费额度） */
   directFree: boolean;
-  /** 按钮角标文案（限免 / 免费 N / 看视频） */
+  /** 按钮角标文案（限免 / 免费 N / 看视频 / 1鱼干） */
   directBadgeText: string;
+  usesFish?: boolean;
+}
+
+export type VictoryRatingTitle = '一气呵成' | '稳扎稳打' | '顺利封箱';
+
+export interface PropActionResult {
+  applied: boolean;
+  costKind: 'free' | 'owned' | 'daily_quota' | 'fish' | 'none';
+  reason?:
+    | 'unavailable'
+    | 'no_move'
+    | 'budget_exceeded'
+    | 'no_treats'
+    | 'storage_unavailable';
+  transition: SessionTransitionOutput | null;
+  guide: TutorialGuidePlan | null;
 }
 
 export interface CheckInStatus {
@@ -159,6 +181,8 @@ export interface SessionReceiptModel {
   blameNoteCleared?: boolean;
   allMainCleared?: boolean;
   winStreak?: number;
+  helpsUsed?: number;
+  deadlockRewindUsed?: boolean;
 }
 
 export interface VictorySnapshot {
@@ -168,6 +192,7 @@ export interface VictorySnapshot {
   rankPromoted: boolean;
   completedMainCount: number;
   receipt: SessionReceiptModel;
+  ratingTitle?: VictoryRatingTitle;
   nextButtonLabel: string;
   challengeReward?: ChallengeVictoryReward | null;
   challengeVictorySummary?: string | null;
@@ -263,8 +288,12 @@ export class GameSessionController {
   private levelBlockedCount = 0;
   private usedAidInLevel = false;
   private manualGuideRemainingSteps = 0;
+  private manualGuideStateVersion = -1;
   private readonly guidePlans = new WeakMap<GameState, RecommendedGuidePlan>();
   private manualHintsUsedInRun = 0;
+  private undosUsedInRun = 0;
+  private swapsUsedInRun = 0;
+  private deadlockRewindUsedInRun = false;
   private activeMechanicHint: MechanicHintInfo | null = null;
   private lastVictorySnapshot: VictorySnapshot | null = null;
   private bestConfessionInLevel: MatchConfession | null = null;
@@ -309,7 +338,12 @@ export class GameSessionController {
     this.currentLevel = restoredLevel;
     this.state = cloneGameState(savedRun.state);
     this.manualHintsUsedInRun = savedRun.manualHintsUsed;
+    this.undosUsedInRun = savedRun.undosUsed ?? 0;
+    this.swapsUsedInRun = savedRun.swapsUsed ?? 0;
+    this.deadlockRewindUsedInRun = Boolean(savedRun.deadlockRewindUsed);
     this.manualGuideRemainingSteps = savedRun.manualGuideRemainingSteps ?? 0;
+    this.manualGuideStateVersion =
+      this.manualGuideRemainingSteps > 0 ? this.stateVersion : -1;
     this.levelBlockedCount = savedRun.blockedCount ?? 0;
     this.usedAidInLevel = Boolean(savedRun.usedAidInLevel);
     this.activeChallenge = savedRun.challenge ? { ...savedRun.challenge } : null;
@@ -436,9 +470,47 @@ export class GameSessionController {
     return Math.max(0, this.getFreeHintsQuotaPerRun() - this.manualHintsUsedInRun);
   }
 
-  /**
-   * 2.0 规则 5：撤回完全免费，且在堵车状态 ('lost') 下同样允许退回！
-   */
+  getOwnedHintCount(): number {
+    return this.save.bonusHints;
+  }
+
+  getRemainingFreeUndos(): number {
+    return Math.max(0, FREE_UNDOS_PER_LEVEL - this.undosUsedInRun);
+  }
+
+  getRemainingFreeSwaps(): number {
+    return Math.max(0, FREE_SWAPS_PER_LEVEL - this.swapsUsedInRun);
+  }
+
+  getHelpsUsedInRun(): number {
+    return this.manualHintsUsedInRun + this.undosUsedInRun + this.swapsUsedInRun;
+  }
+
+  didUseDeadlockRewindInRun(): boolean {
+    return this.deadlockRewindUsedInRun;
+  }
+
+  getPropAccessBadge(kind: PropKind): PropAccessBadge {
+    const freeLevelCount =
+      kind === 'hint'
+        ? this.getRemainingFreeHints()
+        : kind === 'undo'
+          ? this.getRemainingFreeUndos()
+          : kind === 'swap'
+            ? this.getRemainingFreeSwaps()
+            : this.state?.freeReviveAvailable && !this.state.freeReviveConsumed
+              ? 1
+              : 0;
+    return resolvePropAccessBadge({
+      kind,
+      freeLevelCount,
+      ownedCount: kind === 'hint' ? this.getOwnedHintCount() : 0,
+      gateMode: this.policy.reviveGateMode,
+      dailyQuotaRemaining: this.getDailyReviveQuotaRemaining(),
+      fishTreats: this.save.fishTreats,
+    });
+  }
+
   canUndoLastMove(): boolean {
     return (
       Boolean(this.state) &&
@@ -463,6 +535,10 @@ export class GameSessionController {
         return !this.committingReward && this.findRecommendedGuidePlan().guide !== null;
       case 'revive_expand_dock':
         return this.getExecutableReviveOptions().some((o) => o.type === 'expand_dock');
+      case 'undo_step':
+        return this.canUndoLastMove();
+      case 'rewind_box':
+        return this.canUndoToBeforeLastBox();
     }
   }
 
@@ -480,6 +556,9 @@ export class GameSessionController {
         : undefined,
       state: cloneGameState(this.state),
       manualHintsUsed: this.manualHintsUsedInRun,
+      undosUsed: this.undosUsedInRun,
+      swapsUsed: this.swapsUsedInRun,
+      deadlockRewindUsed: this.deadlockRewindUsedInRun,
       manualGuideRemainingSteps: this.manualGuideRemainingSteps,
       blockedCount: this.levelBlockedCount,
       usedAidInLevel: this.usedAidInLevel,
@@ -492,7 +571,15 @@ export class GameSessionController {
   }
 
   private currentRunRevision(): string {
-    return [this.sessionId, this.stateVersion, this.manualGuideRemainingSteps, this.manualHintsUsedInRun].join(':');
+    return [
+      this.sessionId,
+      this.stateVersion,
+      this.manualGuideRemainingSteps,
+      this.manualHintsUsedInRun,
+      this.undosUsedInRun,
+      this.swapsUsedInRun,
+      this.deadlockRewindUsedInRun ? 1 : 0,
+    ].join(':');
   }
 
   private isNormalMainRun(run: PersistedActiveRun): boolean {
@@ -766,7 +853,11 @@ export class GameSessionController {
     this.undoStack = [];
     this.resetLevelMetrics();
     this.manualGuideRemainingSteps = 0;
+    this.manualGuideStateVersion = -1;
     this.manualHintsUsedInRun = 0;
+    this.undosUsedInRun = 0;
+    this.swapsUsedInRun = 0;
+    this.deadlockRewindUsedInRun = false;
     this.currentLevel = level;
     this.state = createGameState(level);
     this.telemetry.startAttempt(level.id);
@@ -963,11 +1054,17 @@ export class GameSessionController {
         reason: verdict === 'budget_exceeded' ? 'budget_exceeded' : 'no_move',
       };
     }
-    if (this.manualGuideRemainingSteps > 0) return { granted: true, guide };
+    if (
+      this.manualGuideRemainingSteps > 0 &&
+      this.manualGuideStateVersion === this.stateVersion
+    ) {
+      return { granted: true, guide };
+    }
     if (this.getRemainingFreeHints() <= 0) {
       return { granted: false, guide: null, reason: 'no_free_left' };
     }
     this.manualGuideRemainingSteps = 1;
+    this.manualGuideStateVersion = this.stateVersion;
     this.manualHintsUsedInRun += 1;
     this.usedAidInLevel = true;
     this.persist();
@@ -979,7 +1076,10 @@ export class GameSessionController {
       return null;
     }
 
-    if (this.manualGuideRemainingSteps > 0) {
+    if (
+      this.manualGuideRemainingSteps > 0 &&
+      this.manualGuideStateVersion === this.stateVersion
+    ) {
       return this.findRecommendedGuidePlan().guide;
     }
 
@@ -1131,17 +1231,20 @@ export class GameSessionController {
     return this.applyTransition(prevState, res.state, res.events, nowMs);
   }
 
-  /**
-   * 免费单步撤回（进行中或堵车后均可立即撤回）
-   */
   undoLastStep(nowMs: number): SessionTransitionOutput {
     const prevState = this.state;
     if (!this.canUndoLastMove()) {
       return this.makeIgnoredTransition(prevState);
     }
+    if (prevState.status === 'lost') {
+      this.deadlockRewindUsedInRun = true;
+    }
+    this.undosUsedInRun += 1;
+    this.usedAidInLevel = true;
     const snap = this.undoStack.pop()!;
     this.pendingTerminalModal = null;
-    this.manualGuideRemainingSteps = snap.manualGuideRemainingSteps;
+    this.manualGuideRemainingSteps = 0;
+    this.manualGuideStateVersion = -1;
     this.levelBlockedCount = snap.levelBlockedCount;
     this.bestConfessionInLevel = snap.bestConfessionInLevel;
     this.activeMechanicHint = snap.activeMechanicHint;
@@ -1153,9 +1256,6 @@ export class GameSessionController {
     );
   }
 
-  /**
-   * 2.0 规则 5：一键免费退回上一次选箱前（连带撤销之后的点猫，堵车后依然可用）
-   */
   undoToBeforeLastBox(nowMs: number): SessionTransitionOutput {
     const prevState = this.state;
     if (!this.canUndoLastMove()) {
@@ -1171,10 +1271,16 @@ export class GameSessionController {
     if (targetIdx === -1) {
       return this.undoLastStep(nowMs);
     }
+    if (prevState.status === 'lost') {
+      this.deadlockRewindUsedInRun = true;
+    }
+    this.swapsUsedInRun += 1;
+    this.usedAidInLevel = true;
     const snap = this.undoStack[targetIdx]!;
     this.undoStack = this.undoStack.slice(0, targetIdx);
     this.pendingTerminalModal = null;
-    this.manualGuideRemainingSteps = snap.manualGuideRemainingSteps;
+    this.manualGuideRemainingSteps = 0;
+    this.manualGuideStateVersion = -1;
     this.levelBlockedCount = snap.levelBlockedCount;
     this.bestConfessionInLevel = snap.bestConfessionInLevel;
     this.activeMechanicHint = snap.activeMechanicHint;
@@ -1440,10 +1546,24 @@ export class GameSessionController {
     }
 
     let finalConfession = this.bestConfessionInLevel;
-    const isCleanClear = this.state.revivesUsed === 0 && !this.usedAidInLevel;
+    const helpsUsed = this.getHelpsUsedInRun();
+    const deadlockRewindUsed = this.deadlockRewindUsedInRun;
+    const isCleanClear =
+      this.state.revivesUsed === 0 &&
+      !this.usedAidInLevel &&
+      helpsUsed === 0 &&
+      !deadlockRewindUsed;
     if (isCleanClear && !finalConfession) {
       finalConfession = createCleanClearConfession(this.resolveDominantBreedInLevel());
     }
+
+    const hadDeadlockRescue = deadlockRewindUsed || this.state.revivesUsed > 0;
+    const ratingTitle: VictoryRatingTitle =
+      !hadDeadlockRescue && helpsUsed === 0
+        ? '一气呵成'
+        : !hadDeadlockRescue && helpsUsed <= 2
+          ? '稳扎稳打'
+          : '顺利封箱';
 
     const stampCatId = this.getSelectedStampCatId();
     const stampMaxedHeart = this.save.claimedCatHeartRewards.indexOf(stampCatId) !== -1;
@@ -1464,6 +1584,8 @@ export class GameSessionController {
       blameNoteCleared,
       allMainCleared: newCompletedCount >= MAIN_LEVELS.length,
       winStreak: this.save.winStreak,
+      helpsUsed,
+      deadlockRewindUsed,
     };
 
     const nextButtonLabel = this.isDailyMode
@@ -1481,6 +1603,7 @@ export class GameSessionController {
       rankPromoted,
       completedMainCount: newCompletedCount,
       receipt,
+      ratingTitle,
       nextButtonLabel,
       challengeReward,
       challengeVictorySummary,
@@ -1527,6 +1650,16 @@ export class GameSessionController {
             directFree: true,
             directBadgeText: `免费 ${dailyQuotaLeft}`,
           });
+        } else if (
+          this.policy.platform !== 'wechat-game' &&
+          this.save.fishTreats >= PROP_FISH_COST
+        ) {
+          result.push({
+            ...opt,
+            directFree: true,
+            directBadgeText: `${PROP_FISH_COST}鱼干`,
+            usesFish: true,
+          });
         }
       } else {
         result.push({
@@ -1558,7 +1691,10 @@ export class GameSessionController {
     try {
       if (placement === 'hint_step') {
         if (!this.findRecommendedGuidePlan().guide) return rejected;
-        if (this.manualGuideRemainingSteps > 0) {
+        if (
+          this.manualGuideRemainingSteps > 0 &&
+          this.manualGuideStateVersion === this.stateVersion
+        ) {
           return { applied: true, transition: null, restoreDeadEnd: false };
         }
         if (useDailyQuota && !(await this.commitDailyQuota({
@@ -1568,10 +1704,29 @@ export class GameSessionController {
           usedAidInLevel: true,
         }))) return rejected;
         this.manualGuideRemainingSteps = 1;
+        this.manualGuideStateVersion = this.stateVersion;
         this.manualHintsUsedInRun += 1;
         this.usedAidInLevel = true;
         this.persist();
         return { applied: true, transition: null, restoreDeadEnd: false };
+      }
+
+      if (placement === 'undo_step') {
+        if (!this.canUndoLastMove()) return rejected;
+        if (useDailyQuota && !(await this.commitDailyQuota(this.buildCurrentRunSnapshot()))) {
+          return rejected;
+        }
+        const transition = this.undoLastStep(nowMs);
+        return { applied: !transition.ignored, transition, restoreDeadEnd: false };
+      }
+
+      if (placement === 'rewind_box') {
+        if (!this.canUndoToBeforeLastBox()) return rejected;
+        if (useDailyQuota && !(await this.commitDailyQuota(this.buildCurrentRunSnapshot()))) {
+          return rejected;
+        }
+        const transition = this.undoToBeforeLastBox(nowMs);
+        return { applied: !transition.ignored, transition, restoreDeadEnd: false };
       }
 
       const option: ReviveOptionType = 'expand_dock';
@@ -1609,6 +1764,244 @@ export class GameSessionController {
       },
       (consumed) => consumed
     )) === true;
+  }
+
+  private async commitFishPropSpend(
+    prefix: string,
+    rewardedRun: PersistedActiveRun
+  ): Promise<'ok' | 'no_treats' | 'storage_unavailable'> {
+    const res = await this.commitLedgerMutation(
+      () => {
+        if (this.save.fishTreats < PROP_FISH_COST) return 'no_treats' as const;
+        this.save.spentTreatOps.push(createLedgerOpId(prefix));
+        recomputeCurrencyBalances(this.save);
+        this.save.activeRun = rewardedRun;
+        if (this.isNormalMainRun(rewardedRun)) this.save.mainActiveRun = rewardedRun;
+        return 'ok' as const;
+      },
+      (status) => status === 'ok'
+    );
+    return res ?? 'storage_unavailable';
+  }
+
+  private async commitOwnedHintSpend(
+    rewardedRun: PersistedActiveRun
+  ): Promise<'ok' | 'no_owned' | 'storage_unavailable'> {
+    const res = await this.commitLedgerMutation(
+      () => {
+        if (this.save.bonusHints <= 0) return 'no_owned' as const;
+        this.save.spentBonusHintOps.push(createLedgerOpId('bh'));
+        recomputeCurrencyBalances(this.save);
+        this.save.activeRun = rewardedRun;
+        if (this.isNormalMainRun(rewardedRun)) this.save.mainActiveRun = rewardedRun;
+        return 'ok' as const;
+      },
+      (status) => status === 'ok'
+    );
+    return res ?? 'storage_unavailable';
+  }
+
+  async usePropWithAllowanceOrCost(
+    kind: PropKind,
+    nowMs: number
+  ): Promise<PropActionResult> {
+    if (this.committingReward) {
+      return { applied: false, costKind: 'none', reason: 'unavailable', transition: null, guide: null };
+    }
+
+    if (kind === 'hint') {
+      const freeRes = this.requestFreeManualGuide();
+      if (freeRes.granted) {
+        return { applied: true, costKind: 'free', transition: null, guide: freeRes.guide };
+      }
+      if (freeRes.reason !== 'no_free_left') {
+        return {
+          applied: false,
+          costKind: 'none',
+          reason: freeRes.reason,
+          transition: null,
+          guide: null,
+        };
+      }
+
+      this.committingReward = true;
+      try {
+        const { guide } = this.findRecommendedGuidePlan();
+        if (!guide) {
+          return { applied: false, costKind: 'none', reason: 'no_move', transition: null, guide: null };
+        }
+        const nextHintSnap: PersistedActiveRun = {
+          ...this.buildCurrentRunSnapshot(),
+          manualGuideRemainingSteps: 1,
+          manualHintsUsed: this.manualHintsUsedInRun + 1,
+          usedAidInLevel: true,
+        };
+
+        if (this.save.bonusHints > 0) {
+          const ownedRes = await this.commitOwnedHintSpend(nextHintSnap);
+          if (ownedRes === 'ok') {
+            this.manualGuideRemainingSteps = 1;
+            this.manualGuideStateVersion = this.stateVersion;
+            this.manualHintsUsedInRun += 1;
+            this.usedAidInLevel = true;
+            this.persist();
+            return { applied: true, costKind: 'owned', transition: null, guide };
+          }
+          if (ownedRes === 'storage_unavailable') {
+            return {
+              applied: false,
+              costKind: 'none',
+              reason: 'storage_unavailable',
+              transition: null,
+              guide: null,
+            };
+          }
+        }
+
+        if (this.policy.reviveGateMode === 'daily_quota' && this.getDailyReviveQuotaRemaining() > 0) {
+          if (await this.commitDailyQuota(nextHintSnap)) {
+            this.manualGuideRemainingSteps = 1;
+            this.manualGuideStateVersion = this.stateVersion;
+            this.manualHintsUsedInRun += 1;
+            this.usedAidInLevel = true;
+            this.persist();
+            return { applied: true, costKind: 'daily_quota', transition: null, guide };
+          }
+        }
+
+        const fishRes = await this.commitFishPropSpend('hint', nextHintSnap);
+        if (fishRes !== 'ok') {
+          return {
+            applied: false,
+            costKind: 'none',
+            reason: fishRes,
+            transition: null,
+            guide: null,
+          };
+        }
+        this.manualGuideRemainingSteps = 1;
+        this.manualGuideStateVersion = this.stateVersion;
+        this.manualHintsUsedInRun += 1;
+        this.usedAidInLevel = true;
+        this.persist();
+        return { applied: true, costKind: 'fish', transition: null, guide };
+      } finally {
+        this.committingReward = false;
+      }
+    }
+
+    if (kind === 'undo' || kind === 'swap') {
+      const canAct = kind === 'undo' ? this.canUndoLastMove() : this.canUndoToBeforeLastBox();
+      if (!canAct) {
+        return { applied: false, costKind: 'none', reason: 'unavailable', transition: null, guide: null };
+      }
+      const freeLeft =
+        kind === 'undo' ? this.getRemainingFreeUndos() : this.getRemainingFreeSwaps();
+      if (freeLeft > 0) {
+        const out =
+          kind === 'undo' ? this.undoLastStep(nowMs) : this.undoToBeforeLastBox(nowMs);
+        return {
+          applied: !out.ignored,
+          costKind: 'free',
+          transition: out,
+          guide: null,
+        };
+      }
+
+      this.committingReward = true;
+      let costKind: 'daily_quota' | 'fish' = 'fish';
+      try {
+        const runSnap = this.buildCurrentRunSnapshot();
+        if (this.policy.reviveGateMode === 'daily_quota' && this.getDailyReviveQuotaRemaining() > 0) {
+          if (await this.commitDailyQuota(runSnap)) {
+            costKind = 'daily_quota';
+          } else if (this.storageWriteLocked) {
+            return {
+              applied: false,
+              costKind: 'none',
+              reason: 'storage_unavailable',
+              transition: null,
+              guide: null,
+            };
+          } else {
+            const fishRes = await this.commitFishPropSpend(kind, runSnap);
+            if (fishRes !== 'ok') {
+              return { applied: false, costKind: 'none', reason: fishRes, transition: null, guide: null };
+            }
+          }
+        } else {
+          const fishRes = await this.commitFishPropSpend(kind, runSnap);
+          if (fishRes !== 'ok') {
+            return { applied: false, costKind: 'none', reason: fishRes, transition: null, guide: null };
+          }
+        }
+      } finally {
+        this.committingReward = false;
+      }
+
+      const out =
+        kind === 'undo' ? this.undoLastStep(nowMs) : this.undoToBeforeLastBox(nowMs);
+      return {
+        applied: !out.ignored,
+        costKind,
+        transition: out,
+        guide: null,
+      };
+    }
+
+    const option: ReviveOptionType = 'expand_dock';
+    const prev = this.state;
+    const revived =
+      (this.verifiedReviveStateVersion === this.stateVersion
+        ? this.verifiedReviveCache.get(option)
+        : undefined) ?? applyVerifiedExpandDockRevive(prev);
+    if (!revived.changed) {
+      return { applied: false, costKind: 'none', reason: 'unavailable', transition: null, guide: null };
+    }
+
+    const isFreeOnce = prev.freeReviveAvailable && !prev.freeReviveConsumed;
+    if (isFreeOnce) {
+      const freeRes = await this.commitDirectPlacement('revive_expand_dock', nowMs, false);
+      return {
+        applied: freeRes.applied,
+        costKind: freeRes.applied ? 'free' : 'none',
+        reason: freeRes.applied ? undefined : 'unavailable',
+        transition: freeRes.transition,
+        guide: null,
+      };
+    }
+
+    if (this.policy.reviveGateMode === 'daily_quota' && this.getDailyReviveQuotaRemaining() > 0) {
+      const quotaRes = await this.commitDirectPlacement('revive_expand_dock', nowMs, true);
+      if (quotaRes.applied) {
+        return {
+          applied: true,
+          costKind: 'daily_quota',
+          transition: quotaRes.transition,
+          guide: null,
+        };
+      }
+    }
+
+    this.committingReward = true;
+    try {
+      const fishRes = await this.commitFishPropSpend('rev', {
+        ...this.buildCurrentRunSnapshot(),
+        state: revived.state,
+        usedAidInLevel: true,
+      });
+      if (fishRes !== 'ok') {
+        return { applied: false, costKind: 'none', reason: fishRes, transition: null, guide: null };
+      }
+      this.pendingTerminalModal = null;
+      this.verifiedReviveCache.clear();
+      this.usedAidInLevel = true;
+      this.telemetry.recordRevive(option);
+      const transition = this.applyTransition(prev, revived.state, revived.events, nowMs);
+      return { applied: true, costKind: 'fish', transition, guide: null };
+    } finally {
+      this.committingReward = false;
+    }
   }
 
   // =========================================================================

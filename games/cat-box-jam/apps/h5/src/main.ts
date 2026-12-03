@@ -12,9 +12,9 @@ import {
   MAIN_LEVELS,
   normalizeLoungeCatId,
   parseChallengeToken,
-  type AdPlacement,
   type ContainerSkinId,
   type LoungeCatId,
+  type PropAccessBadge,
 } from '@cat-box-jam/core';
 import {
   BoardRenderer,
@@ -600,7 +600,7 @@ class CatBoxJamH5App {
   private formatActiveChallengeBanner(): string | null {
     const ch = this.session.getActiveChallenge();
     if (!ch) return null;
-    return '好友同关挑战 · 过关送小鱼干';
+    return GAME_COPY.challengeBannerTitle;
   }
 
   private syncStageAfterSessionReset(): void {
@@ -682,60 +682,61 @@ class CatBoxJamH5App {
   private syncPropDock(): void {
     const st = this.session.getState();
     const isPlaying = st.status === 'playing';
-    const isDailyQuota = this.host.policy.reviveGateMode === 'daily_quota';
-    const quotaRemaining = this.session.getDailyReviveQuotaRemaining();
 
     this.propDock.classList.toggle('warning-pulse', st.status === 'lost');
 
-    const formatAdOrQuotaBadge = (
+    const applyPropBadge = (
       badgeEl: HTMLElement | null,
-      exhaustedLabel?: string
+      spec: PropAccessBadge,
+      enabled: boolean
     ): void => {
       if (!badgeEl) return;
-      if (exhaustedLabel) {
+      if (!enabled) {
         badgeEl.className = 'prop-pill-badge empty';
-        badgeEl.textContent = exhaustedLabel;
+        badgeEl.textContent = spec.text;
         return;
       }
-      if (isDailyQuota) {
-        badgeEl.className = quotaRemaining > 0 ? 'prop-pill-badge free' : 'prop-pill-badge empty';
-        badgeEl.textContent = quotaRemaining > 0 ? `免${quotaRemaining}` : '已满';
-      } else {
+      if (spec.kind === 'video') {
         badgeEl.className = 'prop-pill-badge ad';
         badgeEl.innerHTML = SVG_ICONS.videoMini;
+        return;
       }
+      if (spec.kind === 'fish') {
+        badgeEl.className = 'prop-pill-badge fish';
+        badgeEl.textContent = spec.text;
+        return;
+      }
+      if (spec.kind === 'insufficient_fish') {
+        badgeEl.className = 'prop-pill-badge empty';
+        badgeEl.textContent = spec.text;
+        return;
+      }
+      badgeEl.className = 'prop-pill-badge free';
+      badgeEl.textContent = spec.text;
     };
 
-    // 1. 免费撤回 1 步（进行中或堵车后均可用）
     const canUndo = this.session.canUndoLastMove();
     this.btnPropUndo.disabled = !canUndo;
-    const undoBadge = document.getElementById('prop-undo-badge');
-    if (undoBadge) {
-      undoBadge.className = canUndo ? 'prop-pill-badge free' : 'prop-pill-badge empty';
-      undoBadge.textContent = '免';
-    }
+    applyPropBadge(
+      document.getElementById('prop-undo-badge'),
+      this.session.getPropAccessBadge('undo'),
+      canUndo
+    );
 
-    // 2. 免费退回选箱前（一键回到上一次选箱前重选）
     const canRewindBox = this.session.canUndoToBeforeLastBox();
     this.btnPropRewindBox.disabled = !canRewindBox;
-    const rewindBadge = document.getElementById('prop-rewind-badge');
-    if (rewindBadge) {
-      rewindBadge.className = canRewindBox ? 'prop-pill-badge free' : 'prop-pill-badge empty';
-      rewindBadge.textContent = '免';
-    }
+    applyPropBadge(
+      document.getElementById('prop-rewind-badge'),
+      this.session.getPropAccessBadge('swap'),
+      canRewindBox
+    );
 
-    // 3. 单步提示（每局 1 次免费，5 连胜起 +1 免费）
     this.btnPropHint.disabled = !isPlaying;
-    const hintBadge = document.getElementById('hud-hint-badge');
-    if (hintBadge) {
-      const freeHints = this.session.getRemainingFreeHints();
-      if (freeHints > 0) {
-        hintBadge.className = 'prop-pill-badge free';
-        hintBadge.textContent = String(freeHints);
-      } else {
-        formatAdOrQuotaBadge(hintBadge);
-      }
-    }
+    applyPropBadge(
+      document.getElementById('hud-hint-badge'),
+      this.session.getPropAccessBadge('hint'),
+      isPlaying
+    );
   }
 
   private updateSoundUi(): void {
@@ -1583,37 +1584,26 @@ class CatBoxJamH5App {
     }, durationMs);
   }
 
-  private async executeQuotaPlacement(
-    placement: AdPlacement,
-    exhaustedQuotaMsg: string
-  ): Promise<void> {
-    const remaining = this.session.getDailyReviveQuotaRemaining();
-    if (remaining <= 0) {
-      this.renderer.triggerTransientPill(exhaustedQuotaMsg);
-      return;
-    }
-    const quotaRes = await this.session.commitDirectPlacement(
-      placement,
-      performance.now(),
-      true
-    );
-    if (quotaRes.applied && quotaRes.transition) {
-      this.presentTransitionOutput(quotaRes.transition);
-    } else if (quotaRes.applied) {
-      this.renderer.setTutorialTarget(this.session.computeTutorialGuide());
-      this.syncHud();
-    } else {
-      this.renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
-    }
-  }
-
   private handleUndoButtonClick(): void {
     if (!this.session.canUndoLastMove()) {
       this.renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
       return;
     }
-    const out = this.session.undoLastStep(performance.now());
-    this.presentTransitionOutput(out);
+    void this.session.usePropWithAllowanceOrCost('undo', performance.now()).then((res) => {
+      if (res.applied && res.transition) {
+        this.presentTransitionOutput(res.transition);
+        if (res.costKind === 'fish') {
+          this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentUndo);
+        }
+        return;
+      }
+      this.renderer.triggerTransientPill(
+        res.reason === 'no_treats'
+          ? GAME_COPY.toastFishInsufficient
+          : GAME_COPY.toastActionUnavailable
+      );
+      this.syncHud();
+    });
   }
 
   private handleRewindBoxButtonClick(): void {
@@ -1621,32 +1611,44 @@ class CatBoxJamH5App {
       this.renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
       return;
     }
-    const out = this.session.undoToBeforeLastBox(performance.now());
-    this.presentTransitionOutput(out);
+    void this.session.usePropWithAllowanceOrCost('swap', performance.now()).then((res) => {
+      if (res.applied && res.transition) {
+        this.presentTransitionOutput(res.transition);
+        if (res.costKind === 'fish') {
+          this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentSwap);
+        }
+        return;
+      }
+      this.renderer.triggerTransientPill(
+        res.reason === 'no_treats'
+          ? GAME_COPY.toastFishInsufficient
+          : GAME_COPY.toastActionUnavailable
+      );
+      this.syncHud();
+    });
   }
 
   private handleHintButtonClick(): void {
-    const freeRes = this.session.requestFreeManualGuide();
-    if (freeRes.granted) {
-      this.renderer.setTutorialTarget(freeRes.guide);
+    void this.session.usePropWithAllowanceOrCost('hint', performance.now()).then((res) => {
+      if (res.applied && res.guide) {
+        this.renderer.setTutorialTarget(res.guide);
+        this.syncHud();
+        if (res.costKind === 'fish') {
+          this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentHint);
+        }
+        return;
+      }
+      if (res.reason === 'budget_exceeded') {
+        this.renderer.triggerTransientPill(GAME_COPY.toastHintBudget);
+      } else if (res.reason === 'no_move') {
+        this.renderer.triggerTransientPill(GAME_COPY.toastHintNone);
+      } else if (res.reason === 'no_treats') {
+        this.renderer.triggerTransientPill(GAME_COPY.toastFishInsufficient);
+      } else {
+        this.renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
+      }
       this.syncHud();
-      return;
-    }
-    if (freeRes.reason === 'budget_exceeded') {
-      this.renderer.triggerTransientPill(GAME_COPY.toastHintBudget);
-      return;
-    }
-    if (freeRes.reason === 'no_move') {
-      this.renderer.triggerTransientPill(GAME_COPY.toastHintNone);
-      return;
-    }
-
-    if (freeRes.reason === 'unavailable') {
-      this.renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
-      return;
-    }
-
-    void this.executeQuotaPlacement('hint_step', GAME_COPY.toastDailyQuotaEmpty);
+    });
   }
 
   private presentTransitionOutput(out: SessionTransitionOutput): void {
@@ -1819,8 +1821,15 @@ class CatBoxJamH5App {
     const listEl = document.getElementById('revive-options-list')!;
     listEl.innerHTML = '';
 
-    // 1. 永远优先提供免费「退回选箱前」（2.0 核心纠错能力）
     if (this.session.canUndoToBeforeLastBox()) {
+      const swapBadge = this.session.getPropAccessBadge('swap');
+      const isFreeSwap = swapBadge.kind === 'free_level' || swapBadge.kind === 'daily_quota' || swapBadge.kind === 'owned';
+      const badgeLabel = swapBadge.kind === 'free_level' && swapBadge.count > 0 ? '免费' : swapBadge.text;
+      const badgeClass = isFreeSwap
+        ? 'revive-badge free'
+        : swapBadge.kind === 'fish'
+          ? 'revive-badge'
+          : 'revive-badge empty';
       const rewindBtn = document.createElement('button');
       rewindBtn.type = 'button';
       rewindBtn.className = 'revive-option-btn primary-choice';
@@ -1830,19 +1839,37 @@ class CatBoxJamH5App {
           <span class="revive-icon-wrap">${SVG_ICONS.rewindBox}</span>
           <span>${GAME_COPY.deadEndRewindBox}</span>
         </span>
-        <span class="revive-badge free">免费</span>
+        <span class="${badgeClass}">${badgeLabel}</span>
       `;
       rewindBtn.addEventListener('click', () => {
         this.unlockAllAudio();
         this.sound.playUiTick();
-        this.deadendDialog.close();
-        const out = this.session.undoToBeforeLastBox(performance.now());
-        this.presentTransitionOutput(out);
+        rewindBtn.disabled = true;
+        void this.session
+          .usePropWithAllowanceOrCost('swap', performance.now())
+          .then((res) => {
+            rewindBtn.disabled = false;
+            if (res.applied && res.transition) {
+              this.deadendDialog.close();
+              this.presentTransitionOutput(res.transition);
+              if (res.costKind === 'fish') {
+                this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentSwap);
+              }
+              return;
+            }
+            if (this.deadendDialog.open) {
+              this.showDialogInlineToast(
+                'deadend-share-toast',
+                res.reason === 'no_treats'
+                  ? GAME_COPY.toastFishInsufficient
+                  : GAME_COPY.deadEndReviveFailed
+              );
+            }
+          });
       });
       listEl.appendChild(rewindBtn);
     }
 
-    // 2. 经诚实求解器验证可解的「加开第 3 打包台」救场
     const choices = this.session.getExecutableReviveOptions();
     if (choices.length === 0 && !this.session.canUndoToBeforeLastBox()) {
       const note = document.createElement('p');
@@ -1864,7 +1891,8 @@ class CatBoxJamH5App {
       btn.className = `revive-option-btn${isPrimary ? ' primary-choice' : ''}`;
       btn.dataset.reviveType = opt.type;
 
-      const badgeClass = opt.directFree ? 'revive-badge free' : 'revive-badge';
+      const badgeClass =
+        opt.directFree && !opt.usesFish ? 'revive-badge free' : 'revive-badge';
       const badgeInner = opt.directFree
         ? opt.directBadgeText
         : `${SVG_ICONS.playSmall}<span>${opt.directBadgeText}</span>`;
@@ -1881,7 +1909,7 @@ class CatBoxJamH5App {
       btn.addEventListener('click', () => {
         this.unlockAllAudio();
         this.sound.playUiTick();
-        void this.handleSelectReviveOption(opt.isFreeOnce, btn);
+        void this.handleSelectReviveOption(btn);
       });
       listEl.appendChild(btn);
     });
@@ -1892,24 +1920,23 @@ class CatBoxJamH5App {
     this.deadendDialog.showModal();
   }
 
-  private async handleSelectReviveOption(
-    isFreeOnce: boolean,
-    button: HTMLButtonElement
-  ): Promise<void> {
+  private async handleSelectReviveOption(button: HTMLButtonElement): Promise<void> {
     button.disabled = true;
-    const useDailyQuota =
-      !isFreeOnce && this.host.policy.reviveGateMode === 'daily_quota';
-    const res = await this.session.commitDirectPlacement(
-      'revive_expand_dock',
-      performance.now(),
-      useDailyQuota
-    );
+    const res = await this.session.usePropWithAllowanceOrCost('revive', performance.now());
     button.disabled = false;
     if (res.applied && res.transition) {
       this.deadendDialog.close();
       this.presentTransitionOutput(res.transition);
+      if (res.costKind === 'fish') {
+        this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentRevive);
+      }
     } else if (this.deadendDialog.open) {
-      this.showDialogInlineToast('deadend-share-toast', GAME_COPY.deadEndReviveFailed);
+      this.showDialogInlineToast(
+        'deadend-share-toast',
+        res.reason === 'no_treats'
+          ? GAME_COPY.toastFishInsufficient
+          : GAME_COPY.deadEndReviveFailed
+      );
     }
   }
 

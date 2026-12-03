@@ -48,6 +48,9 @@ export interface PersistedActiveRun {
   dateSeed?: string;
   state: GameState;
   manualHintsUsed: number;
+  undosUsed?: number;
+  swapsUsed?: number;
+  deadlockRewindUsed?: boolean;
   manualGuideRemainingSteps?: number;
   blockedCount?: number;
   usedAidInLevel?: boolean;
@@ -104,8 +107,10 @@ export interface PersistedSave {
   /** 同盘挑战首胜与消费 G-Set */
   claimedChallengeIds: string[];
   spentTreatOps: string[];
+  spentBonusHintOps: string[];
   /** 派生余额（不可手动改写，统一由 recomputeCurrencyBalances 派生） */
   fishTreats: number;
+  bonusHints: number;
   bonusUnlockedSkins: ContainerSkinId[];
   bonusUnlockedCats: LoungeCatId[];
   /** 当前展示盘面、撤回记录和未关闭的结算。 */
@@ -173,9 +178,26 @@ export function computeEarnedFishTreats(save: {
   return total;
 }
 
+export function computeEarnedBonusHints(save: {
+  claimedMilestoneChests: readonly number[];
+}): number {
+  let total = 0;
+  for (let i = 0; i < save.claimedMilestoneChests.length; i++) {
+    const chest = getMilestoneChestForLevel(save.claimedMilestoneChests[i]!) as
+      | { bonusHints?: number }
+      | null;
+    if (chest && typeof chest.bonusHints === 'number') {
+      total += chest.bonusHints;
+    }
+  }
+  return total;
+}
+
 export function recomputeCurrencyBalances(save: PersistedSave): void {
   const earnedTreats = computeEarnedFishTreats(save);
   save.fishTreats = Math.max(0, earnedTreats - save.spentTreatOps.length);
+  const earnedHints = computeEarnedBonusHints(save);
+  save.bonusHints = Math.max(0, earnedHints - save.spentBonusHintOps.length);
 }
 
 export function getCatHeartProgressFromSave(
@@ -253,7 +275,9 @@ export function createDefaultSave(): PersistedSave {
     lastCheckInDate: null,
     claimedChallengeIds: [],
     spentTreatOps: [],
+    spentBonusHintOps: [],
     fishTreats: 1,
+    bonusHints: 0,
     bonusUnlockedSkins: [],
     bonusUnlockedCats: [],
     activeRun: null,
@@ -292,6 +316,15 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
         typeof candidate.manualHintsUsed === 'number' && candidate.manualHintsUsed >= 0
           ? Math.floor(candidate.manualHintsUsed)
           : 0,
+      undosUsed:
+        typeof candidate.undosUsed === 'number' && candidate.undosUsed >= 0
+          ? Math.floor(candidate.undosUsed)
+          : 0,
+      swapsUsed:
+        typeof candidate.swapsUsed === 'number' && candidate.swapsUsed >= 0
+          ? Math.floor(candidate.swapsUsed)
+          : 0,
+      deadlockRewindUsed: Boolean(candidate.deadlockRewindUsed),
       manualGuideRemainingSteps:
         typeof candidate.manualGuideRemainingSteps === 'number' &&
         candidate.manualGuideRemainingSteps >= 0
@@ -522,7 +555,9 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
       : null,
     claimedChallengeIds: parseUniqueStringList(parsed.claimedChallengeIds),
     spentTreatOps: parseUniqueStringList(parsed.spentTreatOps),
+    spentBonusHintOps: parseUniqueStringList(parsed.spentBonusHintOps),
     fishTreats: 1,
+    bonusHints: 0,
     bonusUnlockedSkins,
     bonusUnlockedCats,
     activeRun,
@@ -602,6 +637,7 @@ export function mergeExternalSaveIntoLocal(
   mergeUniqueNumbers(local.claimedHeartMilestones, external.claimedHeartMilestones);
   mergeUniqueStrings(local.claimedChallengeIds, external.claimedChallengeIds);
   mergeUniqueStrings(local.spentTreatOps, external.spentTreatOps);
+  mergeUniqueStrings(local.spentBonusHintOps, external.spentBonusHintOps);
 
   for (let i = 0; i < external.bonusUnlockedSkins.length; i++) {
     const sid = external.bonusUnlockedSkins[i]!;
