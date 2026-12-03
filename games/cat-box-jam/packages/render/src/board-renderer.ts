@@ -347,6 +347,12 @@ export interface MechanicHintBanner {
   text: string;
 }
 
+interface ActiveGapPill {
+  text: string;
+  isTransientAlert: boolean;
+  rect: RectBox;
+}
+
 export interface StageLayoutMetrics {
   width: number;
   height: number;
@@ -1274,8 +1280,9 @@ export class BoardRenderer {
     this.drawBoardCats(ctx, layout, this.state, timeSec, nowMs);
     this.drawFlyingCats(ctx, timeSec, nowMs);
     this.drawStartleRings(ctx, nowMs);
-    this.drawGuideAndMechanicOverlay(ctx, layout, this.state, nowMs);
-    this.drawGapPill(ctx, layout, nowMs);
+    const gapPill = this.resolveGapPill(ctx, layout, nowMs);
+    this.drawGuideAndMechanicOverlay(ctx, layout, this.state, nowMs, gapPill);
+    this.drawGapPill(ctx, layout, gapPill);
     this.renderParticles(ctx, false);
 
     if (this.reserveDrawerOpen) {
@@ -1320,6 +1327,9 @@ export class BoardRenderer {
       nowMs >= this.victoryCelebration.startTimeMs + this.victoryCelebration.durationMs
     ) {
       this.victoryCelebration = null;
+    }
+    if (this.transientPill && nowMs >= this.transientPill.untilMs) {
+      this.transientPill = null;
     }
   }
 
@@ -1875,14 +1885,11 @@ export class BoardRenderer {
     ctx.restore();
   }
 
-  /**
-   * 暖奶油瞬态反馈便签（仅用于瞬时报错与好友挑战横幅，彻底禁用生硬黑条）
-   */
-  private drawGapPill(
+  private resolveGapPill(
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
     nowMs: number
-  ): void {
+  ): ActiveGapPill | null {
     let text: string | null = null;
     let isTransientAlert = false;
     if (this.transientPill && nowMs < this.transientPill.untilMs) {
@@ -1891,21 +1898,42 @@ export class BoardRenderer {
     } else if (!this.tutorialTarget && !this.mechanicBanner && this.challengeBannerText) {
       text = this.challengeBannerText;
     }
-    if (!text) return;
+    if (!text) return null;
 
     ctx.save();
     ctx.font = '900 11.5px "PingFang SC", system-ui, sans-serif';
     const textW = ctx.measureText(text).width;
+    ctx.restore();
+
     const pillW = Math.min(layout.width - 28, Math.max(92, textW + 26));
     const pillH = 23;
-    const px = (layout.width - pillW) * 0.5;
-    const py = layout.gapCenterY - pillH * 0.5;
+    return {
+      text,
+      isTransientAlert,
+      rect: {
+        x: (layout.width - pillW) * 0.5,
+        y: layout.gapCenterY - pillH * 0.5,
+        w: pillW,
+        h: pillH,
+      },
+    };
+  }
 
-    roundRectPath(ctx, px, py + 2, pillW, pillH, 11.5);
+  private drawGapPill(
+    ctx: CanvasRenderingContext2D,
+    layout: StageLayoutMetrics,
+    gapPill: ActiveGapPill | null
+  ): void {
+    if (!gapPill) return;
+    const { text, isTransientAlert, rect } = gapPill;
+
+    ctx.save();
+    ctx.font = '900 11.5px "PingFang SC", system-ui, sans-serif';
+    roundRectPath(ctx, rect.x, rect.y + 2, rect.w, rect.h, 11.5);
     ctx.fillStyle = isTransientAlert ? '#D8A286' : '#CFAF87';
     ctx.fill();
 
-    roundRectPath(ctx, px, py, pillW, pillH, 11.5);
+    roundRectPath(ctx, rect.x, rect.y, rect.w, rect.h, 11.5);
     ctx.fillStyle = isTransientAlert ? '#FFF3EC' : '#FFFBF2';
     ctx.fill();
     ctx.strokeStyle = isTransientAlert ? '#C85A2B' : '#6E4826';
@@ -1915,7 +1943,7 @@ export class BoardRenderer {
     ctx.fillStyle = isTransientAlert ? '#9E3814' : '#4A2E1B';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, layout.width * 0.5, py + pillH * 0.5 + 0.5, pillW - 14);
+    ctx.fillText(text, layout.width * 0.5, rect.y + rect.h * 0.5 + 0.5, rect.w - 14);
     ctx.restore();
   }
 
@@ -2291,9 +2319,13 @@ export class BoardRenderer {
     ctx: CanvasRenderingContext2D,
     layout: StageLayoutMetrics,
     state: GameState,
-    nowMs: number
+    nowMs: number,
+    gapPill: ActiveGapPill | null
   ): void {
     const activeBlockerRects = this.collectActiveBlockerRects(layout, state, nowMs);
+    const avoidRects = gapPill
+      ? [...activeBlockerRects, { ...gapPill.rect, h: gapPill.rect.h + 2 }]
+      : activeBlockerRects;
     const guide = this.tutorialTarget;
     if (guide) {
       let srcRect: RectBox | null = null;
@@ -2325,6 +2357,9 @@ export class BoardRenderer {
           if (cRect.y >= 36) {
             bubbleAnchor = { x: cRect.x + cRect.w * 0.5, y: cRect.y - 6 };
             bubbleBelow = false;
+          } else if (gapPill) {
+            bubbleAnchor = { x: arcTo.x, y: gapPill.rect.y + gapPill.rect.h + 5 };
+            bubbleBelow = true;
           } else {
             bubbleAnchor = { x: arcTo.x, y: (dstRect ? dstRect.y + dstRect.h : cRect.y + cRect.h) + 8 };
             bubbleBelow = true;
@@ -2369,7 +2404,7 @@ export class BoardRenderer {
           };
 
           const srcCenterX = srcRect.x + srcRect.w * 0.5;
-          if (minY === 0) {
+          if (minY === 0 && !gapPill) {
             const arcOnLeft = arcTo.x <= srcCenterX;
             arcFrom = {
               x: srcRect.x + srcRect.w * (arcOnLeft ? 0.28 : 0.72),
@@ -2381,7 +2416,13 @@ export class BoardRenderer {
             };
             bubbleBelow = false;
           } else {
-            arcFrom = { x: srcCenterX, y: srcRect.y + 4 };
+            arcFrom = {
+              x:
+                minY === 0
+                  ? srcRect.x + srcRect.w * (arcTo.x <= srcCenterX ? 0.28 : 0.72)
+                  : srcCenterX,
+              y: srcRect.y + 4,
+            };
             if (srcRect.y + srcRect.h + 36 <= layout.height - 6) {
               bubbleAnchor = { x: srcCenterX, y: srcRect.y + srcRect.h + 5 };
               bubbleBelow = true;
@@ -2426,13 +2467,13 @@ export class BoardRenderer {
           text: guide.badgeText,
           icon: guide.source === 'manual_hint' ? 'bulb' : 'paw',
           compact: !bubbleBelow && guide.moveType === 'cat',
-          avoidRects: activeBlockerRects,
+          avoidRects,
         });
       }
       return;
     }
 
-    if (!this.mechanicBanner) return;
+    if (!this.mechanicBanner || gapPill?.isTransientAlert) return;
     if (this.mechanicBanner.kind === 'two_docks' || this.mechanicBanner.kind === 'crux') {
       this.drawAnchoredSpeechBubble(ctx, layout, {
         anchorX: layout.docksRect.x + layout.docksRect.w * 0.5,
