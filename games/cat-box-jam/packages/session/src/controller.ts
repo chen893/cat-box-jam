@@ -83,6 +83,14 @@ import {
 } from './storage.ts';
 
 export const MAX_UNDO_STACK_DEPTH = 40;
+export const DAILY_UNLOCK_MIN_COMPLETED_LEVELS = 5;
+
+export interface DailyHubStatus {
+  unlocked: boolean;
+  unlockAtLevel: number;
+  completedToday: boolean;
+  inProgressToday: boolean;
+}
 
 const storageWriteQueues = new WeakMap<object, Promise<void>>();
 
@@ -586,6 +594,10 @@ export class GameSessionController {
     return !run.isDaily && !run.challenge;
   }
 
+  private isNormalDailyRun(run: PersistedActiveRun): boolean {
+    return run.isDaily && !run.challenge;
+  }
+
   private prepareSaveForWrite(latest: PersistedSave): {
     write: PersistedSave;
     recordWrite: () => void;
@@ -597,11 +609,17 @@ export class GameSessionController {
     const runChanged = this.savedRunRevision !== revision;
     const activeRun = runChanged ? this.buildCurrentRunSnapshot() : latest.activeRun;
     const normalMain = activeRun && this.isNormalMainRun(activeRun);
+    const normalDaily = activeRun && this.isNormalDailyRun(activeRun);
     const currentMainRun = runChanged
       ? normalMain
         ? activeRun
         : this.save.mainActiveRun ?? latest.mainActiveRun
       : latest.mainActiveRun;
+    const currentDailyRun = runChanged
+      ? normalDaily
+        ? activeRun
+        : this.save.dailyActiveRun ?? latest.dailyActiveRun
+      : latest.dailyActiveRun;
     const enteredMainThisSession =
       runChanged && normalMain && this.savedMainRunSessionId !== sessionId;
     const currentLevelNumber =
@@ -617,6 +635,7 @@ export class GameSessionController {
         ...preferences,
         activeRun,
         mainActiveRun: currentMainRun,
+        dailyActiveRun: currentDailyRun,
         currentLevelNumber,
         telemetry: this.telemetry.getData(),
       },
@@ -632,6 +651,7 @@ export class GameSessionController {
         if (this.currentRunRevision() === revision) {
           this.save.activeRun = activeRun;
           this.save.mainActiveRun = currentMainRun;
+          this.save.dailyActiveRun = currentDailyRun;
         }
       },
     };
@@ -683,6 +703,97 @@ export class GameSessionController {
 
   getCompletedDailyCount(): number {
     return this.save.completedLevelIds.filter((id) => id.indexOf('daily-') === 0).length;
+  }
+
+  isDailyUnlocked(): boolean {
+    return this.getCompletedMainCount() >= DAILY_UNLOCK_MIN_COMPLETED_LEVELS;
+  }
+
+  getHomeMainLevelNumber(): number {
+    const maxUnlocked = this.getMaxUnlockedMainLevel();
+    if (!this.isDailyMode && !this.activeChallenge && this.currentLevel.levelNumber > 0) {
+      if (this.state.status === 'won') {
+        return Math.min(MAIN_LEVELS.length, Math.min(maxUnlocked, this.currentLevel.levelNumber + 1));
+      }
+      return Math.min(maxUnlocked, this.currentLevel.levelNumber);
+    }
+    const savedMain = this.save.mainActiveRun;
+    if (savedMain && savedMain.levelNumber > 0) {
+      if (savedMain.state.status === 'won') {
+        return Math.min(MAIN_LEVELS.length, Math.min(maxUnlocked, savedMain.levelNumber + 1));
+      }
+      return Math.min(maxUnlocked, savedMain.levelNumber);
+    }
+    return Math.min(maxUnlocked, Math.max(1, this.save.currentLevelNumber));
+  }
+
+  hasMainCampaignRunInProgress(): boolean {
+    const targetLv = this.getHomeMainLevelNumber();
+    if (
+      !this.isDailyMode &&
+      !this.activeChallenge &&
+      this.currentLevel.levelNumber === targetLv
+    ) {
+      return this.state.status !== 'won' && this.state.moveCount > 0;
+    }
+    const savedMain = this.save.mainActiveRun;
+    if (savedMain && savedMain.levelNumber === targetLv) {
+      return savedMain.state.status !== 'won' && savedMain.state.moveCount > 0;
+    }
+    return false;
+  }
+
+  getHomePrimaryCtaLabel(): string {
+    const lv = this.getHomeMainLevelNumber();
+    return this.hasMainCampaignRunInProgress()
+      ? `继续第 ${lv} 关`
+      : `开始游戏 Lv.${lv}`;
+  }
+
+  resumeOrStartMainCampaign(): LevelDefinition {
+    if (this.committingReward) return this.currentLevel;
+    const targetLv = this.getHomeMainLevelNumber();
+    if (this.isDailyMode || this.activeChallenge !== null) {
+      return this.loadMainLevel(targetLv, {
+        fromChallengeOrDaily: true,
+        preserveStreak: true,
+      });
+    }
+    if (this.state.status === 'won') {
+      return this.advanceAfterVictory();
+    }
+    if (this.currentLevel.levelNumber !== targetLv) {
+      return this.loadMainLevel(targetLv, { preserveStreak: true });
+    }
+    return this.currentLevel;
+  }
+
+  getDailyHubStatus(dateSeed = formatLocalDateSeed(this.nowDate())): DailyHubStatus {
+    const dailyId = `daily-${dateSeed}`;
+    const completedToday = this.save.completedLevelIds.indexOf(dailyId) !== -1;
+    let inProgressToday = false;
+    if (!completedToday) {
+      if (
+        this.isDailyMode &&
+        !this.activeChallenge &&
+        this.currentLevel.id === dailyId
+      ) {
+        inProgressToday = this.state.status !== 'won' && this.state.moveCount > 0;
+      } else if (
+        this.save.dailyActiveRun &&
+        this.save.dailyActiveRun.dateSeed === dateSeed
+      ) {
+        inProgressToday =
+          this.save.dailyActiveRun.state.status !== 'won' &&
+          this.save.dailyActiveRun.state.moveCount > 0;
+      }
+    }
+    return {
+      unlocked: this.isDailyUnlocked(),
+      unlockAtLevel: DAILY_UNLOCK_MIN_COMPLETED_LEVELS,
+      completedToday,
+      inProgressToday,
+    };
   }
 
   getProgressChestStatus(): ProgressChestStatus {
@@ -771,6 +882,7 @@ export class GameSessionController {
   private persist(): void {
     const current = this.buildCurrentRunSnapshot();
     if (this.isNormalMainRun(current)) this.save.mainActiveRun = current;
+    if (this.isNormalDailyRun(current)) this.save.dailyActiveRun = current;
     if (this.storageWriteLocked || this.persistQueued) return;
     this.persistQueued = true;
 
@@ -931,9 +1043,34 @@ export class GameSessionController {
     options?: { keepChallenge?: boolean }
   ): LevelDefinition {
     if (this.committingReward) return this.currentLevel;
+    const wasInDailySameSeed =
+      this.isDailyMode &&
+      !this.activeChallenge &&
+      this.currentLevel?.id === `daily-${dateSeed}`;
     this.isDailyMode = true;
     if (!options?.keepChallenge) {
       this.activeChallenge = null;
+    }
+    if (
+      !options?.keepChallenge &&
+      wasInDailySameSeed &&
+      this.state.status !== 'won' &&
+      this.save.completedLevelIds.indexOf(`daily-${dateSeed}`) === -1
+    ) {
+      return this.currentLevel;
+    }
+    const savedDaily = this.save.dailyActiveRun;
+    if (
+      !options?.keepChallenge &&
+      !wasInDailySameSeed &&
+      savedDaily &&
+      savedDaily.dateSeed === dateSeed &&
+      savedDaily.state.status !== 'won' &&
+      this.save.completedLevelIds.indexOf(`daily-${dateSeed}`) === -1
+    ) {
+      this.restoreFromSavedRun(savedDaily);
+      this.persist();
+      return this.currentLevel;
     }
     const level = getDailyLevel(dateSeed);
     this.startLevelSession(level);

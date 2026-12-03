@@ -76,6 +76,7 @@ class CatBoxJamH5App {
   private deadEndPopupTimerId: number | null = null;
   private victoryPopupTimerId: number | null = null;
   private petToastTimerId: number | null = null;
+  private hubToastTimerId: number | null = null;
   private armedAction: { kind: 'restart'; timerId: number } | null = null;
   private armedSwitchTarget: { key: string; untilMs: number } | null = null;
   private deadEndRetryArmed = false;
@@ -405,8 +406,7 @@ class CatBoxJamH5App {
           this.presentTransitionOutput(out);
         },
         getCandidateClientCenter: (candidateIndex: number): { x: number; y: number } | null => {
-          const layout = this.renderer.getLayout();
-          const boxRect = layout?.candidateRects[candidateIndex];
+          const boxRect = this.renderer.getCandidateSlotRect(candidateIndex);
           if (!boxRect) return null;
           const rect = this.canvas.getBoundingClientRect();
           return {
@@ -779,11 +779,54 @@ class CatBoxJamH5App {
     }
   }
 
+  private showHubInlineToast(text: string, durationMs = 2400): void {
+    const el = document.getElementById('hub-inline-toast');
+    if (!el) return;
+    if (this.hubToastTimerId !== null) {
+      window.clearTimeout(this.hubToastTimerId);
+      this.hubToastTimerId = null;
+    }
+    el.textContent = text;
+    el.hidden = false;
+    this.hubToastTimerId = window.setTimeout(() => {
+      this.hubToastTimerId = null;
+      if (el.textContent === text) {
+        el.hidden = true;
+      }
+    }, durationMs);
+  }
+
+  private hideHubInlineToast(): void {
+    if (this.hubToastTimerId !== null) {
+      window.clearTimeout(this.hubToastTimerId);
+      this.hubToastTimerId = null;
+    }
+    const el = document.getElementById('hub-inline-toast');
+    if (el) {
+      el.hidden = true;
+    }
+  }
+
+  private enterMainCampaignFromHub(): void {
+    const targetLv = this.session.getHomeMainLevelNumber();
+    if (
+      this.session.isDaily() ||
+      this.session.getActiveChallenge() !== null ||
+      this.session.getState().status === 'won' ||
+      this.session.getLevel().levelNumber !== targetLv
+    ) {
+      this.session.resumeOrStartMainCampaign();
+      this.closeHomeHub();
+      this.syncStageAfterSessionReset();
+      return;
+    }
+    this.closeHomeHub();
+  }
+
   private triggerHomePackAndPlay(): void {
-    // 演出期间再次点击立刻跳过直入棋盘
     if (this.packDuckTimerId !== null) {
       this.clearPackDuckTimer();
-      this.closeHomeHub();
+      this.enterMainCampaignFromHub();
       return;
     }
 
@@ -792,7 +835,7 @@ class CatBoxJamH5App {
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) {
-      this.closeHomeHub();
+      this.enterMainCampaignFromHub();
       return;
     }
 
@@ -801,13 +844,14 @@ class CatBoxJamH5App {
     this.packDuckTimerId = window.setTimeout(() => {
       this.packDuckTimerId = null;
       this.loungeRenderer.resetPackDuck();
-      this.closeHomeHub();
+      this.enterMainCampaignFromHub();
     }, 230);
   }
 
   private openHomeHub(focusCatId?: LoungeCatId): void {
     this.clearArmedAction();
     this.clearPackDuckTimer();
+    this.hideHubInlineToast();
     this.closeAllDialogs();
 
     if (this.petRoomOpen) {
@@ -847,6 +891,7 @@ class CatBoxJamH5App {
 
   private closeHomeHub(): void {
     this.clearPackDuckTimer();
+    this.hideHubInlineToast();
     if (this.petRoomOpen) {
       this.petRoomOpen = false;
       this.petRenderer.stop();
@@ -1048,19 +1093,30 @@ class CatBoxJamH5App {
       progressEl.textContent = `${completedCount}/${MAIN_LEVELS.length}`;
     }
 
-    const lv = this.session.getLevel();
     const playLabel = document.getElementById('hub-play-label');
     if (playLabel) {
-      playLabel.textContent = this.session.isDaily()
-        ? '继续残局'
-        : `开始游戏 Lv.${lv.levelNumber}`;
+      playLabel.textContent = this.session.getHomePrimaryCtaLabel();
     }
 
-    const todayDailyId = `daily-${formatLocalDateSeed()}`;
-    const dailyDone = this.session.getSave().completedLevelIds.includes(todayDailyId);
+    const dailyStatus = this.session.getDailyHubStatus();
     const dailyBadge = document.getElementById('hub-daily-done-badge');
     if (dailyBadge) {
-      dailyBadge.hidden = !dailyDone;
+      dailyBadge.hidden = !(dailyStatus.unlocked && dailyStatus.completedToday);
+    }
+    const dailyLockBadge = document.getElementById('hub-daily-lock-badge');
+    if (dailyLockBadge) {
+      dailyLockBadge.hidden = dailyStatus.unlocked;
+    }
+    const btnHubDaily = document.getElementById('btn-hub-daily');
+    if (btnHubDaily) {
+      btnHubDaily.classList.toggle('locked-entry', !dailyStatus.unlocked);
+    }
+    const dailyLabel = document.getElementById('hub-daily-label');
+    if (dailyLabel) {
+      dailyLabel.textContent =
+        dailyStatus.unlocked && dailyStatus.inProgressToday
+          ? '残局·续'
+          : GAME_COPY.navDaily;
     }
   }
 
@@ -1431,6 +1487,17 @@ class CatBoxJamH5App {
     document.getElementById('btn-hub-daily')!.addEventListener('click', () => {
       this.unlockAllAudio();
       this.sound.playUiTick();
+      if (!this.session.isDailyUnlocked()) {
+        this.showHubInlineToast(GAME_COPY.toastDailyLocked);
+        return;
+      }
+      if (!this.session.isDaily() && !this.confirmSwitchLevelWithStreak('daily')) {
+        this.showHubInlineToast(
+          GAME_COPY.toastSwitchLevelStreakWarn(this.session.getWinStreak()),
+          2800
+        );
+        return;
+      }
       this.closeHomeHub();
       this.loadDailyEndgame();
     });
@@ -1469,6 +1536,10 @@ class CatBoxJamH5App {
     document.getElementById('btn-launch-daily')!.addEventListener('click', () => {
       this.unlockAllAudio();
       this.sound.playUiTick();
+      if (!this.session.isDailyUnlocked()) {
+        this.showDialogInlineToast('levels-inline-toast', GAME_COPY.toastDailyLocked);
+        return;
+      }
       if (!this.session.isDaily() && !this.confirmSwitchLevelWithStreak('daily', 'levels-inline-toast')) {
         return;
       }
@@ -2225,32 +2296,38 @@ class CatBoxJamH5App {
 
   private openLevelsDialog(): void {
     const todaySeed = formatLocalDateSeed();
-    const currentLevel = this.session.getLevel();
-    if (!this.session.isDaily() && currentLevel.levelNumber > 0) {
-      this.selectedChapterId = getLevelChapter(currentLevel.levelNumber).id;
-    }
+    const mainLevelNum = this.session.getHomeMainLevelNumber();
+    this.selectedChapterId = getLevelChapter(mainLevelNum).id;
 
     const levelsToast = document.getElementById('levels-inline-toast');
     if (levelsToast) levelsToast.hidden = true;
     this.armedSwitchTarget = null;
 
-    const dailyDone = this.session
-      .getSave()
-      .completedLevelIds.includes(`daily-${todaySeed}`);
-    document.getElementById('daily-card-title')!.textContent = dailyDone
-      ? `${GAME_COPY.dailyModeName} · ${todaySeed.slice(5)}（已通）`
-      : `${GAME_COPY.dailyModeName} · ${todaySeed.slice(5)}`;
+    const dailyStatus = this.session.getDailyHubStatus(todaySeed);
+    const dailyTitleEl = document.getElementById('daily-card-title')!;
     const dailyLaunchBtn = document.getElementById('btn-launch-daily');
-    if (dailyLaunchBtn) {
-      dailyLaunchBtn.textContent = dailyDone
-        ? GAME_COPY.levelDailyReplay
-        : GAME_COPY.levelDailyPlay;
+    if (!dailyStatus.unlocked) {
+      dailyTitleEl.textContent = `${GAME_COPY.dailyModeName} · 通第 5 关解锁`;
+      if (dailyLaunchBtn) {
+        dailyLaunchBtn.textContent = 'Lv.5 解锁';
+      }
+    } else {
+      dailyTitleEl.textContent = dailyStatus.completedToday
+        ? `${GAME_COPY.dailyModeName} · ${todaySeed.slice(5)}（已通）`
+        : dailyStatus.inProgressToday
+          ? `${GAME_COPY.dailyModeName} · ${todaySeed.slice(5)}（进行中）`
+          : `${GAME_COPY.dailyModeName} · ${todaySeed.slice(5)}`;
+      if (dailyLaunchBtn) {
+        dailyLaunchBtn.textContent = dailyStatus.completedToday
+          ? GAME_COPY.levelDailyReplay
+          : dailyStatus.inProgressToday
+            ? '继续'
+            : GAME_COPY.levelDailyPlay;
+      }
     }
     const currentLabelEl = document.getElementById('levels-current-label');
     if (currentLabelEl) {
-      currentLabelEl.textContent = this.session.isDaily()
-        ? `当前：${GAME_COPY.dailyModeName}`
-        : `当前：Lv.${currentLevel.levelNumber}`;
+      currentLabelEl.textContent = `当前主线：Lv.${mainLevelNum}`;
     }
 
     this.renderLevelsDialogChapter();
@@ -2259,6 +2336,7 @@ class CatBoxJamH5App {
 
   private renderLevelsDialogChapter(): void {
     const currentLevel = this.session.getLevel();
+    const mainLevelNum = this.session.getHomeMainLevelNumber();
     const completedIds = this.session.getSave().completedLevelIds;
 
     const tabsEl = document.getElementById('levels-chapter-tabs');
@@ -2296,7 +2374,9 @@ class CatBoxJamH5App {
 
     for (const lv of chapterLevels) {
       const isCurrent =
-        !this.session.isDaily() && currentLevel.levelNumber === lv.levelNumber;
+        !this.session.isDaily() && !this.session.getActiveChallenge()
+          ? currentLevel.levelNumber === lv.levelNumber
+          : mainLevelNum === lv.levelNumber;
       const isDone = completedIds.includes(lv.id);
       const isUnlocked = this.session.isMainLevelUnlocked(lv.levelNumber);
       const isCrux = lv.tier === 'crux';

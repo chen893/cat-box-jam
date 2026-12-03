@@ -117,6 +117,8 @@ export interface PersistedSave {
   activeRun?: PersistedActiveRun | null;
   /** 独立保护的主线非挑战残局快照 */
   mainActiveRun?: PersistedActiveRun | null;
+  /** 独立保护的今日残局进行中快照 */
+  dailyActiveRun?: PersistedActiveRun | null;
 }
 
 export interface StationRankInfo {
@@ -282,6 +284,7 @@ export function createDefaultSave(): PersistedSave {
     bonusUnlockedCats: [],
     activeRun: null,
     mainActiveRun: null,
+    dailyActiveRun: null,
   };
 }
 
@@ -494,6 +497,13 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
   const mainActiveRun =
     parsedMainRun ??
     (activeRun && !activeRun.isDaily && !activeRun.challenge ? activeRun : null);
+  const parsedDailyRun = parseActiveRunSnapshot(parsed.dailyActiveRun);
+  const dailyActiveRun =
+    parsedDailyRun && parsedDailyRun.isDaily && !parsedDailyRun.challenge
+      ? parsedDailyRun
+      : activeRun && activeRun.isDaily && !activeRun.challenge
+        ? activeRun
+        : null;
 
   const winStreak =
     typeof parsed.winStreak === 'number' && parsed.winStreak >= 0
@@ -562,6 +572,7 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
     bonusUnlockedCats,
     activeRun,
     mainActiveRun,
+    dailyActiveRun,
   };
 
   recomputeCurrencyBalances(save);

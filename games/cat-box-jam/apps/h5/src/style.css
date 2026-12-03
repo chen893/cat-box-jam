@@ -771,6 +771,45 @@ img {
   transform: rotate(42deg);
 }
 
+.hub-lock-badge {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #8f7760;
+  color: #fffdf7;
+  border: 1.8px solid #fffaf0;
+  font-size: 0.58rem;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+}
+
+.hub-nav-item.locked-entry .hub-nav-circle {
+  opacity: 0.76;
+  filter: saturate(0.65);
+}
+
+.hub-nav-item.locked-entry .hub-nav-label {
+  color: #7c624b;
+}
+
+.hub-inline-toast {
+  align-self: center;
+  margin: 0 0 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: #fff9ec;
+  border: 2px solid var(--border-cocoa);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 900;
+  box-shadow: 0 3px 0 rgba(74, 46, 27, 0.22);
+  text-align: center;
+  flex-shrink: 0;
+}
+
 /* =========================================================================
    独立纯净全屏「撸猫」页（去泥泞棕框、去「亲密0/3」、纯爱心+印章+浮动鱼干圆钮）
    ========================================================================= */

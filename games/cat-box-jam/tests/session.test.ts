@@ -656,4 +656,71 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(deadlockRewindWin.victorySnapshot?.ratingTitle).toBe('顺利封箱');
     expect(resolveStampBadge(deadlockRewindWin.victorySnapshot!.receipt).title).toBe('顺利封箱');
   });
+
+  it('主页主按钮永不被残局或挑战劫持，今日残局满 5 关解锁且跨模式保留进度', async () => {
+    const session = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WEB_PLATFORM_POLICY,
+      nowDate: () => new Date(2026, 11, 3),
+    });
+    await session.init();
+
+    expect(session.isDailyUnlocked()).toBe(false);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.1');
+
+    playToWin(session, 1000);
+    expect(session.getCompletedMainCount()).toBe(1);
+    expect(session.isDailyUnlocked()).toBe(false);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.2');
+
+    session.advanceAfterVictory();
+    playMove(session, session.getWinningMoves()[0]!, 1500);
+    expect(session.getState().moveCount).toBe(1);
+    expect(session.getHomePrimaryCtaLabel()).toBe('继续第 2 关');
+
+    session.loadDailyEndgame('2026-12-03');
+    expect(session.isDaily()).toBe(true);
+    expect(session.getHomeMainLevelNumber()).toBe(2);
+    expect(core.getLevelChapter(session.getHomeMainLevelNumber()).id).toBe(1);
+    expect(session.getHomePrimaryCtaLabel()).toBe('继续第 2 关');
+
+    const challengeParsed = session.startChallengeFromToken('L25-play');
+    expect(challengeParsed.ok).toBe(true);
+    expect(session.getHomeMainLevelNumber()).toBe(2);
+    expect(core.getLevelChapter(session.getHomeMainLevelNumber()).id).toBe(1);
+    expect(session.getHomePrimaryCtaLabel()).toBe('继续第 2 关');
+
+    const resumedLv = session.resumeOrStartMainCampaign();
+    expect(resumedLv.levelNumber).toBe(2);
+    expect(session.isDaily()).toBe(false);
+    expect(session.getActiveChallenge()).toBeNull();
+    expect(session.getState().moveCount).toBe(1);
+
+    playToWin(session, 2000);
+    for (const lvNum of [3, 4]) {
+      session.loadMainLevel(lvNum, { preserveStreak: true });
+      playToWin(session, lvNum * 1000);
+      expect(session.isDailyUnlocked()).toBe(false);
+    }
+
+    session.loadMainLevel(5, { preserveStreak: true });
+    playToWin(session, 5000);
+    expect(session.getCompletedMainCount()).toBe(5);
+    expect(session.isDailyUnlocked()).toBe(true);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.6');
+
+    session.loadDailyEndgame('2026-12-03');
+    playMove(session, session.getWinningMoves()[0]!, 6000);
+    expect(session.getState().moveCount).toBe(1);
+    expect(session.getDailyHubStatus('2026-12-03').inProgressToday).toBe(true);
+    expect(session.getHomePrimaryCtaLabel()).toBe('开始游戏 Lv.6');
+
+    session.resumeOrStartMainCampaign();
+    expect(session.getLevel().levelNumber).toBe(6);
+    expect(session.getDailyHubStatus('2026-12-03').inProgressToday).toBe(true);
+
+    session.loadDailyEndgame('2026-12-03');
+    expect(session.isDaily()).toBe(true);
+    expect(session.getState().moveCount).toBe(1);
+  });
 });

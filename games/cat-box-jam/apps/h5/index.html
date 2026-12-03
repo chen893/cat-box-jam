@@ -190,6 +190,8 @@
           ></canvas>
         </div>
 
+        <p id="hub-inline-toast" class="hub-inline-toast" role="status" aria-live="polite" hidden></p>
+
         <div class="hub-action-cluster">
           <button type="button" id="btn-hub-play" class="btn-primary hub-play-btn">
             <span class="hub-play-icon" aria-hidden="true">
@@ -221,8 +223,9 @@
                   <path d="M12 12l1.2 2.4 2.6.4-1.9 1.8.4 2.6-2.3-1.2-2.3 1.2.4-2.6-1.9-1.8 2.6-.4L12 12z" fill="#FF922B" />
                 </svg>
                 <span id="hub-daily-done-badge" class="hub-done-badge" hidden></span>
+                <span id="hub-daily-lock-badge" class="hub-lock-badge" hidden>Lv.5</span>
               </span>
-              <span class="hub-nav-label">残局</span>
+              <span id="hub-daily-label" class="hub-nav-label">残局</span>
             </button>
 
             <button type="button" id="btn-hub-containers" class="hub-nav-item">
