@@ -362,6 +362,10 @@ function fillTacticalPanel(
   }
 }
 
+function quantizeHudCoord(value: number, step = 2): number {
+  return Math.round(value / step) * step;
+}
+
 function computeHudSignature(input: WxHudDrawInput): string {
   const {
     hud,
@@ -407,24 +411,24 @@ function computeHudSignature(input: WxHudDrawInput): string {
     hud.safeboxCountText,
     hud.activeBoss ? `${hud.activeBoss.id}:${Math.round(hud.activeBoss.hpRatio * 100)}` : '',
     extractionDir
-      ? `${Math.round(extractionDir.dx * 20)},${Math.round(extractionDir.dy * 20)},${extractionDir.distanceMeters},${extractionDir.onScreen ? 1 : 0}`
+      ? `${Math.round(Math.atan2(extractionDir.dy, extractionDir.dx) * 32)},${Math.max(1, Math.round(extractionDir.distanceMeters))},${extractionDir.onScreen ? 1 : 0}`
       : '',
     playerOverhead && playerOverhead.visible
-      ? `oh:${Math.round(playerOverhead.x)},${Math.round(playerOverhead.y)}`
+      ? `oh:${quantizeHudCoord(playerOverhead.x)},${quantizeHudCoord(playerOverhead.y)}`
       : 'oh:0',
     hud.interactPrompt ? `${hud.interactPrompt.targetId}:${hud.interactPrompt.actionLabel}` : '',
     hud.openContainerId ?? '',
     moveStick.active
-      ? `m:${Math.round(moveStick.originX)},${Math.round(moveStick.originY)},${Math.round(moveStick.knobX)},${Math.round(moveStick.knobY)}`
+      ? `m:${quantizeHudCoord(moveStick.originX)},${quantizeHudCoord(moveStick.originY)},${quantizeHudCoord(moveStick.knobX)},${quantizeHudCoord(moveStick.knobY)}`
       : 'm:0',
     aimStick.active
-      ? `a:${Math.round(aimStick.originX)},${Math.round(aimStick.originY)},${Math.round(aimStick.knobX)},${Math.round(aimStick.knobY)},${aimStick.firing ? 1 : 0},${aimStick.cancelled ? 1 : 0}`
+      ? `a:${quantizeHudCoord(aimStick.originX)},${quantizeHudCoord(aimStick.originY)},${quantizeHudCoord(aimStick.knobX)},${quantizeHudCoord(aimStick.knobY)},${aimStick.firing ? 1 : 0},${aimStick.cancelled ? 1 : 0}`
       : 'a:0',
     critFlash
-      ? `c:${Math.round(critFlash.x)},${Math.round(critFlash.y)},${Math.round(critFlash.alpha * 20)}`
+      ? `c:${quantizeHudCoord(critFlash.x)},${quantizeHudCoord(critFlash.y)},${Math.round(critFlash.alpha * 10)}`
       : 'c:0',
     damageArc
-      ? `d:${Math.round(damageArc.angleRad * 20)},${Math.round(damageArc.alpha * 20)}`
+      ? `d:${Math.round(damageArc.angleRad * 16)},${Math.round(damageArc.alpha * 10)}`
       : 'd:0',
   ];
 
@@ -433,7 +437,7 @@ function computeHudSignature(input: WxHudDrawInput): string {
     for (let i = 0; i < damageFloats.length; i += 1) {
       const f = damageFloats[i]!;
       parts.push(
-        `${f.id}:${Math.round(f.x)},${Math.round(f.y)},${Math.round(f.alpha * 20)}`,
+        `${f.id}:${quantizeHudCoord(f.x)},${quantizeHudCoord(f.y)},${Math.round(f.alpha * 10)}`,
       );
     }
   }

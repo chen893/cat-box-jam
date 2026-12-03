@@ -6,8 +6,14 @@ export type {
   MemoryStats,
   TouchAimGuideState,
   AimGuideOptions,
+  RenderQualityTier,
 } from './renderer.ts';
-export { GooseRenderer } from './renderer.ts';
+export {
+  GooseRenderer,
+  ADAPTIVE_QUALITY_FPS_THRESHOLD,
+  ADAPTIVE_QUALITY_HOLD_SEC,
+} from './renderer.ts';
+export { PCFShadowMap, PCFSoftShadowMap } from 'three';
 export type { CompanionGoslingRig } from './models.ts';
 export { buildCompanionGoslingMesh } from './models.ts';
 export type {

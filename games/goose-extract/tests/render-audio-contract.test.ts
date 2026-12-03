@@ -1253,25 +1253,23 @@ describe('render & audio static engineering redlines', () => {
   });
 
   it('enforces P2-03 storm-night readability lighting floor across all 4 raid maps', () => {
-    expect(STORM_HEMI_INTENSITY_FACTOR).toBeGreaterThanOrEqual(0.56);
-    expect(STORM_HEMI_INTENSITY_FLOOR).toBeGreaterThanOrEqual(0.56);
-    expect(STORM_SUN_INTENSITY_FACTOR).toBeGreaterThanOrEqual(0.48);
-    expect(STORM_SUN_INTENSITY_FLOOR).toBeGreaterThanOrEqual(0.48);
+    expect(STORM_HEMI_INTENSITY_FACTOR).toBeGreaterThanOrEqual(0.70);
+    expect(STORM_HEMI_INTENSITY_FLOOR).toBeGreaterThanOrEqual(0.68);
+    expect(STORM_SUN_INTENSITY_FACTOR).toBeGreaterThanOrEqual(0.58);
+    expect(STORM_SUN_INTENSITY_FLOOR).toBeGreaterThanOrEqual(0.96);
 
     const raidMapIds: readonly MapId[] = ['bus_alley', 'freight_yard', 'desert_depot', 'snow_outpost'];
     for (const mapId of raidMapIds) {
       const day = computeStormLighting(mapId, 0, 0);
       const peakStorm = computeStormLighting(mapId, 1, mapId === 'desert_depot' ? 1 : 0);
 
-      // Storm night stays unmistakably darker & more atmospheric than daytime
       expect(peakStorm.sunIntensity, `${mapId} storm sun must darken vs day`).toBeLessThan(day.sunIntensity);
       expect(peakStorm.hemiIntensity, `${mapId} storm hemi must darken vs day`).toBeLessThan(day.hemiIntensity);
 
-      // Mobile readability floor: silhouettes, crates & cover edges remain legible
-      expect(peakStorm.hemiIntensity, `${mapId} storm hemi intensity floor`).toBeGreaterThanOrEqual(0.56);
-      expect(peakStorm.sunIntensity, `${mapId} storm sun intensity floor`).toBeGreaterThanOrEqual(0.48);
-      expect(peakStorm.fovShadowOpacity, `${mapId} storm FOV opacity cap`).toBeLessThanOrEqual(0.70);
-      expect(peakStorm.rimEmissiveIntensity, `${mapId} storm rim contrast lift`).toBeGreaterThan(0);
+      expect(peakStorm.hemiIntensity, `${mapId} storm hemi intensity floor`).toBeGreaterThanOrEqual(0.68);
+      expect(peakStorm.sunIntensity, `${mapId} storm sun intensity floor`).toBeGreaterThanOrEqual(0.96);
+      expect(peakStorm.fovShadowOpacity, `${mapId} storm FOV opacity cap`).toBeLessThanOrEqual(0.60);
+      expect(peakStorm.rimEmissiveIntensity, `${mapId} storm rim contrast lift`).toBeGreaterThanOrEqual(0.20);
       expect(day.rimEmissiveIntensity, `${mapId} daytime rim lift must be 0`).toBe(0);
     }
   });

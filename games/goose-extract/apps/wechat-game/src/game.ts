@@ -1,6 +1,13 @@
 import { GooseAudioEngine } from '@goose-extract/audio';
 import type { MapDef, MapId, PlayerInput, SimEvent, WeaponId, WorldSnapshot } from '@goose-extract/core';
-import { GooseRenderer, type AimGuideOptions, type OffscreenCanvasLike } from '@goose-extract/render';
+import {
+  ADAPTIVE_QUALITY_FPS_THRESHOLD,
+  ADAPTIVE_QUALITY_HOLD_SEC,
+  GooseRenderer,
+  type AimGuideOptions,
+  type OffscreenCanvasLike,
+  type RenderQualityTier,
+} from '@goose-extract/render';
 import {
   COPY_BUTTONS,
   COPY_SHARE,
@@ -54,6 +61,12 @@ export interface WechatRendererLike {
   markHudOverlayDirty(): void;
   setTouchAimGuide?: (state: WechatTouchAimGuide | null) => void;
   setAimGuide?: (enabled: boolean, options?: AimGuideOptions) => void;
+  getQualityTier?: () => RenderQualityTier;
+  updateAdaptiveQuality?: (
+    dtSec: number,
+    activeRaid: boolean,
+    measuredFps?: number,
+  ) => RenderQualityTier;
   worldToScreen(wx: number, wy: number, wz: number): { x: number; y: number; visible: boolean };
   dispose(): void;
 }
@@ -79,6 +92,7 @@ export interface WechatGameRuntime {
   handleTouchEnd(touches: readonly WxTouch[], changedTouches?: readonly WxTouch[]): void;
   handleTouchCancel(touches: readonly WxTouch[], changedTouches?: readonly WxTouch[]): void;
   getLastHudLayout(): WxHudLayoutSnapshot;
+  getQualityTier(): RenderQualityTier;
   isMinimapOpen(): boolean;
   dispose(): void;
 }
@@ -326,6 +340,10 @@ export function createWechatGameRuntime(
   let rafId: number | null = null;
   const nowFn = options.now ?? (() => renderPlatform.now());
   let lastFrameMs = nowFn();
+  let pendingWallDtSec: number | null = null;
+  let smoothedFps = 60;
+  let runtimeQualityTier: RenderQualityTier = 'high';
+  let lowFpsAccumSec = 0;
   let currentStickRadius = computeStickRadius(metrics.width);
   let lastMapId: MapId = session.getWorld().getMapId();
   let lastBgmMode: 'hideout' | 'raid' | null | undefined = undefined;
@@ -1254,7 +1272,15 @@ export function createWechatGameRuntime(
 
   function stepFrame(dt: number): void {
     if (disposed) return;
+    const rawWallDt = pendingWallDtSec ?? dt;
+    pendingWallDtSec = null;
     const safeDt = clamp(dt, 0, 0.05);
+    if (rawWallDt > 0 && rawWallDt <= 0.25) {
+      const instFps = clamp(1 / rawWallDt, 1, 144);
+      smoothedFps += (instFps - smoothedFps) * 0.12;
+    } else if (rawWallDt > 0.25) {
+      lowFpsAccumSec = 0;
+    }
 
     const snapBefore = session.getWorld().getSnapshot();
     const p = snapBefore.player;
@@ -1423,7 +1449,43 @@ export function createWechatGameRuntime(
         : undefined,
     );
 
-    renderer.sync(snapAfter, events, safeDt);
+    renderer.sync(snapAfter, events, hudVmNow.paused ? 0 : safeDt);
+
+    const activeRaid =
+      session.getScreen() === 'raid' && !hudVmNow.paused && snapAfter.phase === 'playing';
+    if (runtimeQualityTier !== 'balanced') {
+      if (!activeRaid || rawWallDt > 0.25) {
+        lowFpsAccumSec = 0;
+      } else if (rawWallDt > 0) {
+        if (smoothedFps < ADAPTIVE_QUALITY_FPS_THRESHOLD) {
+          lowFpsAccumSec += clamp(rawWallDt, 0, 0.25);
+        } else {
+          lowFpsAccumSec = Math.max(0, lowFpsAccumSec - rawWallDt * 2);
+        }
+      }
+      const nextRendererTier =
+        rawWallDt > 0 && rawWallDt <= 0.25
+          ? renderer.updateAdaptiveQuality?.(rawWallDt, activeRaid, smoothedFps)
+          : undefined;
+      if (nextRendererTier === 'balanced' || lowFpsAccumSec >= ADAPTIVE_QUALITY_HOLD_SEC) {
+        runtimeQualityTier = 'balanced';
+        const lay = hud.getLastLayout();
+        if (lay.dpr > 1) {
+          const curMenu =
+            typeof wxApi.getMenuButtonBoundingClientRect === 'function'
+              ? wxApi.getMenuButtonBoundingClientRect()
+              : null;
+          mainCanvas.width = Math.floor(lay.width);
+          mainCanvas.height = Math.floor(lay.height);
+          if (!renderer.updateAdaptiveQuality) {
+            renderer.resize(lay.width, lay.height, 1);
+          }
+          hud.resize(lay.width, lay.height, 1, curMenu, lay.safeArea);
+          renderHud(true);
+        }
+      }
+    }
+
     renderHud();
     renderer.render();
     monitors.tryApplyIfSafe(session.getScreen() === 'raid');
@@ -1459,7 +1521,10 @@ export function createWechatGameRuntime(
     const nextEnv = readWxEnvInfo(wxApi);
     const nextW = Math.max(320, Math.floor(res.windowWidth || nextEnv.windowWidth));
     const nextH = Math.max(240, Math.floor(res.windowHeight || nextEnv.windowHeight));
-    const nextDpr = Math.max(1, Math.min(nextEnv.pixelRatio || 1, 2));
+    const nextDpr =
+      runtimeQualityTier === 'balanced' || renderer.getQualityTier?.() === 'balanced'
+        ? 1
+        : Math.max(1, Math.min(nextEnv.pixelRatio || 1, 2));
     const nextMenuRect =
       typeof wxApi.getMenuButtonBoundingClientRect === 'function'
         ? wxApi.getMenuButtonBoundingClientRect()
@@ -1510,7 +1575,9 @@ export function createWechatGameRuntime(
     const tick = (now: number): void => {
       if (disposed) return;
       rafId = reqAnim(tick);
-      const dtSec = Math.max(0, Math.min(0.05, (now - lastFrameMs) / 1000));
+      const rawSec = Math.max(0, (now - lastFrameMs) / 1000);
+      pendingWallDtSec = rawSec;
+      const dtSec = Math.min(0.05, rawSec);
       lastFrameMs = now;
       try {
         stepFrame(dtSec);
@@ -1559,6 +1626,7 @@ export function createWechatGameRuntime(
     handleTouchEnd,
     handleTouchCancel,
     getLastHudLayout: () => hud.getLastLayout(),
+    getQualityTier: () => renderer.getQualityTier?.() ?? runtimeQualityTier,
     isMinimapOpen: () => minimapOpen,
     dispose,
   };

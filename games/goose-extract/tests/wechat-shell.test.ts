@@ -3,7 +3,12 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { MapDef, SimEvent, WorldSnapshot } from '@goose-extract/core';
-import type { OffscreenCanvasLike } from '@goose-extract/render';
+import {
+  GooseRenderer,
+  PCFShadowMap,
+  PCFSoftShadowMap,
+  type OffscreenCanvasLike,
+} from '@goose-extract/render';
 import { COPY_COMPLIANCE, COPY_SHARE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
 import {
   WxRuntimeMonitors,
@@ -33,6 +38,7 @@ import {
   type WechatRendererLike,
 } from '../apps/wechat-game/src/game.ts';
 import {
+  WxHudCanvas,
   computeRectUnionArea,
   getRightStickRestCenter,
 } from '../apps/wechat-game/src/wx-hud-canvas.ts';
@@ -3887,5 +3893,242 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
     runtime.dispose();
     expect(offShareAppSpy).toHaveBeenCalledTimes(1);
     expect(offShareTimelineSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('quantizes sub-pixel HUD coordinates to skip redundant full-canvas redraws while keeping structural transitions instant', () => {
+    const harness = createMockWxApi({ width: 844, height: 390, dpr: 2 });
+    const spyRenderer = createSpyRenderer();
+    const runtime = createWechatGameRuntime(harness.wxApi, {
+      headless: true,
+      renderer: spyRenderer,
+      initialScreen: 'raid',
+      initialSeed: 20260418,
+    });
+
+    const hudCanvas = new WxHudCanvas(
+      (_w, _h) => harness.wxApi.createCanvas(),
+      844,
+      390,
+      1.5,
+      null,
+    );
+    const hudVm = runtime.session.getHudViewModel();
+    const baseDraw = {
+      hud: hudVm,
+      loot: null,
+      hideout: null,
+      settlement: null,
+      minimap: null,
+      muted: false,
+      bagOnly: false,
+      moveStick: {
+        active: true,
+        originX: 140.1,
+        originY: 240.1,
+        knobX: 164.1,
+        knobY: 240.1,
+        radius: 38,
+      },
+      aimStick: {
+        active: true,
+        originX: 660.1,
+        originY: 240.1,
+        knobX: 680.1,
+        knobY: 240.1,
+        radius: 38,
+        firing: false,
+        cancelled: false,
+      },
+      critFlash: null,
+      damageArc: null,
+      damageFloats: [{ id: 1, x: 410.1, y: 180.1, text: '24', crit: false, alpha: 0.91 }],
+      extractionDir: { dx: 300.1, dy: 40.02, distanceMeters: 28.1, onScreen: false },
+      playerOverhead: { x: 422.1, y: 194.1, visible: true },
+    };
+
+    expect(hudCanvas.render(baseDraw)).toBe(true);
+    expect(
+      hudCanvas.render({
+        ...baseDraw,
+        moveStick: { ...baseDraw.moveStick, knobX: 164.4, knobY: 240.4 },
+        aimStick: { ...baseDraw.aimStick, knobX: 680.4, knobY: 240.4 },
+        damageFloats: [{ id: 1, x: 410.4, y: 180.4, text: '24', crit: false, alpha: 0.91 }],
+        extractionDir: { dx: 300.8, dy: 40.11, distanceMeters: 28.2, onScreen: false },
+        playerOverhead: { x: 422.4, y: 194.4, visible: true },
+      }),
+    ).toBe(false);
+
+    expect(
+      hudCanvas.render({
+        ...baseDraw,
+        aimStick: { ...baseDraw.aimStick, firing: true },
+      }),
+    ).toBe(true);
+
+    expect(
+      hudCanvas.render({
+        ...baseDraw,
+        aimStick: { ...baseDraw.aimStick, firing: true, knobX: 686.2 },
+      }),
+    ).toBe(true);
+
+    hudCanvas.dispose();
+    runtime.dispose();
+  });
+
+  it('steps quality down from high (dpr 1.5, PCFSoftShadowMap) to balanced (dpr 1, PCFShadowMap) when raid FPS < 46 for >= 3.0s', () => {
+    const baseHarness = createMockWxApi({ width: 844, height: 390, dpr: 2 });
+    const glConsts: Record<string, number> = {
+      POINTS: 0,
+      LINES: 1,
+      LINE_LOOP: 2,
+      LINE_STRIP: 3,
+      TRIANGLES: 4,
+      TRIANGLE_STRIP: 5,
+      TRIANGLE_FAN: 6,
+      VERSION: 0x1f02,
+      SHADING_LANGUAGE_VERSION: 0x8b8c,
+      VENDOR: 0x1f00,
+      RENDERER: 0x1f01,
+      MAX_TEXTURE_IMAGE_UNITS: 0x8872,
+      MAX_VERTEX_TEXTURE_IMAGE_UNITS: 0x8b4c,
+      MAX_COMBINED_TEXTURE_IMAGE_UNITS: 0x8b4d,
+      MAX_TEXTURE_SIZE: 0x0d33,
+      MAX_CUBE_MAP_TEXTURE_SIZE: 0x851c,
+      MAX_VERTEX_ATTRIBS: 0x8869,
+      MAX_VERTEX_UNIFORM_VECTORS: 0x8dfb,
+      MAX_VARYING_VECTORS: 0x8dfc,
+      MAX_FRAGMENT_UNIFORM_VECTORS: 0x8dfd,
+      MAX_SAMPLES: 0x8d57,
+      MAX_RENDERBUFFER_SIZE: 0x84e8,
+      MAX_VIEWPORT_DIMS: 0x0d3a,
+      SCISSOR_BOX: 0x0c10,
+      VIEWPORT: 0x0ba2,
+      FRAMEBUFFER_COMPLETE: 0x8cd5,
+    };
+    const glTarget: Record<string, unknown> = {
+      ...glConsts,
+      getContextAttributes: () => ({
+        alpha: false,
+        depth: true,
+        stencil: true,
+        antialias: true,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: false,
+      }),
+      getExtension: () => null,
+      getSupportedExtensions: () => [],
+      getParameter: (pname: number) => {
+        if (pname === 0x1f02) return 'WebGL 2.0';
+        if (pname === 0x8b8c) return 'WebGL GLSL ES 3.00';
+        if (pname === 0x1f00 || pname === 0x1f01) return 'MockWxGL';
+        if (pname === 0x0d3a) return new Int32Array([4096, 4096]);
+        if (pname === 0x0c10 || pname === 0x0ba2) return new Int32Array([0, 0, 844, 390]);
+        if (pname === 0x0d33 || pname === 0x851c || pname === 0x84e8) return 4096;
+        if (pname === 0x8d57) return 4;
+        return 16;
+      },
+      getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 }),
+      getProgramParameter: (_p: unknown, pname: number) => (pname === 0x8b82 ? true : 0),
+      getShaderParameter: () => true,
+      getShaderInfoLog: () => '',
+      getProgramInfoLog: () => '',
+      checkFramebufferStatus: () => 0x8cd5,
+      createTexture: () => ({}),
+      createBuffer: () => ({}),
+      createProgram: () => ({}),
+      createShader: () => ({}),
+      createFramebuffer: () => ({}),
+      createRenderbuffer: () => ({}),
+      createVertexArray: () => ({}),
+      getUniformLocation: () => ({}),
+      getAttribLocation: () => 0,
+      isContextLost: () => false,
+    };
+    const gl2 = new Proxy(glTarget, {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        return () => {};
+      },
+    });
+
+    let mainCanvas: WxCanvas | null = null;
+    const wxWithGl: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      createCanvas() {
+        const c = baseHarness.wxApi.createCanvas();
+        if (mainCanvas === null) {
+          const origGetCtx = c.getContext.bind(c);
+          mainCanvas = ensureWxCanvasEventShim({
+            width: c.width,
+            height: c.height,
+            getContext(id: string) {
+              if (id === 'webgl2' || id === 'webgl') return gl2;
+              return origGetCtx(id);
+            },
+          });
+          return mainCanvas;
+        }
+        return c;
+      },
+    };
+
+    const runtime = createWechatGameRuntime(wxWithGl, {
+      headless: false,
+      autoStartLoop: false,
+      initialSeed: 20260418,
+    });
+
+    expect(runtime.getQualityTier()).toBe('high');
+    expect(runtime.getLastHudLayout().dpr).toBe(2);
+
+    for (let i = 0; i < 120; i += 1) {
+      runtime.stepFrame(1 / 30);
+    }
+    expect(runtime.getQualityTier()).toBe('high');
+    expect(runtime.getLastHudLayout().dpr).toBe(2);
+
+    runtime.session.deployRaid();
+    for (let i = 0; i < 115; i += 1) {
+      runtime.stepFrame(1 / 30);
+    }
+    expect(runtime.getQualityTier()).toBe('balanced');
+    expect(runtime.getLastHudLayout().dpr).toBe(1);
+
+    const standaloneCanvas = ensureWxCanvasEventShim({
+      width: 844,
+      height: 390,
+      getContext(id: string) {
+        if (id === 'webgl2' || id === 'webgl') return gl2;
+        return null;
+      },
+    } as unknown as WxCanvas);
+    const directRenderer = new GooseRenderer(
+      {
+        canvas: standaloneCanvas,
+        width: 844,
+        height: 390,
+        dpr: 2,
+        platform: {
+          createOffscreenCanvas: (_w, _h) => baseHarness.wxApi.createCanvas(),
+          getViewportMetrics: () => ({ width: 844, height: 390, dpr: 2 }),
+          now: () => 1000,
+        },
+      },
+      runtime.session.getWorld().map,
+    );
+    expect(directRenderer.getQualityTier()).toBe('high');
+    expect(directRenderer.getEffectivePixelRatio()).toBe(1.5);
+    expect(directRenderer.getShadowMapType()).toBe(PCFSoftShadowMap);
+
+    for (let i = 0; i < 32; i += 1) {
+      directRenderer.updateAdaptiveQuality(0.1, true, 36);
+    }
+    expect(directRenderer.getQualityTier()).toBe('balanced');
+    expect(directRenderer.getEffectivePixelRatio()).toBe(1);
+    expect(directRenderer.getShadowMapType()).toBe(PCFShadowMap);
+
+    directRenderer.dispose();
+    runtime.dispose();
   });
 });
