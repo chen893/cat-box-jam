@@ -1,5 +1,7 @@
 import {
+  encodeChallengeToken,
   normalizeLoungeCatId,
+  parseChallengeToken,
   type GameStatus,
   type LoungeCatId,
 } from '@cat-box-jam/core';
@@ -441,6 +443,37 @@ export function parseWechatInboundQuery(
     ...(rawChallenge.trim() ? { challenge: rawChallenge.trim() } : {}),
     ...(catId ? { catId } : {}),
   };
+}
+
+export function getWechatInboundQuerySignature(
+  parsed: ParsedWechatInboundQuery
+): string | null {
+  const cat = parsed.catId ?? '';
+  const rawChallenge = parsed.challenge?.trim() ?? '';
+  const canonicalPayload = rawChallenge ? parseChallengeToken(rawChallenge) : null;
+  const challenge = canonicalPayload
+    ? encodeChallengeToken(canonicalPayload)
+    : rawChallenge;
+  if (!cat && !challenge) return null;
+  return `cat=${cat}&challenge=${challenge}`;
+}
+
+export class InboundQueryTracker {
+  private consumedSignature: string | null = null;
+
+  consume(query?: Record<string, string> | null): ParsedWechatInboundQuery | null {
+    const parsed = parseWechatInboundQuery(query);
+    const signature = getWechatInboundQuerySignature(parsed);
+    if (!signature || signature === this.consumedSignature) {
+      return null;
+    }
+    this.consumedSignature = signature;
+    return parsed;
+  }
+
+  getConsumedSignature(): string | null {
+    return this.consumedSignature;
+  }
 }
 
 /**

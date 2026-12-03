@@ -46,15 +46,21 @@ function copyWechatManifestPlugin(): Plugin {
         }
       }
 
-      const mainPackageBytes = ['game.js', 'game.json'].reduce(
-        (bytes, file) => bytes + fs.statSync(path.join(outDir, file)).size,
+      const maxMainPackageBytes = 3_800_000;
+      const mainPackageBytes = ['game.js', 'game.json', 'project.config.json'].reduce(
+        (bytes, file) =>
+          fs.existsSync(path.join(outDir, file))
+            ? bytes + fs.statSync(path.join(outDir, file)).size
+            : bytes,
         0,
       ) + fs.readdirSync(mediaDestDir).reduce(
         (bytes, file) => bytes + fs.statSync(path.join(mediaDestDir, file)).size,
         0,
       );
-      if (mainPackageBytes > 4 * 1024 * 1024) {
-        throw new Error(`微信小游戏主包超过 4 MiB（${mainPackageBytes} 字节）`);
+      if (mainPackageBytes > maxMainPackageBytes) {
+        throw new Error(
+          `微信小游戏主包超过 ${maxMainPackageBytes} 字节上限（${mainPackageBytes} 字节）`
+        );
       }
     },
   };

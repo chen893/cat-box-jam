@@ -103,6 +103,29 @@ export interface WxTouchEvent {
   changedTouches?: Array<{ clientX: number; clientY: number }>;
 }
 
+export interface WxUpdateManager {
+  onCheckForUpdate?(cb: (res: { hasUpdate: boolean }) => void): void;
+  onUpdateReady(cb: () => void): void;
+  onUpdateFailed?(cb: () => void): void;
+  applyUpdate(): void;
+}
+
+export interface WxRealtimeLogManager {
+  info?(...args: unknown[]): void;
+  warn?(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+
+export interface WxShowModalOptions {
+  title?: string;
+  content: string;
+  showCancel?: boolean;
+  cancelText?: string;
+  confirmText?: string;
+  success?: (res: { confirm?: boolean; cancel?: boolean }) => void;
+  fail?: (err: unknown) => void;
+}
+
 export interface WxGameGlobal {
   createCanvas(): WxCanvas;
   createImage?(): WxImage;
@@ -151,8 +174,9 @@ export interface WxGameGlobal {
   offAudioInterruptionEnd?(cb: () => void): void;
   createRewardedVideoAd?(opts: { adUnitId: string }): WxRewardedVideoAd;
   createWebAudioContext?(): WxWebAudioContext;
-  saveImageToPhotosAlbum?(opts: {
-    filePath: string;
+  previewImage?(opts: {
+    urls: string[];
+    current?: string;
     success?: () => void;
     fail?: (err: unknown) => void;
   }): void;
@@ -164,10 +188,21 @@ export interface WxGameGlobal {
     fail?: (err: unknown) => void;
   }): void;
   showToast?(opts: { title: string; icon?: 'none' | 'success' }): void;
+  showModal?(opts: WxShowModalOptions): void;
   showShareMenu?(opts?: WxShowShareMenuOptions): void;
   onShareAppMessage?(cb: () => WxShareAppMessagePayload): void;
+  onShareTimeline?(cb: () => WxShareAppMessagePayload): void;
   shareAppMessage?(opts: WxShareAppMessagePayload): void;
   getLaunchOptionsSync?(): { query?: Record<string, string> };
+  getUpdateManager?(): WxUpdateManager;
+  getRealtimeLogManager?(): WxRealtimeLogManager;
+  onError?(cb: (err: string | { message?: string; stack?: string }) => void): void;
+  offError?(cb: (err: string | { message?: string; stack?: string }) => void): void;
+  onUnhandledRejection?(cb: (res: { reason: unknown }) => void): void;
+  offUnhandledRejection?(cb: (res: { reason: unknown }) => void): void;
+  onMemoryWarning?(cb: (res?: { level?: number }) => void): void;
+  offMemoryWarning?(cb: (res?: { level?: number }) => void): void;
+  triggerGC?(): void;
 }
 
 declare global {

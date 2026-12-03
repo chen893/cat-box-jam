@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   CHECKIN_DAY_REWARDS,
@@ -221,5 +225,78 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
     await reloaded.init();
     expect(reloaded.getState().status).toBe('lost');
     expect(reloaded.getPendingTerminalModal()?.kind).toBe('lost');
+  });
+
+  it('微信单机备案零隐私接口门禁：源码与构建静态门禁严禁调用全部 12 项个人信息 API 及埋点接口', async () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const scriptUrl = pathToFileURL(
+      path.join(repoRoot, 'scripts/check-production-dist.mjs')
+    ).href;
+    const gateModule = (await import(scriptUrl)) as {
+      WECHAT_FORBIDDEN_PRIVACY_APIS: readonly string[];
+      verifyProductionDist: (target: string, distRoot?: string) => void;
+    };
+
+    const expectedPrivacyApis = [
+      'saveImageToPhotosAlbum',
+      'getUserInfo',
+      'getUserProfile',
+      'createUserInfoButton',
+      'getFriendCloudStorage',
+      'setUserCloudStorage',
+      'setClipboardData',
+      'getClipboardData',
+      'chooseImage',
+      'chooseMedia',
+      'getLocation',
+      'getFuzzyLocation',
+    ];
+    expect([...gateModule.WECHAT_FORBIDDEN_PRIVACY_APIS]).toEqual(expectedPrivacyApis);
+
+    const wechatSrcDir = path.join(repoRoot, 'apps/wechat-game/src');
+    for (const file of fs.readdirSync(wechatSrcDir)) {
+      if (!file.endsWith('.ts')) continue;
+      const sourceText = fs.readFileSync(path.join(wechatSrcDir, file), 'utf8');
+      for (const api of expectedPrivacyApis) {
+        expect(
+          sourceText.includes(api),
+          `apps/wechat-game/src/${file} must not reference privacy API ${api}`
+        ).toBe(false);
+      }
+      expect(
+        sourceText.includes('reportEvent'),
+        `apps/wechat-game/src/${file} must not reference reportEvent`
+      ).toBe(false);
+    }
+
+    const tmpDistRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cbj-wx-gate-'));
+    try {
+      const wxDir = path.join(tmpDistRoot, 'wechat-game');
+      fs.mkdirSync(wxDir, { recursive: true });
+      fs.writeFileSync(path.join(wxDir, 'game.json'), '{"deviceOrientation":"portrait"}');
+      fs.writeFileSync(path.join(wxDir, 'project.config.json'), '{"appid":"wx123"}');
+      fs.writeFileSync(
+        path.join(wxDir, 'game.js'),
+        '"use strict"; wx.showShareImageMenu({ path: "tmp.png" }); wx.previewImage({ urls: ["tmp.png"] });'
+      );
+
+      expect(() =>
+        gateModule.verifyProductionDist('wechat-game', tmpDistRoot)
+      ).not.toThrow();
+
+      for (const api of expectedPrivacyApis) {
+        fs.writeFileSync(path.join(wxDir, 'game.js'), `"use strict"; wx.${api}({});`);
+        expect(() =>
+          gateModule.verifyProductionDist('wechat-game', tmpDistRoot)
+        ).toThrow(api);
+      }
+
+      fs.writeFileSync(path.join(wxDir, 'game.js'), '"use strict"; wx.reportEvent("x", {});');
+      expect(() =>
+        gateModule.verifyProductionDist('wechat-game', tmpDistRoot)
+      ).toThrow('reportEvent');
+    } finally {
+      fs.rmSync(tmpDistRoot, { recursive: true, force: true });
+    }
   });
 });

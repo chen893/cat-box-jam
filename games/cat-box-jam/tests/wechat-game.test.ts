@@ -11,7 +11,11 @@ import {
   type ExecutableReviveChoice,
 } from '@cat-box-jam/session';
 import { bootstrapWechatGame } from '../apps/wechat-game/src/game.ts';
-import { computeWxHomeHubLayout } from '../apps/wechat-game/src/wx-home-hub.ts';
+import {
+  computeWxHomeHubLayout,
+  WX_AGE_NOTICE_TITLE,
+  WX_WRITE_LOCK_BADGE_TEXT,
+} from '../apps/wechat-game/src/wx-home-hub.ts';
 import {
   buildWechatSharePayload,
   CompositeFrameLoop,
@@ -21,6 +25,7 @@ import {
   DeadEndReviveCache,
   filterWechatReviveChoices,
   formatWechatReviveChoice,
+  InboundQueryTracker,
   parseWechatInboundQuery,
   TERMINAL_ANIM_SETTLE_PAD_MS,
   TerminalOverlayDelayController,
@@ -30,6 +35,7 @@ import {
 import {
   createWxBoardHost,
   readWxHostMetrics,
+  setupWxRuntimeGuards,
   setupWxShareMenu,
   shareOrSaveWxCatPolaroid,
   shareOrSaveWxReceipt,
@@ -43,6 +49,7 @@ import type {
   WxInnerAudioContext,
   WxRewardedVideoAd,
   WxShareAppMessagePayload,
+  WxTouchEvent,
   WxWebAudioContext,
 } from '../apps/wechat-game/src/wx-types.ts';
 
@@ -325,13 +332,17 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(pendingCallbacks.size).toBe(0);
   });
 
-  it('P0-5: setupWxShareMenu 安全启用转发菜单与合规无诱导文案，缺失 API 时静默降级', () => {
+  it('P0-5: setupWxShareMenu 启用好友与朋友圈转发菜单并注册合规无诱导文案，缺失 API 时静默降级', () => {
     let registeredShareFn: (() => WxShareAppMessagePayload) | null = null;
+    let registeredTimelineFn: (() => WxShareAppMessagePayload) | null = null;
     const showShareMenuSpy = vi.fn();
     const api = createMockWxApi({
       showShareMenu: showShareMenuSpy,
       onShareAppMessage: (cb) => {
         registeredShareFn = cb;
+      },
+      onShareTimeline: (cb) => {
+        registeredTimelineFn = cb;
       },
     });
 
@@ -343,15 +354,21 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         completedMainCount: 2,
       })
     );
-    expect(res).toEqual({ menuEnabled: true, callbackRegistered: true });
+    expect(res).toEqual({
+      menuEnabled: true,
+      callbackRegistered: true,
+      timelineRegistered: true,
+    });
     expect(showShareMenuSpy).toHaveBeenCalledWith({
       withShareTicket: false,
-      menus: ['shareAppMessage'],
+      menus: ['shareAppMessage', 'shareTimeline'],
     });
     expect(registeredShareFn).not.toBeNull();
+    expect(registeredTimelineFn).not.toBeNull();
     const payload = registeredShareFn!();
+    const timelinePayload = registeredTimelineFn!();
     expect(payload.title).toContain('猫猫钻纸箱');
-    // 严格确保零诱导分享词
+    expect(timelinePayload.title).toBe(payload.title);
     expect(payload.title).not.toMatch(/领奖|复活|免费送|帮我|助力|邀请.*解锁/);
 
     const dailyPayload = buildWechatSharePayload({
@@ -362,11 +379,14 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     });
     expect(dailyPayload.title).toContain('今日残局');
 
-    // 低版本基础库缺失转发 API 时静默降级，不抛异常
     const legacyApi = createMockWxApi();
     expect(
       setupWxShareMenu(legacyApi, () => ({ title: '猫猫钻纸箱' }))
-    ).toEqual({ menuEnabled: false, callbackRegistered: false });
+    ).toEqual({
+      menuEnabled: false,
+      callbackRegistered: false,
+      timelineRegistered: false,
+    });
   });
 
   it('P1-6: 终局弹窗按死局 260ms / 胜利 1300ms 延迟展示，重玩或切关后清理状态', () => {
@@ -686,7 +706,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     }
   });
 
-  it('拍立得萌猫分享：支持 ?cat= 与太阳码 scene 解析、showShareImageMenu 带 entrancePath 直达及旧基础库回退相册', async () => {
+  it('拍立得萌猫分享：支持 ?cat= 与太阳码 scene 解析、showShareImageMenu 带 entrancePath 直达及旧基础库回退 previewImage', async () => {
     expect(
       parseWechatInboundQuery({ cat: 'lucky_koi', challenge: 'L12-play' })
     ).toEqual({
@@ -758,11 +778,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       })
     );
 
-    // 旧版基础库无 showShareImageMenu 时优雅回退 saveImageToPhotosAlbum
-    const saveAlbumSpy = vi.fn(({ success }) => success?.());
+    const previewImageSpy = vi.fn();
     const legacyWx = createMockWxApi({
       createCanvas: makeExportableCanvas,
-      saveImageToPhotosAlbum: saveAlbumSpy,
+      previewImage: previewImageSpy,
     });
     const okLegacy = await shareOrSaveWxCatPolaroid(legacyWx, {
       catId: 'orange_tabby',
@@ -771,16 +790,21 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       dateText: '2026-11-30',
       platform: 'wechat-game',
     });
-    expect(okLegacy).toBe('saved');
-    expect(saveAlbumSpy).toHaveBeenCalledTimes(1);
+    expect(okLegacy).toBe('previewed');
+    expect(previewImageSpy).toHaveBeenCalledTimes(1);
+    expect(previewImageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        urls: ['wxfile://tmp_polaroid.png'],
+        current: 'wxfile://tmp_polaroid.png',
+      })
+    );
 
-    // 原生 showShareImageMenu 若同步抛异常，不得悬空 Promise，必须捕获并回退相册保存
     const throwingShareWx = createMockWxApi({
       createCanvas: makeExportableCanvas,
       showShareImageMenu: () => {
         throw new Error('native_bridge_boom');
       },
-      saveImageToPhotosAlbum: saveAlbumSpy,
+      previewImage: previewImageSpy,
     });
     const okFallbackAfterThrow = await shareOrSaveWxCatPolaroid(throwingShareWx, {
       catId: 'calico_cat',
@@ -789,11 +813,11 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       dateText: '2026-11-30',
       platform: 'wechat-game',
     });
-    expect(okFallbackAfterThrow).toBe('saved');
-    expect(saveAlbumSpy).toHaveBeenCalledTimes(2);
+    expect(okFallbackAfterThrow).toBe('previewed');
+    expect(previewImageSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('面单三合一晒单：shareOrSaveWxReceipt 优先拉起 showShareImageMenu（附战书入口），取消静默返回，旧库回退相册保存', async () => {
+  it('面单晒单与离屏画布复用：shareOrSaveWxReceipt 优先 showShareImageMenu，旧库回退 previewImage，多次分享复用同尺寸离屏画布', async () => {
     const lv1 = MAIN_LEVELS[0]!;
     const receiptInput = {
       level: lv1,
@@ -828,9 +852,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         },
       }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
 
+    const createCanvasSpy = vi.fn(makeReceiptCanvas);
     const showShareImageMenuSpy = vi.fn(({ success }) => success?.());
     const modernWx = createMockWxApi({
-      createCanvas: makeReceiptCanvas,
+      createCanvas: createCanvasSpy,
       showShareImageMenu: showShareImageMenuSpy,
     });
     const sharedRes = await shareOrSaveWxReceipt(
@@ -846,26 +871,39 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         entrancePath: '?challenge=cbj_test_token',
       })
     );
+    await shareOrSaveWxReceipt(modernWx, receiptInput);
+    await shareOrSaveWxCatPolaroid(modernWx, {
+      catId: 'orange_tabby',
+      stationRankTitle: '打包新手',
+      completedMainCount: 1,
+      dateText: '2026-12-02',
+      platform: 'wechat-game',
+    });
+    expect(createCanvasSpy).toHaveBeenCalledTimes(1);
 
-    // 用户取消菜单时返回 cancelled 且不误触相册保存
-    const saveAlbumSpy = vi.fn(({ success }) => success?.());
+    const previewImageSpy = vi.fn();
     const cancelWx = createMockWxApi({
       createCanvas: makeReceiptCanvas,
       showShareImageMenu: ({ fail }) => fail?.({ errMsg: 'showShareImageMenu:fail cancel' }),
-      saveImageToPhotosAlbum: saveAlbumSpy,
+      previewImage: previewImageSpy,
     });
     const cancelledRes = await shareOrSaveWxReceipt(cancelWx, receiptInput);
     expect(cancelledRes).toBe('cancelled');
-    expect(saveAlbumSpy).not.toHaveBeenCalled();
+    expect(previewImageSpy).not.toHaveBeenCalled();
 
-    // 旧版基础库无 showShareImageMenu 时优雅回退 saveImageToPhotosAlbum
     const legacyWx = createMockWxApi({
       createCanvas: makeReceiptCanvas,
-      saveImageToPhotosAlbum: saveAlbumSpy,
+      previewImage: previewImageSpy,
     });
-    const savedRes = await shareOrSaveWxReceipt(legacyWx, receiptInput);
-    expect(savedRes).toBe('saved');
-    expect(saveAlbumSpy).toHaveBeenCalledTimes(1);
+    const previewedRes = await shareOrSaveWxReceipt(legacyWx, receiptInput);
+    expect(previewedRes).toBe('previewed');
+    expect(previewImageSpy).toHaveBeenCalledTimes(1);
+    expect(previewImageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        urls: ['wxfile://tmp_receipt.png'],
+        current: 'wxfile://tmp_receipt.png',
+      })
+    );
   });
 
   it('v3.0 微信像素预算：readWxHostMetrics 正确读取 bottomSafePx，320x568 & 375x667 承载 8x9 盘面 + 静默底栏满足格距下限', () => {
@@ -1123,6 +1161,510 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       expect(bgm.playCalls).toBe(4);
     } finally {
       dateNowSpy.mockRestore();
+    }
+  });
+
+  it('onShow 入站参数幂等防重放：冷启动 ?challenge= 切往残局后回前台不重置，仅新卡片触发切关', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    let onShowCb: ((res?: { query?: Record<string, string> }) => void) | null = null;
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+    let shareCb: (() => WxShareAppMessagePayload) | null = null;
+    const toasts: string[] = [];
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 40 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      getLaunchOptionsSync: () => ({ query: { challenge: 'L3-play' } }),
+      onShow: (cb) => {
+        onShowCb = cb;
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+      onShareAppMessage: (cb) => {
+        shareCb = cb;
+      },
+      showToast: ({ title }) => {
+        toasts.push(title);
+      },
+    });
+
+    const flushFrame = (now = 1000) => {
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const tracker = new InboundQueryTracker();
+      expect(tracker.consume({ challenge: 'L3-play' })).toEqual({ challenge: 'L3-play' });
+      expect(tracker.consume({ challenge: 'l3-PLAY' })).toBeNull();
+      expect(tracker.consume({})).toBeNull();
+      expect(tracker.consume({ challenge: 'L4-play' })).toEqual({ challenge: 'L4-play' });
+
+      const handle = await bootstrapWechatGame(wxApi);
+      expect(toasts).toEqual(['收到好友同关挑战 · 试试几步通关']);
+      expect(toasts[0]).not.toContain('送小鱼干');
+
+      flushFrame(1016);
+      onTouchStartCb!({ touches: [{ clientX: 33, clientY: 42 }] });
+      flushFrame(1032);
+
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      onTouchStartCb!({
+        touches: [{ clientX: 148, clientY: homeLayout.navY + 24 }],
+      });
+      flushFrame(1048);
+      expect(shareCb!().title).toContain('今日残局');
+
+      onShowCb!({ query: { challenge: 'L3-play' } });
+      onShowCb!({ query: { challenge: 'l3-play' } });
+      flushFrame(1064);
+      expect(shareCb!().title).toContain('今日残局');
+      expect(toasts).toHaveLength(1);
+
+      onShowCb!({ query: { challenge: 'L5-play' } });
+      flushFrame(1080);
+      expect(toasts).toHaveLength(2);
+      expect(shareCb!().title).not.toContain('今日残局');
+
+      handle.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  it('onShow 入站参数幂等防重放：冷启动 ?cat= 退出撸猫房后回前台保持关闭，点新猫卡片才切换', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    let onShowCb: ((res?: { query?: Record<string, string> }) => void) | null = null;
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+    let shareCb: (() => WxShareAppMessagePayload) | null = null;
+    const toasts: string[] = [];
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 40 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      getLaunchOptionsSync: () => ({ query: { cat: 'orange_tabby' } }),
+      onShow: (cb) => {
+        onShowCb = cb;
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+      onShareAppMessage: (cb) => {
+        shareCb = cb;
+      },
+      showToast: ({ title }) => {
+        toasts.push(title);
+      },
+    });
+
+    const flushFrame = (now = 2000) => {
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi);
+      expect(shareCb!().query).toBe('cat=orange_tabby');
+      expect(toasts).toEqual(['已切换至「大橘」']);
+
+      flushFrame(2016);
+      onTouchStartCb!({ touches: [{ clientX: 33, clientY: 47 }] });
+      flushFrame(2032);
+      expect(shareCb!().query).toBeUndefined();
+
+      onShowCb!({ query: { cat: 'orange_tabby' } });
+      onShowCb!({ query: { scene: encodeURIComponent('c=orange_tabby') } });
+      flushFrame(2048);
+      expect(shareCb!().query).toBeUndefined();
+      expect(toasts).toHaveLength(1);
+
+      onShowCb!({ query: { cat: 'siamese_cat' } });
+      flushFrame(2064);
+      expect(shareCb!().query).toBe('cat=siamese_cat');
+      expect(toasts[toasts.length - 1]).toContain('暹罗');
+
+      handle.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  it('多指触控、首页只读保护警示与 8+ 适龄弹窗、激励视频换局提示及运行时守护完整闭环', async () => {
+    let busy = true;
+    let updateReadyCb: (() => void) | null = null;
+    let errorCb: ((err: string | { message?: string; stack?: string }) => void) | null = null;
+    let rejectionCb: ((res: { reason: unknown }) => void) | null = null;
+    let memCb: (() => void) | null = null;
+    const applyUpdateSpy = vi.fn();
+    const logErrorSpy = vi.fn();
+    const gcSpy = vi.fn();
+    const modalSpy = vi.fn(({ success }) => success?.({ confirm: true }));
+
+    const guardWx = createMockWxApi({
+      getUpdateManager: () => ({
+        onUpdateReady: (cb) => {
+          updateReadyCb = cb;
+        },
+        applyUpdate: applyUpdateSpy,
+      }),
+      getRealtimeLogManager: () => ({
+        error: logErrorSpy,
+      }),
+      onError: (cb) => {
+        errorCb = cb;
+      },
+      onUnhandledRejection: (cb) => {
+        rejectionCb = cb;
+      },
+      onMemoryWarning: (cb) => {
+        memCb = cb;
+      },
+      triggerGC: gcSpy,
+      showModal: modalSpy,
+    });
+
+    const guards = setupWxRuntimeGuards(guardWx, () => busy);
+    updateReadyCb!();
+    expect(modalSpy).not.toHaveBeenCalled();
+    busy = false;
+    guards.notifyIdle();
+    expect(modalSpy).toHaveBeenCalledTimes(1);
+    expect(applyUpdateSpy).toHaveBeenCalledTimes(1);
+
+    errorCb!({ message: 'render_err', stack: 'at tick' });
+    rejectionCb!({ reason: new Error('async_boom') });
+    expect(logErrorSpy).toHaveBeenCalledTimes(2);
+    memCb!();
+    expect(gcSpy).toHaveBeenCalledTimes(1);
+    guards.dispose();
+
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const drawnTexts: string[] = [];
+    const toasts: string[] = [];
+    const modals: Array<{ title?: string; content: string }> = [];
+    const closeListeners = new Set<(res?: { isEnded?: boolean }) => void>();
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+    let onShowCb: ((res?: { query?: Record<string, string> }) => void) | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              fillText: (text: string) => {
+                drawnTexts.push(text);
+              },
+              measureText: () => ({ width: 80 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      getStorage: ({ fail }) => {
+        fail?.({ errMsg: 'getStorage:fail i/o broken' });
+      },
+      createRewardedVideoAd: () => ({
+        load: () => Promise.resolve(),
+        show: () => Promise.resolve(),
+        onClose: (cb) => {
+          closeListeners.add(cb);
+        },
+        offClose: (cb) => {
+          closeListeners.delete(cb);
+        },
+        onError: () => {},
+        offError: () => {},
+      }),
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+      onShow: (cb) => {
+        onShowCb = cb;
+      },
+      showToast: ({ title }) => {
+        toasts.push(title);
+      },
+      showModal: ({ title, content }) => {
+        modals.push({ title, content });
+      },
+    });
+
+    const flushFrame = (now = 3000) => {
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi, { rewardedAdUnitId: 'adunit-test' });
+      flushFrame(3016);
+      expect(drawnTexts).toContain(WX_WRITE_LOCK_BADGE_TEXT);
+
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      onTouchStartCb!({
+        touches: [{ clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.headerY + 62 }],
+      });
+      expect(toasts.some((t) => t.includes('只读保护'))).toBe(true);
+
+      const ageBadgeX = Math.max(10, metrics.windowWidth * 0.5 - 154) + 10;
+      onTouchStartCb!({
+        touches: [{ clientX: ageBadgeX, clientY: homeLayout.footerY }],
+      });
+      expect(modals).toHaveLength(1);
+      expect(modals[0]!.title).toBe(WX_AGE_NOTICE_TITLE);
+      expect(modals[0]!.content).toContain('8 周岁');
+
+      onTouchStartCb!({
+        touches: [
+          { clientX: 4, clientY: 4 },
+          { clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.playY + 26 },
+        ],
+        changedTouches: [
+          { clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.playY + 26 },
+        ],
+      });
+      flushFrame(3032);
+
+      const propDock = computeWechatPropDockLayout(
+        metrics.windowWidth,
+        metrics.windowHeight,
+        metrics.bottomSafePx
+      );
+      const boardOffsetY = metrics.topSafePx + 44 + 4;
+      const probeRenderer = new BoardRenderer(
+        makeStubCanvas(),
+        createWxBoardHost(
+          createMockWxApi(),
+          metrics,
+          boardOffsetY,
+          undefined,
+          propDock.reservedBottomPx
+        )
+      );
+      probeRenderer.setState(createGameState(MAIN_LEVELS[0]!));
+      const candRect = probeRenderer.getLayout()!.candidateRects[0]!;
+      probeRenderer.stopLoop();
+
+      const hintX = propDock.hintBtn.x + propDock.hintBtn.w * 0.5;
+      const hintY = propDock.hintBtn.y + propDock.hintBtn.h * 0.5;
+      onTouchStartCb!({ touches: [{ clientX: hintX, clientY: hintY }] });
+      onTouchStartCb!({
+        touches: [
+          {
+            clientX: candRect.x + candRect.w * 0.5,
+            clientY: boardOffsetY + candRect.y + candRect.h * 0.5,
+          },
+        ],
+      });
+      flushFrame(3048);
+      onTouchStartCb!({ touches: [{ clientX: hintX, clientY: hintY }] });
+      expect(closeListeners.size).toBe(1);
+
+      onShowCb!({ query: { challenge: 'L2-play' } });
+      for (const cb of [...closeListeners]) {
+        cb({ isEnded: true });
+      }
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(toasts).toContain('局面已变化，本次奖励未发放');
+
+      handle.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
+    }
+  });
+
+  it('冷启动按需懒加载撸猫位图：启动仅预载太阳码，进入撸猫房时才解码 9 张撸猫图层', async () => {
+    const prevRaf = globalThis.requestAnimationFrame;
+    const prevCancelRaf = globalThis.cancelAnimationFrame;
+    let rafSeq = 1;
+    const rafQueue = new Map<number, (time: number) => void>();
+    globalThis.requestAnimationFrame = ((cb: (time: number) => void) => {
+      const id = rafSeq++;
+      rafQueue.set(id, cb);
+      return id;
+    }) as typeof globalThis.requestAnimationFrame;
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof globalThis.cancelAnimationFrame;
+
+    const loadedSrcs: string[] = [];
+    let onTouchStartCb: ((e: WxTouchEvent) => void) | null = null;
+
+    const makeStubCanvas = () =>
+      ({
+        width: 0,
+        height: 0,
+        getContext: () =>
+          new Proxy(
+            {
+              measureText: () => ({ width: 40 }),
+              createLinearGradient: () => ({ addColorStop: () => {} }),
+              createRadialGradient: () => ({ addColorStop: () => {} }),
+            },
+            {
+              get(target, prop) {
+                if (prop in target) return target[prop as keyof typeof target];
+                return () => {};
+              },
+            }
+          ) as unknown as CanvasRenderingContext2D,
+      }) as unknown as ReturnType<WxGameGlobal['createCanvas']>;
+
+    const wxApi = createMockWxApi({
+      createCanvas: makeStubCanvas,
+      createImage: () => {
+        let currentSrc = '';
+        return {
+          width: 480,
+          height: 480,
+          get src() {
+            return currentSrc;
+          },
+          set src(val: string) {
+            currentSrc = val;
+            loadedSrcs.push(val);
+          },
+        };
+      },
+      onTouchStart: (cb) => {
+        onTouchStartCb = cb;
+      },
+    });
+
+    const flushFrame = (now = 4000) => {
+      const first = rafQueue.entries().next().value;
+      if (!first) return false;
+      const [id, cb] = first;
+      rafQueue.delete(id);
+      cb(now);
+      return true;
+    };
+
+    try {
+      const handle = await bootstrapWechatGame(wxApi);
+      flushFrame(4016);
+      expect(loadedSrcs).toEqual(['media/wx_miniprogram_code.jpg']);
+
+      const metrics = readWxHostMetrics(wxApi);
+      const homeLayout = computeWxHomeHubLayout(metrics);
+      const navSpan = Math.min(316, metrics.windowWidth - 28);
+      const slotW = navSpan / 4;
+      const navLeft = (metrics.windowWidth - navSpan) * 0.5;
+      const petRoomCx = navLeft + slotW * 3.5;
+
+      onTouchStartCb!({
+        touches: [{ clientX: petRoomCx, clientY: homeLayout.navY + 24 }],
+      });
+      flushFrame(4032);
+      expect(loadedSrcs.filter((s) => s.startsWith('media/pet_'))).toHaveLength(9);
+
+      handle.stop();
+    } finally {
+      globalThis.requestAnimationFrame = prevRaf;
+      globalThis.cancelAnimationFrame = prevCancelRaf;
     }
   });
 });
