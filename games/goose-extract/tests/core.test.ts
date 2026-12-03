@@ -2845,4 +2845,78 @@ describe('Goose Extract Core Simulation', () => {
         .slots.find((s) => s.uid === nonCashSlots[1]!.uid)!.taken,
     ).toBe(false);
   });
+
+  it('blocks walking through all hideout courtyard furniture footprints with height <= 1.0 while keeping >= 0.9m interact margin', () => {
+    const map = createHideoutYardMap();
+    const propColliders = map.obstacles.filter((o) => o.kind !== 'brick_wall');
+    expect(propColliders.length).toBeGreaterThanOrEqual(4);
+
+    for (const prop of propColliders) {
+      expect(prop.height, `${prop.id} height must be <= 1.0`).toBeLessThanOrEqual(1.0);
+      expect(prop.blocksSight, `${prop.id} must not block sight`).toBe(false);
+      expect(prop.blocksBullet, `${prop.id} must not block bullets`).toBe(false);
+      expect(prop.blocksMove, `${prop.id} must block walking`).toBe(true);
+
+      const dxSpawn = Math.max(0, Math.abs(map.playerSpawn.x - prop.x) - prop.halfW);
+      const dzSpawn = Math.max(0, Math.abs(map.playerSpawn.z - prop.z) - prop.halfD);
+      expect(Math.hypot(dxSpawn, dzSpawn), `${prop.id} must keep spawn clear`).toBeGreaterThan(1.5);
+    }
+
+    const targets = [
+      { kind: 'stash', stationId: 'station_stash', colliderId: 'hideout_stash_locker', fx: -4.4, fz: -1.1 },
+      { kind: 'workbench', stationId: 'station_workbench', colliderId: 'hideout_workbench_desk', fx: 3.6, fz: -2.4 },
+      { kind: 'merchant', stationId: 'station_merchant', colliderId: 'hideout_merchant_stall', fx: -5.15, fz: 3.78 },
+      { kind: 'mirror', stationId: 'station_mirror', colliderId: 'hideout_mirror_stand', fx: 5.36, fz: 2.38 },
+      { kind: 'deploy_gate', stationId: 'station_deploy', colliderId: 'hideout_deploy_gate', fx: 0.0, fz: -5.15 },
+    ] as const;
+
+    for (const t of targets) {
+      const world = new GooseWorld(20260417, 'hideout_yard');
+      expect(world.getSnapshot().interactPrompt).toBeNull();
+
+      const collider = map.obstacles.find((o) => o.id === t.colliderId);
+      expect(collider, `missing collider ${t.colliderId}`).toBeDefined();
+      const box = collider!;
+      const station = map.stations.find((s) => s.id === t.stationId)!;
+
+      let minDistToFurnitureCenter = Infinity;
+      for (let step = 0; step < 95; step++) {
+        const snap = world.getSnapshot();
+        const dx = t.fx - snap.player.x;
+        const dz = t.fz - snap.player.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < minDistToFurnitureCenter) {
+          minDistToFurnitureCenter = dist;
+        }
+        world.step(
+          DT,
+          makeInput({
+            moveX: dist > 1e-4 ? dx / dist : 0,
+            moveZ: dist > 1e-4 ? dz / dist : 0,
+            aimX: t.fx,
+            aimZ: t.fz,
+          }),
+        );
+      }
+
+      const stopped = world.getSnapshot();
+      expect(
+        minDistToFurnitureCenter,
+        `${t.kind} must not pass through furniture center`,
+      ).toBeGreaterThanOrEqual(Math.min(box.halfW, box.halfD) + 0.41);
+      const clampedX = Math.max(box.x - box.halfW, Math.min(stopped.player.x, box.x + box.halfW));
+      const clampedZ = Math.max(box.z - box.halfD, Math.min(stopped.player.z, box.z + box.halfD));
+      expect(
+        Math.hypot(stopped.player.x - clampedX, stopped.player.z - clampedZ),
+        `${t.kind} player circle must stop outside collider edge`,
+      ).toBeGreaterThanOrEqual(0.41);
+
+      expect(stopped.interactPrompt?.kind).toBe(t.kind);
+      const distToStation = Math.hypot(stopped.player.x - station.x, stopped.player.z - station.z);
+      expect(
+        station.radius - distToStation,
+        `${t.kind} interact radius must reach >= 0.9m beyond stopped position`,
+      ).toBeGreaterThanOrEqual(0.9);
+    }
+  });
 });

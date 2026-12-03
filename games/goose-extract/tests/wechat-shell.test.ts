@@ -4246,4 +4246,80 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
 
     runtime.dispose();
   });
+
+  it('keeps all 5 hideout station buttons anchored dead-center across $0, $115, and $9999 while staying <= 12% HUD area', () => {
+    const stationIds = [
+      'hideout-stash',
+      'hideout-workbench',
+      'hideout-merchant',
+      'hideout-mirror',
+      'hideout-deploy',
+    ] as const;
+
+    const runWithCash = (cash: number) => {
+      const harness = createMockWxApi();
+      const spyRenderer = createSpyRenderer();
+      if (cash > 0) {
+        const seedRuntime = createWechatGameRuntime(harness.wxApi, {
+          headless: true,
+          renderer: spyRenderer,
+          initialSeed: 20260418,
+        });
+        const profile = JSON.parse(harness.storage.get(PROFILE_STORAGE_KEY) ?? '{}');
+        if (Object.keys(profile).length === 0) {
+          seedRuntime.session.setMuted(true);
+          seedRuntime.session.setMuted(false);
+        }
+        const persisted = JSON.parse(harness.storage.get(PROFILE_STORAGE_KEY)!);
+        persisted.cash = cash;
+        harness.storage.set(PROFILE_STORAGE_KEY, JSON.stringify(persisted));
+        seedRuntime.dispose();
+      }
+
+      harness.textDraws.length = 0;
+      const runtime = createWechatGameRuntime(harness.wxApi, {
+        headless: true,
+        renderer: spyRenderer,
+        initialSeed: 20260418,
+      });
+      const enterBtn = runtime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-enter-title')!;
+      harness.textDraws.length = 0;
+      harness.emitTouchStart(enterBtn.x + enterBtn.w * 0.5, enterBtn.y + enterBtn.h * 0.5, 1);
+      harness.emitTouchEnd(enterBtn.x + enterBtn.w * 0.5, enterBtn.y + enterBtn.h * 0.5, 1);
+
+      const layout = runtime.getLastHudLayout();
+      const top15Y = layout.height * 0.15;
+      expect(harness.textDraws.filter((t) => t.y < top15Y)).toEqual([]);
+      expect(layout.hudAreaRatio).toBeLessThanOrEqual(0.12);
+
+      const rects = stationIds.map((id) => {
+        const hit = layout.hitRects.find((r) => r.id === id);
+        expect(hit, `missing ${id}`).toBeDefined();
+        return { id, x: hit!.x, y: hit!.y, w: hit!.w, h: hit!.h };
+      });
+      const leftMargin = rects[0]!.x;
+      const rightMargin = layout.width - (rects[4]!.x + rects[4]!.w);
+      expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(1);
+
+      const texts = harness.textDraws.slice();
+      runtime.dispose();
+      return { layout, rects, texts };
+    };
+
+    const s0 = runWithCash(0);
+    const s115 = runWithCash(115);
+    const s9999 = runWithCash(9999);
+
+    expect(s115.rects).toEqual(s0.rects);
+    expect(s9999.rects).toEqual(s0.rects);
+
+    expect(s0.texts.some((t) => t.text.startsWith('$'))).toBe(false);
+    const cash115 = s115.texts.find((t) => t.text === '$115');
+    const cash9999 = s9999.texts.find((t) => t.text === '$9999');
+    expect(cash115).toBeDefined();
+    expect(cash9999).toBeDefined();
+    expect(cash115!.x).toBeGreaterThan(s115.rects[4]!.x + s115.rects[4]!.w);
+    expect(cash9999!.x).toBeGreaterThan(s9999.rects[4]!.x + s9999.rects[4]!.w);
+    expect(s9999.layout.persistentAreaPx).toBeGreaterThan(s115.layout.persistentAreaPx);
+  });
 });

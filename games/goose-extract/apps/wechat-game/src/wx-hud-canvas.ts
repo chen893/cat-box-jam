@@ -1304,9 +1304,10 @@ export class WxHudCanvas {
     }
 
     if (hud.cashText !== null) {
-      const cw = 54;
       const ch = 26;
       const cx = startX + totalW + 8;
+      const rawCw = Math.max(54, 26 + hud.cashText.length * 7);
+      const cw = Math.min(rawCw, Math.max(36, this.width - this.safeArea.right - cx - 4));
       const cy = y + Math.floor((btnH - ch) * 0.5);
       persistentRects.push({ x: cx, y: cy, w: cw, h: ch });
       if (ctx) {
@@ -1320,7 +1321,7 @@ export class WxHudCanvas {
         ctx.font = `bold 11px ${FONT_FAMILY}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(hud.cashText, cx + 22, cy + ch * 0.5);
+        ctx.fillText(hud.cashText, cx + 22, cy + ch * 0.5, Math.max(12, cw - 26));
       }
     }
   }
@@ -1510,11 +1511,11 @@ export class WxHudCanvas {
       ctx.fillText(hud.safeboxCountText, x4 + slotW - 3, y + 2);
     }
 
-    // Cash pill (hidden when cash === 0)
     if (hud.cashText !== null) {
-      const cw = 50;
       const ch = 22;
       const cx = x4 + slotW + 6;
+      const rawCw = Math.max(50, 22 + hud.cashText.length * 7);
+      const cw = Math.min(rawCw, Math.max(34, this.width - this.safeArea.right - cx - 4));
       const cy = y + Math.floor((slotH - ch) * 0.5);
       persistentRects.push({ x: cx, y: cy, w: cw, h: ch });
       if (ctx) {
@@ -1528,7 +1529,7 @@ export class WxHudCanvas {
         ctx.font = `bold 10px ${FONT_FAMILY}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(hud.cashText, cx + 19, cy + ch * 0.5);
+        ctx.fillText(hud.cashText, cx + 19, cy + ch * 0.5, Math.max(12, cw - 22));
       }
     }
   }

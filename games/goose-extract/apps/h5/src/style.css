@@ -780,7 +780,6 @@ body {
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
   z-index: 24;
 }
 
@@ -941,11 +940,16 @@ body {
 }
 
 .cash-pill {
+  position: absolute;
+  left: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
   height: 32px;
   padding: 0 9px 0 7px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
   border-radius: 3px;
   border: 2px solid var(--metal-border);
   border-top-color: var(--amber-hi);
@@ -962,10 +966,15 @@ body {
 }
 
 .readonly-pill {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
   height: 26px;
   padding: 0 7px;
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   border-radius: 3px;
   border: 2px solid rgba(240, 138, 75, 0.62);
   background: rgba(46, 28, 22, 0.9);

@@ -2599,4 +2599,45 @@ describe('GooseSessionController — Iter 6 Sol Audit Regression Suite (P0-01, P
       COPY_NOTICES.settlementReadOnlyNotice,
     );
   });
+
+  it('stops at hideout furniture collider edges and opens all stations via interactNearest from stopped position', () => {
+    const cases = [
+      { promptKind: 'stash', overlayKind: 'stash', fx: -4.4, fz: -1.1 },
+      { promptKind: 'workbench', overlayKind: 'workbench', fx: 3.6, fz: -2.4 },
+      { promptKind: 'merchant', overlayKind: 'merchant', fx: -5.15, fz: 3.78 },
+      { promptKind: 'mirror', overlayKind: 'mirror', fx: 5.36, fz: 2.38 },
+      { promptKind: 'deploy_gate', overlayKind: 'deploy', fx: 0.0, fz: -5.15 },
+    ] as const;
+
+    for (const c of cases) {
+      const session = new GooseSessionController({
+        storage: createMemoryStorageAdapter(),
+        skipTitleCover: true,
+      });
+      for (let i = 0; i < 95; i += 1) {
+        const snap = session.getWorld().getSnapshot();
+        const dx = c.fx - snap.player.x;
+        const dz = c.fz - snap.player.z;
+        const dist = Math.hypot(dx, dz);
+        session.step(
+          DT,
+          makeInput({
+            moveX: dist > 1e-4 ? dx / dist : 0,
+            moveZ: dist > 1e-4 ? dz / dist : 0,
+            aimX: c.fx,
+            aimZ: c.fz,
+          }),
+        );
+      }
+      const stopped = session.getWorld().getSnapshot();
+      expect(
+        Math.hypot(stopped.player.x - c.fx, stopped.player.z - c.fz),
+        `${c.promptKind} must stop outside furniture center`,
+      ).toBeGreaterThan(0.75);
+      expect(session.getHudViewModel().interactPrompt?.kind).toBe(c.promptKind);
+      expect(session.interactNearest()).toBe(true);
+      expect(session.getHideoutOverlayViewModel()?.kind).toBe(c.overlayKind);
+      session.closeHideoutOverlay();
+    }
+  });
 });
