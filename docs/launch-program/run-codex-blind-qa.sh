@@ -17,8 +17,16 @@ if [[ ! -x "$CODEX_BIN" ]]; then
   CODEX_BIN="$(command -v codex)"
 fi
 
+MODEL_ARGS=(-m gpt-6.2-sol -c 'model_provider="openai"' -c 'model_reasoning_effort="xhigh"')
+MODEL_LABEL="gpt-6.2-sol"
+if ! "$CODEX_BIN" login status >/dev/null 2>&1; then
+  MODEL_ARGS=(-m deepseek-v4-pro -c 'model_reasoning_effort="high"')
+  MODEL_LABEL="deepseek-v4-pro (fallback: codex login status is Not logged in for gpt-6.2-sol)"
+fi
+
 mkdir -p "$OUT_DIR/screenshots"
 rm -f "$OUT_DIR/exit_code" "$OUT_DIR/final_message.md"
+echo "$MODEL_LABEL" > "$OUT_DIR/model_used.txt"
 
 RUNNER="$OUT_DIR/tmux-entry.sh"
 cat > "$RUNNER" <<EOF
@@ -26,8 +34,7 @@ cat > "$RUNNER" <<EOF
 set -u
 echo \$\$ > "$OUT_DIR/runner.pid"
 "$CODEX_BIN" exec \\
-  -m gpt-6.2-sol \\
-  -c model_reasoning_effort="xhigh" \\
+  ${MODEL_ARGS[*]} \\
   --dangerously-bypass-approvals-and-sandbox \\
   --skip-git-repo-check \\
   -C "$WORKDIR" \\
