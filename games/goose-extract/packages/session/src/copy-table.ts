@@ -103,3 +103,11 @@ export const COPY_GOALS = {
   killBandit: '击败荒漠匪首',
   killSniper: '击败雪岭猎手',
 } as const;
+
+export const COPY_COMPLIANCE = {
+  ageBadge: '12+',
+  healthNoticeLine1: '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。',
+  healthNoticeLine2: '适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。',
+  healthNoticeFull:
+    '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。',
+} as const;

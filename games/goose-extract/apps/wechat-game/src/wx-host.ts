@@ -6,7 +6,38 @@ import type {
 } from '@goose-extract/render';
 import type { StorageAdapter } from '@goose-extract/session';
 
-export interface WxCanvas extends OffscreenCanvasLike {
+declare const GameGlobal: Record<string, unknown> | undefined;
+
+export type WxCanvasEventListener = (...args: unknown[]) => void;
+
+export interface WxCanvasEventObjectListener {
+  handleEvent(...args: unknown[]): void;
+}
+
+export interface WxCanvasEventLike {
+  readonly type: string;
+  readonly defaultPrevented?: boolean;
+  preventDefault?(): void;
+  [key: string]: unknown;
+}
+
+export interface WxCanvasLike {
+  width: number;
+  height: number;
+  addEventListener?(
+    type: string,
+    listener: WxCanvasEventListener | WxCanvasEventObjectListener | null,
+    options?: unknown,
+  ): void;
+  removeEventListener?(
+    type: string,
+    listener: WxCanvasEventListener | WxCanvasEventObjectListener | null,
+    options?: unknown,
+  ): void;
+  dispatchEvent?(event: WxCanvasEventLike): boolean;
+}
+
+export interface WxCanvas extends OffscreenCanvasLike, WxCanvasLike {
   getContext(contextId: '2d'): CanvasRenderingContext2D | null;
   getContext(contextId: 'webgl' | 'webgl2', attrs?: Record<string, unknown>): unknown;
   getContext(contextId: string, attrs?: Record<string, unknown>): unknown;
@@ -32,6 +63,48 @@ export interface WxSystemInfo {
   readonly screenWidth?: number;
   readonly screenHeight?: number;
   readonly pixelRatio: number;
+}
+
+export interface WxWindowInfo {
+  readonly windowWidth: number;
+  readonly windowHeight: number;
+  readonly screenWidth?: number;
+  readonly screenHeight?: number;
+  readonly pixelRatio?: number;
+}
+
+export interface WxDeviceInfo {
+  readonly platform?: string;
+  readonly system?: string;
+  readonly brand?: string;
+  readonly model?: string;
+  readonly benchmarkLevel?: number;
+}
+
+export interface WxRealtimeLogManager {
+  error(...args: unknown[]): void;
+  warn?(...args: unknown[]): void;
+  info?(...args: unknown[]): void;
+}
+
+export interface WxUpdateCheckResult {
+  readonly hasUpdate: boolean;
+}
+
+export interface WxUpdateManager {
+  onCheckForUpdate?(callback: (res: WxUpdateCheckResult) => void): void;
+  onUpdateReady(callback: () => void): void;
+  onUpdateFailed?(callback: (err?: unknown) => void): void;
+  applyUpdate(): void;
+}
+
+export interface WxMemoryWarningResult {
+  readonly level?: number;
+}
+
+export interface WxUnhandledRejectionResult {
+  readonly reason?: unknown;
+  readonly promise?: Promise<unknown>;
 }
 
 export interface WxMenuButtonRect {
@@ -89,7 +162,9 @@ export type WxAudioPlatformAdapter = AudioPlatformAdapter & {
 export interface WxMinigameApi {
   createCanvas(): WxCanvas;
   createImage?(): WxImageLike;
-  getSystemInfoSync(): WxSystemInfo;
+  getSystemInfoSync?(): WxSystemInfo;
+  getWindowInfo?(): WxWindowInfo;
+  getDeviceInfo?(): WxDeviceInfo;
   getMenuButtonBoundingClientRect?(): WxMenuButtonRect | null;
   getStorageSync(key: string): unknown;
   setStorageSync(key: string, data: string): void;
@@ -113,6 +188,15 @@ export interface WxMinigameApi {
   onAudioInterruptionEnd?(listener: () => void): void;
   offAudioInterruptionBegin?(listener: () => void): void;
   offAudioInterruptionEnd?(listener: () => void): void;
+  getRealtimeLogManager?(): WxRealtimeLogManager | null;
+  getUpdateManager?(): WxUpdateManager | null;
+  onMemoryWarning?(listener: (res?: WxMemoryWarningResult) => void): void;
+  offMemoryWarning?(listener: (res?: WxMemoryWarningResult) => void): void;
+  triggerGC?(): void;
+  onError?(listener: (error: unknown) => void): void;
+  offError?(listener: (error: unknown) => void): void;
+  onUnhandledRejection?(listener: (res: WxUnhandledRejectionResult) => void): void;
+  offUnhandledRejection?(listener: (res: WxUnhandledRejectionResult) => void): void;
   requestAnimationFrame?(callback: (time: number) => void): number;
   cancelAnimationFrame?(id: number): void;
 }
@@ -139,13 +223,340 @@ const TOP_ACTION_BTN_GAP = 8;
 const CAPSULE_MIN_SAFE_GAP = 10; // Strictly >= 8px hard contract (M4)
 const EDGE_MARGIN = 10;
 
+export function resolveWxGlobalRoot(): Record<string, unknown> | undefined {
+  return typeof globalThis !== 'undefined'
+    ? (globalThis as Record<string, unknown>)
+    : typeof GameGlobal !== 'undefined'
+      ? GameGlobal
+      : undefined;
+}
+
 function nowMs(): number {
-  const g = globalThis as Record<string, unknown>;
-  const perf = g['performance'] as { now?: () => number } | undefined;
+  const g = resolveWxGlobalRoot();
+  const perf = g ? (g['performance'] as { now?: () => number } | undefined) : undefined;
   if (perf && typeof perf.now === 'function') {
     return perf.now();
   }
   return Date.now();
+}
+
+export type WxShimmedCanvas<T extends WxCanvasLike> = T & Required<Pick<WxCanvasLike, 'addEventListener' | 'removeEventListener' | 'dispatchEvent'>>;
+
+export function ensureWxCanvasEventShim<T extends WxCanvasLike>(canvas: T): WxShimmedCanvas<T> {
+  const hasAdd = typeof canvas.addEventListener === 'function';
+  const hasRemove = typeof canvas.removeEventListener === 'function';
+  const hasDispatch = typeof canvas.dispatchEvent === 'function';
+  if (hasAdd && hasRemove && hasDispatch) {
+    return canvas as WxShimmedCanvas<T>;
+  }
+
+  const listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+  const objectListeners = new WeakMap<WxCanvasEventObjectListener, (...args: unknown[]) => void>();
+
+  const toCallback = (
+    listener: WxCanvasEventListener | WxCanvasEventObjectListener | null | undefined,
+    createIfMissing: boolean,
+  ): ((...args: unknown[]) => void) | null => {
+    if (!listener) return null;
+    if (typeof listener === 'function') return listener;
+    if (typeof listener === 'object' && typeof listener.handleEvent === 'function') {
+      const existing = objectListeners.get(listener);
+      if (existing) return existing;
+      if (!createIfMissing) return null;
+      const wrapped = (...args: unknown[]): void => {
+        listener.handleEvent(...args);
+      };
+      objectListeners.set(listener, wrapped);
+      return wrapped;
+    }
+    return null;
+  };
+
+  if (!hasAdd) {
+    Object.defineProperty(canvas, 'addEventListener', {
+      configurable: true,
+      writable: true,
+      value(
+        type: string,
+        listener: WxCanvasEventListener | WxCanvasEventObjectListener | null,
+      ): void {
+        if (typeof type !== 'string' || type.length === 0) return;
+        const cb = toCallback(listener, true);
+        if (!cb) return;
+        let bucket = listeners.get(type);
+        if (!bucket) {
+          bucket = new Set<(...args: unknown[]) => void>();
+          listeners.set(type, bucket);
+        }
+        bucket.add(cb);
+      },
+    });
+  }
+
+  if (!hasRemove) {
+    Object.defineProperty(canvas, 'removeEventListener', {
+      configurable: true,
+      writable: true,
+      value(
+        type: string,
+        listener: WxCanvasEventListener | WxCanvasEventObjectListener | null,
+      ): void {
+        if (typeof type !== 'string' || type.length === 0) return;
+        const cb = toCallback(listener, false);
+        if (!cb) return;
+        const bucket = listeners.get(type);
+        if (!bucket) return;
+        bucket.delete(cb);
+        if (bucket.size === 0) {
+          listeners.delete(type);
+        }
+      },
+    });
+  }
+
+  if (!hasDispatch) {
+    Object.defineProperty(canvas, 'dispatchEvent', {
+      configurable: true,
+      writable: true,
+      value(event: WxCanvasEventLike): boolean {
+        if (!event || typeof event.type !== 'string') return true;
+        const bucket = listeners.get(event.type);
+        if (bucket && bucket.size > 0) {
+          const snapshot = Array.from(bucket);
+          for (let i = 0; i < snapshot.length; i += 1) {
+            snapshot[i]!(event);
+          }
+        }
+        return event.defaultPrevented !== true;
+      },
+    });
+  }
+
+  return canvas as WxShimmedCanvas<T>;
+}
+
+export function ensureWxGlobalAnimationShim(wxApi?: WxMinigameApi): void {
+  const root = resolveWxGlobalRoot();
+  if (!root) return;
+  const fallbackRaf = (cb: (time: number) => void): number =>
+    typeof wxApi?.requestAnimationFrame === 'function' ? wxApi.requestAnimationFrame(cb) : 0;
+  const fallbackCancel = (id: number): void => {
+    if (typeof wxApi?.cancelAnimationFrame === 'function') {
+      wxApi.cancelAnimationFrame(id);
+    }
+  };
+  if (root['self'] === undefined || root['self'] === null) {
+    root['self'] = {
+      requestAnimationFrame: fallbackRaf,
+      cancelAnimationFrame: fallbackCancel,
+    };
+    return;
+  }
+  if (typeof root['self'] === 'object') {
+    const target = root['self'] as Record<string, unknown>;
+    if (typeof target['requestAnimationFrame'] !== 'function') {
+      target['requestAnimationFrame'] = fallbackRaf;
+    }
+    if (typeof target['cancelAnimationFrame'] !== 'function') {
+      target['cancelAnimationFrame'] = fallbackCancel;
+    }
+  }
+}
+
+export interface WxResolvedEnvInfo {
+  readonly windowWidth: number;
+  readonly windowHeight: number;
+  readonly screenWidth: number;
+  readonly screenHeight: number;
+  readonly pixelRatio: number;
+  readonly platform?: string;
+  readonly benchmarkLevel?: number;
+}
+
+export function readWxEnvInfo(wxApi: WxMinigameApi): WxResolvedEnvInfo {
+  let winInfo: WxWindowInfo | null = null;
+  let devInfo: WxDeviceInfo | null = null;
+
+  if (typeof wxApi.getWindowInfo === 'function') {
+    try {
+      winInfo = wxApi.getWindowInfo() ?? null;
+    } catch {
+      winInfo = null;
+    }
+  }
+  if (typeof wxApi.getDeviceInfo === 'function') {
+    try {
+      devInfo = wxApi.getDeviceInfo() ?? null;
+    } catch {
+      devInfo = null;
+    }
+  }
+
+  const hasValidWin =
+    winInfo !== null &&
+    ((typeof winInfo.windowWidth === 'number' && winInfo.windowWidth > 0) ||
+      (typeof winInfo.screenWidth === 'number' && winInfo.screenWidth > 0)) &&
+    ((typeof winInfo.windowHeight === 'number' && winInfo.windowHeight > 0) ||
+      (typeof winInfo.screenHeight === 'number' && winInfo.screenHeight > 0));
+
+  if (hasValidWin && winInfo !== null) {
+    const width = Math.max(1, winInfo.windowWidth || winInfo.screenWidth || 844);
+    const height = Math.max(1, winInfo.windowHeight || winInfo.screenHeight || 390);
+    const dpr =
+      typeof winInfo.pixelRatio === 'number' && winInfo.pixelRatio > 0 ? winInfo.pixelRatio : 1;
+    return {
+      windowWidth: width,
+      windowHeight: height,
+      screenWidth: Math.max(1, winInfo.screenWidth || width),
+      screenHeight: Math.max(1, winInfo.screenHeight || height),
+      pixelRatio: dpr,
+      platform: devInfo?.platform,
+      benchmarkLevel: devInfo?.benchmarkLevel,
+    };
+  }
+
+  let sysInfo: WxSystemInfo | null = null;
+  if (typeof wxApi.getSystemInfoSync === 'function') {
+    try {
+      sysInfo = wxApi.getSystemInfoSync() ?? null;
+    } catch {
+      sysInfo = null;
+    }
+  }
+
+  const width = Math.max(1, sysInfo?.windowWidth || sysInfo?.screenWidth || 844);
+  const height = Math.max(1, sysInfo?.windowHeight || sysInfo?.screenHeight || 390);
+  return {
+    windowWidth: width,
+    windowHeight: height,
+    screenWidth: Math.max(1, sysInfo?.screenWidth || width),
+    screenHeight: Math.max(1, sysInfo?.screenHeight || height),
+    pixelRatio: sysInfo?.pixelRatio || 1,
+    platform: devInfo?.platform,
+    benchmarkLevel: devInfo?.benchmarkLevel,
+  };
+}
+
+function formatWxErrorDetail(err: unknown): string {
+  if (err instanceof Error) {
+    return err.stack ? `${err.name}: ${err.message}\n${err.stack}` : `${err.name}: ${err.message}`;
+  }
+  if (typeof err === 'string') {
+    return err;
+  }
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
+export function logWxRuntimeError(
+  wxApi: WxMinigameApi | undefined,
+  source: string,
+  err: unknown,
+): void {
+  if (!wxApi || typeof wxApi.getRealtimeLogManager !== 'function') {
+    return;
+  }
+  try {
+    const logger = wxApi.getRealtimeLogManager();
+    logger?.error(`[goose-extract:${source}]`, formatWxErrorDetail(err));
+  } catch {}
+}
+
+export interface WxRuntimeMonitorOptions {
+  readonly isInRaid?: () => boolean;
+}
+
+export class WxRuntimeMonitors {
+  private readonly wxApi: WxMinigameApi;
+  private readonly isInRaidFn: () => boolean;
+  private readonly updateManager: WxUpdateManager | null;
+  private readonly errorListener: (err: unknown) => void;
+  private readonly rejectionListener: (res: WxUnhandledRejectionResult) => void;
+  private readonly memoryWarningListener: (res?: WxMemoryWarningResult) => void;
+  private updateReady = false;
+  private disposed = false;
+
+  constructor(wxApi: WxMinigameApi, options: WxRuntimeMonitorOptions = {}) {
+    this.wxApi = wxApi;
+    this.isInRaidFn = options.isInRaid ?? (() => false);
+
+    this.errorListener = (err: unknown): void => {
+      if (this.disposed) return;
+      this.reportError('wx.onError', err);
+    };
+    this.rejectionListener = (res: WxUnhandledRejectionResult): void => {
+      if (this.disposed) return;
+      this.reportError('wx.onUnhandledRejection', res ? res.reason ?? res : res);
+    };
+    this.memoryWarningListener = (): void => {
+      if (this.disposed) return;
+      try {
+        this.wxApi.triggerGC?.();
+      } catch (err) {
+        this.reportError('wx.triggerGC', err);
+      }
+    };
+
+    wxApi.onError?.(this.errorListener);
+    wxApi.onUnhandledRejection?.(this.rejectionListener);
+    wxApi.onMemoryWarning?.(this.memoryWarningListener);
+
+    let manager: WxUpdateManager | null = null;
+    if (typeof wxApi.getUpdateManager === 'function') {
+      try {
+        manager = wxApi.getUpdateManager() ?? null;
+      } catch (err) {
+        this.reportError('wx.getUpdateManager', err);
+      }
+    }
+    this.updateManager = manager;
+
+    if (this.updateManager) {
+      this.updateManager.onUpdateReady(() => {
+        if (this.disposed) return;
+        this.updateReady = true;
+        this.tryApplyIfSafe(this.isInRaidFn());
+      });
+      this.updateManager.onUpdateFailed?.((err?: unknown) => {
+        if (this.disposed) return;
+        this.reportError('wx.onUpdateFailed', err ?? 'update download failed');
+      });
+    }
+  }
+
+  get pendingUpdate(): boolean {
+    return this.updateReady;
+  }
+
+  reportError(source: string, err: unknown): void {
+    if (this.disposed) return;
+    logWxRuntimeError(this.wxApi, source, err);
+  }
+
+  tryApplyIfSafe(isInRaid: boolean): boolean {
+    if (this.disposed || !this.updateReady || !this.updateManager || isInRaid) {
+      return false;
+    }
+    this.updateReady = false;
+    try {
+      this.updateManager.applyUpdate();
+      return true;
+    } catch (err) {
+      this.reportError('wx.applyUpdate', err);
+      return false;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.wxApi.offError?.(this.errorListener);
+    this.wxApi.offUnhandledRejection?.(this.rejectionListener);
+    this.wxApi.offMemoryWarning?.(this.memoryWarningListener);
+  }
 }
 
 function rectSeparationGap(a: SafeButtonRect, b: WxMenuButtonRect): number {
@@ -186,19 +597,17 @@ export function createWxStorageAdapter(wxApi: WxMinigameApi): StorageAdapter {
 export function createWxRenderPlatform(wxApi: WxMinigameApi): WxRenderPlatformAdapter {
   return {
     createOffscreenCanvas(width: number, height: number): OffscreenCanvasLike {
-      const canvas = wxApi.createCanvas();
+      const canvas = ensureWxCanvasEventShim(wxApi.createCanvas());
       canvas.width = Math.max(1, Math.floor(width));
       canvas.height = Math.max(1, Math.floor(height));
       return canvas;
     },
     getViewportMetrics(): ViewportMetrics {
-      const info = wxApi.getSystemInfoSync();
-      const width = Math.max(1, info.windowWidth || info.screenWidth || 844);
-      const height = Math.max(1, info.windowHeight || info.screenHeight || 390);
+      const info = readWxEnvInfo(wxApi);
       const dpr = Math.max(1, Math.min(info.pixelRatio || 1, 2));
       return {
-        width,
-        height,
+        width: info.windowWidth,
+        height: info.windowHeight,
         dpr,
         offsetLeft: 0,
         offsetTop: 0,

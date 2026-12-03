@@ -2,6 +2,7 @@
 // Intentionally omits all browser DOM globals to keep compilation strictly zero-DOM.
 
 declare const performance: { now(): number } | undefined;
+declare const GameGlobal: Record<string, unknown> | undefined;
 
 interface HTMLCanvasElement {
   width: number;

@@ -1,20 +1,32 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { MapDef, SimEvent, WorldSnapshot } from '@goose-extract/core';
 import type { OffscreenCanvasLike } from '@goose-extract/render';
-import { PROFILE_STORAGE_KEY } from '@goose-extract/session';
+import { COPY_COMPLIANCE, PROFILE_STORAGE_KEY } from '@goose-extract/session';
 import {
+  WxRuntimeMonitors,
   computeCapsuleSafeInsets,
   createWxAudioPlatform,
   createWxStorageAdapter,
+  ensureWxCanvasEventShim,
+  readWxEnvInfo,
+  resolveWxGlobalRoot,
   type SafeButtonRect,
   type WxCanvas,
+  type WxCanvasLike,
   type WxImageLike,
   type WxInnerAudioContext,
+  type WxMemoryWarningResult,
   type WxMenuButtonRect,
   type WxMinigameApi,
   type WxTouchEvent,
+  type WxUnhandledRejectionResult,
+  type WxUpdateManager,
 } from '../apps/wechat-game/src/wx-host.ts';
 import {
+  bootWechatGame,
   createWechatGameRuntime,
   type WechatRendererLike,
 } from '../apps/wechat-game/src/game.ts';
@@ -3171,5 +3183,509 @@ describe('WeChat MiniGame zero-DOM shell (M3 / M4)', () => {
     expect(takeAllSpy).toHaveBeenCalledTimes(1);
 
     runtime.dispose();
+  });
+
+  it('shims missing canvas event methods idempotently and boots real GooseRenderer with headless: false', () => {
+    const rawCanvas: WxCanvasLike = { width: 844, height: 390 };
+    expect(rawCanvas.addEventListener).toBeUndefined();
+
+    const shimmed = ensureWxCanvasEventShim(rawCanvas);
+    const addRef = shimmed.addEventListener;
+    const seenEvents: string[] = [];
+    const onLost = (ev: unknown): void => {
+      const typed = ev as { type: string; preventDefault?: () => void };
+      seenEvents.push(typed.type);
+      typed.preventDefault?.();
+    };
+    shimmed.addEventListener('webglcontextlost', onLost);
+
+    const shimmedAgain = ensureWxCanvasEventShim(rawCanvas);
+    expect(shimmedAgain.addEventListener).toBe(addRef);
+
+    let prevented = false;
+    const notCancelled = shimmedAgain.dispatchEvent({
+      type: 'webglcontextlost',
+      get defaultPrevented() {
+        return prevented;
+      },
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    expect(seenEvents).toEqual(['webglcontextlost']);
+    expect(notCancelled).toBe(false);
+
+    shimmedAgain.removeEventListener('webglcontextlost', onLost);
+    expect(shimmedAgain.dispatchEvent({ type: 'webglcontextlost' })).toBe(true);
+    expect(seenEvents).toEqual(['webglcontextlost']);
+
+    const nativeAdd = vi.fn();
+    const nativeRemove = vi.fn();
+    const nativeDispatch = vi.fn(() => true);
+    const preWiredCanvas: WxCanvasLike = {
+      width: 320,
+      height: 240,
+      addEventListener: nativeAdd,
+      removeEventListener: nativeRemove,
+      dispatchEvent: nativeDispatch,
+    };
+    ensureWxCanvasEventShim(preWiredCanvas);
+    expect(preWiredCanvas.addEventListener).toBe(nativeAdd);
+
+    function createMockWebGL2Context(): Record<string, unknown> {
+      const glConsts: Record<string, number> = {
+        POINTS: 0,
+        LINES: 1,
+        LINE_LOOP: 2,
+        LINE_STRIP: 3,
+        TRIANGLES: 4,
+        TRIANGLE_STRIP: 5,
+        TRIANGLE_FAN: 6,
+        VERSION: 0x1f02,
+        SHADING_LANGUAGE_VERSION: 0x8b8c,
+        VENDOR: 0x1f00,
+        RENDERER: 0x1f01,
+        MAX_TEXTURE_IMAGE_UNITS: 0x8872,
+        MAX_VERTEX_TEXTURE_IMAGE_UNITS: 0x8b4c,
+        MAX_COMBINED_TEXTURE_IMAGE_UNITS: 0x8b4d,
+        MAX_TEXTURE_SIZE: 0x0d33,
+        MAX_CUBE_MAP_TEXTURE_SIZE: 0x851c,
+        MAX_VERTEX_ATTRIBS: 0x8869,
+        MAX_VERTEX_UNIFORM_VECTORS: 0x8dfb,
+        MAX_VARYING_VECTORS: 0x8dfc,
+        MAX_FRAGMENT_UNIFORM_VECTORS: 0x8dfd,
+        MAX_SAMPLES: 0x8d57,
+        MAX_RENDERBUFFER_SIZE: 0x84e8,
+        MAX_VIEWPORT_DIMS: 0x0d3a,
+        SCISSOR_BOX: 0x0c10,
+        VIEWPORT: 0x0ba2,
+        FRAMEBUFFER_COMPLETE: 0x8cd5,
+      };
+      const baseTarget: Record<string, unknown> = {
+        ...glConsts,
+        getContextAttributes: () => ({
+          alpha: false,
+          depth: true,
+          stencil: true,
+          antialias: true,
+          premultipliedAlpha: true,
+          preserveDrawingBuffer: false,
+        }),
+        getExtension: () => null,
+        getSupportedExtensions: () => [],
+        getParameter: (pname: number) => {
+          if (pname === 0x1f02) return 'WebGL 2.0';
+          if (pname === 0x8b8c) return 'WebGL GLSL ES 3.00';
+          if (pname === 0x1f00 || pname === 0x1f01) return 'MockWxGL';
+          if (pname === 0x0d3a) return new Int32Array([4096, 4096]);
+          if (pname === 0x0c10 || pname === 0x0ba2) return new Int32Array([0, 0, 844, 390]);
+          if (pname === 0x0d33 || pname === 0x851c || pname === 0x84e8) return 4096;
+          if (pname === 0x8d57) return 4;
+          return 16;
+        },
+        getShaderPrecisionFormat: () => ({ rangeMin: 127, rangeMax: 127, precision: 23 }),
+        getProgramParameter: (_p: unknown, pname: number) => (pname === 0x8b82 ? true : 0),
+        getShaderParameter: () => true,
+        getShaderInfoLog: () => '',
+        getProgramInfoLog: () => '',
+        checkFramebufferStatus: () => 0x8cd5,
+        createTexture: () => ({}),
+        createBuffer: () => ({}),
+        createProgram: () => ({}),
+        createShader: () => ({}),
+        createFramebuffer: () => ({}),
+        createRenderbuffer: () => ({}),
+        createVertexArray: () => ({}),
+        getUniformLocation: () => ({}),
+        getAttribLocation: () => 0,
+        isContextLost: () => false,
+      };
+      return new Proxy(baseTarget, {
+        get(target, prop) {
+          if (prop in target) return target[prop as string];
+          return () => {};
+        },
+      });
+    }
+
+    const baseHarness = createMockWxApi();
+    let createdMainCanvas: WxCanvas | null = null;
+    const gl2 = createMockWebGL2Context();
+    const wxWithGl: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      createCanvas() {
+        const c = baseHarness.wxApi.createCanvas();
+        if (createdMainCanvas === null) {
+          const origGetCtx = c.getContext.bind(c);
+          const rawMain: WxCanvas = {
+            width: c.width,
+            height: c.height,
+            getContext(id: string) {
+              if (id === 'webgl2' || id === 'webgl') return gl2;
+              return origGetCtx(id);
+            },
+          };
+          createdMainCanvas = rawMain;
+          return rawMain;
+        }
+        return c;
+      },
+    };
+
+    const liveRuntime = createWechatGameRuntime(wxWithGl, {
+      headless: false,
+      autoStartLoop: false,
+      initialSeed: 20260418,
+    });
+    expect(createdMainCanvas).not.toBeNull();
+    expect(typeof createdMainCanvas!.addEventListener).toBe('function');
+
+    const preventDefaultSpy = vi.fn();
+    createdMainCanvas!.dispatchEvent?.({
+      type: 'webglcontextlost',
+      preventDefault: preventDefaultSpy,
+    });
+    expect(preventDefaultSpy).toHaveBeenCalledTimes(1);
+
+    liveRuntime.dispose();
+    createdMainCanvas!.dispatchEvent?.({
+      type: 'webglcontextlost',
+      preventDefault: preventDefaultSpy,
+    });
+    expect(preventDefaultSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('survives transient rAF stepFrame exceptions, logs errors/rejections, and triggers GC on memory warning', () => {
+    const baseHarness = createMockWxApi();
+    const rafQueue: Array<{ id: number; cb: (t: number) => void }> = [];
+    let nextRafId = 1;
+    const cancelRafSpy = vi.fn((id: number) => {
+      const idx = rafQueue.findIndex((item) => item.id === id);
+      if (idx >= 0) rafQueue.splice(idx, 1);
+    });
+    const rtErrorSpy = vi.fn();
+    const triggerGcSpy = vi.fn();
+    const errorListeners: Array<(err: unknown) => void> = [];
+    const rejectionListeners: Array<(res: WxUnhandledRejectionResult) => void> = [];
+    const memListeners: Array<(res?: WxMemoryWarningResult) => void> = [];
+
+    const wxApi: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      requestAnimationFrame(cb) {
+        const id = nextRafId++;
+        rafQueue.push({ id, cb });
+        return id;
+      },
+      cancelAnimationFrame: cancelRafSpy,
+      getRealtimeLogManager: () => ({ error: rtErrorSpy }),
+      triggerGC: triggerGcSpy,
+      onError(cb) {
+        errorListeners.push(cb);
+      },
+      offError(cb) {
+        const idx = errorListeners.indexOf(cb);
+        if (idx >= 0) errorListeners.splice(idx, 1);
+      },
+      onUnhandledRejection(cb) {
+        rejectionListeners.push(cb);
+      },
+      offUnhandledRejection(cb) {
+        const idx = rejectionListeners.indexOf(cb);
+        if (idx >= 0) rejectionListeners.splice(idx, 1);
+      },
+      onMemoryWarning(cb) {
+        memListeners.push(cb);
+      },
+      offMemoryWarning(cb) {
+        const idx = memListeners.indexOf(cb);
+        if (idx >= 0) memListeners.splice(idx, 1);
+      },
+    };
+
+    const spyRenderer = createSpyRenderer();
+    const runtime = createWechatGameRuntime(wxApi, {
+      headless: true,
+      renderer: spyRenderer,
+      autoStartLoop: true,
+      now: () => 1000,
+    });
+
+    expect(rafQueue).toHaveLength(1);
+    let failNextRender = true;
+    spyRenderer.renderSpy.mockImplementation(() => {
+      if (failNextRender) {
+        failNextRender = false;
+        throw new Error('transient WebGL frame error');
+      }
+    });
+
+    const firstTick = rafQueue.shift()!;
+    expect(() => firstTick.cb(1016)).not.toThrow();
+    expect(rtErrorSpy).toHaveBeenCalledTimes(1);
+    expect(String(rtErrorSpy.mock.calls[0]?.[0])).toContain('raf.stepFrame');
+    expect(String(rtErrorSpy.mock.calls[0]?.[1])).toContain('transient WebGL frame error');
+    expect(rafQueue).toHaveLength(1);
+
+    const rendersBeforeRecovery = spyRenderer.renderSpy.mock.calls.length;
+    const secondTick = rafQueue.shift()!;
+    expect(() => secondTick.cb(1032)).not.toThrow();
+    expect(spyRenderer.renderSpy.mock.calls.length).toBe(rendersBeforeRecovery + 1);
+    expect(rafQueue).toHaveLength(1);
+
+    errorListeners.forEach((fn) => fn(new Error('uncaught host error')));
+    rejectionListeners.forEach((fn) => fn({ reason: 'promise rejected' }));
+    expect(rtErrorSpy).toHaveBeenCalledTimes(3);
+
+    memListeners.forEach((fn) => fn({ level: 10 }));
+    expect(triggerGcSpy).toHaveBeenCalledTimes(1);
+
+    runtime.dispose();
+    expect(cancelRafSpy).toHaveBeenCalledTimes(1);
+    errorListeners.forEach((fn) => fn(new Error('after dispose')));
+    memListeners.forEach((fn) => fn({ level: 15 }));
+    expect(rtErrorSpy).toHaveBeenCalledTimes(3);
+    expect(triggerGcSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies UpdateManager immediately on title/hideout and defers update during active raid until return', () => {
+    function makeUpdateHarness() {
+      const baseHarness = createMockWxApi();
+      const readyCallbacks: Array<() => void> = [];
+      const applyUpdateSpy = vi.fn();
+      const updateManager: WxUpdateManager = {
+        onUpdateReady(cb) {
+          readyCallbacks.push(cb);
+        },
+        applyUpdate: applyUpdateSpy,
+      };
+      const wxApi: WxMinigameApi = {
+        ...baseHarness.wxApi,
+        getUpdateManager: () => updateManager,
+      };
+      return {
+        baseHarness,
+        wxApi,
+        applyUpdateSpy,
+        fireUpdateReady() {
+          for (const cb of readyCallbacks) cb();
+        },
+      };
+    }
+
+    const immediateCase = makeUpdateHarness();
+    const titleRuntime = createWechatGameRuntime(immediateCase.wxApi, {
+      headless: true,
+      initialScreen: 'hideout',
+    });
+    expect(titleRuntime.monitors.pendingUpdate).toBe(false);
+    immediateCase.fireUpdateReady();
+    expect(immediateCase.applyUpdateSpy).toHaveBeenCalledTimes(1);
+    expect(titleRuntime.monitors.pendingUpdate).toBe(false);
+    titleRuntime.dispose();
+
+    const deferredPauseCase = makeUpdateHarness();
+    const raidRuntime = createWechatGameRuntime(deferredPauseCase.wxApi, {
+      headless: true,
+      initialScreen: 'raid',
+    });
+    deferredPauseCase.fireUpdateReady();
+    expect(deferredPauseCase.applyUpdateSpy).not.toHaveBeenCalled();
+    expect(raidRuntime.monitors.pendingUpdate).toBe(true);
+
+    raidRuntime.stepFrame(0.016);
+    expect(deferredPauseCase.applyUpdateSpy).not.toHaveBeenCalled();
+    expect(raidRuntime.monitors.pendingUpdate).toBe(true);
+
+    const pauseBtn = raidRuntime.getLastHudLayout().hitRects.find((r) => r.id === 'btn-pause')!;
+    deferredPauseCase.baseHarness.emitTouchStart(pauseBtn.x + 18, pauseBtn.y + 18, 1);
+    const toHideoutBtn = raidRuntime
+      .getLastHudLayout()
+      .hitRects.find((r) => r.id === 'btn-hideout-pause')!;
+    deferredPauseCase.baseHarness.emitTouchStart(
+      toHideoutBtn.x + toHideoutBtn.w * 0.5,
+      toHideoutBtn.y + toHideoutBtn.h * 0.5,
+      2,
+    );
+
+    expect(raidRuntime.session.getScreen()).toBe('hideout');
+    expect(deferredPauseCase.applyUpdateSpy).toHaveBeenCalledTimes(1);
+    expect(raidRuntime.monitors.pendingUpdate).toBe(false);
+    raidRuntime.dispose();
+
+    const deferredSettleCase = makeUpdateHarness();
+    const settleRuntime = createWechatGameRuntime(deferredSettleCase.wxApi, {
+      headless: true,
+      initialScreen: 'raid',
+    });
+    deferredSettleCase.fireUpdateReady();
+    expect(deferredSettleCase.applyUpdateSpy).not.toHaveBeenCalled();
+
+    vi.spyOn(settleRuntime.session, 'getScreen').mockReturnValue('settlement');
+    settleRuntime.stepFrame(0.016);
+    expect(deferredSettleCase.applyUpdateSpy).toHaveBeenCalledTimes(1);
+    expect(settleRuntime.monitors.pendingUpdate).toBe(false);
+    settleRuntime.dispose();
+  });
+
+  it('prefers wx.getWindowInfo + wx.getDeviceInfo over deprecated getSystemInfoSync and guards bootWechatGame', () => {
+    const baseHarness = createMockWxApi();
+    const sysInfoSpy = vi.fn(() => ({
+      windowWidth: 640,
+      windowHeight: 360,
+      pixelRatio: 1,
+    }));
+    let winW = 896;
+    let winH = 414;
+    const getWindowInfoSpy = vi.fn(() => ({
+      windowWidth: winW,
+      windowHeight: winH,
+      screenWidth: winW,
+      screenHeight: winH,
+      pixelRatio: 2,
+    }));
+    const getDeviceInfoSpy = vi.fn(() => ({
+      platform: 'ios',
+      benchmarkLevel: 30,
+    }));
+
+    const modernWx: WxMinigameApi = {
+      ...baseHarness.wxApi,
+      getSystemInfoSync: sysInfoSpy,
+      getWindowInfo: getWindowInfoSpy,
+      getDeviceInfo: getDeviceInfoSpy,
+    };
+
+    const env = readWxEnvInfo(modernWx);
+    expect(env.windowWidth).toBe(896);
+    expect(env.windowHeight).toBe(414);
+    expect(env.pixelRatio).toBe(2);
+    expect(env.platform).toBe('ios');
+    expect(sysInfoSpy).not.toHaveBeenCalled();
+
+    const runtime = createWechatGameRuntime(modernWx, { headless: true });
+    expect(runtime.getLastHudLayout().width).toBe(896);
+    expect(runtime.getLastHudLayout().height).toBe(414);
+    expect(sysInfoSpy).not.toHaveBeenCalled();
+
+    winW = 926;
+    winH = 428;
+    baseHarness.emitWindowResize(926, 428);
+    expect(runtime.getLastHudLayout().width).toBe(926);
+    expect(runtime.getLastHudLayout().height).toBe(428);
+    expect(sysInfoSpy).not.toHaveBeenCalled();
+    runtime.dispose();
+
+    expect(resolveWxGlobalRoot()).toBeDefined();
+    const g = globalThis as Record<string, unknown>;
+    const prevWx = g['wx'];
+    const bootErrorSpy = vi.fn();
+    try {
+      g['wx'] = {
+        ...modernWx,
+        getSystemInfoSync: undefined,
+        createCanvas() {
+          throw new Error('canvas init failure');
+        },
+        getRealtimeLogManager: () => ({ error: bootErrorSpy }),
+      };
+      expect(bootWechatGame()).toBeNull();
+      expect(bootErrorSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevWx === undefined) {
+        delete g['wx'];
+      } else {
+        g['wx'] = prevWx;
+      }
+    }
+
+    const standaloneMonitors = new WxRuntimeMonitors(modernWx);
+    expect(standaloneMonitors.pendingUpdate).toBe(false);
+    standaloneMonitors.dispose();
+  });
+
+  it('renders 48-char health notice and 12+ badge on title cover bottom strip only and keeps single public/game.json', () => {
+    const expectedNotice =
+      '抵制不良游戏，拒绝盗版游戏。注意自我保护，谨防受骗上当。适度游戏益脑，沉迷游戏伤身。合理安排时间，享受健康生活。';
+    expect(COPY_COMPLIANCE.ageBadge).toBe('12+');
+    expect(COPY_COMPLIANCE.healthNoticeLine1 + COPY_COMPLIANCE.healthNoticeLine2).toBe(
+      expectedNotice,
+    );
+    expect(COPY_COMPLIANCE.healthNoticeFull).toBe(expectedNotice);
+
+    for (const vp of [
+      { width: 844, height: 390 },
+      { width: 667, height: 375 },
+    ]) {
+      const harness = createMockWxApi(vp);
+      const runtime = createWechatGameRuntime(harness.wxApi, {
+        headless: true,
+        initialSeed: 20260418,
+      });
+
+      const titleLayout = runtime.getLastHudLayout();
+      expect(titleLayout.hudAreaRatio).toBeLessThanOrEqual(0.12);
+      expect(harness.textDraws.filter((t) => t.y < titleLayout.height * 0.15)).toEqual([]);
+
+      const ageDraw = harness.textDraws.find((t) => t.text === '12+');
+      const line1Draw = harness.textDraws.find((t) => t.text === COPY_COMPLIANCE.healthNoticeLine1);
+      const line2Draw = harness.textDraws.find((t) => t.text === COPY_COMPLIANCE.healthNoticeLine2);
+      expect(ageDraw).toBeDefined();
+      expect(line1Draw).toBeDefined();
+      expect(line2Draw).toBeDefined();
+      expect(ageDraw!.y).toBeGreaterThanOrEqual(titleLayout.height * 0.85);
+      expect(line1Draw!.y).toBeGreaterThanOrEqual(titleLayout.height * 0.85);
+      expect(line2Draw!.y).toBeGreaterThanOrEqual(titleLayout.height * 0.85);
+
+      const enterBtn = titleLayout.hitRects.find((r) => r.id === 'btn-enter-title')!;
+      harness.textDraws.length = 0;
+      harness.emitTouchStart(enterBtn.x + enterBtn.w * 0.5, enterBtn.y + enterBtn.h * 0.5, 1);
+
+      expect(runtime.session.getHudViewModel().titleCoverVisible).toBe(false);
+      expect(harness.textDraws.some((t) => t.text === '12+')).toBe(false);
+      expect(
+        harness.textDraws.some(
+          (t) =>
+            t.text === COPY_COMPLIANCE.healthNoticeLine1 ||
+            t.text === COPY_COMPLIANCE.healthNoticeLine2,
+        ),
+      ).toBe(false);
+
+      runtime.session.deployRaid();
+      harness.textDraws.length = 0;
+      runtime.stepFrame(0.016);
+      expect(runtime.getLastHudLayout().hudAreaRatio).toBeLessThanOrEqual(0.12);
+      expect(harness.textDraws.some((t) => t.text === '12+')).toBe(false);
+      expect(
+        harness.textDraws.some(
+          (t) =>
+            t.text === COPY_COMPLIANCE.healthNoticeLine1 ||
+            t.text === COPY_COMPLIANCE.healthNoticeLine2,
+        ),
+      ).toBe(false);
+
+      runtime.dispose();
+    }
+
+    const gameRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+    const h5Html = readFileSync(resolve(gameRoot, 'apps/h5/index.html'), 'utf8');
+    const h5HudSrc = readFileSync(resolve(gameRoot, 'apps/h5/src/ui/hud-view.ts'), 'utf8');
+    expect(h5Html).toContain('id="title-age-badge"');
+    expect(h5Html).toContain('id="title-health-line1"');
+    expect(h5Html).toContain('id="title-health-line2"');
+    expect(h5HudSrc).toContain('COPY_COMPLIANCE.ageBadge');
+    expect(h5HudSrc).toContain('COPY_COMPLIANCE.healthNoticeLine1');
+    expect(h5HudSrc).toContain('COPY_COMPLIANCE.healthNoticeLine2');
+
+    expect(existsSync(resolve(gameRoot, 'apps/wechat-game/game.json'))).toBe(false);
+    const publicGameJsonPath = resolve(gameRoot, 'apps/wechat-game/public/game.json');
+    expect(existsSync(publicGameJsonPath)).toBe(true);
+    const publicGameJson = JSON.parse(readFileSync(publicGameJsonPath, 'utf8')) as {
+      deviceOrientation?: string;
+    };
+    expect(publicGameJson.deviceOrientation).toBe('landscape');
+    const projectConfig = JSON.parse(
+      readFileSync(resolve(gameRoot, 'apps/wechat-game/project.config.json'), 'utf8'),
+    ) as { miniprogramRoot?: string };
+    expect(projectConfig.miniprogramRoot).toBe('../../dist/wechat/');
   });
 });
