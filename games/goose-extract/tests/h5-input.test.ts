@@ -762,4 +762,21 @@ describe('H5 InputController touch-vs-pointer joystick ownership', () => {
       }
     }
   });
+
+  it('positions H5 hotbar cash and readonly pills out of flex flow so hideout station buttons never shift', () => {
+    const gameRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
+    const css = readFileSync(resolve(gameRoot, 'apps/h5/src/style.css'), 'utf8');
+
+    const hotbarBlock = /\.hotbar\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(hotbarBlock).toContain('left: 50%');
+    expect(hotbarBlock).toContain('translateX(-50%)');
+
+    const cashBlock = /\.cash-pill\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(cashBlock).toContain('position: absolute');
+    expect(cashBlock).toMatch(/left:\s*calc\(100%\s*\+/);
+
+    const readOnlyBlock = /\.readonly-pill\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(readOnlyBlock).toContain('position: absolute');
+    expect(readOnlyBlock).toMatch(/right:\s*calc\(100%\s*\+/);
+  });
 });
