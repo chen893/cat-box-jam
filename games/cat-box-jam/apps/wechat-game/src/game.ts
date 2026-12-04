@@ -240,28 +240,7 @@ export async function bootstrapWechatGame(
       mediaAudio.playHappyMeow();
       api.vibrateShort?.({ type: 'light' });
       if (petRoomOpen && wxGuestPreviewCatId === null) {
-        const strokeRes = session.recordCatStrokeClimax(cat.id);
-        if (strokeRes.triggeredMilestone) {
-          api.showToast?.({
-            title: `${cat.name} 满心！里程碑赠鱼干 ×${strokeRes.triggeredMilestone.fishTreats}`,
-            icon: 'success',
-          });
-        } else if (strokeRes.justMaxedHeart) {
-          api.showToast?.({
-            title: `「${cat.name}」顺毛满心！已获专属印章`,
-            icon: 'success',
-          });
-        } else if (strokeRes.heartGranted) {
-          api.showToast?.({
-            title: `「${cat.name}」顺毛超舒服！亲密爱心 +1`,
-            icon: 'success',
-          });
-        } else if (strokeRes.recorded) {
-          api.showToast?.({
-            title: `顺毛好感 ${strokeRes.heartStatus.strokeCount}/${strokeRes.heartStatus.strokesRequired} · 再撸升 1 颗心`,
-            icon: 'none',
-          });
-        }
+        session.recordCatStrokeClimax(cat.id);
       }
     },
     onNuzzle: () => {
@@ -1004,11 +983,7 @@ export async function bootstrapWechatGame(
                 platform: 'wechat-game',
               },
               query
-            ).then((outcome) => {
-              if (outcome === 'failed') {
-                api.showToast?.({ title: '生成分享卡失败，请稍后再试', icon: 'none' });
-              }
-            });
+            );
           },
           onAdoptAndPlay: () => {
             wxGuestPreviewCatId = null;
@@ -1018,37 +993,14 @@ export async function bootstrapWechatGame(
             enterMainCampaignFromHub();
           },
           onFeedTreat: async (catId) => {
+            const heart = session.getCatHeartStatus(catId);
+            if (heart.maxed || session.getFishTreats() <= 0) return;
             const res = await session.feedCatWithFishTreat(catId);
             if (!petRoomOpen || catId !== selectedLoungeCatId) return;
-            const spec = getLoungeCatSpec(catId);
             if (res.consumed) {
               petRenderer.feedFishTreat();
               mediaAudio.playHappyMeow();
               api.vibrateShort?.({ type: 'light' });
-              if (res.triggeredMilestone) {
-                api.showToast?.({
-                  title: `满心里程碑！小鱼干 +${res.triggeredMilestone.fishTreats}`,
-                  icon: 'success',
-                });
-              } else if (res.justMaxedHeart) {
-                api.showToast?.({
-                  title: `「${spec.name}」满心解锁金边印章！`,
-                  icon: 'success',
-                });
-              }
-            } else if (res.reason === 'already_maxed') {
-              api.showToast?.({
-                title: GAME_COPY.petFeedMaxed,
-                icon: 'none',
-              });
-            } else {
-              api.showToast?.({
-                title:
-                  res.reason === 'storage_unavailable'
-                    ? '暂时无法保存，稍后再试'
-                    : GAME_COPY.petFeedEmpty,
-                icon: 'none',
-              });
             }
           },
           onSelectCat: (catId) => {
@@ -1058,15 +1010,6 @@ export async function bootstrapWechatGame(
             petRenderer.setCat(catId);
             loungeRenderer.setCat(catId);
             mediaAudio.playHappyMeow();
-          },
-          onTapLockedCat: (cat) => {
-            const hint =
-              cat.exclusiveSource === 'checkin_day7'
-                ? GAME_COPY.petUnlockCheckIn
-                : cat.unlockDailyClears !== undefined
-                  ? `${GAME_COPY.petUnlockMain(cat.unlockCompletedLevels)}或${GAME_COPY.petUnlockDaily(cat.unlockDailyClears)}`
-                  : GAME_COPY.petUnlockMain(cat.unlockCompletedLevels);
-            api.showToast?.({ title: `${cat.name}：${hint}`, icon: 'none' });
           },
           onChangePage: (page) => {
             petRailPage = page;

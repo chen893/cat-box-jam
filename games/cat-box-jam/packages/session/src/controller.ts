@@ -6,10 +6,8 @@ import {
   cloneGameState,
   cloneLevelDefinition,
   CONTAINER_SKINS,
-  createCleanClearConfession,
   createGameState,
   encodeChallengeToken,
-  extractMoveConfession,
   findMatchingDockIndex,
   formatLocalDateSeed,
   FREE_SWAPS_PER_LEVEL,
@@ -28,7 +26,6 @@ import {
   MAIN_LEVELS,
   openCandidateBox,
   parseChallengeToken,
-  pickBetterConfession,
   PROGRESS_MILESTONE_CHESTS,
   PROP_FISH_COST,
   resolveFirstClearFishTreats,
@@ -38,7 +35,6 @@ import {
   tapGridCell,
   TelemetryRecorder,
   type AdPlacement,
-  type CatBreedId,
   type ChallengePayload,
   type CheckInDayReward,
   type ContainerSkinId,
@@ -49,7 +45,6 @@ import {
   type LevelDefinition,
   type LoungeCatId,
   type LoungeCatSpec,
-  type MatchConfession,
   type ProgressMilestoneChest,
   type PropAccessBadge,
   type PropKind,
@@ -193,11 +188,9 @@ export interface SessionReceiptModel {
   clutchEscape: boolean;
   isDaily: boolean;
   footerBrandText: string;
-  confession?: MatchConfession | null;
   featuredCatId?: LoungeCatId;
   stampCatId?: LoungeCatId;
   stampMaxedHeart?: boolean;
-  blameNoteCleared?: boolean;
   allMainCleared?: boolean;
   winStreak?: number;
   helpsUsed?: number;
@@ -316,7 +309,6 @@ export class GameSessionController {
   private deadlockRewindUsedInRun = false;
   private activeMechanicHint: MechanicHintInfo | null = null;
   private lastVictorySnapshot: VictorySnapshot | null = null;
-  private bestConfessionInLevel: MatchConfession | null = null;
   private activeChallenge: ChallengePayload | null = null;
 
   private persistInFlight: Promise<void> = Promise.resolve();
@@ -367,7 +359,6 @@ export class GameSessionController {
     this.levelBlockedCount = savedRun.blockedCount ?? 0;
     this.usedAidInLevel = Boolean(savedRun.usedAidInLevel);
     this.activeChallenge = savedRun.challenge ? { ...savedRun.challenge } : null;
-    this.bestConfessionInLevel = savedRun.bestConfessionInLevel;
     this.activeMechanicHint = savedRun.activeMechanicHint;
     this.lastVictorySnapshot = savedRun.victory;
     if (this.state.status === 'lost' || this.state.status === 'won') {
@@ -582,7 +573,6 @@ export class GameSessionController {
       usedAidInLevel: this.usedAidInLevel,
       undoStack: this.undoStack.slice(),
       activeMechanicHint: this.activeMechanicHint,
-      bestConfessionInLevel: this.bestConfessionInLevel,
       victory: this.lastVictorySnapshot,
       challenge: this.activeChallenge ? { ...this.activeChallenge } : null,
     };
@@ -921,7 +911,6 @@ export class GameSessionController {
   private resetLevelMetrics(): void {
     this.levelBlockedCount = 0;
     this.usedAidInLevel = false;
-    this.bestConfessionInLevel = null;
   }
 
   private resolveInitialMechanicHint(level: LevelDefinition): MechanicHintInfo | null {
@@ -1282,9 +1271,6 @@ export class GameSessionController {
       manualGuideRemainingSteps: this.manualGuideRemainingSteps,
       levelBlockedCount: this.levelBlockedCount,
       activeMechanicHint: this.activeMechanicHint,
-      bestConfessionInLevel: this.bestConfessionInLevel
-        ? { ...this.bestConfessionInLevel }
-        : null,
     };
   }
 
@@ -1375,7 +1361,6 @@ export class GameSessionController {
     this.manualGuideRemainingSteps = 0;
     this.manualGuideStateVersion = -1;
     this.levelBlockedCount = snap.levelBlockedCount;
-    this.bestConfessionInLevel = snap.bestConfessionInLevel;
     this.activeMechanicHint = snap.activeMechanicHint;
     return this.applyTransition(
       prevState,
@@ -1411,7 +1396,6 @@ export class GameSessionController {
     this.manualGuideRemainingSteps = 0;
     this.manualGuideStateVersion = -1;
     this.levelBlockedCount = snap.levelBlockedCount;
-    this.bestConfessionInLevel = snap.bestConfessionInLevel;
     this.activeMechanicHint = snap.activeMechanicHint;
     return this.applyTransition(
       prevState,
@@ -1473,14 +1457,6 @@ export class GameSessionController {
 
     this.telemetry.recordMoveCount(this.state.moveCount);
 
-    const stepConfession = extractMoveConfession(events);
-    if (stepConfession) {
-      this.bestConfessionInLevel = pickBetterConfession(
-        this.bestConfessionInLevel,
-        stepConfession
-      );
-    }
-
     const hasBoxSealed = events.some((ev) => ev.type === 'box_sealed');
     const enteredPlops: EnteredPlopItem[] = [];
     let vibratePattern: number[] | null = null;
@@ -1525,7 +1501,6 @@ export class GameSessionController {
         }
         case 'game_lost': {
           deadEndTriggered = true;
-          this.save.pendingBlameLevelId = this.currentLevel.id;
           this.telemetry.recordDeadEnd(this.state.moveHistory);
           this.pendingTerminalModal = { sessionId: this.sessionId, kind: 'lost' };
           break;
@@ -1555,25 +1530,6 @@ export class GameSessionController {
       victorySnapshot,
       deadEndTriggered,
     };
-  }
-
-  private resolveDominantBreedInLevel(): CatBreedId {
-    const counts: Partial<Record<CatBreedId, number>> = {};
-    for (let i = 0; i < this.currentLevel.boxes.length; i++) {
-      const b = this.currentLevel.boxes[i]!;
-      counts[b.color] = (counts[b.color] ?? 0) + b.capacity;
-    }
-    let best: CatBreedId = 'orange';
-    let bestCount = -1;
-    const breeds: CatBreedId[] = ['orange', 'calico', 'siamese', 'cow', 'void'];
-    for (let i = 0; i < breeds.length; i++) {
-      const c = counts[breeds[i]!] ?? 0;
-      if (c > bestCount) {
-        best = breeds[i]!;
-        bestCount = c;
-      }
-    }
-    return best;
   }
 
   private buildVictorySnapshot(): VictorySnapshot {
@@ -1689,20 +1645,10 @@ export class GameSessionController {
       this.save.notifiedUnlockedCats = notifiedCats;
     }
 
-    const blameNoteCleared =
-      this.save.pendingBlameLevelId === this.currentLevel.id;
-    if (blameNoteCleared) {
-      this.save.pendingBlameLevelId = null;
-    }
-
-    let finalConfession = this.bestConfessionInLevel;
     const isCleanClear =
       !hadDeadlockRescue &&
       !this.usedAidInLevel &&
       helpsUsed === 0;
-    if (isCleanClear && !finalConfession) {
-      finalConfession = createCleanClearConfession(this.resolveDominantBreedInLevel());
-    }
 
     const ratingTitle: VictoryRatingTitle =
       !hadDeadlockRescue && helpsUsed === 0
@@ -1723,11 +1669,9 @@ export class GameSessionController {
       clutchEscape: isCleanClear && this.levelBlockedCount > 0,
       isDaily: this.isDailyMode,
       footerBrandText: this.policy.receiptFooterBrandText,
-      confession: finalConfession,
       featuredCatId: this.getFeaturedCatId(),
       stampCatId,
       stampMaxedHeart,
-      blameNoteCleared,
       allMainCleared: newCompletedCount >= MAIN_LEVELS.length,
       winStreak: this.save.winStreak,
       helpsUsed,

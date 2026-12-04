@@ -464,11 +464,9 @@ export function renderWxVictoryModal(
     nextBtn.y + nextBtn.h * 0.5 + 0.6
   );
 
-  // 高光局判定：告白彩蛋 / 极限卡点 / 今日残局 / 难点关 / 全主线大满贯
   const isHighlightRun = Boolean(
     snapshot &&
-      (snapshot.receipt.confession ||
-        snapshot.receipt.clutchEscape ||
+      (snapshot.receipt.clutchEscape ||
         snapshot.receipt.isDaily ||
         snapshot.receipt.level.tier === 'crux' ||
         snapshot.receipt.allMainCleared)

@@ -86,9 +86,7 @@ interface AppBridge {
   };
   selectLoungeCat(catId: string): void;
   getLastReceiptModel(): {
-    confession?: { kind: string; headline: string; catReply: string } | null;
     featuredCatId?: string;
-    blameNoteCleared?: boolean;
   } | null;
 }
 

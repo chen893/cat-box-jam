@@ -76,7 +76,6 @@ class CatBoxJamH5App {
 
   private deadEndPopupTimerId: number | null = null;
   private victoryPopupTimerId: number | null = null;
-  private petToastTimerId: number | null = null;
   private hubToastTimerId: number | null = null;
   private armedAction: { kind: 'restart'; timerId: number } | null = null;
   private armedSwitchTarget: { key: string; untilMs: number } | null = null;
@@ -192,23 +191,8 @@ class CatBoxJamH5App {
           this.mediaAudio.playHappyMeow(cat.id);
           this.safeVibrate(14);
           if (this.petRoomOpen && this.guestPreviewCatId === null) {
-            const strokeRes = this.session.recordCatStrokeClimax(cat.id);
+            this.session.recordCatStrokeClimax(cat.id);
             this.syncPetRoomUi();
-            if (strokeRes.triggeredMilestone) {
-              this.showPetRoomToast(
-                `${cat.name} 满心！里程碑赠鱼干 ×${strokeRes.triggeredMilestone.fishTreats}`,
-                2600
-              );
-            } else if (strokeRes.justMaxedHeart) {
-              this.showPetRoomToast(`「${cat.name}」顺毛满心！已获专属印章`, 2400);
-            } else if (strokeRes.heartGranted) {
-              this.showPetRoomToast(`「${cat.name}」顺毛超舒服！亲密爱心 +1`, 2400);
-            } else if (strokeRes.recorded) {
-              this.showPetRoomToast(
-                `顺毛好感 ${strokeRes.heartStatus.strokeCount}/${strokeRes.heartStatus.strokesRequired} · 再撸升 1 颗心`,
-                1900
-              );
-            }
           }
         },
         onNuzzle: (cat) => {
@@ -1008,23 +992,6 @@ class CatBoxJamH5App {
     }
   }
 
-  private showPetRoomToast(text: string, durationMs = 2600): void {
-    const el = document.getElementById('pet-room-toast');
-    if (!el) return;
-    if (this.petToastTimerId !== null) {
-      window.clearTimeout(this.petToastTimerId);
-      this.petToastTimerId = null;
-    }
-    el.textContent = text;
-    el.hidden = false;
-    this.petToastTimerId = window.setTimeout(() => {
-      this.petToastTimerId = null;
-      if (el.textContent === text) {
-        el.hidden = true;
-      }
-    }, durationMs);
-  }
-
   private syncPetRoomUi(): void {
     const isGuestPreview = this.guestPreviewCatId !== null;
     const displayCatId = this.guestPreviewCatId ?? this.selectedLoungeCatId;
@@ -1044,27 +1011,17 @@ class CatBoxJamH5App {
           iconsHtml += i < heart.current ? SVG_ICONS.heartFilled : SVG_ICONS.heartEmpty;
         }
         const stampHtml = heart.maxed ? SVG_ICONS.stampSeal : SVG_ICONS.stampSealLocked;
-        heartRowEl.innerHTML = `<span class="pet-heart-icons">${iconsHtml}</span><span class="pet-heart-stamp${heart.maxed ? ' maxed' : ''}" title="${heart.maxed ? '已获印章' : '满心解锁印章'}">${stampHtml}</span>`;
+        heartRowEl.innerHTML = `<span class="pet-heart-icons">${iconsHtml}</span><span class="pet-heart-stamp${heart.maxed ? ' maxed' : ''}">${stampHtml}</span>`;
       }
     }
 
     const treats = this.session.getFishTreats();
     const heart = isGuestPreview ? null : this.session.getCatHeartStatus(displayCatId);
-    const captionEl = document.getElementById('pet-affection-caption');
-    if (captionEl) {
-      if (isGuestPreview) {
-        captionEl.textContent = '闯关领养后可顺毛攒心与喂小鱼干';
-      } else if (heart?.maxed) {
-        captionEl.textContent = '已满心 · 可盖专属印章与保存拍立得';
-      } else if (heart && !heart.strokeBondEarned) {
-        captionEl.textContent = `顺毛攒心 ${heart.strokeCount}/${heart.strokesRequired} · 喂小鱼干升满心解锁印章`;
-      } else {
-        captionEl.textContent = '顺毛逗猫解压 · 喂小鱼干升满心解锁印章';
-      }
-    }
+    const treatUnavailable = Boolean(heart?.maxed) || treats <= 0;
     this.btnPetTreat.hidden = isGuestPreview;
     this.btnPetAdoptPlay.hidden = !isGuestPreview;
-    this.btnPetTreat.classList.toggle('empty', Boolean(heart?.maxed) || treats <= 0);
+    this.btnPetTreat.disabled = treatUnavailable;
+    this.btnPetTreat.classList.toggle('empty', treatUnavailable);
     const treatLabel = document.getElementById('pet-treat-label');
     if (treatLabel) {
       treatLabel.textContent = heart?.maxed ? '满心' : `×${treats}`;
@@ -1080,11 +1037,17 @@ class CatBoxJamH5App {
     for (const cat of LOUNGE_CATS) {
       const unlocked = isLoungeCatUnlocked(cat.id, completedCount, dailyCount, bonusCats);
       const isActive = cat.id === displayCatId;
+      const railLabel = unlocked
+        ? cat.name
+        : cat.exclusiveSource === 'checkin_day7'
+          ? '签7天'
+          : `Lv.${cat.unlockCompletedLevels}`;
 
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `pet-rail-item${isActive ? ' active' : ''}${unlocked ? '' : ' locked'}`;
       btn.dataset.loungeCatId = cat.id;
+      btn.disabled = !unlocked;
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', String(isActive));
 
@@ -1093,27 +1056,19 @@ class CatBoxJamH5App {
           <img class="pet-rail-avatar" src="${this.getCatAvatarDataUrl(cat.id)}" alt="${cat.name}" width="50" height="50" />
           ${unlocked ? '' : `<span class="pet-rail-lock-icon">${SVG_ICONS.lockGoldBig}</span>`}
         </span>
-        <span class="pet-rail-label">${unlocked ? cat.name : '未解锁'}</span>
+        <span class="pet-rail-label">${railLabel}</span>
       `;
 
-      btn.addEventListener('click', () => {
-        this.unlockAllAudio();
-        this.sound.playUiTick();
-        if (unlocked) {
+      if (unlocked) {
+        btn.addEventListener('click', () => {
+          this.unlockAllAudio();
+          this.sound.playUiTick();
           this.selectLoungeCat(cat.id);
           if (!this.mediaAudio.playPetTrill(cat.id)) {
             this.mediaAudio.playHappyMeow(cat.id);
           }
-        } else {
-          const hint =
-            cat.exclusiveSource === 'checkin_day7'
-              ? `${cat.name}：${GAME_COPY.petUnlockCheckIn}`
-              : cat.unlockDailyClears !== undefined
-                ? `${cat.name}：${GAME_COPY.petUnlockMain(cat.unlockCompletedLevels)}或${GAME_COPY.petUnlockDaily(cat.unlockDailyClears)}`
-                : `${cat.name}：${GAME_COPY.petUnlockMain(cat.unlockCompletedLevels)}`;
-          this.showPetRoomToast(hint, 2200);
-        }
-      });
+        });
+      }
 
       railEl.appendChild(btn);
     }
@@ -1471,15 +1426,6 @@ class CatBoxJamH5App {
         return;
       }
       if (!feedRes.consumed) {
-        this.sound.playUiTick();
-        this.showPetRoomToast(
-          feedRes.reason === 'already_maxed'
-            ? GAME_COPY.petFeedMaxed
-            : feedRes.reason === 'storage_unavailable'
-              ? '暂时无法保存，稍后再试'
-              : GAME_COPY.petFeedEmpty,
-          2200
-        );
         this.syncPetRoomUi();
         return;
       }
@@ -1488,15 +1434,6 @@ class CatBoxJamH5App {
         this.mediaAudio.playHappyMeow(this.selectedLoungeCatId);
       }
       this.safeVibrate(14);
-      const spec = getLoungeCatSpec(this.selectedLoungeCatId);
-      if (feedRes.triggeredMilestone) {
-        this.showPetRoomToast(
-          `${spec.name} 满心！里程碑赠鱼干 ×${feedRes.triggeredMilestone.fishTreats}`,
-          2600
-        );
-      } else if (feedRes.justMaxedHeart) {
-        this.showPetRoomToast(`「${spec.name}」满心！已获专属印章`, 2400);
-      }
       this.syncPetRoomUi();
     });
 
@@ -2229,8 +2166,7 @@ class CatBoxJamH5App {
 
     // 4. 后台预渲染 3:4 高清面单并在高光局点亮「晒面单」角标
     const isHighlightRun = Boolean(
-      snapshot.receipt.confession ||
-        snapshot.receipt.clutchEscape ||
+      snapshot.receipt.clutchEscape ||
         snapshot.receipt.isDaily ||
         snapshot.receipt.level.tier === 'crux' ||
         snapshot.receipt.allMainCleared
@@ -2412,9 +2348,6 @@ class CatBoxJamH5App {
       }${isCrux ? ' tier-crux' : ''}${isUnlocked ? '' : ' locked'}`;
       btn.dataset.levelNum = String(lv.levelNumber);
       btn.disabled = !isUnlocked;
-      btn.title = isUnlocked
-        ? lv.title
-        : `通关第 ${lv.levelNumber - 1} 关后解锁`;
       btn.innerHTML = `
         ${isCrux && isUnlocked ? `<span class="level-tier-tag">${GAME_COPY.levelCruxBadge}</span>` : ''}
         <span>${lv.levelNumber}</span>

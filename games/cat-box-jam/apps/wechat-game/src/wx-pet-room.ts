@@ -2,7 +2,6 @@ import {
   getLoungeCatSpec,
   LOUNGE_CATS,
   type LoungeCatId,
-  type LoungeCatSpec,
 } from '@cat-box-jam/core';
 import { drawLoungeCatAvatar, roundRectPath } from '@cat-box-jam/render';
 import { GAME_COPY, type GameSessionController } from '@cat-box-jam/session';
@@ -37,7 +36,6 @@ export interface WxPetRoomRenderParams {
   onAdoptAndPlay: () => void;
   onFeedTreat: (catId: LoungeCatId) => void;
   onSelectCat: (catId: LoungeCatId) => void;
-  onTapLockedCat: (cat: LoungeCatSpec) => void;
   onChangePage: (page: number) => void;
 }
 
@@ -59,7 +57,6 @@ export function renderWxPetRoom(
     onAdoptAndPlay,
     onFeedTreat,
     onSelectCat,
-    onTapLockedCat,
     onChangePage,
   } = params;
 
@@ -150,32 +147,6 @@ export function renderWxPetRoom(
 
     drawIconStampSeal(ctx, sepX + 15, heartY, 19, heartStatus.maxed);
   }
-
-  const affectionCaption = isGuestPreview
-    ? '闯关领养后可顺毛攒心与喂小鱼干'
-    : heartStatus.maxed
-      ? '已满心 · 可盖专属印章与保存拍立得'
-      : !heartStatus.strokeBondEarned
-        ? `顺毛攒心 ${heartStatus.strokeCount}/${heartStatus.strokesRequired} · 喂小鱼干升满心解锁印章`
-        : '顺毛逗猫解压 · 喂小鱼干升满心解锁印章';
-  const captionY = isGuestPreview ? topCy + 30 : topCy + 62;
-  ctx.font = wxFont(800, 10.5);
-  const capW = Math.min(
-    w - 28,
-    Math.ceil(ctx.measureText(affectionCaption).width) + 20
-  );
-  const capH = 20;
-  const capX = (w - capW) * 0.5;
-  ctx.fillStyle = 'rgba(255, 250, 240, 0.78)';
-  ctx.strokeStyle = 'rgba(74, 46, 27, 0.2)';
-  ctx.lineWidth = 1.2;
-  roundRectPath(ctx, capX, captionY - capH * 0.5, capW, capH, 10);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#5A3921';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(affectionCaption, w * 0.5, captionY + 0.5);
   ctx.restore();
 
   // 3. 底部纤细磨砂猫栏 + 栏上方浮动拍立得与大金小鱼干圆钮
@@ -218,22 +189,25 @@ export function renderWxPetRoom(
     ctx.fillText(GAME_COPY.petGoPlayUnlock, adoptX + adoptW * 0.5, adoptY + adoptH * 0.5 + 0.5);
   } else {
     const fishTreats = session.getFishTreats();
+    const canFeed = !heartStatus.maxed && fishTreats > 0;
     const treatR = 30;
     const treatCx = railX + railW - treatR - 2;
     const treatCy = railY - treatR - 10;
-    buttons.push({
-      x: treatCx - treatR,
-      y: treatCy - treatR,
-      w: treatR * 2,
-      h: treatR * 2,
-      action: () => onFeedTreat(selectedLoungeCatId),
-    });
+    if (canFeed) {
+      buttons.push({
+        x: treatCx - treatR,
+        y: treatCy - treatR,
+        w: treatR * 2,
+        h: treatR * 2,
+        action: () => onFeedTreat(selectedLoungeCatId),
+      });
+    }
     drawCircleSurface(
       ctx,
       treatCx,
       treatCy,
       treatR,
-      !heartStatus.maxed && fishTreats > 0 ? 'gold' : 'cream'
+      canFeed ? 'gold' : 'cream'
     );
     ctx.save();
     if (heartStatus.maxed) ctx.globalAlpha = 0.55;
@@ -310,19 +284,15 @@ export function renderWxPetRoom(
     const cx = startX + i * (avatarR * 2 + gap);
     const unlocked = session.isLoungeCatUnlockedNow(cat.id);
     const isAct = cat.id === currentCatId;
-    buttons.push({
-      x: cx - avatarR - 4,
-      y: rowY - avatarR - 4,
-      w: avatarR * 2 + 8,
-      h: avatarR * 2 + 24,
-      action: () => {
-        if (unlocked) {
-          onSelectCat(cat.id);
-        } else {
-          onTapLockedCat(cat);
-        }
-      },
-    });
+    if (unlocked) {
+      buttons.push({
+        x: cx - avatarR - 4,
+        y: rowY - avatarR - 4,
+        w: avatarR * 2 + 8,
+        h: avatarR * 2 + 24,
+        action: () => onSelectCat(cat.id),
+      });
+    }
 
     if (isAct) {
       ctx.strokeStyle = '#EA731D';
@@ -346,10 +316,15 @@ export function renderWxPetRoom(
       drawIconLockGold(ctx, cx + avatarR - 5, rowY - avatarR + 5, 14, WX_INK);
     }
 
+    const railLabel = unlocked
+      ? cat.name
+      : cat.exclusiveSource === 'checkin_day7'
+        ? '签7天'
+        : `Lv.${cat.unlockCompletedLevels}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = !unlocked ? '#9B8773' : isAct ? '#C65100' : WX_INK;
     ctx.font = wxFont(900, 10.5);
-    ctx.fillText(cat.name, cx, rowY + avatarR + 14);
+    ctx.fillText(railLabel, cx, rowY + avatarR + 14);
   }
 }

@@ -2460,7 +2460,9 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
       onTouchStartCb!({ touches: [{ clientX: petRoomCx, clientY: homeLayout.navY + 24 }] });
       flushFrame(16);
-      expect(drawnTexts).toContain('顺毛攒心 0/3 · 喂小鱼干升满心解锁印章');
+      expect(drawnTexts).toContain('大橘');
+      expect(drawnTexts).toContain('Lv.1');
+      expect(drawnTexts.some((t) => t.includes('顺毛攒心'))).toBe(false);
 
       const probePet = new PetCatRenderer(makeStubCanvas(), {
         getLogicalSize: () => ({ width: metrics.windowWidth, height: metrics.windowHeight }),
@@ -2493,16 +2495,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       };
 
       performClimaxStroke();
-      expect(toasts).toContain('顺毛好感 1/3 · 再撸升 1 颗心');
-      expect(drawnTexts).toContain('顺毛攒心 1/3 · 喂小鱼干升满心解锁印章');
-
       performClimaxStroke();
-      expect(toasts).toContain('顺毛好感 2/3 · 再撸升 1 颗心');
-      expect(drawnTexts).toContain('顺毛攒心 2/3 · 喂小鱼干升满心解锁印章');
-
       performClimaxStroke();
-      expect(toasts).toContain('「大橘」顺毛超舒服！亲密爱心 +1');
-      expect(drawnTexts).toContain('顺毛逗猫解压 · 喂小鱼干升满心解锁印章');
+      expect(toasts).toEqual([]);
+      expect(drawnTexts.some((t) => t.includes('顺毛'))).toBe(false);
 
       await new Promise((r) => setTimeout(r, 0));
       const checkSession = new GameSessionController({
@@ -2539,7 +2535,8 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       });
       const guestHandle = await bootstrapWechatGame(guestWx);
       flushFrame(16);
-      expect(drawnTexts).toContain('闯关领养后可顺毛攒心与喂小鱼干');
+      expect(drawnTexts).toContain('暹罗');
+      expect(drawnTexts.some((t) => t.includes('闯关领养后'))).toBe(false);
       performClimaxStroke();
       await new Promise((r) => setTimeout(r, 0));
       const guestCheck = new GameSessionController({

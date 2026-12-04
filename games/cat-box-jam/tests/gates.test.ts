@@ -298,4 +298,31 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
       fs.rmSync(tmpDistRoot, { recursive: true, force: true });
     }
   });
+
+  it('原生 Tooltip 与纯净撸猫房门禁：H5 零 title 悬浮框，双端撸猫房零说明条与零 Toast', () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const h5Html = fs.readFileSync(path.join(repoRoot, 'apps/h5/index.html'), 'utf8');
+    expect(/\btitle\s*=/.test(h5Html)).toBe(false);
+    expect(h5Html.includes('pet-affection-caption')).toBe(false);
+    expect(h5Html.includes('pet-room-toast')).toBe(false);
+
+    const h5SrcDir = path.join(repoRoot, 'apps/h5/src');
+    for (const entry of fs.readdirSync(h5SrcDir)) {
+      if (!entry.endsWith('.ts') && !entry.endsWith('.css')) continue;
+      const text = fs.readFileSync(path.join(h5SrcDir, entry), 'utf8');
+      expect(/\btitle\s*=/.test(text), `apps/h5/src/${entry} must not contain title=`).toBe(false);
+      expect(/\.title\s*=/.test(text), `apps/h5/src/${entry} must not assign .title`).toBe(false);
+      expect(text.includes('pet-affection-caption')).toBe(false);
+      expect(text.includes('pet-room-toast')).toBe(false);
+    }
+
+    const wxSrcDir = path.join(repoRoot, 'apps/wechat-game/src');
+    for (const entry of fs.readdirSync(wxSrcDir)) {
+      if (!entry.endsWith('.ts')) continue;
+      const text = fs.readFileSync(path.join(wxSrcDir, entry), 'utf8');
+      expect(text.includes('pet-affection-caption')).toBe(false);
+      expect(text.includes('pet-room-toast')).toBe(false);
+      expect(text.includes('affectionCaption')).toBe(false);
+    }
+  });
 });
