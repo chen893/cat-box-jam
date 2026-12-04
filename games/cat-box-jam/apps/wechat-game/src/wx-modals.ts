@@ -589,6 +589,7 @@ export interface WxDeadEndModalParams {
   hasRewardedAdUnit: boolean;
   adBusy: boolean;
   retryArmed: boolean;
+  slotFlash?: { kind: 'rewind' | 'revive'; text: string } | null;
   onRewindBox: () => void;
   onSelectRevive: (placement: AdPlacement, isFreeOnce: boolean) => void;
   onShareHelp: () => void;
@@ -607,6 +608,7 @@ export function renderWxDeadEndModal(
     hasRewardedAdUnit,
     adBusy,
     retryArmed,
+    slotFlash,
     onRewindBox,
     onSelectRevive,
     onShareHelp,
@@ -641,7 +643,7 @@ export function renderWxDeadEndModal(
     const badgeLabel =
       swapBadge.kind === 'free_level' && swapBadge.count > 0 ? '免费' : swapBadge.text;
     actionSlots.push({
-      title: GAME_COPY.deadEndRewindBox,
+      title: slotFlash?.kind === 'rewind' ? slotFlash.text : GAME_COPY.deadEndRewindBox,
       badgeText: badgeLabel,
       badgeTone: isFreeSwap
         ? 'free'
@@ -661,7 +663,7 @@ export function renderWxDeadEndModal(
     );
     const placement: AdPlacement = 'revive_expand_dock';
     actionSlots.push({
-      title: vm.title,
+      title: slotFlash?.kind === 'revive' ? slotFlash.text : vm.title,
       badgeText: vm.badgeText,
       badgeTone: vm.isFree ? 'free' : 'paid',
       isLockedByAd: adBusy && !vm.isFree && hasRewardedAdUnit,

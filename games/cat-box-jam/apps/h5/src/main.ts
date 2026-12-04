@@ -1473,7 +1473,7 @@ class CatBoxJamH5App {
         !this.confirmSwitchLevelWithStreak('hub:daily', () => {
           this.flashButtonLabel(
             document.getElementById('hub-daily-label'),
-            '再点断连胜',
+            '断连胜?',
             2800,
             'streak-armed'
           );
@@ -1874,7 +1874,7 @@ class CatBoxJamH5App {
               const labelEl = rewindBtn.querySelector('.revive-option-left span:last-child') as HTMLElement | null;
               this.flashButtonLabel(
                 labelEl,
-                res.reason === 'no_treats' ? GAME_COPY.toastFishInsufficient : GAME_COPY.deadEndRewindBox,
+                res.reason === 'no_treats' ? GAME_COPY.toastFishInsufficient : GAME_COPY.deadEndReviveFailed,
                 1600
               );
             }

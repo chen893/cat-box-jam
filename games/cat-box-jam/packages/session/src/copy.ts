@@ -34,7 +34,6 @@ export const GAME_COPY = {
   toastActionUnavailable: '现在用不了这个道具',
   toastRestartConfirm: '再点一次重来本关',
   toastRestartStreakWarn: (streak: number) => `再点重来会断 ${streak} 连胜`,
-  toastSwitchLevelStreakWarn: (streak: number) => `切关会断 ${streak} 连胜，再点确认`,
 
   // 堵车与救场弹窗
   deadEndRewindBox: '退回选箱前',

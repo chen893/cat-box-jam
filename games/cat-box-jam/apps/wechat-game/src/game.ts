@@ -369,6 +369,7 @@ export async function bootstrapWechatGame(
     switchLevelArmedKey = '';
     switchLevelArmedUntilMs = 0;
     deadEndRetryArmed = false;
+    deadEndSlotFlash = null;
     cachedReceiptSessionId = -1;
     cachedReceiptModel = null;
     receiptPreviewOpen = false;
@@ -379,7 +380,7 @@ export async function bootstrapWechatGame(
     renderer.setContainerSkin(session.getSelectedContainer());
     const ch = session.getActiveChallenge();
     renderer.setChallengeBanner(
-      ch ? '好友同关挑战 · 试试几步通关' : null
+      ch ? GAME_COPY.challengeBannerTitle : null
     );
     renderer.setMechanicHintBanner(session.getActiveMechanicHint());
     renderer.setState(session.getState(), { resetFx: true });
@@ -612,9 +613,28 @@ export async function bootstrapWechatGame(
     }
   };
 
+  let deadEndSlotFlash: {
+    kind: 'rewind' | 'revive';
+    text: string;
+    untilMs: number;
+  } | null = null;
+
+  const showDeadEndOrStageFeedback = (
+    text: string,
+    slotKind: 'rewind' | 'revive' = 'revive'
+  ): void => {
+    if (session.getState().status === 'lost') {
+      deadEndSlotFlash = { kind: slotKind, text, untilMs: Date.now() + 1600 };
+      return;
+    }
+    renderer.triggerTransientPill(text);
+  };
+
   const executeWxPureIaaPlacement = async (placement: AdPlacement): Promise<void> => {
+    const slotKind: 'rewind' | 'revive' =
+      placement === 'rewind_box' ? 'rewind' : 'revive';
     if (!session.canExecutePlacement(placement) || !rewardedAdUnitId) {
-      renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
+      showDeadEndOrStageFeedback(GAME_COPY.toastActionUnavailable, slotKind);
       return;
     }
 
@@ -633,7 +653,10 @@ export async function bootstrapWechatGame(
           return;
         }
         if (!adRes.ended) {
-          renderer.triggerTransientPill(adRes.error ? '视频加载失败' : '未看完视频');
+          showDeadEndOrStageFeedback(
+            adRes.error ? '视频加载失败' : '未看完视频',
+            slotKind
+          );
           return;
         }
         const r = await session.commitDirectPlacement(placement, Date.now());
@@ -642,7 +665,7 @@ export async function bootstrapWechatGame(
         } else if (r.applied) {
           renderer.setTutorialTarget(session.computeTutorialGuide());
         } else {
-          renderer.triggerTransientPill(GAME_COPY.deadEndReviveFailed);
+          showDeadEndOrStageFeedback(GAME_COPY.deadEndReviveFailed, slotKind);
         }
       },
       () => {
@@ -758,7 +781,7 @@ export async function bootstrapWechatGame(
         res.reason === 'no_treats'
           ? GAME_COPY.toastFishInsufficient
           : GAME_COPY.toastActionUnavailable;
-      renderer.triggerTransientPill(msg);
+      showDeadEndOrStageFeedback(msg, kind === 'swap' ? 'rewind' : 'revive');
     });
   };
 
@@ -1220,6 +1243,10 @@ export async function bootstrapWechatGame(
             hasRewardedAdUnit: Boolean(rewardedAdUnitId),
             adBusy: rewardedVideo.isInFlight(),
             retryArmed: deadEndRetryArmed,
+            slotFlash:
+              deadEndSlotFlash && now < deadEndSlotFlash.untilMs
+                ? { kind: deadEndSlotFlash.kind, text: deadEndSlotFlash.text }
+                : null,
             onRewindBox: () => {
               executeWxPropAction('swap');
             },
@@ -1229,7 +1256,7 @@ export async function bootstrapWechatGame(
                 if (r.applied && r.transition) {
                   handleTransition(r.transition);
                 } else {
-                  renderer.triggerTransientPill(GAME_COPY.deadEndReviveFailed);
+                  showDeadEndOrStageFeedback(GAME_COPY.deadEndReviveFailed, 'revive');
                 }
                 return;
               }
@@ -1241,10 +1268,11 @@ export async function bootstrapWechatGame(
               if (res.applied && res.transition) {
                 handleTransition(res.transition);
               } else {
-                renderer.triggerTransientPill(
+                showDeadEndOrStageFeedback(
                   res.reason === 'no_treats'
                     ? GAME_COPY.toastFishInsufficient
-                    : GAME_COPY.deadEndReviveFailed
+                    : GAME_COPY.deadEndReviveFailed,
+                  'revive'
                 );
               }
             },
