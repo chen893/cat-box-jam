@@ -529,35 +529,6 @@ export function drawIconUndo(
   });
 }
 
-export function drawIconRewindBox(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  size = 19,
-  color = WX_INK
-): void {
-  withIcon24(ctx, cx, cy, size, color, () => {
-    ctx.fillStyle = '#FFD6A5';
-    roundRectPath(ctx, 4.2, 11.4, 15.6, 9.2, 2.6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(4.2, 14.6);
-    ctx.lineTo(19.8, 14.6);
-    ctx.stroke();
-    ctx.strokeStyle = '#D9531E';
-    ctx.lineWidth = 2.3;
-    ctx.beginPath();
-    ctx.moveTo(9.2, 3.8);
-    ctx.lineTo(6.0, 6.8);
-    ctx.lineTo(9.2, 9.8);
-    ctx.moveTo(6.6, 6.8);
-    ctx.lineTo(14.6, 6.8);
-    ctx.quadraticCurveTo(18.2, 6.8, 18.2, 10.0);
-    ctx.stroke();
-  });
-}
-
 export function drawIconHint(
   ctx: CanvasRenderingContext2D,
   cx: number,

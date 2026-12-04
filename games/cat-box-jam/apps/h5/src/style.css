@@ -413,15 +413,12 @@ img {
   cursor: pointer;
 }
 
-/* =========================================================================
-   局内底部 3 键立体彩色游戏道具槽
-   ========================================================================= */
 .prop-dock {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 4px 6px 4px;
+  gap: 14px;
+  padding: 4px 12px 4px;
   flex-shrink: 0;
 }
 
@@ -433,12 +430,14 @@ img {
   gap: 6px;
   block-size: 42px;
   min-block-size: 42px;
-  min-inline-size: 94px;
-  padding: 0 13px;
+  inline-size: clamp(114px, 34vw, 134px);
+  min-inline-size: 112px;
+  max-inline-size: 136px;
+  padding: 0 14px;
   border-radius: 16px;
   border: 2px solid var(--border-cocoa);
   color: var(--ink-deep);
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 900;
   cursor: pointer;
   transition:
@@ -452,13 +451,6 @@ img {
   box-shadow:
     inset 0 2px 0 rgba(255, 255, 255, 0.9),
     0 3.5px 0 #70a3c9;
-}
-
-.prop-pill-btn.prop-rewind-box {
-  background: linear-gradient(180deg, #fff5eb 0%, #ffe0c2 100%);
-  box-shadow:
-    inset 0 2px 0 rgba(255, 255, 255, 0.9),
-    0 3.5px 0 #c78b56;
 }
 
 .prop-pill-btn.prop-hint {
@@ -586,13 +578,15 @@ img {
   }
 
   .prop-dock {
-    gap: 7px;
+    gap: 12px;
+    padding-inline: 10px;
   }
 
   .prop-pill-btn {
-    min-inline-size: 82px;
-    padding: 0 9px;
-    font-size: 0.76rem;
+    inline-size: clamp(108px, 38vw, 122px);
+    min-inline-size: 108px;
+    padding: 0 12px;
+    font-size: 0.78rem;
     block-size: 38px;
     min-block-size: 38px;
   }

@@ -20,7 +20,7 @@ import {
   WX_WRITE_LOCK_BADGE_TEXT,
 } from '../apps/wechat-game/src/wx-home-hub.ts';
 import { renderWxTopHud } from '../apps/wechat-game/src/wx-hud.ts';
-import { renderWxVictoryModal } from '../apps/wechat-game/src/wx-modals.ts';
+import { renderWxDeadEndModal, renderWxVictoryModal } from '../apps/wechat-game/src/wx-modals.ts';
 import {
   buildWechatSharePayload,
   CompositeFrameLoop,
@@ -32,7 +32,6 @@ import {
   formatWechatReviveChoice,
   InboundQueryTracker,
   parseWechatInboundQuery,
-  resolveWechatExecutableReviveChoices,
   TERMINAL_ANIM_SETTLE_PAD_MS,
   TerminalOverlayDelayController,
   VICTORY_MODAL_DELAY_MS,
@@ -144,12 +143,13 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     expect(vm0.title).toContain('第 3 打包台');
     expect(vm0.badgeText).toBe('看视频');
 
-    // 未配置广告位且无每日限免额度时隐藏看视频项，有每日限免额度时降级为「免费 N」
     expect(filterWechatReviveChoices(choices, false, 0)).toHaveLength(0);
-    const fallback = filterWechatReviveChoices(choices, false, 3);
+    const fallback = filterWechatReviveChoices(choices, false, 2);
     expect(fallback).toHaveLength(1);
-    expect(formatWechatReviveChoice(fallback[0]!, false, 3).badgeText).toBe('免费 3');
-    expect(formatWechatReviveChoice(fallback[0]!, false, 3).usesDailyQuotaFallback).toBe(true);
+    const fishFallbackVm = formatWechatReviveChoice(fallback[0]!, false, 2);
+    expect(fishFallbackVm.badgeText).toBe('1鱼干');
+    expect(fishFallbackVm.usesFish).toBe(true);
+    expect(fishFallbackVm.isFree).toBe(false);
 
     const freeChoices = [makeChoice(true)];
     const freeOnly = filterWechatReviveChoices(freeChoices, false, 0);
@@ -942,8 +942,20 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       minCellPx: number
     ) => {
       const dock = computeWechatPropDockLayout(windowWidth, windowHeight, bottomSafePx);
-      expect(dock.undoBtn.x + dock.undoBtn.w).toBeLessThan(dock.rewindBoxBtn.x);
-      expect(dock.rewindBoxBtn.x + dock.rewindBoxBtn.w).toBeLessThan(dock.hintBtn.x);
+      expect(Object.keys(dock).sort()).toEqual([
+        'dockH',
+        'dockY',
+        'hintBtn',
+        'reservedBottomPx',
+        'undoBtn',
+      ]);
+      expect(dock.undoBtn.x).toBeGreaterThanOrEqual(16);
+      expect(dock.undoBtn.w).toBe(dock.hintBtn.w);
+      expect(dock.undoBtn.x + dock.undoBtn.w).toBeLessThan(dock.hintBtn.x);
+      expect(dock.hintBtn.x + dock.hintBtn.w).toBeLessThanOrEqual(windowWidth - 16);
+      expect(
+        Math.abs(dock.undoBtn.x - (windowWidth - (dock.hintBtn.x + dock.hintBtn.w)))
+      ).toBeLessThanOrEqual(1);
       expect(dock.dockY + dock.dockH).toBeLessThanOrEqual(windowHeight - bottomSafePx);
 
       const boardOffsetY = topSafePx + 44 + 4;
@@ -1913,7 +1925,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     }
   });
 
-  it('无广告单机道具角标与鱼干抵扣：撤回/换箱/提示按免费额度、每日限免、1 小鱼干与鱼干不足诚实递进，死局扩台同步支持鱼干兜底', async () => {
+  it('无广告单机双键道具栏与鱼干抵扣：撤回/提示按 1 次免费、1 小鱼干与鱼干不足递进，死局弹窗保留退回选箱前与鱼干扩台', async () => {
     const prevRaf = globalThis.requestAnimationFrame;
     const prevCancelRaf = globalThis.cancelAnimationFrame;
     let rafSeq = 1;
@@ -1963,8 +1975,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       },
       policy: {
         ...WECHAT_GAME_PLATFORM_POLICY,
-        reviveGateMode: 'daily_quota',
-        dailyFreeReviveQuota: 3,
+        reviveGateMode: 'fish_only',
       },
     });
     await prepSession.init();
@@ -1993,11 +2004,12 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
     const flushFrame = (now = 7000) => {
       drawnTexts.length = 0;
-      const first = rafQueue.entries().next().value;
-      if (!first) return false;
-      const [id, cb] = first;
-      rafQueue.delete(id);
-      cb(now);
+      const batch = [...rafQueue.entries()];
+      if (batch.length === 0) return false;
+      for (const [id, cb] of batch) {
+        rafQueue.delete(id);
+        cb(now);
+      }
       return true;
     };
 
@@ -2013,7 +2025,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         ],
       });
       flushFrame(7032);
-      expect(drawnTexts).toContain('免2');
+      expect(drawnTexts).toContain(GAME_COPY.propUndo);
+      expect(drawnTexts).toContain(GAME_COPY.propHint);
+      expect(drawnTexts).not.toContain('退回换箱');
+      expect(drawnTexts).not.toContain('换箱');
       expect(drawnTexts).toContain('免1');
       expect(drawnTexts).toContain('×1');
 
@@ -2068,40 +2083,25 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         });
       };
 
-      tapCand();
-      tapUndo();
-      await new Promise((r) => setTimeout(r, 0));
-      tapCand();
-      tapUndo();
-      await new Promise((r) => setTimeout(r, 0));
-
       tapHint();
-      await new Promise((r) => setTimeout(r, 0));
-      tapCand();
-      flushFrame(7048);
-      expect(drawnTexts).toContain('免3');
-
-      tapUndo();
-      await new Promise((r) => setTimeout(r, 0));
-      tapCand();
-      tapUndo();
       await new Promise((r) => setTimeout(r, 0));
       tapCand();
       tapUndo();
       await new Promise((r) => setTimeout(r, 0));
       flushFrame(7080);
-      expect(drawnTexts).toContain('1鱼干');
+      expect(drawnTexts.filter((t) => t === '1鱼干').length).toBe(2);
 
       tapHint();
       await new Promise((r) => setTimeout(r, 0));
       tapCand();
       flushFrame(7096);
+      expect(drawnTexts).toContain('×0');
       expect(drawnTexts).toContain('鱼干不足');
       expect(drawnTexts).not.toContain('已满');
 
       const paidChoices = [makeChoice(false)];
-      expect(filterWechatReviveChoices(paidChoices, false, 0, 2)).toHaveLength(1);
-      const fishVm = formatWechatReviveChoice(paidChoices[0]!, false, 0, 2);
+      expect(filterWechatReviveChoices(paidChoices, false, 2)).toHaveLength(1);
+      const fishVm = formatWechatReviveChoice(paidChoices[0]!, false, 2);
       expect(fishVm.badgeText).toBe('1鱼干');
       expect(fishVm.usesFish).toBe(true);
       expect(fishVm.isFree).toBe(false);
@@ -2110,13 +2110,12 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         storage: new MemoryStorageAdapter(),
         policy: {
           ...WECHAT_GAME_PLATFORM_POLICY,
-          reviveGateMode: 'daily_quota',
-          dailyFreeReviveQuota: 0,
+          reviveGateMode: 'fish_only',
         },
       });
       await lostSession.init();
       expect(lostSession.getFishTreats()).toBe(1);
-      lostSession.loadMainLevel(14);
+      lostSession.loadMainLevel(5);
       for (let step = 0; step < 30 && lostSession.getState().status === 'playing'; step++) {
         const st = lostSession.getState();
         if (st.docks.length < st.maxDocks && st.candidates.length > 0) {
@@ -2129,15 +2128,38 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         });
         if (!enterable) break;
       }
-      if (lostSession.getState().status === 'lost') {
-        const resolved = resolveWechatExecutableReviveChoices(lostSession, false);
-        expect(resolved).toHaveLength(1);
-        expect(resolved[0]!.usesFish).toBe(true);
-        const revOut = await lostSession.usePropWithAllowanceOrCost('revive', 500);
-        expect(revOut.applied).toBe(true);
-        expect(revOut.costKind).toBe('fish');
-        expect(lostSession.getFishTreats()).toBe(0);
-      }
+      expect(lostSession.getState().status).toBe('lost');
+      const resolved = lostSession.getExecutableReviveOptions();
+      expect(resolved).toHaveLength(1);
+      expect(resolved[0]!.usesFish).toBe(true);
+      expect(resolved[0]!.directBadgeText).toBe('1鱼干');
+
+      drawnTexts.length = 0;
+      renderWxDeadEndModal(
+        {
+          ctx: makeStubCanvas().getContext('2d')!,
+          metrics,
+          session: lostSession,
+          allChoices: resolved,
+          hasRewardedAdUnit: false,
+          adBusy: false,
+          retryArmed: false,
+          onRewindBox: () => {},
+          onSelectRevive: () => {},
+          onShareHelp: () => {},
+          onRetryTap: () => {},
+        },
+        []
+      );
+      expect(drawnTexts).toContain(GAME_COPY.deadEndRewindBox);
+      expect(drawnTexts).toContain('免费');
+      expect(drawnTexts).toContain('加开第 3 打包台');
+      expect(drawnTexts).toContain('1鱼干');
+
+      const revOut = await lostSession.usePropWithAllowanceOrCost('revive', 500);
+      expect(revOut.applied).toBe(true);
+      expect(revOut.costKind).toBe('fish');
+      expect(lostSession.getFishTreats()).toBe(0);
 
       handle.stop();
     } finally {
@@ -2170,8 +2192,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       storage,
       policy: {
         ...WECHAT_GAME_PLATFORM_POLICY,
-        reviveGateMode: 'daily_quota',
-        dailyFreeReviveQuota: 3,
+        reviveGateMode: 'fish_only',
       },
     });
     await session.init();
@@ -2207,7 +2228,6 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         onOpenHome: () => {},
         onRestartTap: () => {},
         onUndoTap: () => {},
-        onRewindBoxTap: () => {},
         onHintTap: () => {},
       },
       []
@@ -2261,7 +2281,6 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
         onOpenHome: () => {},
         onRestartTap: () => {},
         onUndoTap: () => {},
-        onRewindBoxTap: () => {},
         onHintTap: () => {},
       },
       []
@@ -2622,8 +2641,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       storage: new MemoryStorageAdapter(),
       policy: {
         ...WECHAT_GAME_PLATFORM_POLICY,
-        reviveGateMode: 'daily_quota',
-        dailyFreeReviveQuota: 0,
+        reviveGateMode: 'fish_only',
       },
     });
     await session.init();
@@ -2654,7 +2672,6 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
           onOpenHome: () => {},
           onRestartTap: () => {},
           onUndoTap: () => {},
-          onRewindBoxTap: () => {},
           onHintTap: () => {},
         },
         buttons
@@ -2670,11 +2687,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
     session.loadMainLevel(2);
     session.openCandidateBox(0, 100);
-    await session.usePropWithAllowanceOrCost('undo', 120);
+    const freeUndo = await session.usePropWithAllowanceOrCost('undo', 120);
+    expect(freeUndo.costKind).toBe('free');
     session.openCandidateBox(0, 140);
-    await session.usePropWithAllowanceOrCost('undo', 160);
-    session.openCandidateBox(0, 180);
-    const paidUndo = await session.usePropWithAllowanceOrCost('undo', 200);
+    const paidUndo = await session.usePropWithAllowanceOrCost('undo', 160);
     expect(paidUndo.applied).toBe(true);
     expect(paidUndo.costKind).toBe('fish');
     expect(session.getFishTreats()).toBe(0);

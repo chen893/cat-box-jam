@@ -11,7 +11,6 @@ import {
   drawIconHome,
   drawIconPlayTriangle,
   drawIconRestart,
-  drawIconRewindBox,
   drawIconUndo,
   drawSpeakerIcon,
   drawTactilePill,
@@ -36,7 +35,6 @@ export interface WxHudRenderContext {
   onOpenHome: () => void;
   onRestartTap: () => void;
   onUndoTap: () => void;
-  onRewindBoxTap: () => void;
   onHintTap: () => void;
 }
 
@@ -309,7 +307,6 @@ function mapPropBadgeToWxView(
       return { kind: 'text', text: spec.text, bg: '#9E8D7A' };
     case 'owned':
     case 'free_level':
-    case 'daily_quota':
       return { kind: 'text', text: spec.text, bg: '#2F9E53' };
   }
 }
@@ -324,7 +321,6 @@ export function renderWxBottomPropDock(
     session,
     nowMs,
     onUndoTap,
-    onRewindBoxTap,
     onHintTap,
   } = params;
   const st = session.getState();
@@ -408,17 +404,6 @@ export function renderWxBottomPropDock(
     mapPropBadgeToWxView(session.getPropAccessBadge('undo'), canUndo),
     (ix, iy) => drawIconUndo(ctx, ix, iy, 19, WX_INK),
     onUndoTap
-  );
-
-  const canRewindBox = isPlaying && session.canUndoToBeforeLastBox();
-  drawPropPill(
-    dock.rewindBoxBtn,
-    GAME_COPY.propUndoBox,
-    'peach',
-    canRewindBox,
-    mapPropBadgeToWxView(session.getPropAccessBadge('swap'), canRewindBox),
-    (ix, iy) => drawIconRewindBox(ctx, ix, iy, 19, WX_INK),
-    onRewindBoxTap
   );
 
   drawPropPill(

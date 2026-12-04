@@ -102,7 +102,6 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
       'navContainers',
       'navPetRoom',
       'propUndo',
-      'propUndoBox',
       'propHint',
     ] as const) {
       expect(GAME_COPY[shortKey].length).toBeLessThanOrEqual(4);

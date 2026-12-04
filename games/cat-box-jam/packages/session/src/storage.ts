@@ -62,11 +62,6 @@ export interface PersistedActiveRun {
   victory: VictorySnapshot | null;
 }
 
-export interface DailyReviveQuotaState {
-  dateSeed: string;
-  remaining: number;
-}
-
 /**
  * cat-box-jam-v5 存档结构（未上线零用户纯净版）：
  * - 单货币架构：仅保留「小鱼干」(fishTreats)，由只增不减收入事件集减去消费集派生；
@@ -83,7 +78,6 @@ export interface PersistedSave {
   tutorialCompleted: boolean;
   notifiedUnlockedSkins: ContainerSkinId[];
   seenUnlockedSkins: ContainerSkinId[];
-  dailyReviveQuota?: DailyReviveQuotaState;
   telemetry?: TelemetryStoreData;
   featuredCatId: LoungeCatId;
   /** 结算面单独立猫猫印章选择（默认跟随 featuredCatId） */
@@ -522,16 +516,6 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
     return out;
   };
 
-  const validQuota =
-    parsed.dailyReviveQuota &&
-    typeof parsed.dailyReviveQuota.dateSeed === 'string' &&
-    typeof parsed.dailyReviveQuota.remaining === 'number'
-      ? {
-          dateSeed: parsed.dailyReviveQuota.dateSeed,
-          remaining: Math.max(0, Math.floor(parsed.dailyReviveQuota.remaining)),
-        }
-      : undefined;
-
   const maxLevel = MAIN_LEVELS.length;
   const activeRun = parseActiveRunSnapshot(parsed.activeRun);
   const parsedMainRun = parseActiveRunSnapshot(parsed.mainActiveRun);
@@ -580,7 +564,6 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
           CONTAINER_SKINS.some((s) => s.id === id)
         )
       : alreadyUnlockedSkins,
-    dailyReviveQuota: validQuota,
     telemetry: parsed.telemetry,
     featuredCatId: validFeaturedCat,
     selectedStampCatId: validStampCat,
@@ -651,13 +634,6 @@ export function mergeExternalSaveIntoLocal(
   mergeUniqueStrings(local.completedLevelIds, external.completedLevelIds);
   if (external.tutorialCompleted) {
     local.tutorialCompleted = true;
-  }
-
-  const localQuota = local.dailyReviveQuota;
-  const externalQuota = external.dailyReviveQuota;
-  if (externalQuota && (!localQuota || externalQuota.dateSeed > localQuota.dateSeed ||
-      (externalQuota.dateSeed === localQuota.dateSeed && externalQuota.remaining < localQuota.remaining))) {
-    local.dailyReviveQuota = { ...externalQuota };
   }
 
   if (external.bestWinStreak > local.bestWinStreak) {

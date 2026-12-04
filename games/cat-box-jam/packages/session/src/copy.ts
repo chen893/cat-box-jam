@@ -22,14 +22,12 @@ export const GAME_COPY = {
 
   // 局内操作与短提示（<= 10 字口语）
   propUndo: '撤回',
-  propUndoBox: '退回换箱',
   propHint: '提示',
   toastUndoEmpty: '还没走过步哦',
   toastDocksFull: '先装满一个空出位置',
   toastNeedBox: (breedName: string) => `先点顶部${breedName}箱`,
   toastHintNone: '这步走死啦，点撤回换箱',
   toastHintBudget: '再试试点半满箱看挡路猫',
-  toastDailyQuotaEmpty: '今天免费次数用完啦',
   toastFishInsufficient: '鱼干不足',
   toastFishSpentHint: '消耗 1 小鱼干开启提示',
   toastFishSpentUndo: '消耗 1 小鱼干撤回',
@@ -48,7 +46,7 @@ export const GAME_COPY = {
   deadEndRetryStreak: (streak: number) => `断 ${streak} 连胜重玩`,
   deadEndShareHelp: '邀请好友试这关',
   deadEndNoReviveLimit: '退回换个箱子试试吧',
-  deadEndNoQuota: '今天免费次数用完啦，可用小鱼干或重玩本关',
+  deadEndNoQuota: '小鱼干不足，可重玩本关试试',
   deadEndUnsolvable: '可退回选箱前，换个顺序试试',
   deadEndReviveFailed: '这招行不通，试试退回换箱吧',
   deadEndStreakHint: (streak: number) => `救场或退回可保住 ${streak} 连胜`,
