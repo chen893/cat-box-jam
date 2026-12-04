@@ -1,14 +1,12 @@
 import {
-  applyVerifiedExpandDockRevive,
   encodeChallengeToken,
-  getAvailableReviveOptions,
   normalizeLoungeCatId,
   parseChallengeToken,
   PROP_FISH_COST,
   type GameStatus,
   type LoungeCatId,
 } from '@cat-box-jam/core';
-import type { ExecutableReviveChoice, GameSessionController } from '@cat-box-jam/session';
+import type { ExecutableReviveChoice } from '@cat-box-jam/session';
 import type { WxShareAppMessagePayload } from './wx-types.ts';
 
 export const DEAD_END_MODAL_DELAY_MS = 260;
@@ -64,45 +62,12 @@ export interface WechatReviveButtonViewModel {
   subtitle: string;
   badgeText: string;
   isFree: boolean;
-  usesDailyQuotaFallback: boolean;
   usesFish: boolean;
-}
-
-export function resolveWechatExecutableReviveChoices(
-  session: GameSessionController,
-  hasRewardedAdUnit: boolean
-): ExecutableReviveChoice[] {
-  const base = session.getExecutableReviveOptions();
-  if (base.length > 0) {
-    return base;
-  }
-  const st = session.getState();
-  if (
-    st.status !== 'lost' ||
-    hasRewardedAdUnit ||
-    session.getDailyReviveQuotaRemaining() > 0 ||
-    session.getFishTreats() < PROP_FISH_COST
-  ) {
-    return base;
-  }
-  const expandOpt = getAvailableReviveOptions(st).find((o) => o.type === 'expand_dock');
-  if (!expandOpt || !applyVerifiedExpandDockRevive(st).changed) {
-    return base;
-  }
-  return [
-    {
-      ...expandOpt,
-      directFree: true,
-      directBadgeText: `${PROP_FISH_COST}鱼干`,
-      usesFish: true,
-    },
-  ];
 }
 
 export function filterWechatReviveChoices(
   choices: readonly ExecutableReviveChoice[],
   hasRewardedAdUnit: boolean,
-  dailyQuotaRemaining = 0,
   fishTreats = 0
 ): ExecutableReviveChoice[] {
   return choices
@@ -111,7 +76,6 @@ export function filterWechatReviveChoices(
         choice.isFreeOnce ||
         Boolean(choice.usesFish) ||
         hasRewardedAdUnit ||
-        dailyQuotaRemaining > 0 ||
         fishTreats >= PROP_FISH_COST
     )
     .slice(0, 2);
@@ -120,32 +84,24 @@ export function filterWechatReviveChoices(
 export function formatWechatReviveChoice(
   choice: ExecutableReviveChoice,
   hasRewardedAdUnit = true,
-  dailyQuotaRemaining = 0,
   fishTreats = 0
 ): WechatReviveButtonViewModel {
-  const isFreeOnce = Boolean(choice.isFreeOnce);
-  const usesDailyQuotaFallback =
-    !isFreeOnce && !hasRewardedAdUnit && dailyQuotaRemaining > 0 && !choice.usesFish;
+  const isFree = Boolean(choice.isFreeOnce);
   const usesFish =
-    !isFreeOnce &&
+    !isFree &&
     !hasRewardedAdUnit &&
-    !usesDailyQuotaFallback &&
     (Boolean(choice.usesFish) || fishTreats >= PROP_FISH_COST);
-  const isFree = isFreeOnce || usesDailyQuotaFallback;
-  const badgeText = isFreeOnce
+  const badgeText = isFree
     ? '限免'
-    : usesDailyQuotaFallback
-      ? `免费 ${Math.max(1, dailyQuotaRemaining)}`
-      : usesFish
-        ? `${PROP_FISH_COST}鱼干`
-        : '看视频';
+    : usesFish
+      ? `${PROP_FISH_COST}鱼干`
+      : '看视频';
   return {
     choice,
     title: '加开第 3 打包台',
     subtitle: '本关多 1 个放箱位，立刻盘活',
     badgeText,
     isFree,
-    usesDailyQuotaFallback,
     usesFish,
   };
 }
@@ -255,13 +211,9 @@ export interface WechatPropDockLayout {
   dockH: number;
   reservedBottomPx: number;
   undoBtn: RectBox;
-  rewindBoxBtn: RectBox;
   hintBtn: RectBox;
 }
 
-/**
- * 底部克制低对比 3 键道具轻胶囊布局（紧贴 bottomSafePx 上方，总占位 ~46px，保障 320x568 / 375x667 盘面格距）。
- */
 export function computeWechatPropDockLayout(
   windowWidth: number,
   windowHeight: number,
@@ -271,9 +223,9 @@ export function computeWechatPropDockLayout(
   const dockH = compact ? 36 : 38;
   const bottomPad = Math.max(6, bottomSafePx + 4);
   const dockY = windowHeight - bottomPad - dockH;
-  const btnGap = compact ? 8 : 10;
-  const btnW = Math.min(104, Math.floor((windowWidth - 28 - btnGap * 2) / 3));
-  const totalW = btnW * 3 + btnGap * 2;
+  const btnGap = compact ? 12 : 14;
+  const btnW = Math.min(124, Math.floor((windowWidth - 36 - btnGap) / 2));
+  const totalW = btnW * 2 + btnGap;
   const startX = Math.round((windowWidth - totalW) * 0.5);
 
   return {
@@ -281,8 +233,7 @@ export function computeWechatPropDockLayout(
     dockH,
     reservedBottomPx: dockH + bottomPad + 4,
     undoBtn: { x: startX, y: dockY, w: btnW, h: dockH },
-    rewindBoxBtn: { x: startX + btnW + btnGap, y: dockY, w: btnW, h: dockH },
-    hintBtn: { x: startX + (btnW + btnGap) * 2, y: dockY, w: btnW, h: dockH },
+    hintBtn: { x: startX + btnW + btnGap, y: dockY, w: btnW, h: dockH },
   };
 }
 

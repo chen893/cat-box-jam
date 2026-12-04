@@ -153,7 +153,15 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
       const hasEmojiInDom = emojiRegex.test(document.body.innerText);
       const svgCount = document.querySelectorAll('header button svg').length;
       const hudBtnCount = document.querySelectorAll('header button').length;
-      const propBtnCount = document.querySelectorAll('#prop-dock button').length;
+      const propBtns = Array.from(document.querySelectorAll('#prop-dock button'));
+      const propBtnIds = propBtns.map((b) => b.id);
+      const undoRect = propBtns[0]?.getBoundingClientRect();
+      const hintRect = propBtns[1]?.getBoundingClientRect();
+      const propDockSymmetric =
+        Boolean(undoRect && hintRect) &&
+        Math.abs(undoRect!.width - hintRect!.width) <= 1 &&
+        undoRect!.right + 8 <= hintRect!.left &&
+        Math.abs(undoRect!.left - (window.innerWidth - hintRect!.right)) <= 1.5;
       const fishPillSvgCount = document.querySelectorAll('#hud-fish-pill svg').length;
 
       return {
@@ -162,7 +170,9 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
         hasEmojiInDom,
         svgCount,
         hudBtnCount,
-        propBtnCount,
+        propBtnCount: propBtns.length,
+        propBtnIds,
+        propDockSymmetric,
         fishPillSvgCount,
         bodyFitsViewport:
           document.documentElement.scrollHeight <= window.innerHeight + 1 &&
@@ -175,9 +185,14 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     expect(initialAudit.hasEmojiInDom).toBe(false);
     expect(initialAudit.hudBtnCount).toBe(3);
     expect(initialAudit.svgCount).toBe(3);
-    expect(initialAudit.propBtnCount).toBe(3);
+    expect(initialAudit.propBtnCount).toBe(2);
+    expect(initialAudit.propBtnIds).toEqual(['btn-prop-undo', 'btn-replay-guide']);
+    expect(initialAudit.propDockSymmetric).toBe(true);
     expect(initialAudit.fishPillSvgCount).toBe(1);
     expect(initialAudit.bodyFitsViewport).toBe(true);
+    await expect(page.locator('#btn-prop-rewind-box')).toHaveCount(0);
+    await expect(page.locator('#prop-undo-badge')).toHaveText('免1');
+    await expect(page.locator('#hud-hint-badge')).toHaveText('×1');
     await expect(page.locator('#hud-fish-pill')).toBeVisible();
     await expect(page.locator('#hud-fish-count')).toHaveText('×1');
 
@@ -441,12 +456,26 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     await triggerDeadEndOnCurrentLevel();
     const deadendDialog = page.locator('#deadend-dialog');
     await expect(deadendDialog).toBeVisible({ timeout: 5000 });
+    await expect(deadendDialog).toContainText('退回选箱前');
+    await expect(deadendDialog).toContainText('免费');
+    await expect(deadendDialog).toContainText('加开第 3 打包台');
+    await expect(deadendDialog).toContainText('限免');
     await page.waitForTimeout(260);
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/03-deadend-revive-modal.png`,
     });
 
-    // 先验证「加开第 3 打包台」救场
+    await deadendDialog.getByRole('button', { name: /退回选箱前/ }).click();
+    await expect(deadendDialog).toBeHidden();
+    const postRewindStatus = await page.evaluate(() => {
+      const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
+      return app.getState().status;
+    });
+    expect(postRewindStatus).toBe('playing');
+
+    await triggerDeadEndOnCurrentLevel();
+    await expect(deadendDialog).toBeVisible({ timeout: 5000 });
+    await expect(deadendDialog).toContainText('1鱼干');
     await expect(page.locator('#ad-dialog')).toHaveCount(0);
     await page.locator('[data-revive-type="expand_dock"]').click();
     await expect(deadendDialog).toBeHidden();
@@ -624,13 +653,22 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
       const left = document.querySelector('.hud-left')!.getBoundingClientRect();
       const plaque = document.querySelector('.hud-level-plaque')!.getBoundingClientRect();
       const right = document.querySelector('.hud-actions')!.getBoundingClientRect();
+      const undoBtn = document.getElementById('btn-prop-undo')!.getBoundingClientRect();
+      const hintBtn = document.getElementById('btn-replay-guide')!.getBoundingClientRect();
+      const undoBadge = document.getElementById('prop-undo-badge')!.getBoundingClientRect();
+      const hintBadge = document.getElementById('hud-hint-badge')!.getBoundingClientRect();
       return (
         layout !== null &&
         layout.boardRect.y + layout.boardRect.h <= layout.height &&
         left.left >= 0 &&
         right.right <= window.innerWidth + 0.5 &&
         left.right + 2 <= plaque.left &&
-        plaque.right + 2 <= right.left
+        plaque.right + 2 <= right.left &&
+        undoBtn.left >= 8 &&
+        hintBtn.right <= window.innerWidth - 8 &&
+        undoBtn.right + 8 <= hintBtn.left &&
+        undoBadge.right <= window.innerWidth - 2 &&
+        hintBadge.right <= window.innerWidth - 2
       );
     });
     expect(compactLv60Fits).toBe(true);
@@ -669,22 +707,24 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
       await page.waitForTimeout(60);
     };
 
-    for (let i = 0; i < 5; i++) {
-      await clickCandidate(0);
-      await page.locator('#btn-prop-undo').click();
-      await page.waitForTimeout(50);
-    }
+    await expect(page.locator('#prop-undo-badge')).toHaveText('免1');
+
+    await clickCandidate(0);
+    await page.locator('#btn-prop-undo').click();
+    await page.waitForTimeout(60);
 
     await clickCandidate(0);
     await expect(page.locator('#prop-undo-badge')).toHaveText('1鱼干');
     await expect(page.locator('#hud-fish-count')).toHaveText('×1');
 
-    await clickCandidate(1);
     await page.locator('#btn-prop-undo').click();
     await page.waitForTimeout(120);
 
     await expect(page.locator('#hud-fish-count')).toHaveText('×0');
     await expect(page.locator('#hud-fish-pill')).toHaveClass(/empty/);
+
+    await clickCandidate(1);
+    await expect(page.locator('#prop-undo-badge')).toHaveText('鱼干不足');
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/08e-undo-spent-1-fish.png`,
     });

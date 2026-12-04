@@ -12,6 +12,7 @@ import {
   MAIN_LEVELS,
   normalizeLoungeCatId,
   parseChallengeToken,
+  PROP_FISH_COST,
   type ContainerSkinId,
   type LoungeCatId,
   type PropAccessBadge,
@@ -107,9 +108,6 @@ class CatBoxJamH5App {
   private readonly hudConfirmToast = document.getElementById('hud-confirm-toast')!;
   private readonly btnRestart = document.getElementById('btn-restart') as HTMLButtonElement;
   private readonly btnPropUndo = document.getElementById('btn-prop-undo') as HTMLButtonElement;
-  private readonly btnPropRewindBox = document.getElementById(
-    'btn-prop-rewind-box'
-  ) as HTMLButtonElement;
   private readonly btnPropHint = document.getElementById(
     'btn-replay-guide'
   ) as HTMLButtonElement;
@@ -316,10 +314,6 @@ class CatBoxJamH5App {
     const propUndoIcon = document.getElementById('prop-undo-icon');
     if (propUndoIcon) {
       propUndoIcon.innerHTML = SVG_ICONS.undoStep;
-    }
-    const propRewindIcon = document.getElementById('prop-rewind-icon');
-    if (propRewindIcon) {
-      propRewindIcon.innerHTML = SVG_ICONS.rewindBox;
     }
     const propHintIcon = document.getElementById('prop-hint-icon');
     if (propHintIcon) {
@@ -762,14 +756,6 @@ class CatBoxJamH5App {
       document.getElementById('prop-undo-badge'),
       this.session.getPropAccessBadge('undo'),
       canUndo
-    );
-
-    const canRewindBox = this.session.canUndoToBeforeLastBox();
-    this.btnPropRewindBox.disabled = !canRewindBox;
-    applyPropBadge(
-      document.getElementById('prop-rewind-badge'),
-      this.session.getPropAccessBadge('swap'),
-      canRewindBox
     );
 
     this.btnPropHint.disabled = !isPlaying;
@@ -1563,13 +1549,6 @@ class CatBoxJamH5App {
       this.handleUndoButtonClick();
     });
 
-    this.btnPropRewindBox.addEventListener('click', () => {
-      this.unlockAllAudio();
-      this.sound.playUiTick();
-      this.clearArmedAction();
-      this.handleRewindBoxButtonClick();
-    });
-
     this.btnPropHint.addEventListener('click', () => {
       this.unlockAllAudio();
       this.sound.playUiTick();
@@ -1719,28 +1698,6 @@ class CatBoxJamH5App {
         this.presentTransitionOutput(res.transition);
         if (res.costKind === 'fish') {
           this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentUndo);
-        }
-        return;
-      }
-      this.renderer.triggerTransientPill(
-        res.reason === 'no_treats'
-          ? GAME_COPY.toastFishInsufficient
-          : GAME_COPY.toastActionUnavailable
-      );
-      this.syncHud();
-    });
-  }
-
-  private handleRewindBoxButtonClick(): void {
-    if (!this.session.canUndoToBeforeLastBox()) {
-      this.renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
-      return;
-    }
-    void this.session.usePropWithAllowanceOrCost('swap', performance.now()).then((res) => {
-      if (res.applied && res.transition) {
-        this.presentTransitionOutput(res.transition);
-        if (res.costKind === 'fish') {
-          this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentSwap);
         }
         return;
       }
@@ -1948,7 +1905,7 @@ class CatBoxJamH5App {
 
     if (this.session.canUndoToBeforeLastBox()) {
       const swapBadge = this.session.getPropAccessBadge('swap');
-      const isFreeSwap = swapBadge.kind === 'free_level' || swapBadge.kind === 'daily_quota' || swapBadge.kind === 'owned';
+      const isFreeSwap = swapBadge.kind === 'free_level' || swapBadge.kind === 'owned';
       const badgeLabel = swapBadge.kind === 'free_level' && swapBadge.count > 0 ? '免费' : swapBadge.text;
       const badgeClass = isFreeSwap
         ? 'revive-badge free'
@@ -2002,8 +1959,8 @@ class CatBoxJamH5App {
       note.textContent =
         revivesLeft <= 0
           ? GAME_COPY.deadEndNoReviveLimit
-          : this.host.policy.reviveGateMode === 'daily_quota' &&
-              this.session.getDailyReviveQuotaRemaining() <= 0
+          : this.host.policy.reviveGateMode === 'fish_only' &&
+              this.session.getFishTreats() < PROP_FISH_COST
             ? GAME_COPY.deadEndNoQuota
             : GAME_COPY.deadEndUnsolvable;
       listEl.appendChild(note);

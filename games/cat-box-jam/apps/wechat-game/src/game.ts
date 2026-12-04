@@ -33,7 +33,6 @@ import {
   DeadEndReviveCache,
   InboundQueryTracker,
   type ParsedWechatInboundQuery,
-  resolveWechatExecutableReviveChoices,
   TerminalOverlayDelayController,
 } from './wechat-runtime.ts';
 import {
@@ -138,8 +137,7 @@ export async function bootstrapWechatGame(
       ? WECHAT_GAME_PLATFORM_POLICY
       : {
           ...WECHAT_GAME_PLATFORM_POLICY,
-          reviveGateMode: 'daily_quota',
-          dailyFreeReviveQuota: 3,
+          reviveGateMode: 'fish_only',
         },
   });
   const sound = new WxMinimalSoundBridge(api);
@@ -651,29 +649,10 @@ export async function bootstrapWechatGame(
   const executeWxPureIaaPlacement = async (
     placement: AdPlacement,
     notEndedToast: string,
-    errorToast: string,
-    exhaustedQuotaToast: string
+    errorToast: string
   ): Promise<void> => {
-    if (!session.canExecutePlacement(placement)) {
+    if (!session.canExecutePlacement(placement) || !rewardedAdUnitId) {
       renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
-      return;
-    }
-
-    if (!rewardedAdUnitId) {
-      const rem = session.getDailyReviveQuotaRemaining();
-      if (rem <= 0) {
-        renderer.triggerTransientPill(exhaustedQuotaToast);
-        api.showToast?.({ title: exhaustedQuotaToast, icon: 'none' });
-        return;
-      }
-      const r = await session.commitDirectPlacement(placement, Date.now(), true);
-      if (r.applied && r.transition) {
-        handleTransition(r.transition);
-      } else if (r.applied) {
-        renderer.setTutorialTarget(session.computeTutorialGuide());
-      } else {
-        renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
-      }
       return;
     }
 
@@ -701,7 +680,7 @@ export async function bootstrapWechatGame(
           });
           return;
         }
-        const r = await session.commitDirectPlacement(placement, Date.now(), false);
+        const r = await session.commitDirectPlacement(placement, Date.now());
         if (r.applied && r.transition) {
           handleTransition(r.transition);
         } else if (r.applied) {
@@ -772,8 +751,7 @@ export async function bootstrapWechatGame(
         void executeWxPureIaaPlacement(
           'hint_step',
           '看完视频才可获取指引',
-          '视频加载失败，请稍后重试',
-          GAME_COPY.toastDailyQuotaEmpty
+          '视频加载失败，请稍后重试'
         );
         return;
       }
@@ -795,8 +773,7 @@ export async function bootstrapWechatGame(
       void executeWxPureIaaPlacement(
         kind === 'undo' ? 'undo_step' : 'rewind_box',
         kind === 'undo' ? '看完视频才可撤回' : '看完视频才可退回换箱',
-        '视频加载失败，请稍后重试',
-        GAME_COPY.toastDailyQuotaEmpty
+        '视频加载失败，请稍后重试'
       );
       return;
     }
@@ -1231,9 +1208,6 @@ export async function bootstrapWechatGame(
       onUndoTap: () => {
         executeWxPropAction('undo');
       },
-      onRewindBoxTap: () => {
-        executeWxPropAction('swap');
-      },
       onHintTap: () => {
         executeWxPropAction('hint');
       },
@@ -1362,7 +1336,7 @@ export async function bootstrapWechatGame(
           session.getSessionId(),
           session.getStateVersion(),
           st.status,
-          () => resolveWechatExecutableReviveChoices(session, Boolean(rewardedAdUnitId))
+          () => session.getExecutableReviveOptions()
         );
         renderWxDeadEndModal(
           {
@@ -1377,26 +1351,8 @@ export async function bootstrapWechatGame(
               executeWxPropAction('swap');
             },
             onSelectRevive: async (placement, isFreeOnce) => {
-              if (!rewardedAdUnitId) {
-                const res = await session.usePropWithAllowanceOrCost('revive', Date.now());
-                if (res.applied && res.transition) {
-                  handleTransition(res.transition);
-                  if (res.costKind === 'fish') {
-                    renderer.triggerTransientPill(GAME_COPY.toastFishSpentRevive);
-                  }
-                } else {
-                  api.showToast?.({
-                    title:
-                      res.reason === 'no_treats'
-                        ? GAME_COPY.toastFishInsufficient
-                        : GAME_COPY.deadEndReviveFailed,
-                    icon: 'none',
-                  });
-                }
-                return;
-              }
               if (isFreeOnce) {
-                const r = await session.commitDirectPlacement(placement, Date.now(), false);
+                const r = await session.commitDirectPlacement(placement, Date.now());
                 if (r.applied && r.transition) {
                   handleTransition(r.transition);
                 } else {
@@ -1404,12 +1360,29 @@ export async function bootstrapWechatGame(
                 }
                 return;
               }
-              void executeWxPureIaaPlacement(
-                placement,
-                '看完视频才可领奖续玩',
-                '视频加载失败，请重试或重玩',
-                GAME_COPY.toastDailyQuotaEmpty
-              );
+              if (rewardedAdUnitId) {
+                void executeWxPureIaaPlacement(
+                  placement,
+                  '看完视频才可领奖续玩',
+                  '视频加载失败，请重试或重玩'
+                );
+                return;
+              }
+              const res = await session.usePropWithAllowanceOrCost('revive', Date.now());
+              if (res.applied && res.transition) {
+                handleTransition(res.transition);
+                if (res.costKind === 'fish') {
+                  renderer.triggerTransientPill(GAME_COPY.toastFishSpentRevive);
+                }
+              } else {
+                api.showToast?.({
+                  title:
+                    res.reason === 'no_treats'
+                      ? GAME_COPY.toastFishInsufficient
+                      : GAME_COPY.deadEndReviveFailed,
+                  icon: 'none',
+                });
+              }
             },
             onShareHelp: () => {
               triggerWxShareCard({ mode: 'help' });

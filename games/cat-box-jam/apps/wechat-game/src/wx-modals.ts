@@ -1,6 +1,7 @@
 import {
   CONTAINER_SKINS,
   isContainerUnlocked,
+  PROP_FISH_COST,
   type AdPlacement,
   type ContainerSkinId,
   type LoungeCatId,
@@ -611,11 +612,7 @@ export interface WxDeadEndModalParams {
   adBusy: boolean;
   retryArmed: boolean;
   onRewindBox: () => void;
-  onSelectRevive: (
-    placement: AdPlacement,
-    isFreeOnce: boolean,
-    usesDailyQuotaFallback: boolean
-  ) => void;
+  onSelectRevive: (placement: AdPlacement, isFreeOnce: boolean) => void;
   onShareHelp: () => void;
   onRetryTap: () => void;
 }
@@ -639,12 +636,10 @@ export function renderWxDeadEndModal(
   } = params;
 
   const st = session.getState();
-  const dailyQuotaRemaining = session.getDailyReviveQuotaRemaining();
   const fishTreats = session.getFishTreats();
   const visibleChoices = filterWechatReviveChoices(
     allChoices,
     hasRewardedAdUnit,
-    dailyQuotaRemaining,
     fishTreats
   );
   const canRewindBox = session.canUndoToBeforeLastBox();
@@ -665,12 +660,11 @@ export function renderWxDeadEndModal(
     const swapBadge = session.getPropAccessBadge('swap');
     const isFreeSwap =
       swapBadge.kind === 'free_level' ||
-      swapBadge.kind === 'daily_quota' ||
       swapBadge.kind === 'owned';
     const badgeLabel =
       swapBadge.kind === 'free_level' && swapBadge.count > 0 ? '免费' : swapBadge.text;
     const subtitle =
-      swapBadge.kind === 'free_level' || swapBadge.kind === 'daily_quota'
+      swapBadge.kind === 'free_level'
         ? '免费回到上一次开箱前重选'
         : swapBadge.kind === 'fish'
           ? '消耗 1 小鱼干回到选箱前'
@@ -693,7 +687,6 @@ export function renderWxDeadEndModal(
     const vm = formatWechatReviveChoice(
       choice,
       hasRewardedAdUnit,
-      dailyQuotaRemaining,
       fishTreats
     );
     const placement: AdPlacement = 'revive_expand_dock';
@@ -703,8 +696,7 @@ export function renderWxDeadEndModal(
       badgeText: vm.badgeText,
       badgeTone: vm.isFree ? 'free' : 'paid',
       isLockedByAd: adBusy && !vm.isFree && hasRewardedAdUnit,
-      onTap: () =>
-        onSelectRevive(placement, Boolean(choice.isFreeOnce), vm.usesDailyQuotaFallback),
+      onTap: () => onSelectRevive(placement, Boolean(choice.isFreeOnce)),
     });
   }
 
@@ -851,7 +843,7 @@ export function renderWxDeadEndModal(
     const fallbackNote =
       st.revivesUsed >= st.maxRevives
         ? GAME_COPY.deadEndNoReviveLimit
-        : !hasRewardedAdUnit && dailyQuotaRemaining <= 0 && fishTreats <= 0
+        : !hasRewardedAdUnit && fishTreats < PROP_FISH_COST
           ? GAME_COPY.deadEndNoQuota
           : GAME_COPY.deadEndUnsolvable;
     ctx.fillText(fallbackNote, modal.card.x + modal.card.w * 0.5, modal.emptyHintY);
