@@ -17,6 +17,7 @@ export interface WxLevelSelectParams {
   metrics: WxHostMetrics;
   session: GameSessionController;
   selectedChapterId: number;
+  armedTargetKey?: string | null;
   onSelectChapter: (chapterId: number) => void;
   onLaunchLevel: (levelNumber: number) => void;
   onLaunchDaily: () => void;
@@ -32,6 +33,7 @@ export function renderWxLevelSelectModal(
     metrics,
     session,
     selectedChapterId,
+    armedTargetKey,
     onSelectChapter,
     onLaunchLevel,
     onLaunchDaily,
@@ -90,13 +92,16 @@ export function renderWxLevelSelectModal(
         : GAME_COPY.dailyModeName;
   ctx.fillText(dailyTitleText, cardX + padX + 14, dailyY + dailyH * 0.5 + 0.5);
 
+  const dailyArmed = armedTargetKey === 'daily';
   const dailyBtn = {
-    x: cardX + cardW - padX - 84,
+    x: cardX + cardW - padX - (dailyArmed ? 92 : 84),
     y: dailyY + 7,
-    w: 74,
+    w: dailyArmed ? 82 : 74,
     h: 30,
   };
-  buttons.push({ ...dailyBtn, action: onLaunchDaily });
+  if (dailyStatus.unlocked) {
+    buttons.push({ ...dailyBtn, action: onLaunchDaily });
+  }
   drawTactilePill(
     ctx,
     dailyBtn.x,
@@ -104,19 +109,21 @@ export function renderWxLevelSelectModal(
     dailyBtn.w,
     dailyBtn.h,
     12,
-    dailyStatus.unlocked ? 'primary' : 'cream',
+    dailyArmed ? 'danger' : dailyStatus.unlocked ? 'primary' : 'cream',
     false
   );
-  ctx.fillStyle = dailyStatus.unlocked ? '#FFFFFF' : '#7C5C43';
+  ctx.fillStyle = dailyArmed ? '#B71C1C' : dailyStatus.unlocked ? '#FFFFFF' : '#7C5C43';
   ctx.font = wxFont(900, 11.5);
   ctx.textAlign = 'center';
   const dailyBtnLabel = !dailyStatus.unlocked
     ? 'Lv.5 解锁'
-    : dailyStatus.completedToday
-      ? GAME_COPY.levelDailyReplay
-      : dailyStatus.inProgressToday
-        ? '继续'
-        : GAME_COPY.levelDailyPlay;
+    : dailyArmed
+      ? `断${session.getWinStreak()}连胜`
+      : dailyStatus.completedToday
+        ? GAME_COPY.levelDailyReplay
+        : dailyStatus.inProgressToday
+          ? '继续'
+          : GAME_COPY.levelDailyPlay;
   ctx.fillText(
     dailyBtnLabel,
     dailyBtn.x + dailyBtn.w * 0.5,
@@ -184,6 +191,7 @@ export function renderWxLevelSelectModal(
         ? currentLevel.levelNumber === lv.levelNumber
         : mainLevelNum === lv.levelNumber;
     const isCrux = lv.tier === 'crux';
+    const isCellArmed = armedTargetKey === `main:${lv.levelNumber}`;
 
     if (isUnlocked) {
       buttons.push({
@@ -197,40 +205,46 @@ export function renderWxLevelSelectModal(
 
     ctx.fillStyle = !isUnlocked
       ? '#CBB89D'
-      : isCurrent
-        ? '#B35A08'
-        : isDone
-          ? '#38874B'
-          : isCrux
-            ? '#BF4D2C'
-            : '#B5946D';
+      : isCellArmed
+        ? '#A31D1D'
+        : isCurrent
+          ? '#B35A08'
+          : isDone
+            ? '#38874B'
+            : isCrux
+              ? '#BF4D2C'
+              : '#B5946D';
     roundRectPath(ctx, gx, gy + 2.5, cellW, cellH, 12);
     ctx.fill();
 
     ctx.fillStyle = !isUnlocked
       ? '#EFE5D5'
-      : isCurrent
-        ? '#FFD37A'
-        : isDone
-          ? '#E3F7E8'
-          : isCrux
-            ? '#FDEAE0'
-            : '#FFFDF8';
+      : isCellArmed
+        ? '#FFE4E4'
+        : isCurrent
+          ? '#FFD37A'
+          : isDone
+            ? '#E3F7E8'
+            : isCrux
+              ? '#FDEAE0'
+              : '#FFFDF8';
     ctx.strokeStyle = !isUnlocked
       ? '#CBB89D'
-      : isCurrent
-        ? WX_INK
-        : isDone
-          ? '#46A35C'
-          : isCrux
-            ? '#D95D39'
-            : '#BFA17C';
-    ctx.lineWidth = isCurrent ? 2.2 : 1.7;
+      : isCellArmed
+        ? '#C62828'
+        : isCurrent
+          ? WX_INK
+          : isDone
+            ? '#46A35C'
+            : isCrux
+              ? '#D95D39'
+              : '#BFA17C';
+    ctx.lineWidth = isCurrent || isCellArmed ? 2.2 : 1.7;
     roundRectPath(ctx, gx, gy, cellW, cellH, 12);
     ctx.fill();
     ctx.stroke();
 
-    if (isCrux && isUnlocked) {
+    if (isCrux && isUnlocked && !isCellArmed) {
       ctx.fillStyle = '#D93B3B';
       ctx.strokeStyle = '#FFFAF0';
       ctx.lineWidth = 1.4;
@@ -247,11 +261,15 @@ export function renderWxLevelSelectModal(
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = isUnlocked ? WX_INK_DEEP : '#9B8A78';
-    ctx.font = wxFont(900, 16);
-    ctx.fillText(String(lv.levelNumber), gx + cellW * 0.5, gy + cellH * 0.4);
+    ctx.fillStyle = isCellArmed ? '#B71C1C' : isUnlocked ? WX_INK_DEEP : '#9B8A78';
+    ctx.font = wxFont(900, isCellArmed ? 13 : 16);
+    ctx.fillText(
+      isCellArmed ? '断连' : String(lv.levelNumber),
+      gx + cellW * 0.5,
+      gy + cellH * (isCellArmed ? 0.5 : 0.4)
+    );
 
-    if (isDone) {
+    if (!isCellArmed && isDone) {
       ctx.fillStyle = '#24783C';
       ctx.font = wxFont(900, 9.5);
       ctx.fillText(GAME_COPY.levelCleared, gx + cellW * 0.5, gy + cellH * 0.77);

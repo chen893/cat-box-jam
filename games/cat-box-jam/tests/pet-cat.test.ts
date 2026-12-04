@@ -394,7 +394,7 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
       renderer.setState(opened.state);
       expect(renderer.hitTestDock(d0.x + d0.w * 0.5, d0.y + d0.h * 0.5)).toBe(0);
 
-      renderer.triggerVictoryCelebration(25);
+      renderer.triggerVictoryConfetti();
       renderer.renderFrame(host.now());
       renderer.stopLoop();
     };

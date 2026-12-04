@@ -354,7 +354,10 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
           : 0,
       usedAidInLevel: Boolean(candidate.usedAidInLevel),
       undoStack: Array.isArray(candidate.undoStack) ? candidate.undoStack.slice(-40) : [],
-      activeMechanicHint: candidate.activeMechanicHint ?? null,
+      activeMechanicHint:
+        candidate.activeMechanicHint?.kind === 'timid'
+          ? candidate.activeMechanicHint
+          : null,
       victory: candidate.state.status === 'won' ? candidate.victory ?? null : null,
       challenge:
         candidate.challenge && typeof candidate.challenge === 'object'

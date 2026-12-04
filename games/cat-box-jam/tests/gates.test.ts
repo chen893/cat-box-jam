@@ -299,27 +299,51 @@ describe('结构化自动门禁（经济、文案槽位、枚举完备性、每�
     }
   });
 
-  it('原生 Tooltip 与纯净撸猫房门禁：H5 零 title 悬浮框，双端撸猫房零说明条与零 Toast', () => {
+  it('原生系统黑窗与跳行内联提示门禁：H5 零 title 悬浮框与跳行 Toast，微信零 showToast，撸猫房零说明条', () => {
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const bannedInlineToastIds = [
+      'pet-affection-caption',
+      'pet-room-toast',
+      'hub-inline-toast',
+      'deadend-share-toast',
+      'victory-share-toast',
+      'levels-inline-toast',
+      'checkin-toast',
+      'cat-poster-toast',
+    ];
+
     const h5Html = fs.readFileSync(path.join(repoRoot, 'apps/h5/index.html'), 'utf8');
     expect(/\btitle\s*=/.test(h5Html)).toBe(false);
-    expect(h5Html.includes('pet-affection-caption')).toBe(false);
-    expect(h5Html.includes('pet-room-toast')).toBe(false);
-
-    const h5SrcDir = path.join(repoRoot, 'apps/h5/src');
-    for (const entry of fs.readdirSync(h5SrcDir)) {
-      if (!entry.endsWith('.ts') && !entry.endsWith('.css')) continue;
-      const text = fs.readFileSync(path.join(h5SrcDir, entry), 'utf8');
-      expect(/\btitle\s*=/.test(text), `apps/h5/src/${entry} must not contain title=`).toBe(false);
-      expect(/\.title\s*=/.test(text), `apps/h5/src/${entry} must not assign .title`).toBe(false);
-      expect(text.includes('pet-affection-caption')).toBe(false);
-      expect(text.includes('pet-room-toast')).toBe(false);
+    for (const id of bannedInlineToastIds) {
+      expect(h5Html.includes(id), `apps/h5/index.html must not contain ${id}`).toBe(false);
     }
+
+    const checkH5Dir = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          checkH5Dir(full);
+          continue;
+        }
+        if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.css')) continue;
+        const text = fs.readFileSync(full, 'utf8');
+        expect(/\btitle\s*=/.test(text), `${full} must not contain title=`).toBe(false);
+        expect(/\.title\s*=/.test(text), `${full} must not assign .title`).toBe(false);
+        for (const id of bannedInlineToastIds) {
+          expect(text.includes(id), `${full} must not contain ${id}`).toBe(false);
+        }
+      }
+    };
+    checkH5Dir(path.join(repoRoot, 'apps/h5/src'));
 
     const wxSrcDir = path.join(repoRoot, 'apps/wechat-game/src');
     for (const entry of fs.readdirSync(wxSrcDir)) {
       if (!entry.endsWith('.ts')) continue;
       const text = fs.readFileSync(path.join(wxSrcDir, entry), 'utf8');
+      expect(
+        /\.showToast\b/.test(text),
+        `apps/wechat-game/src/${entry} must not call .showToast`
+      ).toBe(false);
       expect(text.includes('pet-affection-caption')).toBe(false);
       expect(text.includes('pet-room-toast')).toBe(false);
       expect(text.includes('affectionCaption')).toBe(false);

@@ -784,7 +784,12 @@ img {
   transition: transform 80ms ease-out;
 }
 
-.hub-nav-item:active {
+.hub-nav-item:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.hub-nav-item:active:not(:disabled) {
   transform: translateY(2px);
 }
 
@@ -874,19 +879,8 @@ img {
   color: #7c624b;
 }
 
-.hub-inline-toast {
-  align-self: center;
-  margin: 0 0 8px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: #fff9ec;
-  border: 2px solid var(--border-cocoa);
-  color: var(--ink-primary);
-  font-size: 0.78rem;
-  font-weight: 900;
-  box-shadow: 0 3px 0 rgba(74, 46, 27, 0.22);
-  text-align: center;
-  flex-shrink: 0;
+.hub-nav-label.streak-armed {
+  color: #b71c1c;
 }
 
 /* =========================================================================
@@ -1345,19 +1339,6 @@ dialog::backdrop {
   gap: 11px;
   overflow-y: auto;
   min-block-size: 0;
-}
-
-.dialog-inline-toast {
-  margin: 0;
-  padding: 6px 12px;
-  border-radius: 12px;
-  background: #fff7df;
-  border: 1.8px solid #d49635;
-  color: #6b3d08;
-  font-size: 0.78rem;
-  font-weight: 900;
-  text-align: center;
-  line-height: 1.35;
 }
 
 .modal-footer-row {
@@ -2105,6 +2086,14 @@ dialog::backdrop {
   color: #8b7762;
   box-shadow: 0 1.5px 0 #cbb89d;
   cursor: not-allowed;
+}
+
+.level-cell-btn.streak-armed,
+#btn-launch-daily.streak-armed {
+  border-color: #c62828;
+  background: linear-gradient(180deg, #fff1f1 0%, #ffd9d9 100%);
+  color: #b71c1c;
+  box-shadow: 0 2.5px 0 #a31d1d;
 }
 
 .level-tier-tag {

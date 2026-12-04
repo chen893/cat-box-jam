@@ -91,8 +91,8 @@ export interface WxHomeHubRenderParams {
   onStartDaily: () => void;
   onOpenContainers: () => void;
   onOpenPetRoom: () => void;
+  dailyStreakArmed?: boolean;
   onOpenAgeNotice?: () => void;
-  onTapWriteLockNotice?: () => void;
 }
 
 /**
@@ -117,8 +117,8 @@ export function renderWxHomeHub(
     onStartDaily,
     onOpenContainers,
     onOpenPetRoom,
+    dailyStreakArmed,
     onOpenAgeNotice,
-    onTapWriteLockNotice,
   } = params;
 
   const w = metrics.windowWidth;
@@ -234,15 +234,6 @@ export function renderWxHomeHub(
     const sw = Math.min(w - 32, ctx.measureText(WX_WRITE_LOCK_BADGE_TEXT).width + 24);
     const sx = (w - sw) * 0.5;
     const sy = layout.headerY + 52;
-    if (onTapWriteLockNotice) {
-      buttons.push({
-        x: sx,
-        y: sy - 2,
-        w: sw,
-        h: 26,
-        action: onTapWriteLockNotice,
-      });
-    }
     ctx.fillStyle = 'rgba(255, 243, 224, 0.92)';
     ctx.strokeStyle = 'rgba(184, 92, 20, 0.48)';
     ctx.lineWidth = 1.4;
@@ -317,11 +308,12 @@ export function renderWxHomeHub(
       action: onOpenLevels,
     },
     {
-      label:
-        dailyStatus.unlocked && dailyStatus.inProgressToday
+      label: dailyStreakArmed
+        ? '再点断连胜'
+        : dailyStatus.unlocked && dailyStatus.inProgressToday
           ? '残局·续'
           : GAME_COPY.navDaily,
-      variant: dailyStatus.unlocked ? 'peach' : 'muted',
+      variant: dailyStreakArmed ? 'danger' : dailyStatus.unlocked ? 'peach' : 'muted',
       dot: false,
       cornerBadge: !dailyStatus.unlocked
         ? 'daily_locked'
@@ -356,13 +348,15 @@ export function renderWxHomeHub(
   navItems.forEach((item, idx) => {
     const cx = navLeft + slotW * (idx + 0.5);
     const bx = Math.round(cx - boxSize * 0.5);
-    buttons.push({
-      x: cx - slotW * 0.48,
-      y: navBoxY,
-      w: slotW * 0.96,
-      h: 68,
-      action: item.action,
-    });
+    if (item.cornerBadge !== 'daily_locked') {
+      buttons.push({
+        x: cx - slotW * 0.48,
+        y: navBoxY,
+        w: slotW * 0.96,
+        h: 68,
+        action: item.action,
+      });
+    }
     drawTactilePill(ctx, bx, navBoxY, boxSize, boxSize, 16, item.variant, false);
     item.drawIcon(cx, navBoxY + boxSize * 0.5);
     if (item.cornerBadge === 'daily_locked') {

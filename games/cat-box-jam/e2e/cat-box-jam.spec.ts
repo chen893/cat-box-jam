@@ -289,7 +289,7 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     expect(receiptStats.hasEmoji).toBe(false);
 
     await page.locator('#btn-victory-challenge').click();
-    await expect(page.locator('#victory-share-toast')).toBeVisible();
+    await expect(page.locator('#btn-victory-challenge')).toHaveText('已复制');
     await page.waitForTimeout(320);
 
     await page.screenshot({
@@ -531,8 +531,8 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
 
     // 每日残局 + 大屏 768x1024 呼吸区间距断言
     await page.locator('#btn-open-lounge').click();
-    await page.locator('#btn-hub-daily').click();
-    await expect(page.locator('#hub-inline-toast')).toHaveText('通第 5 关解锁今日残局');
+    await expect(page.locator('#btn-hub-daily')).toBeDisabled();
+    await expect(page.locator('#hub-daily-lock-badge')).toHaveText('Lv.5');
     await expect(page.locator('#home-hub-view')).toBeVisible();
     await page.evaluate(() => {
       const app = (window as unknown as { __CAT_BOX_APP__: AppBridge }).__CAT_BOX_APP__;
@@ -592,7 +592,8 @@ test.describe('《猫猫钻纸箱》2.0 全链路 E2E 与视觉回归验证', ()
     await page.locator('#btn-hub-checkin').click();
     await expect(page.locator('#checkin-dialog')).toBeVisible();
     await page.locator('#btn-claim-checkin').click();
-    await expect(page.locator('#checkin-toast')).toBeVisible();
+    await expect(page.locator('#btn-claim-checkin')).toBeDisabled();
+    await expect(page.locator('#btn-claim-checkin')).toHaveText('明天再来');
     await page.waitForTimeout(220);
     await page.screenshot({
       path: `${SCREENSHOT_DIR}/22-checkin-7day-modal.png`,

@@ -252,7 +252,7 @@ type ManualGuideResult =
   | { granted: false; guide: null; reason: 'no_free_left' | 'no_move' | 'budget_exceeded' | 'unavailable' };
 
 export interface MechanicHintInfo {
-  kind: 'two_docks' | 'two_docks_last_slot' | 'timid' | 'crux';
+  kind: 'timid';
   text: string;
 }
 
@@ -914,17 +914,11 @@ export class GameSessionController {
   }
 
   private resolveInitialMechanicHint(level: LevelDefinition): MechanicHintInfo | null {
-    if (level.levelNumber === 2) {
-      return { kind: 'two_docks', text: '只有 2 个台位' };
-    }
     if (
       level.cats.some((c) => c.timid) &&
       (level.levelNumber === 7 || level.levelNumber === 21 || level.levelNumber === 0)
     ) {
       return { kind: 'timid', text: '有猫路过会掉头' };
-    }
-    if (!this.isDailyMode && level.tier === 'crux') {
-      return { kind: 'crux', text: '加急单 · 零救场通关额外 +1 鱼干' };
     }
     return null;
   }
@@ -1417,39 +1411,9 @@ export class GameSessionController {
     this.verifiedReviveStateVersion = -1;
 
     let mechanicHintCleared = events.some((ev) => ev.type === 'move_undone');
-    const hasBoxSealedEarly = events.some((ev) => ev.type === 'box_sealed');
-    if (
-      this.activeMechanicHint?.kind === 'two_docks' ||
-      this.activeMechanicHint?.kind === 'two_docks_last_slot'
-    ) {
-      if (
-        nextState.docks.length >= 2 ||
-        hasBoxSealedEarly ||
-        nextState.moveCount >= 4
-      ) {
-        this.activeMechanicHint = null;
-        mechanicHintCleared = true;
-      } else if (
-        this.activeMechanicHint.kind === 'two_docks' &&
-        nextState.docks.length === 1
-      ) {
-        this.activeMechanicHint = {
-          kind: 'two_docks_last_slot',
-          text: '只剩 1 个空位',
-        };
-        mechanicHintCleared = true;
-      }
-    }
     if (
       this.activeMechanicHint?.kind === 'timid' &&
       (events.some((ev) => ev.type === 'cat_startled_flip') || nextState.moveCount >= 6)
-    ) {
-      this.activeMechanicHint = null;
-      mechanicHintCleared = true;
-    }
-    if (
-      this.activeMechanicHint?.kind === 'crux' &&
-      (hasBoxSealedEarly || nextState.moveCount >= 3)
     ) {
       this.activeMechanicHint = null;
       mechanicHintCleared = true;

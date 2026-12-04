@@ -400,7 +400,6 @@ export async function bootstrapWechatGame(
 
   const triggerWxShareCard = (opts: { mode: 'versus' | 'help' }): void => {
     if (typeof api.shareAppMessage !== 'function') {
-      api.showToast?.({ title: GAME_COPY.victoryShareFallback, icon: 'none' });
       return;
     }
     const payload = buildWechatSharePayload({
@@ -413,7 +412,6 @@ export async function bootstrapWechatGame(
     try {
       api.shareAppMessage(payload);
     } catch {
-      api.showToast?.({ title: GAME_COPY.victoryShareFallback, icon: 'none' });
     }
   };
 
@@ -435,13 +433,6 @@ export async function bootstrapWechatGame(
       petRenderer.setCat(parsed.catId);
       mediaAudio.setPetRoomAmbience(true);
       petRoomOpen = true;
-      const spec = getLoungeCatSpec(parsed.catId);
-      api.showToast?.({
-        title: wxGuestPreviewCatId
-          ? `试撸好友的「${spec.name}」`
-          : `已切换至「${spec.name}」`,
-        icon: 'none',
-      });
       return;
     }
 
@@ -472,10 +463,6 @@ export async function bootstrapWechatGame(
         mediaAudio.setPetRoomAmbience(false);
         petRenderer.setCat(selectedLoungeCatId);
         resetStageView();
-        api.showToast?.({
-          title: '收到好友同关挑战 · 试试几步通关',
-          icon: 'none',
-        });
       }
     }
   };
@@ -552,7 +539,7 @@ export async function bootstrapWechatGame(
     }
     if (out.victorySnapshot) {
       reviveCache.clear();
-      renderer.triggerVictoryCelebration(out.victorySnapshot.fishTreatsEarned);
+      renderer.triggerVictoryConfetti();
       cachedReceiptSessionId = session.getSessionId();
       cachedReceiptModel = out.victorySnapshot.receipt;
       terminalOverlay.schedule('won', session.getSessionId(), nowMs, finishingAnimEndMs);
@@ -625,11 +612,7 @@ export async function bootstrapWechatGame(
     }
   };
 
-  const executeWxPureIaaPlacement = async (
-    placement: AdPlacement,
-    notEndedToast: string,
-    errorToast: string
-  ): Promise<void> => {
+  const executeWxPureIaaPlacement = async (placement: AdPlacement): Promise<void> => {
     if (!session.canExecutePlacement(placement) || !rewardedAdUnitId) {
       renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
       return;
@@ -647,16 +630,10 @@ export async function bootstrapWechatGame(
         runtimeGuards.notifyIdle();
         if (adRes.busy) return;
         if (session.getSessionId() !== sid || session.getStateVersion() !== sv) {
-          if (adRes.ended) {
-            api.showToast?.({ title: '局面已变化，本次奖励未发放', icon: 'none' });
-          }
           return;
         }
         if (!adRes.ended) {
-          api.showToast?.({
-            title: adRes.error ? errorToast : notEndedToast,
-            icon: 'none',
-          });
+          renderer.triggerTransientPill(adRes.error ? '视频加载失败' : '未看完视频');
           return;
         }
         const r = await session.commitDirectPlacement(placement, Date.now());
@@ -665,7 +642,7 @@ export async function bootstrapWechatGame(
         } else if (r.applied) {
           renderer.setTutorialTarget(session.computeTutorialGuide());
         } else {
-          api.showToast?.({ title: GAME_COPY.deadEndReviveFailed, icon: 'none' });
+          renderer.triggerTransientPill(GAME_COPY.deadEndReviveFailed);
         }
       },
       () => {
@@ -727,11 +704,7 @@ export async function bootstrapWechatGame(
           renderer.triggerTransientPill(GAME_COPY.toastActionUnavailable);
           return;
         }
-        void executeWxPureIaaPlacement(
-          'hint_step',
-          '看完视频才可获取指引',
-          '视频加载失败，请稍后重试'
-        );
+        void executeWxPureIaaPlacement('hint_step');
         return;
       }
 
@@ -750,9 +723,7 @@ export async function bootstrapWechatGame(
         return;
       }
       void executeWxPureIaaPlacement(
-        kind === 'undo' ? 'undo_step' : 'rewind_box',
-        kind === 'undo' ? '看完视频才可撤回' : '看完视频才可退回换箱',
-        '视频加载失败，请稍后重试'
+        kind === 'undo' ? 'undo_step' : 'rewind_box'
       );
       return;
     }
@@ -761,9 +732,6 @@ export async function bootstrapWechatGame(
       void session.usePropWithAllowanceOrCost('hint', Date.now()).then((res) => {
         if (res.applied && res.guide) {
           renderer.setTutorialTarget(res.guide);
-          if (res.costKind === 'fish') {
-            renderer.triggerTransientPill(GAME_COPY.toastFishSpentHint);
-          }
           return;
         }
         const msg =
@@ -784,11 +752,6 @@ export async function bootstrapWechatGame(
     void session.usePropWithAllowanceOrCost(kind, Date.now()).then((res) => {
       if (res.applied && res.transition) {
         handleTransition(res.transition);
-        if (res.costKind === 'fish') {
-          renderer.triggerTransientPill(
-            kind === 'undo' ? GAME_COPY.toastFishSpentUndo : GAME_COPY.toastFishSpentSwap
-          );
-        }
         return;
       }
       const msg =
@@ -796,9 +759,6 @@ export async function bootstrapWechatGame(
           ? GAME_COPY.toastFishInsufficient
           : GAME_COPY.toastActionUnavailable;
       renderer.triggerTransientPill(msg);
-      if (session.getState().status === 'lost') {
-        api.showToast?.({ title: msg, icon: 'none' });
-      }
     });
   };
 
@@ -810,10 +770,6 @@ export async function bootstrapWechatGame(
     ) {
       switchLevelArmedKey = key;
       switchLevelArmedUntilMs = now + 2800;
-      api.showToast?.({
-        title: GAME_COPY.toastSwitchLevelStreakWarn(session.getWinStreak()),
-        icon: 'none',
-      });
       return false;
     }
     switchLevelArmedKey = '';
@@ -830,15 +786,11 @@ export async function bootstrapWechatGame(
           ctx: screenCtx,
           metrics,
           session,
-          onSelectSkin: (skinId, skinName) => {
+          onSelectSkin: (skinId) => {
             if (session.selectContainerSkin(skinId)) {
               renderer.setContainerSkin(skinId);
               loungeRenderer.setContainerSkin(skinId);
               mediaAudio.playBoxSeal(skinId);
-              api.showToast?.({
-                title: GAME_COPY.skinEquippedToast(skinName),
-                icon: 'none',
-              });
               activeModal = 'none';
             }
           },
@@ -849,12 +801,14 @@ export async function bootstrapWechatGame(
         activeButtons
       );
     } else if (activeModal === 'levels') {
+      const now = Date.now();
       renderWxLevelSelectModal(
         {
           ctx: screenCtx,
           metrics,
           session,
           selectedChapterId,
+          armedTargetKey: switchLevelArmedUntilMs > now ? switchLevelArmedKey : null,
           onSelectChapter: (chId) => {
             selectedChapterId = chId;
           },
@@ -869,7 +823,6 @@ export async function bootstrapWechatGame(
           },
           onLaunchDaily: () => {
             if (!session.isDailyUnlocked()) {
-              api.showToast?.({ title: GAME_COPY.toastDailyLocked, icon: 'none' });
               return;
             }
             if (!session.isDaily() && !confirmSwitchWithStreak('daily')) return;
@@ -896,7 +849,6 @@ export async function bootstrapWechatGame(
               if (!mediaAudio.playVictoryChime()) sound.playVictoryFanfare();
               api.vibrateShort?.({ type: 'light' });
             }
-            api.showToast?.({ title: res.message, icon: res.ok ? 'success' : 'none' });
           },
           onClose: () => {
             activeModal = 'none';
@@ -916,11 +868,7 @@ export async function bootstrapWechatGame(
           },
           onSelectStampCat: (catId) => {
             if (session.setSelectedStampCatId(catId)) {
-              const spec = getLoungeCatSpec(catId);
-              api.showToast?.({
-                title: GAME_COPY.stampEquippedToast(spec.name),
-                icon: 'none',
-              });
+              sound.playTone(520, 660, 0.06, 0.08);
             }
           },
           onClose: () => {
@@ -1049,10 +997,9 @@ export async function bootstrapWechatGame(
           },
           onStartDaily: () => {
             if (!session.isDailyUnlocked()) {
-              api.showToast?.({ title: GAME_COPY.toastDailyLocked, icon: 'none' });
               return;
             }
-            if (!session.isDaily() && !confirmSwitchWithStreak('daily')) return;
+            if (!session.isDaily() && !confirmSwitchWithStreak('hub:daily')) return;
             loungeOpen = false;
             activeModal = 'none';
             session.loadDailyEndgame();
@@ -1071,25 +1018,14 @@ export async function bootstrapWechatGame(
             petRailPage = activeIdx >= 0 ? Math.floor(activeIdx / 4) : 0;
             petRoomOpen = true;
           },
+          dailyStreakArmed:
+            switchLevelArmedKey === 'hub:daily' && switchLevelArmedUntilMs > now,
           onOpenAgeNotice: () => {
-            if (typeof api.showModal === 'function') {
-              api.showModal({
-                title: WX_AGE_NOTICE_TITLE,
-                content: WX_AGE_NOTICE_CONTENT,
-                showCancel: false,
-                confirmText: '知道了',
-              });
-              return;
-            }
-            api.showToast?.({
-              title: `${WX_AGE_NOTICE_TITLE}：适合 8 周岁及以上用户`,
-              icon: 'none',
-            });
-          },
-          onTapWriteLockNotice: () => {
-            api.showToast?.({
-              title: '读取本地存档受限，已开启只读保护防止覆盖原进度',
-              icon: 'none',
+            api.showModal?.({
+              title: WX_AGE_NOTICE_TITLE,
+              content: WX_AGE_NOTICE_CONTENT,
+              showCancel: false,
+              confirmText: '知道了',
             });
           },
         },
@@ -1202,14 +1138,8 @@ export async function bootstrapWechatGame(
                   },
                   entranceQuery
                 ).then(
-                  (outcome) => {
+                  () => {
                     receiptShareBusy = false;
-                    if (outcome === 'failed') {
-                      api.showToast?.({
-                        title: '晒单暂不可用，可点右上角转发战绩',
-                        icon: 'none',
-                      });
-                    }
                   },
                   () => {
                     receiptShareBusy = false;
@@ -1233,11 +1163,11 @@ export async function bootstrapWechatGame(
                 if (session.selectContainerSkin(skinId)) {
                   renderer.setContainerSkin(skinId);
                   loungeRenderer.setContainerSkin(skinId);
+                  mediaAudio.playBoxSeal(skinId);
                   if (cachedReceiptModel) {
                     cachedReceiptModel = { ...cachedReceiptModel, containerSkin: skinId };
                     receiptPreviewCacheKey = '';
                   }
-                  api.showToast?.({ title: '已换上新容器', icon: 'success' });
                 }
               },
               onEquipStampCat: (catId: LoungeCatId) => {
@@ -1245,6 +1175,7 @@ export async function bootstrapWechatGame(
                   session.setFeaturedCat(catId);
                   selectedLoungeCatId = catId;
                   loungeRenderer.setCat(catId);
+                  sound.playTone(520, 660, 0.06, 0.08);
                   if (cachedReceiptModel) {
                     const heart = session.getCatHeartStatus(catId);
                     cachedReceiptModel = {
@@ -1255,7 +1186,6 @@ export async function bootstrapWechatGame(
                     };
                     receiptPreviewCacheKey = '';
                   }
-                  api.showToast?.({ title: '已换上新猫猫印章', icon: 'success' });
                 }
               },
               onShareReceipt: () => {
@@ -1299,32 +1229,23 @@ export async function bootstrapWechatGame(
                 if (r.applied && r.transition) {
                   handleTransition(r.transition);
                 } else {
-                  api.showToast?.({ title: GAME_COPY.deadEndReviveFailed, icon: 'none' });
+                  renderer.triggerTransientPill(GAME_COPY.deadEndReviveFailed);
                 }
                 return;
               }
               if (rewardedAdUnitId) {
-                void executeWxPureIaaPlacement(
-                  placement,
-                  '看完视频才可领奖续玩',
-                  '视频加载失败，请重试或重玩'
-                );
+                void executeWxPureIaaPlacement(placement);
                 return;
               }
               const res = await session.usePropWithAllowanceOrCost('revive', Date.now());
               if (res.applied && res.transition) {
                 handleTransition(res.transition);
-                if (res.costKind === 'fish') {
-                  renderer.triggerTransientPill(GAME_COPY.toastFishSpentRevive);
-                }
               } else {
-                api.showToast?.({
-                  title:
-                    res.reason === 'no_treats'
-                      ? GAME_COPY.toastFishInsufficient
-                      : GAME_COPY.deadEndReviveFailed,
-                  icon: 'none',
-                });
+                renderer.triggerTransientPill(
+                  res.reason === 'no_treats'
+                    ? GAME_COPY.toastFishInsufficient
+                    : GAME_COPY.deadEndReviveFailed
+                );
               }
             },
             onShareHelp: () => {
@@ -1333,10 +1254,6 @@ export async function bootstrapWechatGame(
             onRetryTap: () => {
               if (session.shouldWarnWinStreakBreak() && !deadEndRetryArmed) {
                 deadEndRetryArmed = true;
-                api.showToast?.({
-                  title: `再点一次将断掉 ${session.getWinStreak()} 连胜`,
-                  icon: 'none',
-                });
                 return;
               }
               deadEndRetryArmed = false;
@@ -1489,6 +1406,5 @@ export async function bootstrapWechatGame(
 if (typeof wx !== 'undefined') {
   bootstrapWechatGame(wx).catch((err: unknown) => {
     logWxRuntimeError(wx, 'wx_bootstrap_failed', err);
-    wx.showToast?.({ title: '启动遇到问题，请重进小游戏', icon: 'none' });
   });
 }

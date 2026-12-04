@@ -76,7 +76,10 @@ class CatBoxJamH5App {
 
   private deadEndPopupTimerId: number | null = null;
   private victoryPopupTimerId: number | null = null;
-  private hubToastTimerId: number | null = null;
+  private readonly transientLabelTimers = new WeakMap<
+    HTMLElement,
+    { timerId: number; restoreHtml: string; extraClass?: string }
+  >();
   private armedAction: { kind: 'restart'; timerId: number } | null = null;
   private armedSwitchTarget: { key: string; untilMs: number } | null = null;
   private deadEndRetryArmed = false;
@@ -615,22 +618,58 @@ class CatBoxJamH5App {
     this.syncHud();
   }
 
+  private resetTransientLabel(el: HTMLElement | null): void {
+    if (!el) return;
+    const prev = this.transientLabelTimers.get(el);
+    if (!prev) return;
+    window.clearTimeout(prev.timerId);
+    if (prev.extraClass) {
+      el.classList.remove(prev.extraClass);
+    }
+    this.transientLabelTimers.delete(el);
+  }
+
+  private flashButtonLabel(
+    el: HTMLElement | null,
+    tempText: string,
+    durationMs = 1600,
+    extraClass?: string
+  ): void {
+    if (!el) return;
+    const existing = this.transientLabelTimers.get(el);
+    const restoreHtml = existing ? existing.restoreHtml : el.innerHTML;
+    if (existing) {
+      window.clearTimeout(existing.timerId);
+      if (existing.extraClass && existing.extraClass !== extraClass) {
+        el.classList.remove(existing.extraClass);
+      }
+    }
+    el.textContent = tempText;
+    if (extraClass) {
+      el.classList.add(extraClass);
+    }
+    const timerId = window.setTimeout(() => {
+      this.transientLabelTimers.delete(el);
+      if (extraClass) {
+        el.classList.remove(extraClass);
+      }
+      el.innerHTML = restoreHtml;
+    }, durationMs);
+    this.transientLabelTimers.set(el, { timerId, restoreHtml, extraClass });
+  }
+
   private confirmSwitchLevelWithStreak(
     key: string,
-    toastElId?: string
+    onArm: (streak: number) => void
   ): boolean {
     const now = Date.now();
     if (
       this.session.shouldWarnWinStreakBreak() &&
       !(this.armedSwitchTarget && this.armedSwitchTarget.key === key && this.armedSwitchTarget.untilMs > now)
     ) {
+      const streak = this.session.getWinStreak();
       this.armedSwitchTarget = { key, untilMs: now + 2800 };
-      const msg = GAME_COPY.toastSwitchLevelStreakWarn(this.session.getWinStreak());
-      if (toastElId) {
-        this.showDialogInlineToast(toastElId, msg, 2800);
-      } else {
-        this.renderer.triggerTransientPill(msg, 2800);
-      }
+      onArm(streak);
       return false;
     }
     this.armedSwitchTarget = null;
@@ -790,34 +829,6 @@ class CatBoxJamH5App {
     }
   }
 
-  private showHubInlineToast(text: string, durationMs = 2400): void {
-    const el = document.getElementById('hub-inline-toast');
-    if (!el) return;
-    if (this.hubToastTimerId !== null) {
-      window.clearTimeout(this.hubToastTimerId);
-      this.hubToastTimerId = null;
-    }
-    el.textContent = text;
-    el.hidden = false;
-    this.hubToastTimerId = window.setTimeout(() => {
-      this.hubToastTimerId = null;
-      if (el.textContent === text) {
-        el.hidden = true;
-      }
-    }, durationMs);
-  }
-
-  private hideHubInlineToast(): void {
-    if (this.hubToastTimerId !== null) {
-      window.clearTimeout(this.hubToastTimerId);
-      this.hubToastTimerId = null;
-    }
-    const el = document.getElementById('hub-inline-toast');
-    if (el) {
-      el.hidden = true;
-    }
-  }
-
   private enterMainCampaignFromHub(): void {
     const targetLv = this.session.getHomeMainLevelNumber();
     if (
@@ -862,7 +873,7 @@ class CatBoxJamH5App {
   private openHomeHub(focusCatId?: LoungeCatId): void {
     this.clearArmedAction();
     this.clearPackDuckTimer();
-    this.hideHubInlineToast();
+    this.armedSwitchTarget = null;
     this.closeAllDialogs();
 
     if (this.petRoomOpen) {
@@ -902,7 +913,6 @@ class CatBoxJamH5App {
 
   private closeHomeHub(): void {
     this.clearPackDuckTimer();
-    this.hideHubInlineToast();
     if (this.petRoomOpen) {
       this.petRoomOpen = false;
       this.petRenderer.stop();
@@ -1101,12 +1111,14 @@ class CatBoxJamH5App {
     if (dailyLockBadge) {
       dailyLockBadge.hidden = dailyStatus.unlocked;
     }
-    const btnHubDaily = document.getElementById('btn-hub-daily');
+    const btnHubDaily = document.getElementById('btn-hub-daily') as HTMLButtonElement | null;
     if (btnHubDaily) {
+      btnHubDaily.disabled = !dailyStatus.unlocked;
       btnHubDaily.classList.toggle('locked-entry', !dailyStatus.unlocked);
     }
     const dailyLabel = document.getElementById('hub-daily-label');
     if (dailyLabel) {
+      this.resetTransientLabel(dailyLabel);
       dailyLabel.textContent =
         dailyStatus.unlocked && dailyStatus.inProgressToday
           ? '残局·续'
@@ -1342,16 +1354,6 @@ class CatBoxJamH5App {
         this.sound.playUiTick();
       }
       this.renderCheckInDialogBody();
-      if (res.ok && res.reward) {
-        const shortMsg = res.unlockedCat
-          ? `已领「${res.unlockedCat.name}」`
-          : res.unlockedSkin
-            ? `已领「${res.unlockedSkin.name}」`
-            : `小鱼干 +${res.reward.fishTreats}！`;
-        this.showDialogInlineToast('checkin-toast', shortMsg, 2200);
-      } else {
-        this.showDialogInlineToast('checkin-toast', res.message, 2200);
-      }
     });
 
     this.btnPetShareCard.addEventListener('click', () => {
@@ -1385,10 +1387,11 @@ class CatBoxJamH5App {
       if (this.host.policy.platform === 'xhs') {
         e.preventDefault();
         if (!this.currentCatPosterDataUrl) return;
+        const dlBtn = document.getElementById('btn-download-cat-poster');
         void this.host
           .saveReceiptImage(this.currentCatPosterDataUrl, this.currentCatPosterFilename)
           .then((res) => {
-            this.showDialogInlineToast('cat-poster-toast', res.message);
+            this.flashButtonLabel(dlBtn, res.ok ? '已保存' : '长按图片存', 1600);
           });
       }
     });
@@ -1406,13 +1409,11 @@ class CatBoxJamH5App {
         ? `${base}?cat=${encodeURIComponent(catId)}`
         : `?cat=${encodeURIComponent(catId)}`;
       const shareText = `来看看《猫猫钻纸箱》里的「${spec.name}」：${previewUrl}`;
+      const copyBtn = document.getElementById('btn-copy-cat-preview-link');
       void this.copyTextToClipboard(shareText).then((copied) => {
-        this.showDialogInlineToast(
-          'cat-poster-toast',
-          copied
-            ? `已复制「${spec.name}」链接，发给好友看看吧`
-            : `请手动复制：${previewUrl}`
-        );
+        if (copied) {
+          this.flashButtonLabel(copyBtn, '已复制', 1600);
+        }
       });
     });
 
@@ -1465,14 +1466,19 @@ class CatBoxJamH5App {
       this.unlockAllAudio();
       this.sound.playUiTick();
       if (!this.session.isDailyUnlocked()) {
-        this.showHubInlineToast(GAME_COPY.toastDailyLocked);
         return;
       }
-      if (!this.session.isDaily() && !this.confirmSwitchLevelWithStreak('daily')) {
-        this.showHubInlineToast(
-          GAME_COPY.toastSwitchLevelStreakWarn(this.session.getWinStreak()),
-          2800
-        );
+      if (
+        !this.session.isDaily() &&
+        !this.confirmSwitchLevelWithStreak('hub:daily', () => {
+          this.flashButtonLabel(
+            document.getElementById('hub-daily-label'),
+            '再点断连胜',
+            2800,
+            'streak-armed'
+          );
+        })
+      ) {
         return;
       }
       this.closeHomeHub();
@@ -1507,10 +1513,19 @@ class CatBoxJamH5App {
       this.unlockAllAudio();
       this.sound.playUiTick();
       if (!this.session.isDailyUnlocked()) {
-        this.showDialogInlineToast('levels-inline-toast', GAME_COPY.toastDailyLocked);
         return;
       }
-      if (!this.session.isDaily() && !this.confirmSwitchLevelWithStreak('daily', 'levels-inline-toast')) {
+      if (
+        !this.session.isDaily() &&
+        !this.confirmSwitchLevelWithStreak('levels:daily', (streak) => {
+          this.flashButtonLabel(
+            document.getElementById('btn-launch-daily'),
+            `断 ${streak} 连胜进入`,
+            2800,
+            'streak-armed'
+          );
+        })
+      ) {
         return;
       }
       this.levelsDialog.close();
@@ -1526,11 +1541,6 @@ class CatBoxJamH5App {
         this.deadEndRetryArmed = true;
         retryBtn.textContent = GAME_COPY.deadEndRetryStreak(streak);
         retryBtn.classList.add('streak-armed');
-        this.showDialogInlineToast(
-          'deadend-share-toast',
-          GAME_COPY.toastRestartStreakWarn(streak),
-          3000
-        );
         return;
       }
       this.deadEndRetryArmed = false;
@@ -1547,11 +1557,11 @@ class CatBoxJamH5App {
       const copy = payload
         ? buildChallengeShareCopy(payload, url)
         : `挑战口令：${token}`;
+      const helpBtn = document.getElementById('btn-deadend-help');
       void this.copyTextToClipboard(copy).then((copied) => {
-        this.showDialogInlineToast(
-          'deadend-share-toast',
-          copied ? GAME_COPY.victoryHelpCopiedOk : `挑战口令：${token}`
-        );
+        if (copied) {
+          this.flashButtonLabel(helpBtn, '已复制', 1600);
+        }
       });
     });
 
@@ -1564,11 +1574,11 @@ class CatBoxJamH5App {
       const copy = payload
         ? buildChallengeShareCopy(payload, url)
         : `挑战口令：${token}`;
+      const challengeBtn = document.getElementById('btn-victory-challenge');
       void this.copyTextToClipboard(copy).then((copied) => {
-        this.showDialogInlineToast(
-          'victory-share-toast',
-          copied ? GAME_COPY.victoryCopyChallengeOk : `挑战口令：${token}`
-        );
+        if (copied) {
+          this.flashButtonLabel(challengeBtn, '已复制', 1600);
+        }
       });
     });
 
@@ -1578,10 +1588,11 @@ class CatBoxJamH5App {
       if (this.host.policy.platform === 'xhs') {
         e.preventDefault();
         if (!this.currentReceiptDataUrl) return;
+        const dlBtn = document.getElementById('btn-download-receipt');
         void this.host
           .saveReceiptImage(this.currentReceiptDataUrl, this.currentReceiptFilename)
           .then((res) => {
-            this.showDialogInlineToast('victory-share-toast', res.message);
+            this.flashButtonLabel(dlBtn, res.ok ? '已保存' : '长按图片存', 1600);
           });
       }
     });
@@ -1593,8 +1604,9 @@ class CatBoxJamH5App {
         this.victoryDialog.close();
       }
       const imgEl = document.getElementById('receipt-poster-img') as HTMLImageElement;
-      const toastEl = document.getElementById('victory-share-toast');
-      if (toastEl) toastEl.hidden = true;
+      const challengeBtn = document.getElementById('btn-victory-challenge');
+      this.resetTransientLabel(challengeBtn);
+      if (challengeBtn) challengeBtn.textContent = '复制挑战';
       this.receiptPreviewDialog.showModal();
       imgEl.classList.remove('receipt-printing');
       void imgEl.offsetWidth;
@@ -1613,18 +1625,6 @@ class CatBoxJamH5App {
     });
   }
 
-  private showDialogInlineToast(elementId: string, text: string, durationMs = 2600): void {
-    const el = document.getElementById(elementId);
-    if (!el) return;
-    el.textContent = text;
-    el.hidden = false;
-    window.setTimeout(() => {
-      if (el.textContent === text) {
-        el.hidden = true;
-      }
-    }, durationMs);
-  }
-
   private handleUndoButtonClick(): void {
     if (!this.session.canUndoLastMove()) {
       this.renderer.triggerTransientPill(GAME_COPY.toastUndoEmpty);
@@ -1633,9 +1633,6 @@ class CatBoxJamH5App {
     void this.session.usePropWithAllowanceOrCost('undo', performance.now()).then((res) => {
       if (res.applied && res.transition) {
         this.presentTransitionOutput(res.transition);
-        if (res.costKind === 'fish') {
-          this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentUndo);
-        }
         return;
       }
       this.renderer.triggerTransientPill(
@@ -1652,9 +1649,6 @@ class CatBoxJamH5App {
       if (res.applied && res.guide) {
         this.renderer.setTutorialTarget(res.guide);
         this.syncHud();
-        if (res.costKind === 'fish') {
-          this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentHint);
-        }
         return;
       }
       if (res.reason === 'budget_exceeded') {
@@ -1786,7 +1780,7 @@ class CatBoxJamH5App {
     }
 
     if (out.victorySnapshot) {
-      this.renderer.triggerVictoryCelebration(out.victorySnapshot.fishTreatsEarned);
+      this.renderer.triggerVictoryConfetti();
       const wonSessionId = this.session.getSessionId();
       if (this.victoryPopupTimerId !== null) {
         window.clearTimeout(this.victoryPopupTimerId);
@@ -1816,6 +1810,9 @@ class CatBoxJamH5App {
       retryBtn.textContent = GAME_COPY.deadEndRetry;
       retryBtn.classList.remove('streak-armed');
     }
+    const helpBtn = document.getElementById('btn-deadend-help');
+    this.resetTransientLabel(helpBtn);
+    if (helpBtn) helpBtn.textContent = GAME_COPY.deadEndShareHelp;
 
     const streakWarnEl = document.getElementById('deadend-streak-warning');
     const streakTextEl = document.getElementById('deadend-streak-text');
@@ -1871,17 +1868,14 @@ class CatBoxJamH5App {
             if (res.applied && res.transition) {
               this.deadendDialog.close();
               this.presentTransitionOutput(res.transition);
-              if (res.costKind === 'fish') {
-                this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentSwap);
-              }
               return;
             }
             if (this.deadendDialog.open) {
-              this.showDialogInlineToast(
-                'deadend-share-toast',
-                res.reason === 'no_treats'
-                  ? GAME_COPY.toastFishInsufficient
-                  : GAME_COPY.deadEndReviveFailed
+              const labelEl = rewindBtn.querySelector('.revive-option-left span:last-child') as HTMLElement | null;
+              this.flashButtonLabel(
+                labelEl,
+                res.reason === 'no_treats' ? GAME_COPY.toastFishInsufficient : GAME_COPY.deadEndRewindBox,
+                1600
               );
             }
           });
@@ -1933,9 +1927,6 @@ class CatBoxJamH5App {
       listEl.appendChild(btn);
     });
 
-    const deadendToast = document.getElementById('deadend-share-toast');
-    if (deadendToast) deadendToast.hidden = true;
-
     this.deadendDialog.showModal();
   }
 
@@ -1946,15 +1937,12 @@ class CatBoxJamH5App {
     if (res.applied && res.transition) {
       this.deadendDialog.close();
       this.presentTransitionOutput(res.transition);
-      if (res.costKind === 'fish') {
-        this.renderer.triggerTransientPill(GAME_COPY.toastFishSpentRevive);
-      }
     } else if (this.deadendDialog.open) {
-      this.showDialogInlineToast(
-        'deadend-share-toast',
-        res.reason === 'no_treats'
-          ? GAME_COPY.toastFishInsufficient
-          : GAME_COPY.deadEndReviveFailed
+      const labelEl = button.querySelector('.revive-option-left span:last-child') as HTMLElement | null;
+      this.flashButtonLabel(
+        labelEl,
+        res.reason === 'no_treats' ? GAME_COPY.toastFishInsufficient : GAME_COPY.deadEndReviveFailed,
+        1600
       );
     }
   }
@@ -2047,9 +2035,6 @@ class CatBoxJamH5App {
         challengeBannerEl.hidden = true;
       }
     }
-    const victoryToast = document.getElementById('victory-share-toast');
-    if (victoryToast) victoryToast.hidden = true;
-
     const unlockToast = document.getElementById('victory-unlock-toast') as HTMLButtonElement;
     if (snapshot.newlyUnlockedSkin) {
       const skin = snapshot.newlyUnlockedSkin;
@@ -2104,23 +2089,6 @@ class CatBoxJamH5App {
           unlockToast.innerHTML = `${SVG_ICONS.checkSmall}<span>已设为印章：${cat.name}</span>`;
         }
       };
-    } else if (snapshot.challengeReward) {
-      unlockToast.hidden = false;
-      unlockToast.disabled = true;
-      unlockToast.onclick = null;
-      unlockToast.innerHTML = `${SVG_ICONS.giftBox}<span>挑战赏金：鱼干 ×${snapshot.challengeReward.fishTreats}</span>`;
-    } else if (snapshot.claimedMilestoneChest) {
-      const chest = snapshot.claimedMilestoneChest;
-      const hintBonusText = chest.bonusHints ? ` · 提示 +${chest.bonusHints}` : '';
-      unlockToast.hidden = false;
-      unlockToast.disabled = true;
-      unlockToast.onclick = null;
-      unlockToast.innerHTML = `${SVG_ICONS.giftBox}<span>开 Lv.${chest.levelMilestone} 礼盒：鱼干 +${chest.fishTreats}${hintBonusText}</span>`;
-    } else if (snapshot.cruxBonusEarned && snapshot.cruxBonusEarned > 0) {
-      unlockToast.hidden = false;
-      unlockToast.disabled = true;
-      unlockToast.onclick = null;
-      unlockToast.innerHTML = `${SVG_ICONS.fishTreat}<span>加急零救场赏金：小鱼干 +${snapshot.cruxBonusEarned}</span>`;
     } else {
       unlockToast.hidden = true;
       unlockToast.onclick = null;
@@ -2259,13 +2227,15 @@ class CatBoxJamH5App {
     const mainLevelNum = this.session.getHomeMainLevelNumber();
     this.selectedChapterId = getLevelChapter(mainLevelNum).id;
 
-    const levelsToast = document.getElementById('levels-inline-toast');
-    if (levelsToast) levelsToast.hidden = true;
     this.armedSwitchTarget = null;
 
     const dailyStatus = this.session.getDailyHubStatus(todaySeed);
     const dailyTitleEl = document.getElementById('daily-card-title')!;
-    const dailyLaunchBtn = document.getElementById('btn-launch-daily');
+    const dailyLaunchBtn = document.getElementById('btn-launch-daily') as HTMLButtonElement | null;
+    this.resetTransientLabel(dailyLaunchBtn);
+    if (dailyLaunchBtn) {
+      dailyLaunchBtn.disabled = !dailyStatus.unlocked;
+    }
     if (!dailyStatus.unlocked) {
       dailyTitleEl.textContent = `${GAME_COPY.dailyModeName} · 通第 5 关解锁`;
       if (dailyLaunchBtn) {
@@ -2365,7 +2335,9 @@ class CatBoxJamH5App {
           this.sound.playUiTick();
           if (
             !isCurrent &&
-            !this.confirmSwitchLevelWithStreak(`main:${lv.levelNumber}`, 'levels-inline-toast')
+            !this.confirmSwitchLevelWithStreak(`main:${lv.levelNumber}`, () => {
+              this.flashButtonLabel(btn, '断连', 2800, 'streak-armed');
+            })
           ) {
             return;
           }
@@ -2442,8 +2414,6 @@ class CatBoxJamH5App {
   }
 
   private openCheckInDialog(): void {
-    const toast = document.getElementById('checkin-toast');
-    if (toast) toast.hidden = true;
     this.renderCheckInDialogBody();
     if (!this.checkinDialog.open) {
       this.checkinDialog.showModal();
@@ -2560,10 +2530,9 @@ class CatBoxJamH5App {
 
   private openCatPosterDialog(): void {
     this.renderCatPosterImage();
-    const toastEl = document.getElementById('cat-poster-toast');
-    if (toastEl) {
-      toastEl.hidden = true;
-    }
+    const copyBtn = document.getElementById('btn-copy-cat-preview-link');
+    this.resetTransientLabel(copyBtn);
+    if (copyBtn) copyBtn.textContent = '分享链接';
 
     this.sound.playUiTick();
     if (!this.catPosterDialog.open) {
