@@ -100,9 +100,9 @@ export interface PendingTerminalModal {
 }
 
 export interface ExecutableReviveChoice extends ReviveOption {
-  /** 是否可通过本地免费额度直接兑现（含首死限免或 Web/小红书每日免费额度） */
+  /** 是否可通过本地限免或小鱼干直接兑现（无须跳转激励视频） */
   directFree: boolean;
-  /** 按钮角标文案（限免 / 免费 N / 看视频 / 1鱼干） */
+  /** 按钮角标文案（限免 / 1鱼干 / 看视频） */
   directBadgeText: string;
   usesFish?: boolean;
 }
@@ -111,7 +111,7 @@ export type VictoryRatingTitle = '一气呵成' | '稳扎稳打' | '顺利封箱
 
 export interface PropActionResult {
   applied: boolean;
-  costKind: 'free' | 'owned' | 'daily_quota' | 'fish' | 'none';
+  costKind: 'free' | 'owned' | 'fish' | 'none';
   reason?:
     | 'unavailable'
     | 'no_move'
@@ -392,7 +392,6 @@ export class GameSessionController {
       this.storageWriteLocked = true;
     }
     this.telemetry = new TelemetryRecorder(this.save.telemetry);
-    this.ensureDailyQuotaFresh();
 
     const savedRun = this.save.activeRun;
     if (savedRun) {
@@ -526,7 +525,6 @@ export class GameSessionController {
       freeLevelCount,
       ownedCount: kind === 'hint' ? this.getOwnedHintCount() : 0,
       gateMode: this.policy.reviveGateMode,
-      dailyQuotaRemaining: this.getDailyReviveQuotaRemaining(),
       fishTreats: this.save.fishTreats,
     });
   }
@@ -843,34 +841,6 @@ export class GameSessionController {
 
   getLastVictorySnapshot(): VictorySnapshot | null {
     return this.lastVictorySnapshot;
-  }
-
-  getDailyReviveQuotaRemaining(): number {
-    if (this.policy.reviveGateMode !== 'daily_quota') return 0;
-    this.ensureDailyQuotaFresh();
-    const quota = this.save.dailyReviveQuota;
-    return quota?.dateSeed === formatLocalDateSeed(this.nowDate()) ? quota.remaining : 0;
-  }
-
-  private ensureDailyQuotaFresh(): void {
-    if (this.policy.reviveGateMode !== 'daily_quota') return;
-    const today = formatLocalDateSeed(this.nowDate());
-    if (!this.save.dailyReviveQuota || this.save.dailyReviveQuota.dateSeed < today) {
-      this.save.dailyReviveQuota = {
-        dateSeed: today,
-        remaining: this.policy.dailyFreeReviveQuota,
-      };
-    }
-  }
-
-  private consumeDailyQuota(): boolean {
-    if (this.policy.reviveGateMode !== 'daily_quota') return false;
-    this.ensureDailyQuotaFresh();
-    if (this.getDailyReviveQuotaRemaining() <= 0 || !this.save.dailyReviveQuota) {
-      return false;
-    }
-    this.save.dailyReviveQuota.remaining -= 1;
-    return true;
   }
 
   private queueStorageWrite<T>(write: () => Promise<T>): Promise<T> {
@@ -1805,7 +1775,6 @@ export class GameSessionController {
     this.verifiedReviveStateVersion = this.stateVersion;
 
     const rawOptions = getAvailableReviveOptions(this.state);
-    const dailyQuotaLeft = this.getDailyReviveQuotaRemaining();
     const result: ExecutableReviveChoice[] = [];
 
     for (const opt of rawOptions) {
@@ -1820,17 +1789,8 @@ export class GameSessionController {
           directFree: true,
           directBadgeText: '限免',
         });
-      } else if (this.policy.reviveGateMode === 'daily_quota') {
-        if (dailyQuotaLeft > 0) {
-          result.push({
-            ...opt,
-            directFree: true,
-            directBadgeText: `免费 ${dailyQuotaLeft}`,
-          });
-        } else if (
-          this.policy.platform !== 'wechat-game' &&
-          this.save.fishTreats >= PROP_FISH_COST
-        ) {
+      } else if (this.policy.reviveGateMode === 'fish_only') {
+        if (this.save.fishTreats >= PROP_FISH_COST) {
           result.push({
             ...opt,
             directFree: true,
@@ -1851,12 +1811,11 @@ export class GameSessionController {
   }
 
   /**
-   * 供微信真实激励视频（onClose isEnded === true）或小红书/无广告位端本地每日免费额度直接兑现
+   * 供首死限免救场或微信真实激励视频（onClose isEnded === true）直接兑现
    */
   async commitDirectPlacement(
     placement: AdPlacement,
-    nowMs: number,
-    useDailyQuota: boolean
+    nowMs: number
   ): Promise<{ applied: boolean; transition: SessionTransitionOutput | null; restoreDeadEnd: boolean }> {
     const rejected = {
       applied: false,
@@ -1874,12 +1833,6 @@ export class GameSessionController {
         ) {
           return { applied: true, transition: null, restoreDeadEnd: false };
         }
-        if (useDailyQuota && !(await this.commitDailyQuota({
-          ...this.buildCurrentRunSnapshot(),
-          manualGuideRemainingSteps: 1,
-          manualHintsUsed: this.manualHintsUsedInRun + 1,
-          usedAidInLevel: true,
-        }))) return rejected;
         this.manualGuideRemainingSteps = 1;
         this.manualGuideStateVersion = this.stateVersion;
         this.manualHintsUsedInRun += 1;
@@ -1890,18 +1843,12 @@ export class GameSessionController {
 
       if (placement === 'undo_step') {
         if (!this.canUndoLastMove()) return rejected;
-        if (useDailyQuota && !(await this.commitDailyQuota(this.buildCurrentRunSnapshot()))) {
-          return rejected;
-        }
         const transition = this.undoLastStep(nowMs);
         return { applied: !transition.ignored, transition, restoreDeadEnd: false };
       }
 
       if (placement === 'rewind_box') {
         if (!this.canUndoToBeforeLastBox()) return rejected;
-        if (useDailyQuota && !(await this.commitDailyQuota(this.buildCurrentRunSnapshot()))) {
-          return rejected;
-        }
         const transition = this.undoToBeforeLastBox(nowMs);
         return { applied: !transition.ignored, transition, restoreDeadEnd: false };
       }
@@ -1914,11 +1861,6 @@ export class GameSessionController {
           : undefined;
       const revived = cached ?? applyVerifiedExpandDockRevive(prev);
       if (!revived.changed) return rejected;
-      if (useDailyQuota && !(await this.commitDailyQuota({
-        ...this.buildCurrentRunSnapshot(),
-        state: revived.state,
-        usedAidInLevel: true,
-      }))) return rejected;
 
       this.pendingTerminalModal = null;
       this.verifiedReviveCache.clear();
@@ -1929,18 +1871,6 @@ export class GameSessionController {
     } finally {
       this.committingReward = false;
     }
-  }
-
-  private async commitDailyQuota(rewardedRun: PersistedActiveRun): Promise<boolean> {
-    return (await this.commitLedgerMutation(
-      () => {
-        if (!this.consumeDailyQuota()) return false;
-        this.save.activeRun = rewardedRun;
-        if (this.isNormalMainRun(rewardedRun)) this.save.mainActiveRun = rewardedRun;
-        return true;
-      },
-      (consumed) => consumed
-    )) === true;
   }
 
   private async commitFishPropSpend(
@@ -2035,17 +1965,6 @@ export class GameSessionController {
           }
         }
 
-        if (this.policy.reviveGateMode === 'daily_quota' && this.getDailyReviveQuotaRemaining() > 0) {
-          if (await this.commitDailyQuota(nextHintSnap)) {
-            this.manualGuideRemainingSteps = 1;
-            this.manualGuideStateVersion = this.stateVersion;
-            this.manualHintsUsedInRun += 1;
-            this.usedAidInLevel = true;
-            this.persist();
-            return { applied: true, costKind: 'daily_quota', transition: null, guide };
-          }
-        }
-
         const fishRes = await this.commitFishPropSpend('hint', nextHintSnap);
         if (fishRes !== 'ok') {
           return {
@@ -2086,31 +2005,10 @@ export class GameSessionController {
       }
 
       this.committingReward = true;
-      let costKind: 'daily_quota' | 'fish' = 'fish';
       try {
-        const runSnap = this.buildCurrentRunSnapshot();
-        if (this.policy.reviveGateMode === 'daily_quota' && this.getDailyReviveQuotaRemaining() > 0) {
-          if (await this.commitDailyQuota(runSnap)) {
-            costKind = 'daily_quota';
-          } else if (this.storageWriteLocked) {
-            return {
-              applied: false,
-              costKind: 'none',
-              reason: 'storage_unavailable',
-              transition: null,
-              guide: null,
-            };
-          } else {
-            const fishRes = await this.commitFishPropSpend(kind, runSnap);
-            if (fishRes !== 'ok') {
-              return { applied: false, costKind: 'none', reason: fishRes, transition: null, guide: null };
-            }
-          }
-        } else {
-          const fishRes = await this.commitFishPropSpend(kind, runSnap);
-          if (fishRes !== 'ok') {
-            return { applied: false, costKind: 'none', reason: fishRes, transition: null, guide: null };
-          }
+        const fishRes = await this.commitFishPropSpend(kind, this.buildCurrentRunSnapshot());
+        if (fishRes !== 'ok') {
+          return { applied: false, costKind: 'none', reason: fishRes, transition: null, guide: null };
         }
       } finally {
         this.committingReward = false;
@@ -2120,7 +2018,7 @@ export class GameSessionController {
         kind === 'undo' ? this.undoLastStep(nowMs) : this.undoToBeforeLastBox(nowMs);
       return {
         applied: !out.ignored,
-        costKind,
+        costKind: 'fish',
         transition: out,
         guide: null,
       };
@@ -2138,7 +2036,7 @@ export class GameSessionController {
 
     const isFreeOnce = prev.freeReviveAvailable && !prev.freeReviveConsumed;
     if (isFreeOnce) {
-      const freeRes = await this.commitDirectPlacement('revive_expand_dock', nowMs, false);
+      const freeRes = await this.commitDirectPlacement('revive_expand_dock', nowMs);
       return {
         applied: freeRes.applied,
         costKind: freeRes.applied ? 'free' : 'none',
@@ -2146,18 +2044,6 @@ export class GameSessionController {
         transition: freeRes.transition,
         guide: null,
       };
-    }
-
-    if (this.policy.reviveGateMode === 'daily_quota' && this.getDailyReviveQuotaRemaining() > 0) {
-      const quotaRes = await this.commitDirectPlacement('revive_expand_dock', nowMs, true);
-      if (quotaRes.applied) {
-        return {
-          applied: true,
-          costKind: 'daily_quota',
-          transition: quotaRes.transition,
-          guide: null,
-        };
-      }
     }
 
     this.committingReward = true;

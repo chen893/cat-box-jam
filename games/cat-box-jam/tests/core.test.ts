@@ -16,6 +16,7 @@ import {
   MAIN_LEVELS,
   openCandidateBox,
   parseChallengeToken,
+  resolvePropAccessBadge,
   solveLevelHonest,
   solveStateHonest,
   tapCat,
@@ -260,6 +261,49 @@ describe('广告门控、同盘面挑战码、容器解锁与诊断埋点', () =
     });
     expect(parseChallengeToken('D20261301-help')).toBeNull();
     expect(parseChallengeToken('D20260230-help')).toBeNull();
+
+    expect(
+      resolvePropAccessBadge({
+        kind: 'undo',
+        freeLevelCount: 1,
+        gateMode: 'fish_only',
+        fishTreats: 1,
+      })
+    ).toEqual({ kind: 'free_level', count: 1, text: '免1' });
+    expect(
+      resolvePropAccessBadge({
+        kind: 'undo',
+        freeLevelCount: 0,
+        gateMode: 'fish_only',
+        fishTreats: 1,
+      })
+    ).toEqual({ kind: 'fish', cost: 1, text: '1鱼干' });
+    expect(
+      resolvePropAccessBadge({
+        kind: 'undo',
+        freeLevelCount: 0,
+        gateMode: 'fish_only',
+        fishTreats: 0,
+      })
+    ).toEqual({ kind: 'insufficient_fish', text: '鱼干不足' });
+    expect(
+      resolvePropAccessBadge({
+        kind: 'hint',
+        freeLevelCount: 0,
+        ownedCount: 2,
+        gateMode: 'rewarded_video',
+        fishTreats: 0,
+      })
+    ).toEqual({ kind: 'owned', count: 2, text: '×2' });
+    expect(
+      resolvePropAccessBadge({
+        kind: 'hint',
+        freeLevelCount: 0,
+        ownedCount: 0,
+        gateMode: 'rewarded_video',
+        fishTreats: 3,
+      })
+    ).toEqual({ kind: 'video', text: '看视频' });
   });
 
   it('容器皮肤解锁曲线与埋点导出', () => {

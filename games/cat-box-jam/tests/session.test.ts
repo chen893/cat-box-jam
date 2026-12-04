@@ -13,6 +13,7 @@ import {
   GameSessionController,
   MemoryStorageAdapter,
   WEB_PLATFORM_POLICY,
+  WECHAT_GAME_PLATFORM_POLICY,
   XHS_PLATFORM_POLICY,
   type SessionTransitionOutput,
 } from '@cat-box-jam/session';
@@ -127,16 +128,15 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(session.getState().moveCount).toBe(0);
     expect(session.getState().docks.length).toBe(0);
 
-    // 常规 playing 态直接提交 revive_expand_dock 必须被核心拒绝且不扣救场额度
-    expect(session.getDailyReviveQuotaRemaining()).toBe(3);
-    const rejectedExpand = await session.commitDirectPlacement('revive_expand_dock', 1300, true);
+    expect(session.getFishTreats()).toBe(1);
+    const rejectedExpand = await session.commitDirectPlacement('revive_expand_dock', 1300);
     expect(rejectedExpand.applied).toBe(false);
-    expect(session.getDailyReviveQuotaRemaining()).toBe(3);
-
-
+    const rejectedPropRevive = await session.usePropWithAllowanceOrCost('revive', 1350);
+    expect(rejectedPropRevive.applied).toBe(false);
+    expect(session.getFishTreats()).toBe(1);
   });
 
-  it('在 Lv.2 真实死局中支持免费退回选箱前复活，也支持加开第 3 打包台救场', async () => {
+  it('在真实死局中支持退回选箱前复活，并按 fish_only / rewarded_video 区分限免、1鱼干与看视频扩台', async () => {
     const storage = new MemoryStorageAdapter();
     const session = new GameSessionController({
       storage,
@@ -145,34 +145,77 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     await session.init();
     playToWin(session, 1000);
 
-    // Lv.2：如果同时先开错 2 个箱子会直接堵死
     session.loadMainLevel(2);
     expect(session.getActiveMechanicHint()?.kind).toBe('two_docks');
 
-    let hitLost = forceDeadEnd(session, 3000);
-    if (!hitLost) {
-      session.loadMainLevel(4);
-      hitLost = forceDeadEnd(session, 5000);
-    }
-    expect(hitLost).toBe(true);
+    session.loadMainLevel(5);
+    expect(forceDeadEnd(session, 3000)).toBe(true);
     expect(session.getState().status).toBe('lost');
     expect(session.canUndoToBeforeLastBox()).toBe(true);
 
-    // 验证「死局中免费退回选箱前」可立刻恢复 playing
-    const freeBack = session.undoToBeforeLastBox(7000);
-    expect(freeBack.ignored).toBe(false);
+    const paidReviveChoices = session.getExecutableReviveOptions();
+    expect(paidReviveChoices).toHaveLength(1);
+    expect(paidReviveChoices[0]).toMatchObject({
+      type: 'expand_dock',
+      directFree: true,
+      directBadgeText: '1鱼干',
+      usesFish: true,
+    });
+
+    const freeBack = await session.usePropWithAllowanceOrCost('swap', 7000);
+    expect(freeBack.applied).toBe(true);
+    expect(freeBack.costKind).toBe('free');
     expect(session.getState().status).toBe('playing');
 
-    // 再次制造死局后使用「加开第 3 打包台」救场
     expect(forceDeadEnd(session, 8000)).toBe(true);
-    const choices = session.getExecutableReviveOptions();
-    expect(choices.length).toBeGreaterThanOrEqual(1);
-    expect(choices[0]!.type).toBe('expand_dock');
+    expect(session.getPropAccessBadge('swap').text).toBe('1鱼干');
+    const paidBack = await session.usePropWithAllowanceOrCost('swap', 8200);
+    expect(paidBack.applied).toBe(true);
+    expect(paidBack.costKind).toBe('fish');
+    expect(session.getFishTreats()).toBe(1);
 
-    const expandRes = await session.commitDirectPlacement('revive_expand_dock', 9000, true);
+    await session.feedCatWithFishTreat('orange_tabby');
+    expect(session.getFishTreats()).toBe(0);
+    expect(forceDeadEnd(session, 8500)).toBe(true);
+    expect(session.getExecutableReviveOptions()).toEqual([]);
+    const emptySwap = await session.usePropWithAllowanceOrCost('swap', 8600);
+    expect(emptySwap.applied).toBe(false);
+    expect(emptySwap.reason).toBe('no_treats');
+
+    session.loadMainLevel(4);
+    expect(forceDeadEnd(session, 8800)).toBe(true);
+    const freeOnceChoices = session.getExecutableReviveOptions();
+    expect(freeOnceChoices).toHaveLength(1);
+    expect(freeOnceChoices[0]).toMatchObject({
+      type: 'expand_dock',
+      directFree: true,
+      directBadgeText: '限免',
+    });
+    const expandRes = await session.usePropWithAllowanceOrCost('revive', 9000);
     expect(expandRes.applied).toBe(true);
+    expect(expandRes.costKind).toBe('free');
     expect(session.getState().status).toBe('playing');
     expect(session.getState().maxDocks).toBe(3);
+
+    const wxSession = new GameSessionController({
+      storage: new MemoryStorageAdapter(),
+      policy: WECHAT_GAME_PLATFORM_POLICY,
+    });
+    await wxSession.init();
+    wxSession.loadMainLevel(5);
+    expect(forceDeadEnd(wxSession, 9200)).toBe(true);
+    expect(wxSession.getExecutableReviveOptions()[0]).toMatchObject({
+      type: 'expand_dock',
+      directFree: false,
+      directBadgeText: '看视频',
+    });
+    wxSession.loadMainLevel(4);
+    expect(forceDeadEnd(wxSession, 9500)).toBe(true);
+    expect(wxSession.getExecutableReviveOptions()[0]).toMatchObject({
+      type: 'expand_dock',
+      directFree: true,
+      directBadgeText: '限免',
+    });
   });
 
   it('在 GameSessionController 中重放真实 Lv.10 通关并持久化恢复', async () => {
@@ -419,31 +462,33 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
       expect(solve).toHaveBeenCalledTimes(1);
       session.openCandidateBox(guide!.candidateIndex!, 0);
       expect(session.getRemainingFreeHints()).toBe(0);
-      const quota = session.getDailyReviveQuotaRemaining();
+      const treats = session.getFishTreats();
       solve.mockReturnValue({ verdict, solvable: false, nextMove: null, winningMoves: [], expandedStates: 1 });
       expect(session.requestFreeManualGuide()).toMatchObject({ granted: false, reason });
       expect(session.canExecutePlacement('hint_step')).toBe(false);
-      for (const useDailyQuota of [true, false]) {
-        expect((await session.commitDirectPlacement('hint_step', 1, useDailyQuota)).applied).toBe(false);
-      }
-      expect(session.getDailyReviveQuotaRemaining()).toBe(quota);
+      expect((await session.commitDirectPlacement('hint_step', 1)).applied).toBe(false);
+      expect(await session.usePropWithAllowanceOrCost('hint', 2)).toMatchObject({
+        applied: false,
+        reason,
+      });
+      expect(session.getFishTreats()).toBe(treats);
       expect(solve).toHaveBeenCalledTimes(2);
     } finally {
       solve.mockRestore();
     }
   });
 
-  it('同一存档并行喂食、签到和使用提示时只兑现实际可用次数', async () => {
+  it('同一存档并行喂食、签到和鱼干提示消费时只兑现实际可用次数', async () => {
     const storage = new MemoryStorageAdapter();
-    const policy = { ...WEB_PLATFORM_POLICY, dailyFreeReviveQuota: 1 };
     const nowDate = () => new Date(2026, 11, 2);
-    const left = new GameSessionController({ storage, policy, nowDate });
-    const right = new GameSessionController({ storage, policy, nowDate });
+    const left = new GameSessionController({ storage, policy: WEB_PLATFORM_POLICY, nowDate });
+    const right = new GameSessionController({ storage, policy: WEB_PLATFORM_POLICY, nowDate });
     await Promise.all([left.init(), right.init()]);
     await Promise.all([left.flushPersist(), right.flushPersist()]);
 
     const feeds = await Promise.all([
-      left.feedCatWithFishTreat('orange_tabby'), right.feedCatWithFishTreat('orange_tabby'),
+      left.feedCatWithFishTreat('orange_tabby'),
+      right.feedCatWithFishTreat('orange_tabby'),
     ]);
     expect(feeds.filter((result) => result.consumed)).toHaveLength(1);
     expect(feeds.find((result) => !result.consumed)?.reason).toBe('no_treats');
@@ -451,21 +496,31 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     const checkIns = await Promise.all([left.claimDailyCheckIn(), right.claimDailyCheckIn()]);
     expect(checkIns.filter((result) => result.ok)).toHaveLength(1);
 
+    for (const actor of [left, right]) {
+      const freeHint = actor.requestFreeManualGuide();
+      expect(freeHint.granted).toBe(true);
+      actor.openCandidateBox(freeHint.guide!.candidateIndex!, 50);
+    }
+    await Promise.all([left.flushPersist(), right.flushPersist()]);
+
     const hints = await Promise.all([
-      left.commitDirectPlacement('hint_step', 0, true),
-      right.commitDirectPlacement('hint_step', 0, true),
+      left.usePropWithAllowanceOrCost('hint', 100),
+      right.usePropWithAllowanceOrCost('hint', 100),
     ]);
     expect(hints.filter((result) => result.applied)).toHaveLength(1);
-    expect((await [left, right][hints.findIndex((result) => result.applied)]!
-      .commitDirectPlacement('hint_step', 1, true)).applied).toBe(true);
-    const resumed = new GameSessionController({ storage, policy, nowDate });
+    expect(hints.find((result) => result.applied)?.costKind).toBe('fish');
+    expect(hints.find((result) => !result.applied)?.reason).toBe('no_treats');
+    const winner = [left, right][hints.findIndex((result) => result.applied)]!;
+    expect((await winner.usePropWithAllowanceOrCost('hint', 101)).applied).toBe(true);
+
+    const resumed = new GameSessionController({ storage, policy: WEB_PLATFORM_POLICY, nowDate });
     await resumed.init();
-    expect(resumed.getDailyReviveQuotaRemaining()).toBe(0);
+    expect(resumed.getFishTreats()).toBe(0);
     expect(resumed.getCatHeartStatus('orange_tabby').current).toBe(1);
     expect(resumed.computeTutorialGuide()?.source).toBe('manual_hint');
   });
 
-  it('领奖写入失败不发提示也不扣鱼干和每日额度', async () => {
+  it('领奖写入失败不发鱼干提示也不扣鱼干', async () => {
     const storage = new MemoryStorageAdapter();
     let rejectWrites = false;
     const session = new GameSessionController({
@@ -478,13 +533,18 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
       },
     });
     await session.init();
+    session.loadMainLevel(2);
+    const freeHint = session.requestFreeManualGuide();
+    expect(freeHint.granted).toBe(true);
+    session.openCandidateBox(freeHint.guide!.candidateIndex!, 10);
     await session.flushPersist();
+
     rejectWrites = true;
     expect((await session.feedCatWithFishTreat('orange_tabby')).reason).toBe('storage_unavailable');
-    expect((await session.commitDirectPlacement('hint_step', 0, true)).applied).toBe(false);
+    expect((await session.usePropWithAllowanceOrCost('hint', 20)).reason).toBe('storage_unavailable');
+    expect(session.computeTutorialGuide()).toBeNull();
     expect(session.getCatHeartStatus('orange_tabby').current).toBe(0);
     expect(session.getFishTreats()).toBe(1);
-    expect(session.getDailyReviveQuotaRemaining()).toBe(3);
   });
 
   it('好友 Lv.1 同盘通关后自己的首次教学仍在', async () => {
@@ -565,59 +625,70 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(solo.getFishTreats()).toBe(18);
   });
 
-  it('提示与撤回角标清晰递增扣费：耗尽免费与每日额度后扣小鱼干，零鱼干时拒绝且撤回不复活免费提示', async () => {
+  it('提示与撤回两档额度清晰扣费：每局各 1 次免费，耗尽后直扣 1 小鱼干，零鱼干时拒绝且撤回不复活免费提示', async () => {
     const storage = new MemoryStorageAdapter();
-    const policy = { ...WEB_PLATFORM_POLICY, dailyFreeReviveQuota: 2 };
     const session = new GameSessionController({
       storage,
-      policy,
+      policy: WEB_PLATFORM_POLICY,
       nowDate: () => new Date(2026, 11, 2),
     });
     await session.init();
 
-    playToWin(session, 1000);
-    await session.feedCatWithFishTreat('orange_tabby');
+    expect(session.getFishTreats()).toBe(1);
+    expect(session.getPropAccessBadge('undo').text).toBe('免1');
+    expect(session.getPropAccessBadge('hint').text).toBe('×1');
+    expect(session.getPropAccessBadge('swap').text).toBe('免1');
+
+    playMove(session, session.getWinningMoves()[0]!, 1000);
+    const u1 = await session.usePropWithAllowanceOrCost('undo', 1100);
+    expect(u1.applied).toBe(true);
+    expect(u1.costKind).toBe('free');
+    expect(session.getPropAccessBadge('undo').text).toBe('1鱼干');
+
+    playMove(session, session.getWinningMoves()[0]!, 1200);
+    const u2 = await session.usePropWithAllowanceOrCost('undo', 1300);
+    expect(u2.applied).toBe(true);
+    expect(u2.costKind).toBe('fish');
+    expect(session.getFishTreats()).toBe(0);
+    expect(session.getPropAccessBadge('undo').text).toBe('鱼干不足');
+
+    playMove(session, session.getWinningMoves()[0]!, 1400);
+    const u3 = await session.usePropWithAllowanceOrCost('undo', 1500);
+    expect(u3.applied).toBe(false);
+    expect(u3.reason).toBe('no_treats');
+
+    playToWin(session, 1600);
     expect(session.getFishTreats()).toBe(1);
 
     session.loadMainLevel(2, { preserveStreak: true });
     expect(session.getPropAccessBadge('hint').text).toBe('×1');
-    expect(session.getPropAccessBadge('undo').text).toBe('免2');
-    expect(session.getPropAccessBadge('swap').text).toBe('免1');
+    expect(session.getPropAccessBadge('undo').text).toBe('免1');
 
     const h1 = await session.usePropWithAllowanceOrCost('hint', 2000);
     expect(h1.applied).toBe(true);
     expect(h1.costKind).toBe('free');
     playMove(session, session.getWinningMoves()[0]!, 2100);
     expect(session.computeTutorialGuide()).toBeNull();
-    expect(session.getPropAccessBadge('hint').text).toBe('免2');
-
-    const u1 = await session.usePropWithAllowanceOrCost('undo', 2200);
-    expect(u1.applied).toBe(true);
-    expect(u1.costKind).toBe('free');
-    expect(session.getPropAccessBadge('undo').text).toBe('免1');
-    expect(session.computeTutorialGuide()).toBeNull();
-
-    const h2 = await session.usePropWithAllowanceOrCost('hint', 2300);
-    expect(h2.costKind).toBe('daily_quota');
-    playMove(session, session.getWinningMoves()[0]!, 2400);
-    expect(session.getPropAccessBadge('hint').text).toBe('免1');
-
-    const h3 = await session.usePropWithAllowanceOrCost('hint', 2500);
-    expect(h3.costKind).toBe('daily_quota');
-    playMove(session, session.getWinningMoves()[0]!, 2600);
     expect(session.getPropAccessBadge('hint').text).toBe('1鱼干');
 
-    const h4 = await session.usePropWithAllowanceOrCost('hint', 2700);
-    expect(h4.applied).toBe(true);
-    expect(h4.costKind).toBe('fish');
+    const uLv2 = await session.usePropWithAllowanceOrCost('undo', 2200);
+    expect(uLv2.applied).toBe(true);
+    expect(uLv2.costKind).toBe('free');
+    expect(session.getPropAccessBadge('undo').text).toBe('1鱼干');
+    expect(session.computeTutorialGuide()).toBeNull();
+    expect(session.getPropAccessBadge('hint').text).toBe('1鱼干');
+
+    const h2 = await session.usePropWithAllowanceOrCost('hint', 2700);
+    expect(h2.applied).toBe(true);
+    expect(h2.costKind).toBe('fish');
     expect(session.getFishTreats()).toBe(0);
     playMove(session, session.getWinningMoves()[0]!, 2800);
     expect(session.getPropAccessBadge('hint').text).toBe('鱼干不足');
-    expect(session.getPropAccessBadge('hint').text).not.toBe('已满');
+    expect(session.getPropAccessBadge('undo').text).toBe('鱼干不足');
 
-    const h5 = await session.usePropWithAllowanceOrCost('hint', 2900);
-    expect(h5.applied).toBe(false);
-    expect(h5.reason).toBe('no_treats');
+    const h3 = await session.usePropWithAllowanceOrCost('hint', 2900);
+    expect(h3.applied).toBe(false);
+    expect(h3.reason).toBe('no_treats');
     expect(session.computeTutorialGuide()).toBeNull();
   });
 
