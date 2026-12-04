@@ -3,6 +3,7 @@
  */
 export const GAME_COPY = {
   gameTitle: '猫猫钻纸箱',
+  wechatGameTitle: '猫猫钻纸箱解谜',
 
   // 模式与导航
   dailyModeName: '今日残局',

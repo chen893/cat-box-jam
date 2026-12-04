@@ -1541,7 +1541,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       const metrics = readWxHostMetrics(wxApi);
       const homeLayout = computeWxHomeHubLayout(metrics);
       onTouchStartCb!({
-        touches: [{ clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.headerY + 62 }],
+        touches: [{ clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.headerY + 12 }],
       });
       expect(toasts).toEqual([]);
 

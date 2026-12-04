@@ -1,3 +1,5 @@
+import { GAME_COPY } from './copy.ts';
+
 export type PlatformId = 'web' | 'xhs' | 'wechat-game';
 
 /**
@@ -28,5 +30,5 @@ export const XHS_PLATFORM_POLICY: PlatformPolicy = {
 export const WECHAT_GAME_PLATFORM_POLICY: PlatformPolicy = {
   platform: 'wechat-game',
   reviveGateMode: 'rewarded_video',
-  receiptFooterBrandText: '微信小游戏 · 猫猫钻纸箱',
+  receiptFooterBrandText: `微信小游戏 · ${GAME_COPY.wechatGameTitle}`,
 };

@@ -71,7 +71,7 @@ import { drawWarmStudioBg, type HitRect } from './wx-ui-types.ts';
 /**
  * 游戏主标题：需与微信公众平台最终注册的小程序名称保持 100% 一致
  */
-const GAME_TITLE = GAME_COPY.gameTitle;
+const GAME_TITLE = GAME_COPY.wechatGameTitle;
 
 declare const __WX_REWARDED_AD_UNIT_ID__: string;
 function resolveRewardedAdUnitId(override?: string): string {
@@ -1000,7 +1000,6 @@ export async function bootstrapWechatGame(
           ctx: screenCtx,
           metrics,
           layout: homeLayout,
-          gameTitle: GAME_TITLE,
           session,
           loungeCanvas,
           onOpenArchive: () => {

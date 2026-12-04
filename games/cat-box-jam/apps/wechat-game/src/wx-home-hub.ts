@@ -56,10 +56,10 @@ export function computeWxHomeHubLayout(metrics: WxHostMetrics): WxHomeHubLayout 
   const playY = navY - playGap - playH;
 
   const headerY = topRowY + 50;
-  const headerBottomY = headerY + (h < 640 ? 50 : 62);
-  const availMascotH = Math.max(160, playY - headerBottomY - 10);
-  const loungeBoxH = Math.min(286, availMascotH);
-  const loungeBoxW = Math.min(316, w - 24);
+  const headerBottomY = topRowY + 44;
+  const availMascotH = Math.max(160, playY - headerBottomY - 6);
+  const loungeBoxH = Math.min(380, availMascotH);
+  const loungeBoxW = Math.min(356, w - 8);
   const loungeBoxX = Math.round((w - loungeBoxW) * 0.5);
   const loungeBoxY = Math.round(headerBottomY + (availMascotH - loungeBoxH) * 0.5);
 
@@ -80,7 +80,6 @@ export interface WxHomeHubRenderParams {
   ctx: CanvasRenderingContext2D;
   metrics: WxHostMetrics;
   layout: WxHomeHubLayout;
-  gameTitle: string;
   session: GameSessionController;
   loungeCanvas: WxCanvas;
   onOpenArchive: () => void;
@@ -106,7 +105,6 @@ export function renderWxHomeHub(
     ctx,
     metrics,
     layout,
-    gameTitle,
     session,
     loungeCanvas,
     onOpenArchive,
@@ -208,52 +206,35 @@ export function renderWxHomeHub(
     onToggleMute
   );
 
-  // 2. 焦糖厚描边立体游戏主标题（无多余眉标与副标题废话）
+  // 2. 状态小胶囊（只读保护 / 连胜火焰）：居中悬在猫头上方，不占独立横带
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const titleSize = w < 360 ? 34 : 38;
-  ctx.font = wxFont(900, titleSize);
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = WX_INK;
-  ctx.fillStyle = WX_INK;
-  ctx.strokeText(gameTitle, w * 0.5, layout.headerY + 28);
-  ctx.fillText(gameTitle, w * 0.5, layout.headerY + 28);
-
-  const titleGrad = ctx.createLinearGradient(0, layout.headerY + 4, 0, layout.headerY + 46);
-  titleGrad.addColorStop(0, '#FFD27A');
-  titleGrad.addColorStop(0.55, '#FF9E3B');
-  titleGrad.addColorStop(1, '#EA701A');
-  ctx.strokeText(gameTitle, w * 0.5, layout.headerY + 24);
-  ctx.fillStyle = titleGrad;
-  ctx.fillText(gameTitle, w * 0.5, layout.headerY + 24);
+  const statusChipY = layout.headerY + 2;
 
   if (session.isStorageWriteLocked()) {
     ctx.font = wxFont(800, 11);
     const sw = Math.min(w - 32, ctx.measureText(WX_WRITE_LOCK_BADGE_TEXT).width + 24);
     const sx = (w - sw) * 0.5;
-    const sy = layout.headerY + 52;
     ctx.fillStyle = 'rgba(255, 243, 224, 0.92)';
     ctx.strokeStyle = 'rgba(184, 92, 20, 0.48)';
     ctx.lineWidth = 1.4;
-    roundRectPath(ctx, sx, sy, sw, 22, 11);
+    roundRectPath(ctx, sx, statusChipY, sw, 22, 11);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#9E3500';
     ctx.textAlign = 'center';
-    ctx.fillText(WX_WRITE_LOCK_BADGE_TEXT, w * 0.5, sy + 11.5);
+    ctx.fillText(WX_WRITE_LOCK_BADGE_TEXT, w * 0.5, statusChipY + 11.5);
   } else if (streak >= 2) {
     const subText = `${streak} 连胜`;
     ctx.font = wxFont(900, 12);
     const sw = ctx.measureText(subText).width + 32;
     const sx = (w - sw) * 0.5;
-    const sy = layout.headerY + 52;
-    drawTactilePill(ctx, sx, sy, sw, 22, 11, 'sunny', false);
-    drawFlameIcon(ctx, sx + 14, sy + 11, 0.9);
+    drawTactilePill(ctx, sx, statusChipY, sw, 22, 11, 'sunny', false);
+    drawFlameIcon(ctx, sx + 14, statusChipY + 11, 0.9);
     ctx.fillStyle = '#9E3500';
     ctx.textAlign = 'left';
-    ctx.fillText(subText, sx + 23, sy + 11.5);
+    ctx.fillText(subText, sx + 23, statusChipY + 11.5);
   }
   ctx.restore();
 
