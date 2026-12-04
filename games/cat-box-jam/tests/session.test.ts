@@ -146,7 +146,7 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     playToWin(session, 1000);
 
     session.loadMainLevel(2);
-    expect(session.getActiveMechanicHint()?.kind).toBe('two_docks');
+    expect(session.getActiveMechanicHint()).toBeNull();
 
     session.loadMainLevel(5);
     expect(forceDeadEnd(session, 3000)).toBe(true);
@@ -332,11 +332,11 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     expect(reloaded.getState().levelId).toBe('lv-02');
     expect(reloaded.getState().moveCount).toBe(1);
     expect(reloaded.getRemainingFreeHints()).toBe(0);
-    expect(reloaded.getActiveMechanicHint()?.kind).toBe('two_docks_last_slot');
+    expect(reloaded.getActiveMechanicHint()).toBeNull();
     expect(reloaded.canUndoToBeforeLastBox()).toBe(true);
     reloaded.undoToBeforeLastBox(8000);
     expect(reloaded.getState().moveCount).toBe(0);
-    expect(reloaded.getActiveMechanicHint()?.kind).toBe('two_docks');
+    expect(reloaded.getActiveMechanicHint()).toBeNull();
   });
 
   it('合并读档失败时保留另一会话的结算，下次成功读取后可以保存静音', async () => {
@@ -812,10 +812,7 @@ describe('跨端 GameSessionController 2.0 无头状态机回归验证', () => {
     });
 
     session.loadMainLevel(4);
-    expect(session.getActiveMechanicHint()).toEqual({
-      kind: 'crux',
-      text: '加急单 · 零救场通关额外 +1 鱼干',
-    });
+    expect(session.getActiveMechanicHint()).toBeNull();
     expect(forceDeadEnd(session, 1000)).toBe(true);
     session.undoToBeforeLastBox(1100);
     const rescuedCruxWin = playToWin(session, 1200)!;

@@ -16,7 +16,6 @@ import {
   type ContainerSkinId,
   type GameState,
   type LoungeCatId,
-  type MatchConfession,
   type TelemetryStoreData,
 } from '@cat-box-jam/core';
 
@@ -38,7 +37,6 @@ export interface UndoSnapshot {
   state: GameState;
   manualGuideRemainingSteps: number;
   levelBlockedCount: number;
-  bestConfessionInLevel: MatchConfession | null;
   activeMechanicHint: MechanicHintInfo | null;
 }
 
@@ -58,7 +56,6 @@ export interface PersistedActiveRun {
   challenge: ChallengePayload | null;
   undoStack: UndoSnapshot[];
   activeMechanicHint: MechanicHintInfo | null;
-  bestConfessionInLevel: MatchConfession | null;
   victory: VictorySnapshot | null;
 }
 
@@ -85,7 +82,6 @@ export interface PersistedSave {
   notifiedUnlockedCats: LoungeCatId[];
   seenUnlockedCats: LoungeCatId[];
   bgmMuted: boolean;
-  pendingBlameLevelId: string | null;
   /** 撸猫房 3–5 颗爱心喂食 G-Set（catId -> opId[]，1 小鱼干 = 1 颗爱心） */
   catHeartFeedOps: Partial<Record<LoungeCatId, string[]>>;
   petStrokeBondCats: LoungeCatId[];
@@ -284,7 +280,6 @@ export function createDefaultSave(): PersistedSave {
     notifiedUnlockedCats: [],
     seenUnlockedCats: [],
     bgmMuted: false,
-    pendingBlameLevelId: null,
     catHeartFeedOps: {},
     petStrokeBondCats: [],
     petStrokeCounts: {},
@@ -359,8 +354,10 @@ function parseActiveRunSnapshot(rawRun: unknown): PersistedActiveRun | null {
           : 0,
       usedAidInLevel: Boolean(candidate.usedAidInLevel),
       undoStack: Array.isArray(candidate.undoStack) ? candidate.undoStack.slice(-40) : [],
-      activeMechanicHint: candidate.activeMechanicHint ?? null,
-      bestConfessionInLevel: candidate.bestConfessionInLevel ?? null,
+      activeMechanicHint:
+        candidate.activeMechanicHint?.kind === 'timid'
+          ? candidate.activeMechanicHint
+          : null,
       victory: candidate.state.status === 'won' ? candidate.victory ?? null : null,
       challenge:
         candidate.challenge && typeof candidate.challenge === 'object'
@@ -573,11 +570,6 @@ export function parsePersistedSave(raw: string | null): PersistedSave {
     ),
     seenUnlockedCats: normalizeCatList(parsed.seenUnlockedCats, alreadyUnlockedCats),
     bgmMuted: Boolean(parsed.bgmMuted),
-    pendingBlameLevelId:
-      typeof parsed.pendingBlameLevelId === 'string' &&
-      parsed.pendingBlameLevelId.length > 0
-        ? parsed.pendingBlameLevelId
-        : null,
     catHeartFeedOps,
     petStrokeBondCats: normalizeCatList(parsed.petStrokeBondCats, []),
     petStrokeCounts,

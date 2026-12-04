@@ -7,7 +7,6 @@ import {
 import { roundRectPath } from './cat-art.ts';
 import type { BoardCanvasHost, CanvasLike } from './host-types.ts';
 
-
 export interface CatLoungeCallbacks {
   onFurBrush?: (speed01: number) => void;
   onBlissStep?: (stepIndex: number) => void;
@@ -33,10 +32,511 @@ interface HeartParticle {
   size: number;
 }
 
+interface Point {
+  x: number;
+  y: number;
+}
+
 const INK = '#3A281E';
+const TAU = Math.PI * 2;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
+}
+
+function parseHex(hex: string): [number, number, number] {
+  const raw = hex.charAt(0) === '#' ? hex.slice(1) : hex;
+  const full =
+    raw.length === 3
+      ? raw
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : raw;
+  const n = parseInt(full, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** 十六进制色 + 透明度 → rgba() */
+function rgba(hex: string, alpha: number): string {
+  const [r, g, b] = parseHex(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** 两个十六进制色按比例混合 → rgb() */
+function mixHex(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = parseHex(a);
+  const [r2, g2, b2] = parseHex(b);
+  const m = (x: number, y: number): number => Math.round(x + (y - x) * t);
+  return `rgb(${m(r1, r2)}, ${m(g1, g2)}, ${m(b1, b2)})`;
+}
+
+function strokeWidthFor(r: number): number {
+  return clamp(r * 0.056, 1.3, 3.1);
+}
+
+/** 沿三次贝塞尔采样 */
+function sampleCubic(p0: Point, p1: Point, p2: Point, p3: Point, steps: number): Point[] {
+  const out: Point[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    out.push({
+      x: u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x,
+      y: u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y,
+    });
+  }
+  return out;
+}
+
+/** 变粗细的圆润条带（尾巴用）：根部粗、尾尖细并带圆头 */
+function traceTaperedStroke(
+  ctx: CanvasRenderingContext2D,
+  pts: Point[],
+  halfW0: number,
+  halfW1: number
+): void {
+  const n = pts.length;
+  const left: Point[] = [];
+  const right: Point[] = [];
+  const tangents: Point[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)]!;
+    const b = pts[Math.min(n - 1, i + 1)]!;
+    let tx = b.x - a.x;
+    let ty = b.y - a.y;
+    const len = Math.hypot(tx, ty) || 1;
+    tx /= len;
+    ty /= len;
+    tangents.push({ x: tx, y: ty });
+    const hw = halfW0 + (halfW1 - halfW0) * (i / (n - 1));
+    left.push({ x: pts[i]!.x - ty * hw, y: pts[i]!.y + tx * hw });
+    right.push({ x: pts[i]!.x + ty * hw, y: pts[i]!.y - tx * hw });
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(left[0]!.x, left[0]!.y);
+  for (let i = 1; i < n; i++) ctx.lineTo(left[i]!.x, left[i]!.y);
+
+  // 尾尖圆头：从左法线绕过切线方向扫到右法线
+  const tip = pts[n - 1]!;
+  const tipT = tangents[n - 1]!;
+  const baseAngle = Math.atan2(-tipT.x, tipT.y);
+  let sweep = Math.atan2(tipT.y, tipT.x) - baseAngle;
+  while (sweep > Math.PI) sweep -= TAU;
+  while (sweep < -Math.PI) sweep += TAU;
+  const dir = sweep >= 0 ? 1 : -1;
+  for (let k = 1; k < 8; k++) {
+    const ang = baseAngle + dir * (Math.PI * k) / 8;
+    ctx.lineTo(tip.x + Math.cos(ang) * halfW1, tip.y + Math.sin(ang) * halfW1);
+  }
+
+  for (let i = n - 1; i >= 0; i--) ctx.lineTo(right[i]!.x, right[i]!.y);
+  ctx.closePath();
+}
+
+function resolveEarFill(spec: LoungeCatSpec, side: -1 | 1): string {
+  if (spec.pattern === 'siamese' || spec.pattern === 'ragdoll' || spec.pattern === 'cow') {
+    return spec.furAccentHex;
+  }
+  if (spec.pattern === 'calico' || spec.pattern === 'lucky_koi') {
+    return side === 1 ? spec.furSecondaryHex ?? spec.furAccentHex : spec.furAccentHex;
+  }
+  return spec.furBaseHex;
+}
+
+/** 额头锥形虎斑（中间长、两侧短，尖端收细） */
+function fillTaperedStripe(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  bottomY: number,
+  halfW: number,
+  lean: number
+): void {
+  const midY = (topY + bottomY) * 0.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - halfW, topY);
+  ctx.quadraticCurveTo(cx - halfW * 0.95 + lean * 0.5, midY, cx + lean, bottomY);
+  ctx.quadraticCurveTo(cx + halfW * 0.95 + lean * 0.5, midY, cx + halfW, topY);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawFaceCoatMarkings(
+  ctx: CanvasRenderingContext2D,
+  spec: LoungeCatSpec,
+  r: number
+): void {
+  switch (spec.pattern) {
+    case 'orange_tabby':
+    case 'orange_white':
+    case 'lihua': {
+      ctx.fillStyle = rgba(spec.furAccentHex, 0.9);
+      fillTaperedStripe(ctx, 0, -r * 0.82, -r * 0.24, r * 0.062, 0);
+      fillTaperedStripe(ctx, -r * 0.25, -r * 0.76, -r * 0.34, r * 0.055, r * 0.03);
+      fillTaperedStripe(ctx, r * 0.25, -r * 0.76, -r * 0.34, r * 0.055, -r * 0.03);
+      // 脸颊两侧各两道短虎斑
+      ctx.fillStyle = rgba(spec.furAccentHex, 0.38);
+      for (const sx of [-1, 1] as const) {
+        fillTaperedStripe(ctx, sx * r * 0.92, -r * 0.02, r * 0.16, r * 0.03, sx * r * 0.02);
+        fillTaperedStripe(ctx, sx * r * 0.96, r * 0.2, r * 0.36, r * 0.028, sx * r * 0.02);
+      }
+      if (spec.pattern === 'orange_white') {
+        ctx.fillStyle = '#FFF9F0';
+        ctx.beginPath();
+        ctx.ellipse(0, r * 0.62, r * 0.7, r * 0.5, 0, 0, TAU);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'cow': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.56, -r * 0.4, r * 0.56, r * 0.46, -0.32, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(r * 0.58, -r * 0.44, r * 0.5, r * 0.42, 0.32, 0, TAU);
+      ctx.fill();
+      break;
+    }
+    case 'calico':
+    case 'lucky_koi': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.beginPath();
+      ctx.arc(-r * 0.58, -r * 0.3, r * 0.54, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = spec.furSecondaryHex ?? '#3A3431';
+      ctx.beginPath();
+      ctx.arc(r * 0.58, -r * 0.26, r * 0.48, 0, TAU);
+      ctx.fill();
+      if (spec.id === 'lucky_koi' || spec.pattern === 'lucky_koi') {
+        // 招财锦鲤眉心一枚赤金吉兆圆斑
+        ctx.fillStyle = '#F5B82E';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.38, r * 0.22, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = '#E8562A';
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.38, r * 0.115, 0, TAU);
+        ctx.fill();
+      }
+      break;
+    }
+    case 'siamese':
+    case 'ragdoll': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.globalAlpha = spec.pattern === 'siamese' ? 0.88 : 0.62;
+      ctx.beginPath();
+      ctx.ellipse(0, r * 0.24, r * 0.56, r * 0.46, 0, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'tortie': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.beginPath();
+      ctx.arc(-r * 0.5, -r * 0.22, r * 0.48, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = spec.furSecondaryHex ?? '#F5C469';
+      ctx.beginPath();
+      ctx.arc(r * 0.46, r * 0.24, r * 0.36, 0, TAU);
+      ctx.fill();
+      break;
+    }
+    case 'silver_shaded': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.globalAlpha = 0.28;
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.54, r * 0.92, r * 0.44, 0, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      break;
+    }
+    case 'peach_mochi': {
+      ctx.fillStyle = spec.furAccentHex;
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.arc(-r * 0.52, -r * 0.32, r * 0.44, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = spec.furSecondaryHex ?? '#F7C99E';
+      ctx.beginPath();
+      ctx.arc(r * 0.5, -r * 0.26, r * 0.38, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/** 圆嘟嘟梨形脸 + 两侧绒毛小尖（打破光滑轮廓，蓬松感来源） */
+function traceHeadPath(ctx: CanvasRenderingContext2D, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.8);
+  ctx.bezierCurveTo(r * 0.62, -r * 0.8, r * 1.04, -r * 0.46, r * 1.08, r * 0.06);
+  // 右脸颊一小撮柔和绒毛
+  ctx.quadraticCurveTo(r * 1.12, r * 0.3, r * 1.2, r * 0.42);
+  ctx.quadraticCurveTo(r * 1.06, r * 0.52, r * 0.98, r * 0.66);
+  ctx.bezierCurveTo(r * 0.72, r * 0.93, r * 0.36, r * 0.98, 0, r * 0.98);
+  ctx.bezierCurveTo(-r * 0.36, r * 0.98, -r * 0.72, r * 0.93, -r * 0.98, r * 0.66);
+  ctx.quadraticCurveTo(-r * 1.06, r * 0.52, -r * 1.2, r * 0.42);
+  ctx.quadraticCurveTo(-r * 1.12, r * 0.3, -r * 1.08, r * 0.06);
+  ctx.bezierCurveTo(-r * 1.04, -r * 0.46, -r * 0.62, -r * 0.8, 0, -r * 0.8);
+  ctx.closePath();
+}
+
+function drawCatEars(
+  ctx: CanvasRenderingContext2D,
+  spec: LoungeCatSpec,
+  r: number,
+  twitch: number
+): void {
+  const lw = strokeWidthFor(r);
+  for (const sx of [-1, 1] as const) {
+    ctx.save();
+    ctx.translate(sx * r * 0.58, -r * 0.54);
+    ctx.rotate(sx * (0.28 + twitch));
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = INK;
+
+    // 外耳：尖端微圆的三角
+    ctx.fillStyle = resolveEarFill(spec, sx);
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.46, r * 0.38);
+    ctx.quadraticCurveTo(-r * 0.36, -r * 0.4, -r * 0.06, -r * 0.62);
+    ctx.quadraticCurveTo(r * 0.08, -r * 0.7, r * 0.18, -r * 0.56);
+    ctx.quadraticCurveTo(r * 0.44, -r * 0.08, r * 0.46, r * 0.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 内耳：上深下浅的粉调渐变
+    const inner = ctx.createLinearGradient(0, -r * 0.42, 0, r * 0.3);
+    inner.addColorStop(0, mixHex(spec.earInnerHex, '#D9546E', 0.28));
+    inner.addColorStop(1, mixHex(spec.earInnerHex, '#FFFFFF', 0.3));
+    ctx.fillStyle = inner;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.22, r * 0.28);
+    ctx.quadraticCurveTo(-r * 0.17, -r * 0.24, r * 0.02, -r * 0.4);
+    ctx.quadraticCurveTo(r * 0.22, -r * 0.1, r * 0.26, r * 0.28);
+    ctx.closePath();
+    ctx.fill();
+
+    // 耳口绒毛
+    ctx.strokeStyle = rgba(spec.furBaseHex, 0.9);
+    ctx.lineWidth = Math.max(1, r * 0.035);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.16, r * 0.24);
+    ctx.quadraticCurveTo(-r * 0.1, r * 0.08, -r * 0.02, r * 0.02);
+    ctx.moveTo(r * 0.02, r * 0.26);
+    ctx.quadraticCurveTo(r * 0.06, r * 0.12, r * 0.14, r * 0.06);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+interface CatFaceState {
+  /** 1 = 完全睁开；接近 0 = 眨眼闭合 */
+  blinkScaleY: number;
+  /** 弯眼微笑 */
+  happy: boolean;
+  /** 耳朵抖动角（弧度） */
+  earTwitch: number;
+}
+
+function drawCatHeadBase(
+  ctx: CanvasRenderingContext2D,
+  spec: LoungeCatSpec,
+  r: number
+): void {
+  ctx.fillStyle = spec.furBaseHex;
+  traceHeadPath(ctx, r);
+  ctx.fill();
+
+  ctx.save();
+  traceHeadPath(ctx, r);
+  ctx.clip();
+  drawFaceCoatMarkings(ctx, spec, r);
+
+  // 左上主光：柔和体积高光
+  const highlight = ctx.createRadialGradient(-r * 0.38, -r * 0.5, r * 0.05, -r * 0.32, -r * 0.44, r * 1.05);
+  highlight.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
+  highlight.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = highlight;
+  ctx.fillRect(-r * 1.4, -r * 1.1, r * 2.8, r * 2.3);
+
+  // 下半脸：环境遮蔽渐暗
+  const shade = ctx.createLinearGradient(0, r * 0.12, 0, r * 1.02);
+  shade.addColorStop(0, rgba(spec.furShadowHex, 0));
+  shade.addColorStop(1, rgba(spec.furShadowHex, 0.55));
+  ctx.fillStyle = shade;
+  ctx.fillRect(-r * 1.4, -r * 1.1, r * 2.8, r * 2.3);
+  ctx.restore();
+
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = strokeWidthFor(r);
+  ctx.lineJoin = 'round';
+  traceHeadPath(ctx, r);
+  ctx.stroke();
+
+  // 头顶一小撮呆毛
+  ctx.lineWidth = strokeWidthFor(r) * 0.82;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.06, -r * 0.79);
+  ctx.quadraticCurveTo(-r * 0.04, -r * 0.93, r * 0.07, -r * 0.96);
+  ctx.moveTo(r * 0.03, -r * 0.79);
+  ctx.quadraticCurveTo(r * 0.1, -r * 0.88, r * 0.2, -r * 0.87);
+  ctx.stroke();
+}
+
+function drawCatFace(
+  ctx: CanvasRenderingContext2D,
+  spec: LoungeCatSpec,
+  r: number,
+  state: CatFaceState
+): void {
+  const eyeX = r * 0.46;
+  const eyeY = r * 0.13;
+  const eyeR = r * 0.235;
+
+  for (const sx of [-1, 1] as const) {
+    const ex = sx * eyeX;
+    const eyeHex = sx === -1 ? spec.eyeLeftHex : spec.eyeRightHex;
+
+    if (state.happy) {
+      // 弯眼微笑 ^ ^
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(1.6, r * 0.082);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(ex, eyeY + r * 0.08, r * 0.2, Math.PI * 1.14, Math.PI * 1.86);
+      ctx.stroke();
+    } else {
+      ctx.save();
+      ctx.translate(ex, eyeY);
+      ctx.scale(1, state.blinkScaleY);
+
+      // 眼眶底（深可可）
+      ctx.fillStyle = INK;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, eyeR * 1.06, eyeR * 1.1, 0, 0, TAU);
+      ctx.fill();
+
+      // 虹膜：上暗下亮，像被上眼睑遮住一点
+      const iris = ctx.createLinearGradient(0, -eyeR, 0, eyeR);
+      iris.addColorStop(0, mixHex(eyeHex, '#1E1510', 0.42));
+      iris.addColorStop(0.5, eyeHex);
+      iris.addColorStop(1, mixHex(eyeHex, '#FFFFFF', 0.5));
+      ctx.fillStyle = iris;
+      ctx.beginPath();
+      ctx.ellipse(0, eyeR * 0.03, eyeR * 0.9, eyeR * 0.94, 0, 0, TAU);
+      ctx.fill();
+
+      // 大瞳孔
+      ctx.fillStyle = '#1E1510';
+      ctx.beginPath();
+      ctx.ellipse(0, eyeR * 0.04, eyeR * 0.6, eyeR * 0.68, 0, 0, TAU);
+      ctx.fill();
+
+      // 双高光
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(-eyeR * 0.34, -eyeR * 0.36, eyeR * 0.3, 0, TAU);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(eyeR * 0.34, eyeR * 0.38, eyeR * 0.13, 0, TAU);
+      ctx.fill();
+
+      // 上眼睑睫毛线（随眨眼一起压扁，避免眨眼时多出一条弧）
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = Math.max(1.4, r * 0.07);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, eyeR * 1.1, Math.PI * 1.06, Math.PI * 1.94);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // 柔和粉腮红
+    const blush = ctx.createRadialGradient(
+      sx * r * 0.7,
+      r * 0.38,
+      0,
+      sx * r * 0.7,
+      r * 0.38,
+      r * 0.32
+    );
+    blush.addColorStop(0, 'rgba(255, 132, 158, 0.5)');
+    blush.addColorStop(1, 'rgba(255, 132, 158, 0)');
+    ctx.fillStyle = blush;
+    ctx.beginPath();
+    ctx.ellipse(sx * r * 0.7, r * 0.38, r * 0.34, r * 0.22, 0, 0, TAU);
+    ctx.fill();
+
+    // 细腻短胡须（收在脸内，不压箱盖）
+    ctx.strokeStyle = rgba(INK, 0.42);
+    ctx.lineWidth = Math.max(1, r * 0.026);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx * r * 0.76, r * 0.3);
+    ctx.quadraticCurveTo(sx * r * 0.92, r * 0.25, sx * r * 1.06, r * 0.22);
+    ctx.moveTo(sx * r * 0.78, r * 0.44);
+    ctx.quadraticCurveTo(sx * r * 0.93, r * 0.46, sx * r * 1.06, r * 0.5);
+    ctx.stroke();
+  }
+
+  // 小粉鼻（带一点高光）
+  const noseY = r * 0.37;
+  ctx.fillStyle = mixHex(spec.earInnerHex, '#D9536F', 0.4);
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.105, noseY - r * 0.05);
+  ctx.quadraticCurveTo(0, noseY - r * 0.088, r * 0.105, noseY - r * 0.05);
+  ctx.quadraticCurveTo(r * 0.07, noseY + r * 0.05, 0, noseY + r * 0.078);
+  ctx.quadraticCurveTo(-r * 0.07, noseY + r * 0.05, -r * 0.105, noseY - r * 0.05);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  ctx.beginPath();
+  ctx.ellipse(-r * 0.03, noseY - r * 0.036, r * 0.034, r * 0.017, -0.3, 0, TAU);
+  ctx.fill();
+
+  // 温柔 ω 嘴
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = Math.max(1.4, r * 0.05);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, noseY + r * 0.078);
+  ctx.quadraticCurveTo(-r * 0.05, noseY + r * 0.21, -r * 0.21, noseY + r * 0.15);
+  ctx.moveTo(0, noseY + r * 0.078);
+  ctx.quadraticCurveTo(r * 0.05, noseY + r * 0.21, r * 0.21, noseY + r * 0.15);
+  ctx.stroke();
+
+  // 开心时露出一点小舌头
+  if (state.happy) {
+    ctx.fillStyle = '#F58BA2';
+    ctx.beginPath();
+    ctx.ellipse(0, noseY + r * 0.2, r * 0.075, r * 0.062, 0, 0, TAU);
+    ctx.fill();
+  }
+}
+
+/** 主页猫 / 头像 / 面单印章共用的同一张脸 */
+function drawLoungeCatHead(
+  ctx: CanvasRenderingContext2D,
+  spec: LoungeCatSpec,
+  r: number,
+  state: CatFaceState
+): void {
+  drawCatEars(ctx, spec, r, state.earTwitch);
+  drawCatHeadBase(ctx, spec, r);
+  drawCatFace(ctx, spec, r, state);
 }
 
 /**
@@ -55,240 +555,36 @@ export function drawLoungeCatAvatar(
 
   // 暖纸底圆
   ctx.fillStyle = '#FFF6E5';
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(2, radius * 0.06);
   ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius, 0, TAU);
   ctx.fill();
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(0, 0, radius - 1.5, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius - 1.5, 0, TAU);
   ctx.clip();
 
-  const r = radius * 0.64;
-  // 双耳
-  for (const sx of [-1, 1] as const) {
-    ctx.save();
-    ctx.translate(sx * r * 0.62, -r * 0.56);
-    ctx.rotate(sx * 0.28);
-    ctx.fillStyle = resolveEarFill(spec, sx);
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = Math.max(2, radius * 0.06);
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.34, r * 0.25);
-    ctx.quadraticCurveTo(-r * 0.1, -r * 0.45, r * 0.24, -r * 0.24);
-    ctx.quadraticCurveTo(r * 0.38, r * 0.08, r * 0.24, r * 0.32);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = spec.earInnerHex;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 0.16, r * 0.2, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 圆嘟嘟包子脸
-  ctx.fillStyle = spec.furBaseHex;
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(2, radius * 0.065);
-  ctx.beginPath();
-  ctx.ellipse(0, r * 0.14, r * 1.02, r * 0.86, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.save();
-  ctx.clip();
-  drawFaceCoatMarkings(ctx, spec, r);
-  ctx.restore();
-
-  ctx.beginPath();
-  ctx.ellipse(0, r * 0.14, r * 1.02, r * 0.86, 0, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // 亮晶晶豆豆眼 + 粉腮红 + 粉鼻 + W 嘴
-  for (const sx of [-1, 1] as const) {
-    const ex = sx * r * 0.38;
-    const ey = r * 0.08;
-    const eyeHex = sx === -1 ? spec.eyeLeftHex : spec.eyeRightHex;
-    ctx.fillStyle = eyeHex;
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = Math.max(1.5, radius * 0.045);
-    ctx.beginPath();
-    ctx.arc(ex, ey, r * 0.17, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#1E1510';
-    ctx.beginPath();
-    ctx.arc(ex, ey, r * 0.095, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(ex - r * 0.055, ey - r * 0.055, r * 0.052, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(255, 146, 168, 0.36)';
-    ctx.beginPath();
-    ctx.ellipse(sx * r * 0.56, r * 0.32, r * 0.18, r * 0.1, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.fillStyle = spec.earInnerHex;
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.1, r * 0.28);
-  ctx.lineTo(r * 0.1, r * 0.28);
-  ctx.lineTo(0, r * 0.39);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = Math.max(1.6, radius * 0.048);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(0, r * 0.39);
-  ctx.quadraticCurveTo(-r * 0.11, r * 0.52, -r * 0.22, r * 0.45);
-  ctx.moveTo(0, r * 0.39);
-  ctx.quadraticCurveTo(r * 0.11, r * 0.52, r * 0.22, r * 0.45);
-  ctx.stroke();
-
+  const r = radius * 0.6;
+  ctx.translate(0, r * 0.06);
+  drawLoungeCatHead(ctx, spec, r, { blinkScaleY: 1, happy: false, earTwitch: 0 });
   ctx.restore();
 
   // 外圈描边
   ctx.strokeStyle = INK;
   ctx.lineWidth = Math.max(2, radius * 0.06);
   ctx.beginPath();
-  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.arc(0, 0, radius, 0, TAU);
   ctx.stroke();
 
   ctx.restore();
 }
 
-function resolveEarFill(spec: LoungeCatSpec, side: -1 | 1): string {
-  if (spec.pattern === 'siamese' || spec.pattern === 'ragdoll' || spec.pattern === 'cow') {
-    return spec.furAccentHex;
-  }
-  if (spec.pattern === 'calico' || spec.pattern === 'lucky_koi') {
-    return side === 1 ? spec.furSecondaryHex ?? spec.furAccentHex : spec.furAccentHex;
-  }
-  return spec.furBaseHex;
-}
-
-function drawFaceCoatMarkings(
-  ctx: CanvasRenderingContext2D,
-  spec: LoungeCatSpec,
-  r: number
-): void {
-  switch (spec.pattern) {
-    case 'orange_tabby':
-    case 'orange_white':
-    case 'lihua': {
-      ctx.strokeStyle = spec.furAccentHex;
-      ctx.lineWidth = Math.max(2, r * 0.095);
-      ctx.lineCap = 'round';
-      for (const offset of [-0.22, 0, 0.22]) {
-        ctx.beginPath();
-        ctx.moveTo(offset * r, -r * 0.66);
-        ctx.lineTo(offset * r * 0.78, -r * 0.26);
-        ctx.stroke();
-      }
-      if (spec.pattern === 'orange_white') {
-        ctx.fillStyle = '#FFF9F0';
-        ctx.beginPath();
-        ctx.ellipse(0, r * 0.56, r * 0.72, r * 0.46, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      break;
-    }
-    case 'cow': {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.beginPath();
-      ctx.ellipse(-r * 0.52, -r * 0.34, r * 0.54, r * 0.44, -0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(r * 0.54, -r * 0.38, r * 0.48, r * 0.4, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-    case 'calico':
-    case 'lucky_koi': {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.beginPath();
-      ctx.arc(-r * 0.56, -r * 0.26, r * 0.52, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = spec.furSecondaryHex ?? '#3A3431';
-      ctx.beginPath();
-      ctx.arc(r * 0.56, -r * 0.22, r * 0.46, 0, Math.PI * 2);
-      ctx.fill();
-      if (spec.id === 'lucky_koi' || spec.pattern === 'lucky_koi') {
-        // 招财锦鲤眉心一枚赤金吉兆圆斑 + 额头金瓣锦鳞纹
-        ctx.fillStyle = '#F5B82E';
-        ctx.beginPath();
-        ctx.arc(0, -r * 0.36, r * 0.23, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#E8562A';
-        ctx.beginPath();
-        ctx.arc(0, -r * 0.36, r * 0.12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      break;
-    }
-    case 'siamese':
-    case 'ragdoll': {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.globalAlpha = spec.pattern === 'siamese' ? 0.88 : 0.62;
-      ctx.beginPath();
-      ctx.ellipse(0, r * 0.18, r * 0.54, r * 0.44, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      break;
-    }
-    case 'tortie': {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.beginPath();
-      ctx.arc(-r * 0.48, -r * 0.18, r * 0.46, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = spec.furSecondaryHex ?? '#F5C469';
-      ctx.beginPath();
-      ctx.arc(r * 0.45, r * 0.2, r * 0.34, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    }
-    case 'silver_shaded': {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.globalAlpha = 0.28;
-      ctx.beginPath();
-      ctx.ellipse(0, -r * 0.52, r * 0.9, r * 0.42, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      break;
-    }
-    case 'peach_mochi': {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.globalAlpha = 0.65;
-      ctx.beginPath();
-      ctx.arc(-r * 0.5, -r * 0.3, r * 0.42, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = spec.furSecondaryHex ?? '#F7C99E';
-      ctx.beginPath();
-      ctx.arc(r * 0.48, -r * 0.24, r * 0.36, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      break;
-    }
-    default:
-      break;
-  }
-}
-
 /**
  * 方案 A · 主页透明底「正面探头纸箱萌猫」手绘矢量渲染器（H5 / 小红书 / 微信三端共享）：
- * - 100% 透明底直落暖米纸面，零边框、零玻璃反光、零俯视长条香肠畸变
- * - 正面微俯 30° 圆润绘本造型：蓬松双耳、亮晶晶双高光大眼（自然眨眼）、两只小爪搭在纸箱翻盖上、尾巴轻摆
- * - 支持全部 13 种花色与 5 种装猫容器，轻点触发弹性回弹 + 弯眼微笑 + 飘心 + 软萌短喵
+ * - 100% 透明底直落暖米纸面，零边框、零玻璃反光
+ * - 2.5D 绘本造型：左上来光的柔和体积高光与环境遮蔽、蓬松绒毛脸颊、亮晶晶大眼（自然眨眼）、
+ *   两只小爪搭在箱沿外侧、根粗尖细的环纹尾巴
+ * - 支持全部 15 种花色与 7 种装猫容器，轻点触发弹性回弹 + 弯眼微笑 + 飘心 + 软萌短喵
  */
 export class CatLoungeRenderer {
   private readonly canvas: CanvasLike;
@@ -320,6 +616,8 @@ export class CatLoungeRenderer {
   private petCompletionsInSession = 0;
   private packDuckProgress = 0;
   private packDuckActive = false;
+  private lastScale = 1;
+  private lastBaseY = 130;
   private hearts: HeartParticle[] = [];
 
   constructor(
@@ -428,7 +726,7 @@ export class CatLoungeRenderer {
   handlePointerDown(clientX: number, clientY: number): void {
     const pt = this.host.clientToCanvasLogical(clientX, clientY);
     const cx = this.logicalW * 0.5;
-    const cy = this.logicalH * 0.54;
+    const cy = this.logicalH * 0.5;
     const dist = Math.hypot(pt.x - cx, pt.y - cy);
     if (dist <= Math.min(this.logicalW, this.logicalH) * 0.46) {
       this.triggerJoyReaction(pt.x, pt.y);
@@ -444,7 +742,8 @@ export class CatLoungeRenderer {
   handlePointerCancel(): void {}
 
   triggerQuickPetBurst(): void {
-    this.triggerJoyReaction(this.logicalW * 0.5, this.logicalH * 0.42);
+    // 飘心起点放在猫头上方，避免盖住脸
+    this.triggerJoyReaction(this.logicalW * 0.5, this.lastBaseY - 96 * this.lastScale);
   }
 
   /** 快切进关彩蛋：小猫迅速缩进纸箱（≤240ms，随开局立刻重置） */
@@ -530,50 +829,60 @@ export class CatLoungeRenderer {
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    // 100% 透明底，无缝融入暖米纸面，彻底告别相框与隔断感
+    // 100% 透明底，无缝融入暖米纸面
     ctx.clearRect(0, 0, w, h);
 
     const spec = getLoungeCatSpec(this.catId);
-    const scale = clamp(Math.min(w / 270, h / 242), 0.82, 1.24);
+    const scale = clamp(Math.min(w / 262, h / 250), 0.82, 1.4);
     const cx = w * 0.5;
-    const baseY = h * 0.54;
+    // 画面内容纵向约 -112（耳尖）~ +80（地面投影），几何中心在 -16
+    const baseY = h * 0.5 + 9 * scale;
+    this.lastScale = scale;
+    this.lastBaseY = baseY;
 
     ctx.save();
     ctx.translate(cx, baseY);
     ctx.scale(scale, scale);
 
-    const breath = Math.sin(this.timeSec * 2.1) * 2.0;
+    const breath = Math.sin(this.timeSec * 2.1) * 1.8;
 
-    // 1. 柔和地面投影（把纸箱稳稳落在暖纸桌面上）
-    const shadowGrad = ctx.createRadialGradient(0, 66, 8, 0, 66, 108);
-    shadowGrad.addColorStop(0, 'rgba(116, 82, 48, 0.2)');
-    shadowGrad.addColorStop(0.65, 'rgba(116, 82, 48, 0.08)');
-    shadowGrad.addColorStop(1, 'rgba(116, 82, 48, 0)');
+    // 1. 柔和地面投影：外圈弥散 + 内圈实心接触阴影
+    const shadowGrad = ctx.createRadialGradient(0, 70, 10, 0, 70, 118);
+    shadowGrad.addColorStop(0, 'rgba(104, 72, 40, 0.26)');
+    shadowGrad.addColorStop(0.55, 'rgba(104, 72, 40, 0.11)');
+    shadowGrad.addColorStop(1, 'rgba(104, 72, 40, 0)');
     ctx.fillStyle = shadowGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 66, 108, 22, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 70, 118, 22, 0, 0, TAU);
+    ctx.fill();
+    const coreShadow = ctx.createRadialGradient(0, 71, 4, 0, 71, 74);
+    coreShadow.addColorStop(0, 'rgba(84, 56, 30, 0.3)');
+    coreShadow.addColorStop(1, 'rgba(84, 56, 30, 0)');
+    ctx.fillStyle = coreShadow;
+    ctx.beginPath();
+    ctx.ellipse(0, 71, 74, 10, 0, 0, TAU);
     ctx.fill();
 
-    // 2. 右后方慢摇蓬松小尾巴
+    // 2. 右后方慢摇蓬松尾巴
     this.drawWaggingTail(ctx, spec);
 
-    // 3. 容器后翻盖与暖深箱内腔
+    // 3. 容器后翻盖与箱内腔
     this.drawContainerBack(ctx);
 
-    // 4. 正面微俯 30° 圆润探头萌猫（快切入关时顺滑缩入箱内）
-    const duckDropY = this.packDuckActive ? this.packDuckProgress * this.packDuckProgress * 54 : 0;
+    // 4. 正面探头萌猫（快切入关时顺滑缩入箱内）
+    const duckDropY = this.packDuckActive ? this.packDuckProgress * this.packDuckProgress * 62 : 0;
     ctx.save();
-    ctx.translate(0, -28 + breath + this.bounceY + duckDropY);
+    ctx.translate(0, -44 + breath + this.bounceY + duckDropY);
     const sx = 1 + this.squash * 0.65;
     const sy = 1 - this.squash * 0.55;
     ctx.scale(sx, sy);
     this.drawPeekingCatHead(ctx, spec);
     ctx.restore();
 
-    // 5. 容器前箱壁与封箱胶带细节
+    // 5. 容器前箱壁
     this.drawContainerFront(ctx);
 
-    // 6. 两只圆嘟嘟小爪搭在箱沿上（缩箱入关后半程顺势收进箱内）
+    // 6. 两只小爪搭在箱沿外侧（缩箱入关后半程顺势收进箱内）
     if (!this.packDuckActive || this.packDuckProgress < 0.72) {
       this.drawRestingPaws(
         ctx,
@@ -591,41 +900,56 @@ export class CatLoungeRenderer {
   }
 
   private drawWaggingTail(ctx: CanvasRenderingContext2D, spec: LoungeCatSpec): void {
-    const sway = Math.sin(this.timeSec * 1.9) * 9 + (this.happyTimer > 0 ? Math.sin(this.timeSec * 12) * 5 : 0);
+    const sway =
+      Math.sin(this.timeSec * 1.9) * 9 + (this.happyTimer > 0 ? Math.sin(this.timeSec * 12) * 5 : 0);
+    const pts = sampleCubic(
+      { x: 56, y: 34 },
+      { x: 100, y: 30 },
+      { x: 114 + sway * 0.45, y: -10 },
+      { x: 92 + sway, y: -52 },
+      22
+    );
+
+    const tailFill =
+      spec.pattern === 'cow' || spec.pattern === 'siamese' ? spec.furAccentHex : spec.furBaseHex;
+
     ctx.save();
-    ctx.lineCap = 'round';
-
-    const drawTailCurve = (): void => {
-      ctx.beginPath();
-      ctx.moveTo(64, 34);
-      ctx.bezierCurveTo(96, 26, 106 + sway * 0.45, -6, 92 + sway, -28);
-    };
-
-    // 粗可可外轮廓
+    ctx.lineJoin = 'round';
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 17.5;
-    drawTailCurve();
+    ctx.lineWidth = 2.8;
+    traceTaperedStroke(ctx, pts, 9.5, 5.6);
+    ctx.fillStyle = tailFill;
+    ctx.fill();
     ctx.stroke();
 
-    // 尾巴主毛色
-    ctx.strokeStyle =
-      spec.pattern === 'cow' || spec.pattern === 'siamese'
-        ? spec.furAccentHex
-        : spec.furBaseHex;
-    ctx.lineWidth = 12;
-    drawTailCurve();
-    ctx.stroke();
-
-    // 尾尖白点/深点小装饰
+    // 环纹（虎斑 / 狸花）
     if (spec.pattern === 'orange_tabby' || spec.pattern === 'lihua') {
-      ctx.fillStyle = spec.furAccentHex;
-      ctx.beginPath();
-      ctx.arc(92 + sway, -28, 5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (spec.pattern === 'orange_white' || spec.pattern === 'cow') {
+      ctx.strokeStyle = rgba(spec.furAccentHex, 0.9);
+      ctx.lineWidth = 3.4;
+      ctx.lineCap = 'round';
+      for (const t of [0.46, 0.62, 0.78]) {
+        const i = Math.round(t * (pts.length - 1));
+        const a = pts[i - 1]!;
+        const b = pts[i + 1]!;
+        let tx = b.x - a.x;
+        let ty = b.y - a.y;
+        const len = Math.hypot(tx, ty) || 1;
+        tx /= len;
+        ty /= len;
+        const hw = (9.5 + (5.6 - 9.5) * t) * 0.72;
+        ctx.beginPath();
+        ctx.moveTo(pts[i]!.x - ty * hw, pts[i]!.y + tx * hw);
+        ctx.lineTo(pts[i]!.x + ty * hw, pts[i]!.y - tx * hw);
+        ctx.stroke();
+      }
+    }
+
+    // 尾尖白点
+    if (spec.pattern === 'orange_white' || spec.pattern === 'cow') {
+      const tip = pts[pts.length - 1]!;
       ctx.fillStyle = '#FFF9F0';
       ctx.beginPath();
-      ctx.arc(92 + sway, -28, 5.2, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, 5.2, 0, TAU);
       ctx.fill();
     }
     ctx.restore();
@@ -665,7 +989,10 @@ export class CatLoungeRenderer {
       roundRectPath(ctx, -halfW + 4, rimY - 58, boxW - 8, 64, 10);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = '#B7E6F8';
+      const screen = ctx.createLinearGradient(0, rimY - 50, 0, rimY - 2);
+      screen.addColorStop(0, '#CDEEFA');
+      screen.addColorStop(1, '#A9DDF4');
+      ctx.fillStyle = screen;
       roundRectPath(ctx, -halfW + 12, rimY - 50, boxW - 24, 48, 6);
       ctx.fill();
     } else if (this.containerSkin === 'air_fryer') {
@@ -676,8 +1003,11 @@ export class CatLoungeRenderer {
       ctx.stroke();
     } else if (this.containerSkin === 'felt_nest') {
       // 毛毡猫窝双猫耳靠背
-      ctx.fillStyle = '#F2E3CA';
       for (const sx of [-1, 1] as const) {
+        const nestGrad = ctx.createLinearGradient(0, rimY - 36, 0, rimY + 4);
+        nestGrad.addColorStop(0, '#F7EBD6');
+        nestGrad.addColorStop(1, '#E9D6B8');
+        ctx.fillStyle = nestGrad;
         ctx.beginPath();
         ctx.moveTo(sx * (halfW - 44), rimY + 4);
         ctx.quadraticCurveTo(sx * (halfW - 18), rimY - 36, sx * (halfW - 2), rimY + 4);
@@ -696,31 +1026,44 @@ export class CatLoungeRenderer {
       ctx.strokeStyle = INK;
       ctx.lineWidth = 2.8;
     } else {
-      // 瓦楞纸箱 / 运动鞋盒向外摊开的两侧后翻盖
-      const flapFill = this.containerSkin === 'torn_shoebox' ? '#DF7460' : '#EAC591';
-      ctx.fillStyle = flapFill;
-      ctx.beginPath();
-      ctx.moveTo(-halfW, rimY);
-      ctx.lineTo(-halfW - 22, rimY - 22);
-      ctx.lineTo(-halfW + 26, rimY - 26);
-      ctx.lineTo(-halfW + 36, rimY);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      // 瓦楞纸箱 / 运动鞋盒向外摊开的两侧后翻盖（带纸板厚度与内侧暗面）
+      const isShoebox = this.containerSkin === 'torn_shoebox';
+      const flapTop = isShoebox ? '#EE8C79' : '#F8EEDC';
+      const flapBottom = isShoebox ? '#DE6F5C' : '#E9D7BA';
+      for (const sx of [-1, 1] as const) {
+        // 翻盖：沿箱体左/右上沿外翻的平行四边形（前角 → 后角 → 外翻后角 → 外翻前角）
+        const flapGrad = ctx.createLinearGradient(sx * halfW, rimY - 46, sx * (halfW + 22), rimY);
+        flapGrad.addColorStop(0, flapTop);
+        flapGrad.addColorStop(1, flapBottom);
+        ctx.fillStyle = flapGrad;
+        ctx.beginPath();
+        ctx.moveTo(sx * halfW, rimY);
+        ctx.lineTo(sx * (halfW - 12), rimY - 18);
+        ctx.lineTo(sx * (halfW - 32), rimY - 48);
+        ctx.lineTo(sx * (halfW + 20), rimY - 30);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.moveTo(halfW, rimY);
-      ctx.lineTo(halfW + 22, rimY - 22);
-      ctx.lineTo(halfW - 26, rimY - 26);
-      ctx.lineTo(halfW - 36, rimY);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+        // 纸板断面厚度（外沿朝下的一小条）
+        ctx.fillStyle = isShoebox ? '#C95845' : '#D9C29C';
+        ctx.beginPath();
+        ctx.moveTo(sx * (halfW - 32), rimY - 48);
+        ctx.lineTo(sx * (halfW + 20), rimY - 30);
+        ctx.lineTo(sx * (halfW + 18), rimY - 24);
+        ctx.lineTo(sx * (halfW - 32), rimY - 42);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
-    // 暖暗箱内腔，衬托猫咪剪影
-    ctx.fillStyle = '#5B3E2B';
-    roundRectPath(ctx, -halfW + 6, rimY - 10, boxW - 12, 34, 8);
+    // 箱内腔：上浅下深的两段暖棕，宽度收窄到猫头两侧
+    const cavity = ctx.createLinearGradient(0, rimY - 10, 0, rimY + 10);
+    cavity.addColorStop(0, '#8E6647');
+    cavity.addColorStop(1, '#5C3F2B');
+    ctx.fillStyle = cavity;
+    roundRectPath(ctx, -halfW + 18, rimY - 9, boxW - 36, 22, 8);
     ctx.fill();
     ctx.stroke();
 
@@ -728,160 +1071,37 @@ export class CatLoungeRenderer {
   }
 
   private drawPeekingCatHead(ctx: CanvasRenderingContext2D, spec: LoungeCatSpec): void {
-    const r = 46;
+    const r = 50;
 
     // 微微探出箱口的毛茸茸小肩膀
     ctx.save();
-    ctx.fillStyle =
+    const chestFill =
       spec.pattern === 'orange_white' || spec.pattern === 'cow' || spec.pattern === 'ragdoll'
         ? '#FFF9F0'
         : spec.furBaseHex;
+    const chestGrad = ctx.createLinearGradient(0, 0, 0, 30);
+    chestGrad.addColorStop(0, chestFill);
+    chestGrad.addColorStop(1, mixHex(chestFill, spec.furShadowHex, 0.45));
+    ctx.fillStyle = chestGrad;
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.ellipse(0, 26, 48, 28, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(0, 30, 52, 30, 0, Math.PI, TAU);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
 
-    // 蓬松双耳（带自然微抖动）
-    const twitchOffset = Math.sin(this.timeSec * 24) * 0.14 * this.earTwitch;
-    for (const sx of [-1, 1] as const) {
-      ctx.save();
-      ctx.translate(sx * r * 0.68, -r * 0.56);
-      ctx.rotate(sx * (0.28 + twitchOffset));
-      ctx.fillStyle = resolveEarFill(spec, sx);
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2.8;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-r * 0.34, r * 0.28);
-      ctx.quadraticCurveTo(-r * 0.12, -r * 0.52, r * 0.22, -r * 0.26);
-      ctx.quadraticCurveTo(r * 0.4, r * 0.08, r * 0.22, r * 0.34);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = spec.earInnerHex;
-      ctx.beginPath();
-      ctx.ellipse(-r * 0.02, -r * 0.02, r * 0.15, r * 0.21, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 圆嘟嘟大脸颊（略带下腮弧度的梨形圆脸，比生硬椭圆可爱得多）
-    const traceHeadPath = (): void => {
-      ctx.beginPath();
-      ctx.moveTo(0, -r * 0.78);
-      ctx.bezierCurveTo(r * 0.78, -r * 0.78, r * 1.14, -r * 0.22, r * 1.06, r * 0.34);
-      ctx.bezierCurveTo(r * 0.98, r * 0.84, r * 0.48, r * 0.94, 0, r * 0.92);
-      ctx.bezierCurveTo(-r * 0.48, r * 0.94, -r * 0.98, r * 0.84, -r * 1.06, r * 0.34);
-      ctx.bezierCurveTo(-r * 1.14, -r * 0.22, -r * 0.78, -r * 0.78, 0, -r * 0.78);
-      ctx.closePath();
-    };
-
-    ctx.fillStyle = spec.furBaseHex;
-    traceHeadPath();
-    ctx.fill();
-
-    // 裁切在脸内绘制 13 种花色特征斑纹
-    ctx.save();
-    traceHeadPath();
-    ctx.clip();
-    drawFaceCoatMarkings(ctx, spec, r);
-    ctx.restore();
-
-    // 重新补画清晰柔和的可可描边
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.9;
-    ctx.lineJoin = 'round';
-    traceHeadPath();
-    ctx.stroke();
-
-    // 双眼（轻点欢快弯眼 ^ ^ / 定时自然眨眼 / 平时亮晶晶双高光圆眼）
     const blinkScaleY =
       this.blinkProgress > 0
         ? Math.max(0.08, Math.abs(Math.cos(this.blinkProgress * Math.PI)))
         : 1;
+    const twitchOffset = Math.sin(this.timeSec * 24) * 0.14 * this.earTwitch;
 
-    for (const sx of [-1, 1] as const) {
-      const ex = sx * r * 0.39;
-      const ey = r * 0.08;
-
-      if (this.happyTimer > 0) {
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 3.1;
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        ctx.arc(ex, ey + 4, r * 0.18, Math.PI * 1.14, Math.PI * 1.86);
-        ctx.stroke();
-      } else {
-        ctx.save();
-        ctx.translate(ex, ey);
-        ctx.scale(1, blinkScaleY);
-
-        const eyeHex = sx === -1 ? spec.eyeLeftHex : spec.eyeRightHex;
-        ctx.fillStyle = eyeHex;
-        ctx.strokeStyle = INK;
-        ctx.lineWidth = 2.1;
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.175, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = '#1E1510';
-        ctx.beginPath();
-        ctx.arc(0, 0, r * 0.105, 0, Math.PI * 2);
-        ctx.fill();
-
-        // 双高光点睛
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(-r * 0.052, -r * 0.055, r * 0.052, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(r * 0.05, r * 0.045, r * 0.025, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.restore();
-      }
-
-      // 柔和淡粉腮红
-      ctx.fillStyle = 'rgba(255, 146, 168, 0.34)';
-      ctx.beginPath();
-      ctx.ellipse(sx * r * 0.62, r * 0.34, r * 0.19, r * 0.11, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 细腻短胡须
-      ctx.strokeStyle = 'rgba(58, 40, 30, 0.68)';
-      ctx.lineWidth = 1.7;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(sx * r * 0.78, r * 0.24);
-      ctx.lineTo(sx * r * 1.16, r * 0.18);
-      ctx.moveTo(sx * r * 0.8, r * 0.39);
-      ctx.lineTo(sx * r * 1.15, r * 0.44);
-      ctx.stroke();
-    }
-
-    // 小粉鼻 + 温柔 W 嘴
-    ctx.fillStyle = spec.earInnerHex;
-    ctx.beginPath();
-    ctx.moveTo(-r * 0.095, r * 0.26);
-    ctx.lineTo(r * 0.095, r * 0.26);
-    ctx.lineTo(0, r * 0.37);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, r * 0.37);
-    ctx.quadraticCurveTo(-r * 0.11, r * 0.51, -r * 0.22, r * 0.43);
-    ctx.moveTo(0, r * 0.37);
-    ctx.quadraticCurveTo(r * 0.11, r * 0.51, r * 0.22, r * 0.43);
-    ctx.stroke();
+    drawLoungeCatHead(ctx, spec, r, {
+      blinkScaleY,
+      happy: this.happyTimer > 0,
+      earTwitch: twitchOffset,
+    });
   }
 
   private drawContainerFront(ctx: CanvasRenderingContext2D): void {
@@ -897,12 +1117,15 @@ export class CatLoungeRenderer {
 
     if (this.containerSkin === 'torn_shoebox') {
       // 破角运动鞋盒
-      ctx.fillStyle = '#CF5E4B';
+      const body = ctx.createLinearGradient(0, y, 0, y + boxH);
+      body.addColorStop(0, '#DC6C58');
+      body.addColorStop(1, '#C45441');
+      ctx.fillStyle = body;
       roundRectPath(ctx, x, y, boxW, boxH, 10);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#E47B69';
+      ctx.fillStyle = '#EE8673';
       roundRectPath(ctx, x - 4, y - 2, boxW + 8, 18, 6);
       ctx.fill();
       ctx.stroke();
@@ -910,18 +1133,21 @@ export class CatLoungeRenderer {
       // 透气孔 + 白鞋码小标
       ctx.fillStyle = '#FFF6E8';
       ctx.beginPath();
-      ctx.arc(x + 24, y + 40, 6.5, 0, Math.PI * 2);
+      ctx.arc(x + 24, y + 42, 6.5, 0, TAU);
       ctx.fill();
       ctx.stroke();
 
-      roundRectPath(ctx, x + boxW - 44, y + 32, 30, 22, 4);
+      roundRectPath(ctx, x + boxW - 44, y + 34, 30, 22, 4);
       ctx.fill();
       ctx.fillStyle = '#9C4131';
-      ctx.fillRect(x + boxW - 39, y + 38, 20, 3);
-      ctx.fillRect(x + boxW - 39, y + 44, 14, 3);
+      ctx.fillRect(x + boxW - 39, y + 40, 20, 3);
+      ctx.fillRect(x + boxW - 39, y + 46, 14, 3);
     } else if (this.containerSkin === 'open_laptop') {
       // 未合盖键盘底座
-      ctx.fillStyle = '#D2DBE5';
+      const base = ctx.createLinearGradient(0, y, 0, y + boxH);
+      base.addColorStop(0, '#E1E8EF');
+      base.addColorStop(1, '#C6D0DA');
+      ctx.fillStyle = base;
       roundRectPath(ctx, x - 6, y, boxW + 12, boxH - 4, 12);
       ctx.fill();
       ctx.stroke();
@@ -929,13 +1155,16 @@ export class CatLoungeRenderer {
       ctx.fillStyle = '#606D7E';
       for (let row = 0; row < 3; row++) {
         for (let col = 0; col < 7; col++) {
-          roundRectPath(ctx, x + 10 + col * 19, y + 16 + row * 14, 14, 9, 2.5);
+          roundRectPath(ctx, x + 10 + col * 19, y + 18 + row * 14, 14, 9, 2.5);
           ctx.fill();
         }
       }
     } else if (this.containerSkin === 'air_fryer') {
       // 空气炸锅内胆
-      ctx.fillStyle = '#47505E';
+      const pot = ctx.createLinearGradient(0, y, 0, y + boxH);
+      pot.addColorStop(0, '#525C6B');
+      pot.addColorStop(1, '#3D4551');
+      ctx.fillStyle = pot;
       roundRectPath(ctx, x, y, boxW, boxH, 18);
       ctx.fill();
       ctx.stroke();
@@ -950,7 +1179,10 @@ export class CatLoungeRenderer {
       ctx.stroke();
     } else if (this.containerSkin === 'supermarket_bag') {
       // 超市背心塑料袋
-      ctx.fillStyle = '#FFF7EA';
+      const bag = ctx.createLinearGradient(0, y, 0, y + boxH);
+      bag.addColorStop(0, '#FFFBF3');
+      bag.addColorStop(1, '#F1E6D4');
+      ctx.fillStyle = bag;
       roundRectPath(ctx, x + 2, y, boxW - 4, boxH, 16);
       ctx.fill();
       ctx.stroke();
@@ -961,7 +1193,10 @@ export class CatLoungeRenderer {
       ctx.fillRect(x + 26, y + 33, boxW - 52, 4);
     } else if (this.containerSkin === 'felt_nest') {
       // 毛毡猫窝主体
-      ctx.fillStyle = '#EBD9BE';
+      const nest = ctx.createLinearGradient(0, y, 0, y + boxH);
+      nest.addColorStop(0, '#F3E4CB');
+      nest.addColorStop(1, '#E2CDAE');
+      ctx.fillStyle = nest;
       roundRectPath(ctx, x - 2, y + 2, boxW + 4, boxH - 2, 22);
       ctx.fill();
       ctx.stroke();
@@ -970,12 +1205,15 @@ export class CatLoungeRenderer {
       ctx.strokeStyle = '#9C7B56';
       ctx.lineWidth = 1.8;
       ctx.setLineDash([6, 5]);
-      roundRectPath(ctx, x + 8, y + 12, boxW - 16, boxH - 22, 14);
+      roundRectPath(ctx, x + 8, y + 14, boxW - 16, boxH - 24, 14);
       ctx.stroke();
       ctx.restore();
     } else if (this.containerSkin === 'lucky_pouch') {
       // 招财快递袋主体
-      ctx.fillStyle = '#C9382C';
+      const pouch = ctx.createLinearGradient(0, y, 0, y + boxH);
+      pouch.addColorStop(0, '#D54134');
+      pouch.addColorStop(1, '#B52E23');
+      ctx.fillStyle = pouch;
       roundRectPath(ctx, x + 2, y, boxW - 4, boxH, 18);
       ctx.fill();
       ctx.stroke();
@@ -983,46 +1221,65 @@ export class CatLoungeRenderer {
       ctx.fillStyle = '#F5C451';
       ctx.fillRect(x + 4, y + 18, boxW - 8, 6);
       ctx.beginPath();
-      ctx.arc(0, y + 44, 15, 0, Math.PI * 2);
+      ctx.arc(0, y + 46, 15, 0, TAU);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#9A2319';
       ctx.font = '900 16px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('旺', 0, y + 45);
+      ctx.fillText('旺', 0, y + 47);
     } else {
-      // 经典暖牛皮瓦楞纸箱 + 标志性橙色封箱胶带
+      // 经典浅牛皮瓦楞纸箱：与橘猫拉开色相，主体更通透
       const bodyGrad = ctx.createLinearGradient(0, y, 0, y + boxH);
-      bodyGrad.addColorStop(0, '#E1B379');
-      bodyGrad.addColorStop(1, '#CE9B60');
+      bodyGrad.addColorStop(0, '#F8EEDC');
+      bodyGrad.addColorStop(1, '#E6D2B3');
       ctx.fillStyle = bodyGrad;
+      roundRectPath(ctx, x, y, boxW, boxH, 11);
+      ctx.fill();
+
+      // 侧面体积：左亮右暗
+      const side = ctx.createLinearGradient(x, 0, x + boxW, 0);
+      side.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
+      side.addColorStop(0.42, 'rgba(255, 255, 255, 0)');
+      side.addColorStop(1, 'rgba(126, 88, 48, 0.16)');
+      ctx.fillStyle = side;
       roundRectPath(ctx, x, y, boxW, boxH, 11);
       ctx.fill();
       ctx.stroke();
 
-      // 中央封箱橙胶带
-      ctx.fillStyle = '#E06D1B';
-      ctx.fillRect(x + 1.5, y + 25, boxW - 3, 18);
-      ctx.strokeStyle = 'rgba(58, 40, 30, 0.45)';
-      ctx.lineWidth = 1.4;
+      // 纸箱上沿：纸板厚度亮边
+      ctx.fillStyle = 'rgba(255, 252, 244, 0.7)';
+      roundRectPath(ctx, x + 2, y + 2, boxW - 4, 4.5, 2.2);
+      ctx.fill();
+
+      // 中央封箱胶带（收窄 + 柔光）
+      const tapeGrad = ctx.createLinearGradient(0, y + 26, 0, y + 40);
+      tapeGrad.addColorStop(0, '#F0975A');
+      tapeGrad.addColorStop(1, '#E27E3E');
+      ctx.fillStyle = tapeGrad;
+      ctx.fillRect(x + 1.5, y + 26, boxW - 3, 14);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      ctx.fillRect(x + 1.5, y + 26, boxW - 3, 3.5);
+      ctx.strokeStyle = rgba(INK, 0.4);
+      ctx.lineWidth = 1.3;
       ctx.beginPath();
-      ctx.moveTo(x + 1.5, y + 25);
-      ctx.lineTo(x + boxW - 1.5, y + 25);
-      ctx.moveTo(x + 1.5, y + 43);
-      ctx.lineTo(x + boxW - 1.5, y + 43);
+      ctx.moveTo(x + 1.5, y + 26);
+      ctx.lineTo(x + boxW - 1.5, y + 26);
+      ctx.moveTo(x + 1.5, y + 40);
+      ctx.lineTo(x + boxW - 1.5, y + 40);
       ctx.stroke();
 
-      // 右下角极简热敏面单小标贴（点题不喧宾夺主）
-      ctx.fillStyle = '#FFF8EB';
-      ctx.strokeStyle = 'rgba(58, 40, 30, 0.55)';
+      // 右下角极简热敏面单小标贴
+      ctx.fillStyle = '#FFFDF7';
+      ctx.strokeStyle = rgba(INK, 0.5);
       ctx.lineWidth = 1.3;
-      roundRectPath(ctx, x + boxW - 44, y + 47, 32, 18, 3);
+      roundRectPath(ctx, x + boxW - 44, y + 48, 32, 18, 3);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = 'rgba(58, 40, 30, 0.55)';
-      ctx.fillRect(x + boxW - 39, y + 52, 18, 2.2);
-      ctx.fillRect(x + boxW - 39, y + 57, 12, 2.2);
+      ctx.fillStyle = rgba(INK, 0.5);
+      ctx.fillRect(x + boxW - 39, y + 53, 18, 2.2);
+      ctx.fillRect(x + boxW - 39, y + 58, 12, 2.2);
     }
 
     ctx.restore();
@@ -1042,25 +1299,38 @@ export class CatLoungeRenderer {
         : spec.furBaseHex;
 
     ctx.save();
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
     for (const sx of [-1, 1] as const) {
-      const px = sx * 36;
-      const py = 2 + offsetY;
-      ctx.fillStyle = pawFill;
+      const px = sx * 35;
+      const py = 1 + offsetY;
+
+      // 爪子在箱壁上的接触投影
+      ctx.fillStyle = 'rgba(84, 56, 30, 0.24)';
       ctx.beginPath();
-      ctx.ellipse(px, py, 15.5, 11, sx * 0.12, 0, Math.PI * 2);
+      ctx.ellipse(px, py + 9.5, 14, 4.8, 0, 0, TAU);
+      ctx.fill();
+
+      // 圆润小爪：搭在箱沿上，上亮下暗
+      const pawGrad = ctx.createLinearGradient(0, py - 10, 0, py + 10);
+      pawGrad.addColorStop(0, mixHex(pawFill, '#FFFFFF', 0.3));
+      pawGrad.addColorStop(1, mixHex(pawFill, spec.furShadowHex, 0.42));
+      ctx.fillStyle = pawGrad;
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(px, py, 13, 10, sx * 0.1, 0, TAU);
       ctx.fill();
       ctx.stroke();
 
-      // 两条精致小爪缝
+      // 两条微弯趾缝
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(px - 4.5, py + 2.5);
-      ctx.lineTo(px - 4.5, py + 8.5);
-      ctx.moveTo(px + 4.5, py + 2.5);
-      ctx.lineTo(px + 4.5, py + 8.5);
+      ctx.moveTo(px - 4.2, py + 2);
+      ctx.quadraticCurveTo(px - 4.9, py + 5.6, px - 4.2, py + 8.4);
+      ctx.moveTo(px + 4.2, py + 2);
+      ctx.quadraticCurveTo(px + 4.9, py + 5.6, px + 4.2, py + 8.4);
       ctx.stroke();
     }
     ctx.restore();

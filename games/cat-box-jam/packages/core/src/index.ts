@@ -1,6 +1,5 @@
 export * from './ad-gate.ts';
 export * from './cat-collection.ts';
-export * from './confession.ts';
 export * from './containers.ts';
 export * from './engine.ts';
 export * from './levels.ts';

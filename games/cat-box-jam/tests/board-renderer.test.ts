@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAIN_LEVELS, createGameState, openCandidateBox } from '@cat-box-jam/core';
+import { MAIN_LEVELS, createGameState } from '@cat-box-jam/core';
 import {
   BoardRenderer,
   type BoardCanvasHost,
@@ -90,92 +90,67 @@ function createRecordingRenderer(width = 375, height = 560) {
   };
 }
 
-describe('BoardRenderer 间隙瞬态提示与常驻气泡防撞', () => {
-  it('瞬态小鱼干/报错胶囊激活期间抑制 mechanicHintBanner，过期后自动恢复', () => {
+describe('BoardRenderer 间隙瞬态提示与情境引导', () => {
+  it('瞬态报错胶囊激活期间抑制胆小猫气泡，过期后自动恢复，且余箱弹层零说教横幅', () => {
     const { renderer, setNow, renderAt } = createRecordingRenderer(375, 560);
-    const lv2 = MAIN_LEVELS[1]!;
-    const afterOneBox = openCandidateBox(createGameState(lv2), 0).state;
-
-    renderer.setState(afterOneBox, { resetFx: true });
-    renderer.setMechanicHintBanner({
-      kind: 'two_docks_last_slot',
-      text: '只剩 1 个空位',
-    });
-
-    const beforePill = renderAt(1000).map((d) => d.text);
-    expect(beforePill).toContain('只剩 1 个空位');
-
-    setNow(1000);
-    renderer.triggerTransientPill('消耗 1 小鱼干撤回', 1750);
-
-    const duringPill = renderAt(1250).map((d) => d.text);
-    expect(duringPill).toContain('消耗 1 小鱼干撤回');
-    expect(duringPill).not.toContain('只剩 1 个空位');
-
-    for (const banner of [
-      { kind: 'two_docks' as const, text: '最多同时放 2 个箱' },
-      { kind: 'crux' as const, text: '加急单零救场额外奖鱼干' },
-    ]) {
-      renderer.setMechanicHintBanner(banner);
-      const texts = renderAt(1500).map((d) => d.text);
-      expect(texts).toContain('消耗 1 小鱼干撤回');
-      expect(texts).not.toContain(banner.text);
-    }
-
     const lv21 = MAIN_LEVELS[20]!;
     renderer.setState(createGameState(lv21), { resetFx: true });
     renderer.setMechanicHintBanner({
       kind: 'timid',
-      text: '撤走邻格猫会吓它掉头',
+      text: '有猫路过会掉头',
     });
-    expect(renderAt(2000).map((d) => d.text)).toContain('撤走邻格猫会吓它掉头');
+    expect(renderAt(2000).map((d) => d.text)).toContain('有猫路过会掉头');
     setNow(2000);
-    renderer.triggerTransientPill('消耗 1 小鱼干撤回', 1750);
+    renderer.triggerTransientPill('先装满一个空出位置', 1750);
     const duringTimid = renderAt(2200).map((d) => d.text);
-    expect(duringTimid).toContain('消耗 1 小鱼干撤回');
-    expect(duringTimid).not.toContain('撤走邻格猫会吓它掉头');
+    expect(duringTimid).toContain('先装满一个空出位置');
+    expect(duringTimid).not.toContain('有猫路过会掉头');
 
     const afterExpiry = renderAt(3800).map((d) => d.text);
-    expect(afterExpiry).not.toContain('消耗 1 小鱼干撤回');
-    expect(afterExpiry).toContain('撤走邻格猫会吓它掉头');
+    expect(afterExpiry).not.toContain('先装满一个空出位置');
+    expect(afterExpiry).toContain('有猫路过会掉头');
+
+    const lv4 = createGameState(MAIN_LEVELS[3]!);
+    renderer.setState(lv4, { resetFx: true });
+    renderer.setReserveOpen(true);
+    const reserveTexts = renderAt(4000).map((d) => d.text);
+    expect(reserveTexts.some((t) => t.includes('选箱后按顺序补入'))).toBe(false);
+    expect(reserveTexts).toContain('1');
   });
 
-  it('手动提示气泡与「消耗 1 小鱼干开启提示」瞬态胶囊同时显示时纵向零重叠', () => {
-    const { renderer, setNow, renderAt } = createRecordingRenderer(375, 560);
+  it('首关新手引导保留短句气泡，手动提示仅绘制聚光灯+虚线弧+肉垫且零文字气泡遮猫', () => {
+    const { renderer, renderAt } = createRecordingRenderer(375, 560);
+    const lv1 = createGameState(MAIN_LEVELS[0]!);
+    renderer.setState(lv1, { resetFx: true });
+
+    renderer.setTutorialTarget({
+      source: 'lv1_onboarding',
+      moveType: 'box',
+      candidateIndex: 0,
+      targetDockIndex: 0,
+      badgeText: '点箱放上台',
+    });
+    expect(renderAt(1000).map((d) => d.text)).toContain('点箱放上台');
+
     const lv2 = createGameState(MAIN_LEVELS[1]!);
     renderer.setState(lv2, { resetFx: true });
-
     renderer.setTutorialTarget({
       source: 'manual_hint',
       moveType: 'box',
       candidateIndex: 0,
       targetDockIndex: 0,
-      badgeText: '先开这个纸箱',
+      badgeText: '开大橘箱',
     });
-    setNow(1000);
-    renderer.triggerTransientPill('消耗 1 小鱼干开启提示', 1750);
+    expect(renderAt(1100).map((d) => d.text)).not.toContain('开大橘箱');
 
-    const boxFrame = renderAt(1100);
-    const boxToast = boxFrame.find((d) => d.text === '消耗 1 小鱼干开启提示');
-    const boxGuide = boxFrame.find((d) => d.text === '先开这个纸箱');
-    expect(boxToast).toBeDefined();
-    expect(boxGuide).toBeDefined();
-    expect(Math.abs(boxGuide!.y - boxToast!.y)).toBeGreaterThanOrEqual(26);
-
-    const topRowCat =
-      lv2.cats.find((c) => c.head.y === 0) ?? lv2.cats[0]!;
+    const topRowCat = lv2.cats.find((c) => c.head.y === 0) ?? lv2.cats[0]!;
     renderer.setTutorialTarget({
       source: 'manual_hint',
       moveType: 'cat',
       catId: topRowCat.id,
       targetDockIndex: 0,
-      badgeText: '点这只猫钻箱',
+      badgeText: '点它钻箱',
     });
-    const catFrame = renderAt(1200);
-    const catToast = catFrame.find((d) => d.text === '消耗 1 小鱼干开启提示');
-    const catGuide = catFrame.find((d) => d.text === '点这只猫钻箱');
-    expect(catToast).toBeDefined();
-    expect(catGuide).toBeDefined();
-    expect(Math.abs(catGuide!.y - catToast!.y)).toBeGreaterThanOrEqual(26);
+    expect(renderAt(1200).map((d) => d.text)).not.toContain('点它钻箱');
   });
 });

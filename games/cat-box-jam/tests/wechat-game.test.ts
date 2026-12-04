@@ -1276,8 +1276,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       expect(tracker.consume({ challenge: 'L4-play' })).toEqual({ challenge: 'L4-play' });
 
       const handle = await bootstrapWechatGame(wxApi);
-      expect(toasts).toEqual(['收到好友同关挑战 · 试试几步通关']);
-      expect(toasts[0]).not.toContain('送小鱼干');
+      expect(toasts).toEqual([]);
 
       flushFrame(1016);
       onTouchStartCb!({ touches: [{ clientX: 33, clientY: 42 }] });
@@ -1295,11 +1294,11 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       onShowCb!({ query: { challenge: 'l3-play' } });
       flushFrame(1064);
       expect(shareCb!().title).toContain('今日残局');
-      expect(toasts).toHaveLength(1);
+      expect(toasts).toEqual([]);
 
       onShowCb!({ query: { challenge: 'L5-play' } });
       flushFrame(1080);
-      expect(toasts).toHaveLength(2);
+      expect(toasts).toEqual([]);
       expect(shareCb!().title).not.toContain('今日残局');
 
       handle.stop();
@@ -1377,7 +1376,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     try {
       const handle = await bootstrapWechatGame(wxApi);
       expect(shareCb!().query).toBe('cat=orange_tabby');
-      expect(toasts).toEqual(['已切换至「大橘」']);
+      expect(toasts).toEqual([]);
 
       flushFrame(2016);
       onTouchStartCb!({ touches: [{ clientX: 33, clientY: 47 }] });
@@ -1388,12 +1387,12 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       onShowCb!({ query: { scene: encodeURIComponent('c=orange_tabby') } });
       flushFrame(2048);
       expect(shareCb!().query).toBeUndefined();
-      expect(toasts).toHaveLength(1);
+      expect(toasts).toEqual([]);
 
       onShowCb!({ query: { cat: 'siamese_cat' } });
       flushFrame(2064);
       expect(shareCb!().query).toBe('cat=siamese_cat');
-      expect(toasts[toasts.length - 1]).toContain('暹罗');
+      expect(toasts).toEqual([]);
 
       handle.stop();
     } finally {
@@ -1542,9 +1541,9 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       const metrics = readWxHostMetrics(wxApi);
       const homeLayout = computeWxHomeHubLayout(metrics);
       onTouchStartCb!({
-        touches: [{ clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.headerY + 62 }],
+        touches: [{ clientX: Math.round(metrics.windowWidth * 0.5), clientY: homeLayout.headerY + 12 }],
       });
-      expect(toasts.some((t) => t.includes('只读保护'))).toBe(true);
+      expect(toasts).toEqual([]);
 
       const ageBadgeX = Math.max(10, metrics.windowWidth * 0.5 - 154) + 10;
       onTouchStartCb!({
@@ -1606,7 +1605,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       }
       await Promise.resolve();
       await Promise.resolve();
-      expect(toasts).toContain('局面已变化，本次奖励未发放');
+      expect(toasts).toEqual([]);
 
       handle.stop();
     } finally {
@@ -1796,7 +1795,9 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       const dailyCx = navLeft + slotW * 1.5;
 
       onTouchStartCb!({ touches: [{ clientX: dailyCx, clientY: homeLayout.navY + 24 }] });
-      expect(toasts).toContain(GAME_COPY.toastDailyLocked);
+      flushFrame(5024);
+      expect(toasts).toEqual([]);
+      expect(drawnTexts).toContain('开始游戏 Lv.1');
 
       onTouchStartCb!({ touches: [{ clientX: levelsCx, clientY: homeLayout.navY + 24 }] });
       flushFrame(5032);
@@ -2262,7 +2263,7 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
     );
     expect(drawnTexts).toContain('一气呵成');
     expect(drawnTexts.some((t) => t.includes('加急赏金 +1'))).toBe(true);
-    expect(drawnTexts).toContain('加急零救场赏金：小鱼干 +1');
+    expect(drawnTexts).not.toContain('加急零救场赏金：小鱼干 +1');
 
     session.loadMainLevel(cruxLevel.levelNumber);
     drawnTexts.length = 0;
@@ -2362,7 +2363,9 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       },
       []
     );
-    expect(drawnTexts).toContain('开 Lv.5 礼盒：鱼干 +3 · 提示 +1');
+    expect(drawnTexts).toContain('Lv.5 礼盒已拆开');
+    expect(drawnTexts).toContain('鱼干 +3 · 提示 +1');
+    expect(drawnTexts).not.toContain('开 Lv.5 礼盒：鱼干 +3 · 提示 +1');
   });
 
   it('撸猫房 3 次顺毛高潮攒心与好感提示：实测触控顺毛满 3 次升 1 颗心并落盘，访客试撸不记好感', async () => {
@@ -2460,7 +2463,9 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
 
       onTouchStartCb!({ touches: [{ clientX: petRoomCx, clientY: homeLayout.navY + 24 }] });
       flushFrame(16);
-      expect(drawnTexts).toContain('顺毛攒心 0/3 · 喂小鱼干升满心解锁印章');
+      expect(drawnTexts).toContain('大橘');
+      expect(drawnTexts).toContain('Lv.1');
+      expect(drawnTexts.some((t) => t.includes('顺毛攒心'))).toBe(false);
 
       const probePet = new PetCatRenderer(makeStubCanvas(), {
         getLogicalSize: () => ({ width: metrics.windowWidth, height: metrics.windowHeight }),
@@ -2493,16 +2498,10 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       };
 
       performClimaxStroke();
-      expect(toasts).toContain('顺毛好感 1/3 · 再撸升 1 颗心');
-      expect(drawnTexts).toContain('顺毛攒心 1/3 · 喂小鱼干升满心解锁印章');
-
       performClimaxStroke();
-      expect(toasts).toContain('顺毛好感 2/3 · 再撸升 1 颗心');
-      expect(drawnTexts).toContain('顺毛攒心 2/3 · 喂小鱼干升满心解锁印章');
-
       performClimaxStroke();
-      expect(toasts).toContain('「大橘」顺毛超舒服！亲密爱心 +1');
-      expect(drawnTexts).toContain('顺毛逗猫解压 · 喂小鱼干升满心解锁印章');
+      expect(toasts).toEqual([]);
+      expect(drawnTexts.some((t) => t.includes('顺毛'))).toBe(false);
 
       await new Promise((r) => setTimeout(r, 0));
       const checkSession = new GameSessionController({
@@ -2539,7 +2538,8 @@ describe('微信小游戏运行时核心防线与交互逻辑', () => {
       });
       const guestHandle = await bootstrapWechatGame(guestWx);
       flushFrame(16);
-      expect(drawnTexts).toContain('闯关领养后可顺毛攒心与喂小鱼干');
+      expect(drawnTexts).toContain('暹罗');
+      expect(drawnTexts.some((t) => t.includes('闯关领养后'))).toBe(false);
       performClimaxStroke();
       await new Promise((r) => setTimeout(r, 0));
       const guestCheck = new GameSessionController({

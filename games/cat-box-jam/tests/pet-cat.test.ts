@@ -277,7 +277,25 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
     } as unknown as CanvasImageSource;
 
     for (const platform of ['web', 'xhs', 'wechat-game'] as const) {
-      drawCatPolaroidCard(ctx, {
+      const polaroidTexts: string[] = [];
+      const polaroidCtx = new Proxy(
+        {
+          fillText: (text: string) => {
+            polaroidTexts.push(String(text));
+          },
+          measureText: () => ({ width: 40 }),
+          createLinearGradient: () => ({ addColorStop: () => {} }),
+          createRadialGradient: () => ({ addColorStop: () => {} }),
+        },
+        {
+          get(target, prop) {
+            if (prop in target) return target[prop as keyof typeof target];
+            return () => {};
+          },
+        }
+      ) as unknown as CanvasRenderingContext2D;
+
+      drawCatPolaroidCard(polaroidCtx, {
         catId: 'lucky_koi',
         stationRankTitle: '猫箱大师',
         completedMainCount: 18,
@@ -285,6 +303,9 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
         platform,
         miniProgramCodeImage: platform === 'wechat-game' ? fakeCode : null,
       });
+      expect(polaroidTexts).toContain('招财锦鲤');
+      expect(polaroidTexts.some((t) => t.includes('猫箱大师 · 已通 18 关'))).toBe(true);
+      expect(polaroidTexts.some((t) => t.includes('摸一下'))).toBe(false);
     }
 
     expect(CONTAINER_SKINS.length).toBe(7);
@@ -334,9 +355,11 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
         miniProgramCodeImage: fakeCode,
         winStreak: 5,
       });
-      // 面单严禁包含反玩法的「通关步数」与洋泾浜副标
+      expect(texts).toContain(`CAT-20261202-${lv1.id.toUpperCase()}`);
       expect(texts.some((t) => t.includes('通关步数'))).toBe(false);
       expect(texts.some((t) => t.includes('CLUTCH MASTER'))).toBe(false);
+      expect(texts.some((t) => t.includes('备注'))).toBe(false);
+      expect(texts.some((t) => t.includes('挑战同款猫局'))).toBe(false);
     }
     expect(RECEIPT_WIDTH).toBe(720);
     expect(RECEIPT_HEIGHT).toBe(960);
@@ -371,7 +394,7 @@ describe('独立无纸箱「大福猫横撸」弹簧物理与视觉不变量', (
       renderer.setState(opened.state);
       expect(renderer.hitTestDock(d0.x + d0.w * 0.5, d0.y + d0.h * 0.5)).toBe(0);
 
-      renderer.triggerVictoryCelebration(25);
+      renderer.triggerVictoryConfetti();
       renderer.renderFrame(host.now());
       renderer.stopLoop();
     };

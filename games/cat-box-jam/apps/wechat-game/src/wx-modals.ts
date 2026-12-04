@@ -217,11 +217,7 @@ export function renderWxVictoryModal(
   const h = metrics.windowHeight;
   const cardW = Math.min(336, w - 28);
   const hasBanner = Boolean(
-    snapshot?.newlyUnlockedSkin ||
-      snapshot?.newlyUnlockedCat ||
-      snapshot?.claimedMilestoneChest ||
-      snapshot?.challengeReward ||
-      (snapshot?.cruxBonusEarned && snapshot.cruxBonusEarned > 0)
+    snapshot?.newlyUnlockedSkin || snapshot?.newlyUnlockedCat
   );
   const fishTreatsEarned = snapshot?.fishTreatsEarned ?? null;
   const hasFishReward = fishTreatsEarned !== null && fishTreatsEarned > 0;
@@ -371,22 +367,6 @@ export function renderWxVictoryModal(
         h: 28,
         action: () => onEquipStampCat(cat.id),
       });
-    } else if (snapshot.challengeReward) {
-      ctx.fillText(`破关赏金：小鱼干 +${snapshot.challengeReward.fishTreats}`, w * 0.5, pillY + 14.5);
-    } else if (snapshot.claimedMilestoneChest) {
-      const chest = snapshot.claimedMilestoneChest;
-      const hintBonusText = chest.bonusHints ? ` · 提示 +${chest.bonusHints}` : '';
-      ctx.fillText(
-        `开 Lv.${chest.levelMilestone} 礼盒：鱼干 +${chest.fishTreats}${hintBonusText}`,
-        w * 0.5,
-        pillY + 14.5
-      );
-    } else if (snapshot.cruxBonusEarned && snapshot.cruxBonusEarned > 0) {
-      ctx.fillText(
-        `加急零救场赏金：小鱼干 +${snapshot.cruxBonusEarned}`,
-        w * 0.5,
-        pillY + 14.5
-      );
     }
     cursorY += bannerBlockH;
   }
@@ -464,11 +444,9 @@ export function renderWxVictoryModal(
     nextBtn.y + nextBtn.h * 0.5 + 0.6
   );
 
-  // 高光局判定：告白彩蛋 / 极限卡点 / 今日残局 / 难点关 / 全主线大满贯
   const isHighlightRun = Boolean(
     snapshot &&
-      (snapshot.receipt.confession ||
-        snapshot.receipt.clutchEscape ||
+      (snapshot.receipt.clutchEscape ||
         snapshot.receipt.isDaily ||
         snapshot.receipt.level.tier === 'crux' ||
         snapshot.receipt.allMainCleared)
@@ -611,6 +589,7 @@ export interface WxDeadEndModalParams {
   hasRewardedAdUnit: boolean;
   adBusy: boolean;
   retryArmed: boolean;
+  slotFlash?: { kind: 'rewind' | 'revive'; text: string } | null;
   onRewindBox: () => void;
   onSelectRevive: (placement: AdPlacement, isFreeOnce: boolean) => void;
   onShareHelp: () => void;
@@ -629,6 +608,7 @@ export function renderWxDeadEndModal(
     hasRewardedAdUnit,
     adBusy,
     retryArmed,
+    slotFlash,
     onRewindBox,
     onSelectRevive,
     onShareHelp,
@@ -648,7 +628,6 @@ export function renderWxDeadEndModal(
 
   interface ActionSlot {
     title: string;
-    subtitle: string;
     badgeText: string;
     badgeTone: 'free' | 'paid' | 'empty';
     isLockedByAd: boolean;
@@ -663,15 +642,8 @@ export function renderWxDeadEndModal(
       swapBadge.kind === 'owned';
     const badgeLabel =
       swapBadge.kind === 'free_level' && swapBadge.count > 0 ? '免费' : swapBadge.text;
-    const subtitle =
-      swapBadge.kind === 'free_level'
-        ? '免费回到上一次开箱前重选'
-        : swapBadge.kind === 'fish'
-          ? '消耗 1 小鱼干回到选箱前'
-          : '回到上一次开箱前重选';
     actionSlots.push({
-      title: GAME_COPY.deadEndRewindBox,
-      subtitle,
+      title: slotFlash?.kind === 'rewind' ? slotFlash.text : GAME_COPY.deadEndRewindBox,
       badgeText: badgeLabel,
       badgeTone: isFreeSwap
         ? 'free'
@@ -691,8 +663,7 @@ export function renderWxDeadEndModal(
     );
     const placement: AdPlacement = 'revive_expand_dock';
     actionSlots.push({
-      title: vm.title,
-      subtitle: vm.subtitle,
+      title: slotFlash?.kind === 'revive' ? slotFlash.text : vm.title,
       badgeText: vm.badgeText,
       badgeTone: vm.isFree ? 'free' : 'paid',
       isLockedByAd: adBusy && !vm.isFree && hasRewardedAdUnit,
@@ -827,12 +798,10 @@ export function renderWxDeadEndModal(
       ctx.rect(rect.x + 10, rect.y, textClipW + 2, rect.h);
       ctx.clip();
       ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
       ctx.fillStyle = isPrimary ? '#FFFFFF' : WX_INK_DEEP;
-      ctx.font = wxFont(900, 14);
-      ctx.fillText(slot.title, rect.x + 14, rect.y + 20);
-      ctx.fillStyle = isPrimary ? 'rgba(255, 248, 238, 0.92)' : '#7C5C43';
-      ctx.font = wxFont(700, 10.5);
-      ctx.fillText(slot.subtitle, rect.x + 14, rect.y + 38);
+      ctx.font = wxFont(900, 14.5);
+      ctx.fillText(slot.title, rect.x + 16, rect.y + rect.h * 0.5 + 0.5);
       ctx.restore();
     });
   } else if (modal.emptyHintY !== null) {

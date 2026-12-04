@@ -784,7 +784,12 @@ img {
   transition: transform 80ms ease-out;
 }
 
-.hub-nav-item:active {
+.hub-nav-item:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.hub-nav-item:active:not(:disabled) {
   transform: translateY(2px);
 }
 
@@ -874,19 +879,8 @@ img {
   color: #7c624b;
 }
 
-.hub-inline-toast {
-  align-self: center;
-  margin: 0 0 8px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: #fff9ec;
-  border: 2px solid var(--border-cocoa);
-  color: var(--ink-primary);
-  font-size: 0.78rem;
-  font-weight: 900;
-  box-shadow: 0 3px 0 rgba(74, 46, 27, 0.22);
-  text-align: center;
-  flex-shrink: 0;
+.hub-nav-label.streak-armed {
+  color: #b71c1c;
 }
 
 /* =========================================================================
@@ -990,31 +984,6 @@ img {
   }
 }
 
-.pet-affection-caption {
-  margin: 0;
-  padding: 2.5px 10px;
-  border-radius: 999px;
-  background: rgba(255, 250, 240, 0.72);
-  border: 1.2px solid rgba(74, 46, 27, 0.22);
-  color: #5c3a21;
-  font-size: 0.68rem;
-  font-weight: 800;
-  line-height: 1.25;
-}
-
-/* 暖奶油猫猫小气泡（彻底替代黑底 Toast） */
-.pet-room-toast {
-  margin-top: 2px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: #fff9ec;
-  border: 2px solid var(--border-cocoa);
-  color: var(--ink-primary);
-  font-size: 0.76rem;
-  font-weight: 900;
-  box-shadow: 0 3px 0 rgba(74, 46, 27, 0.24);
-}
-
 .pet-canvas-stage {
   position: absolute;
   inset: 0;
@@ -1116,7 +1085,11 @@ img {
   line-height: 1.1;
 }
 
-.pet-circle-action:active {
+.pet-circle-action:disabled {
+  cursor: default;
+}
+
+.pet-circle-action:active:not(:disabled) {
   transform: translateY(2.5px) scale(0.96);
 }
 
@@ -1186,7 +1159,12 @@ img {
   transition: transform 100ms ease-out;
 }
 
-.pet-rail-item:active {
+.pet-rail-item:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.pet-rail-item:active:not(:disabled) {
   transform: scale(0.94);
 }
 
@@ -1361,19 +1339,6 @@ dialog::backdrop {
   gap: 11px;
   overflow-y: auto;
   min-block-size: 0;
-}
-
-.dialog-inline-toast {
-  margin: 0;
-  padding: 6px 12px;
-  border-radius: 12px;
-  background: #fff7df;
-  border: 1.8px solid #d49635;
-  color: #6b3d08;
-  font-size: 0.78rem;
-  font-weight: 900;
-  text-align: center;
-  line-height: 1.35;
 }
 
 .modal-footer-row {
@@ -2121,6 +2086,14 @@ dialog::backdrop {
   color: #8b7762;
   box-shadow: 0 1.5px 0 #cbb89d;
   cursor: not-allowed;
+}
+
+.level-cell-btn.streak-armed,
+#btn-launch-daily.streak-armed {
+  border-color: #c62828;
+  background: linear-gradient(180deg, #fff1f1 0%, #ffd9d9 100%);
+  color: #b71c1c;
+  box-shadow: 0 2.5px 0 #a31d1d;
 }
 
 .level-tier-tag {

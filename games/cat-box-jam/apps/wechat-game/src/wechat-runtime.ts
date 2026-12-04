@@ -59,7 +59,6 @@ export class DeadEndReviveCache {
 export interface WechatReviveButtonViewModel {
   choice: ExecutableReviveChoice;
   title: string;
-  subtitle: string;
   badgeText: string;
   isFree: boolean;
   usesFish: boolean;
@@ -99,7 +98,6 @@ export function formatWechatReviveChoice(
   return {
     choice,
     title: '加开第 3 打包台',
-    subtitle: '本关多 1 个放箱位，立刻盘活',
     badgeText,
     isFree,
     usesFish,
@@ -141,7 +139,7 @@ export function computeDeadEndModalLayout(
   let footerY: number;
 
   if (count > 0) {
-    const choiceH = 52;
+    const choiceH = 46;
     const choiceGap = 9;
     const footerGap = 12;
     const choicesBlockH = count * choiceH + (count - 1) * choiceGap;

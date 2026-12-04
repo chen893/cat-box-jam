@@ -3,6 +3,7 @@
  */
 export const GAME_COPY = {
   gameTitle: '猫猫钻纸箱',
+  wechatGameTitle: '猫猫钻纸箱解谜',
 
   // 模式与导航
   dailyModeName: '今日残局',
@@ -26,19 +27,14 @@ export const GAME_COPY = {
   toastUndoEmpty: '还没走过步哦',
   toastDocksFull: '先装满一个空出位置',
   toastNeedBox: (breedName: string) => `先点顶部${breedName}箱`,
-  toastHintNone: '这步走死啦，点撤回换箱',
+  toastHintNone: '这步走死啦，点撤回试试',
   toastHintBudget: '再试试点半满箱看挡路猫',
   toastFishInsufficient: '鱼干不足',
-  toastFishSpentHint: '消耗 1 小鱼干开启提示',
-  toastFishSpentUndo: '消耗 1 小鱼干撤回',
-  toastFishSpentSwap: '消耗 1 小鱼干退回换箱',
-  toastFishSpentRevive: '消耗 1 小鱼干加开台位',
   toastDailyLocked: '通第 5 关解锁今日残局',
   challengeBannerTitle: '好友同关挑战',
   toastActionUnavailable: '现在用不了这个道具',
   toastRestartConfirm: '再点一次重来本关',
   toastRestartStreakWarn: (streak: number) => `再点重来会断 ${streak} 连胜`,
-  toastSwitchLevelStreakWarn: (streak: number) => `切关会断 ${streak} 连胜，再点确认`,
 
   // 堵车与救场弹窗
   deadEndRewindBox: '退回选箱前',
@@ -60,9 +56,6 @@ export const GAME_COPY = {
   victoryAllClearNext: '玩今日残局',
   wxShareReceiptBtn: '分享面单',
   wxSaveReceiptBtn: '保存相册',
-  victoryCopyChallengeOk: '已复制，发给好友试试这关',
-  victoryHelpCopiedOk: '已复制，发给好友帮忙过这关',
-  victoryShareFallback: '点右上角转发给好友吧',
 
   // 签到与撸猫
   checkInAllDone: '7 天奖励全领完啦',
@@ -74,9 +67,6 @@ export const GAME_COPY = {
   petFeedEmpty: '没有小鱼干啦，过关或签到领',
   petPolaroidBtn: '拍立得',
   petGoPlayUnlock: '闯关解锁',
-  petUnlockDaily: (count: number) => `通 ${count} 次今日残局解锁`,
-  petUnlockMain: (lv: number) => `通第 ${lv} 关解锁`,
-  petUnlockCheckIn: '签到第 7 天解锁',
 
   // 关卡状态与解锁短签
   levelDailyPlay: '挑战',
@@ -85,8 +75,6 @@ export const GAME_COPY = {
   levelCruxBadge: '急',
   skinLockCheckIn: '签 3 天',
   skinLockLevel: (lv: number) => `通 ${lv} 关`,
-  skinEquippedToast: (name: string) => `已换上「${name}」`,
-  stampEquippedToast: (name: string) => `印章已换「${name}」`,
 
   // 媒体导出提示
   saveReceiptOk: '面单已存相册',

@@ -323,12 +323,6 @@ interface DockBounceAnim {
   durationMs: number;
 }
 
-interface VictoryCelebrationAnim {
-  startTimeMs: number;
-  durationMs: number;
-  fishTreatsEarned: number | null;
-}
-
 export interface TutorialGuideTarget {
   source?: 'lv1_onboarding' | 'manual_hint';
   moveType: 'box' | 'cat';
@@ -343,7 +337,7 @@ export interface TutorialGuideTarget {
 }
 
 export interface MechanicHintBanner {
-  kind: 'two_docks' | 'two_docks_last_slot' | 'timid' | 'crux';
+  kind: 'timid';
   text: string;
 }
 
@@ -391,7 +385,11 @@ export class BoardRenderer {
   private readonly sealingAnims: SealingBoxAnim[] = [];
   private readonly startleRings: StartleRingAnim[] = [];
   private readonly dockBounces: DockBounceAnim[] = [];
-  private victoryCelebration: VictoryCelebrationAnim | null = null;
+  private needBoxHighlight: {
+    color: CatBreedId;
+    startTimeMs: number;
+    durationMs: number;
+  } | null = null;
 
   private readyPlayableCatIds = new Set<string>();
   private tutorialTarget: TutorialGuideTarget | null = null;
@@ -482,7 +480,7 @@ export class BoardRenderer {
       this.sealingAnims.length = 0;
       this.startleRings.length = 0;
       this.dockBounces.length = 0;
-      this.victoryCelebration = null;
+      this.needBoxHighlight = null;
       this.inspectedDockIndex = null;
       this.reserveDrawerOpen = false;
       this.transientPill = null;
@@ -612,16 +610,6 @@ export class BoardRenderer {
     }
     const { width, height } = this.host.getLogicalSize();
     this.spawnConfettiBurst(width * 0.5, height * 0.25, 28);
-  }
-
-  triggerVictoryCelebration(fishTreatsEarned: number | null): void {
-    const nowMs = this.host.now();
-    this.victoryCelebration = {
-      startTimeMs: nowMs,
-      durationMs: 920,
-      fishTreatsEarned,
-    };
-    this.triggerVictoryConfetti();
   }
 
   getLayout(): StageLayoutMetrics | null {
@@ -1012,6 +1000,11 @@ export class BoardRenderer {
             startTimeMs: nowMs,
             durationMs: 220,
           });
+          this.needBoxHighlight = {
+            color: ev.color,
+            startTimeMs: nowMs,
+            durationMs: 1400,
+          };
           break;
         }
         case 'cat_blocked_bump': {
@@ -1288,9 +1281,6 @@ export class BoardRenderer {
     if (this.reserveDrawerOpen) {
       this.drawReservePopover(ctx, layout, this.state);
     }
-    if (this.victoryCelebration) {
-      this.drawVictoryCelebrationBadge(ctx, layout, nowMs);
-    }
 
     ctx.restore();
   }
@@ -1323,10 +1313,10 @@ export class BoardRenderer {
       if (nowMs >= a.startTimeMs + a.durationMs) this.dockBounces.splice(i, 1);
     }
     if (
-      this.victoryCelebration &&
-      nowMs >= this.victoryCelebration.startTimeMs + this.victoryCelebration.durationMs
+      this.needBoxHighlight &&
+      nowMs >= this.needBoxHighlight.startTimeMs + this.needBoxHighlight.durationMs
     ) {
-      this.victoryCelebration = null;
+      this.needBoxHighlight = null;
     }
     if (this.transientPill && nowMs >= this.transientPill.untilMs) {
       this.transientPill = null;
@@ -1364,10 +1354,24 @@ export class BoardRenderer {
           guide.moveType === 'box' &&
           (guide.candidateIndex === candIdx || (guide.boxId && guide.boxId === box.id))
       );
+      const isNeedBoxMatch = Boolean(
+        this.needBoxHighlight &&
+          this.needBoxHighlight.color === box.color &&
+          nowMs < this.needBoxHighlight.startTimeMs + this.needBoxHighlight.durationMs
+      );
+      let liftY = 0;
+      if (isNeedBoxMatch && this.needBoxHighlight) {
+        const elapsed = nowMs - this.needBoxHighlight.startTimeMs;
+        const bouncePhase = Math.min(1, elapsed / 460);
+        liftY = -Math.sin(bouncePhase * Math.PI * 2) * (1 - bouncePhase * 0.5) * 4.5;
+      }
 
       ctx.save();
-      if (isFocus) {
-        const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.009);
+      if (liftY !== 0) {
+        ctx.translate(0, liftY);
+      }
+      if (isFocus || isNeedBoxMatch) {
+        const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.011);
         roundRectPath(ctx, rect.x - 3.5, rect.y - 3.5, rect.w + 7, rect.h + 7, 15);
         ctx.strokeStyle = `rgba(224, 109, 27, ${(0.55 + 0.45 * pulse).toFixed(2)})`;
         ctx.lineWidth = 3;
@@ -1506,15 +1510,11 @@ export class BoardRenderer {
       const dock = state.docks[i];
 
       if (!dock) {
-        const isLastSlotHint =
-          this.mechanicBanner?.kind === 'two_docks_last_slot' && i === state.docks.length;
-        const isTwoDocksIntro = this.mechanicBanner?.kind === 'two_docks';
         const isGuideDest = Boolean(
           this.tutorialTarget?.moveType === 'box' &&
             (this.tutorialTarget.targetDockIndex ?? state.docks.length) === i
         );
         ctx.save();
-        // 内凹暖木槽底
         roundRectPath(ctx, x, y, w, h, 13);
         ctx.fillStyle = isGuideDest
           ? 'rgba(255, 244, 220, 0.85)'
@@ -1522,15 +1522,14 @@ export class BoardRenderer {
         ctx.fill();
 
         const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.008);
-        ctx.strokeStyle = isLastSlotHint || isGuideDest
+        ctx.strokeStyle = isGuideDest
           ? `rgba(224, 109, 27, ${(0.55 + 0.4 * pulse).toFixed(2)})`
           : 'rgba(146, 102, 58, 0.42)';
-        ctx.lineWidth = isLastSlotHint || isGuideDest ? 2.2 : 1.5;
+        ctx.lineWidth = isGuideDest ? 2.2 : 1.5;
         ctx.setLineDash([5, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // 槽内极淡压印小纸箱图标（Lv.2 叠加柔和 1 / 2 台位水印）
         const cx = x + w * 0.5;
         const cy = y + h * 0.5;
         ctx.strokeStyle = 'rgba(142, 98, 56, 0.28)';
@@ -1548,13 +1547,11 @@ export class BoardRenderer {
         ctx.lineTo(cx + 4, cy - 8);
         ctx.stroke();
 
-        if (isTwoDocksIntro || isLastSlotHint) {
-          ctx.fillStyle = isLastSlotHint ? 'rgba(198, 90, 16, 0.72)' : 'rgba(142, 98, 56, 0.42)';
-          ctx.font = '900 11px "PingFang SC", system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(i + 1), cx, cy + 1);
-        }
+        ctx.fillStyle = 'rgba(142, 98, 56, 0.42)';
+        ctx.font = '900 11px "PingFang SC", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(i + 1), cx, cy + 1);
         ctx.restore();
         continue;
       }
@@ -2460,42 +2457,23 @@ export class BoardRenderer {
 
         this.drawTactilePawTapper(ctx, pawAnchor.x, pawAnchor.y, nowMs);
 
-        this.drawAnchoredSpeechBubble(ctx, layout, {
-          anchorX: bubbleAnchor.x,
-          anchorY: bubbleAnchor.y,
-          placeBelow: bubbleBelow,
-          text: guide.badgeText,
-          icon: guide.source === 'manual_hint' ? 'bulb' : 'paw',
-          compact: !bubbleBelow && guide.moveType === 'cat',
-          avoidRects,
-        });
+        if (guide.source !== 'manual_hint') {
+          this.drawAnchoredSpeechBubble(ctx, layout, {
+            anchorX: bubbleAnchor.x,
+            anchorY: bubbleAnchor.y,
+            placeBelow: bubbleBelow,
+            text: guide.badgeText,
+            icon: 'paw',
+            compact: !bubbleBelow && guide.moveType === 'cat',
+            avoidRects,
+          });
+        }
       }
       return;
     }
 
     if (!this.mechanicBanner || gapPill?.isTransientAlert) return;
-    if (this.mechanicBanner.kind === 'two_docks' || this.mechanicBanner.kind === 'crux') {
-      this.drawAnchoredSpeechBubble(ctx, layout, {
-        anchorX: layout.docksRect.x + layout.docksRect.w * 0.5,
-        anchorY: layout.docksRect.y + layout.docksRect.h - 1,
-        placeBelow: true,
-        text: this.mechanicBanner.text,
-        icon: this.mechanicBanner.kind === 'crux' ? 'bolt' : 'dock',
-        compact: true,
-        avoidRects: activeBlockerRects,
-      });
-    } else if (this.mechanicBanner.kind === 'two_docks_last_slot') {
-      const emptyRect = layout.dockRects[state.docks.length] ?? layout.docksRect;
-      this.drawAnchoredSpeechBubble(ctx, layout, {
-        anchorX: emptyRect.x + emptyRect.w * 0.5,
-        anchorY: layout.docksRect.y + layout.docksRect.h - 1,
-        placeBelow: true,
-        text: this.mechanicBanner.text,
-        icon: 'dock',
-        compact: true,
-        avoidRects: activeBlockerRects,
-      });
-    } else if (this.mechanicBanner.kind === 'timid') {
+    if (this.mechanicBanner.kind === 'timid') {
       const targetTimid =
         state.cats.find((c) => c.timid && !checkForwardRayBlock(state, c).clear) ??
         state.cats.find((c) => c.timid);
@@ -2901,13 +2879,14 @@ export class BoardRenderer {
     state: GameState
   ): void {
     const padX = 12;
+    const padY = 10;
     const popW = layout.width - padX * 2;
     const itemW = 76;
     const itemH = 26;
     const itemGap = 7;
     const perRow = Math.max(2, Math.floor((popW - 20 + itemGap) / (itemW + itemGap)));
     const rows = Math.max(1, Math.ceil(state.reserve.length / perRow));
-    const popH = 36 + rows * (itemH + itemGap);
+    const popH = padY * 2 + rows * itemH + (rows - 1) * itemGap;
     const popY = layout.shelfRect.y + layout.shelfRect.h + 8;
 
     ctx.save();
@@ -2922,7 +2901,6 @@ export class BoardRenderer {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // 指向 +N 叠箱按钮的顶部小三角尾尖
     if (layout.reserveBtnRect) {
       const tx = layout.reserveBtnRect.x + layout.reserveBtnRect.w * 0.5;
       ctx.beginPath();
@@ -2939,25 +2917,18 @@ export class BoardRenderer {
       ctx.fillRect(tx - 5, popY + 0.5, 10, 2.5);
     }
 
-    ctx.fillStyle = '#684426';
-    ctx.font = '800 11px "PingFang SC", system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`只有 ${state.maxDocks} 个台位，选箱后按顺序补入候选区`, padX + 12, popY + 15);
-
     for (let i = 0; i < state.reserve.length; i++) {
       const b = state.reserve[i]!;
       const meta = BREED_META[b.color];
       const row = Math.floor(i / perRow);
       const col = i % perRow;
       const ix = padX + 12 + col * (itemW + itemGap);
-      const iy = popY + 26 + row * (itemH + itemGap);
+      const iy = popY + padY + row * (itemH + itemGap);
 
       roundRectPath(ctx, ix, iy, itemW, itemH, 9);
       ctx.fillStyle = meta.vestHex;
       ctx.fill();
 
-      // 左侧出箱顺序编号圆标 (1, 2, 3...)
       ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
       ctx.beginPath();
       ctx.arc(ix + 11, iy + itemH * 0.5, 7, 0, Math.PI * 2);
@@ -2973,42 +2944,6 @@ export class BoardRenderer {
       ctx.textAlign = 'left';
       ctx.fillText(`${meta.name}·${b.capacity}`, ix + 21, iy + itemH * 0.5 + 0.5);
     }
-    ctx.restore();
-  }
-
-  private drawVictoryCelebrationBadge(
-    ctx: CanvasRenderingContext2D,
-    layout: StageLayoutMetrics,
-    nowMs: number
-  ): void {
-    const celeb = this.victoryCelebration;
-    if (!celeb) return;
-    const t = Math.max(0, Math.min(1, (nowMs - celeb.startTimeMs) / celeb.durationMs));
-    const alpha = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
-    const scale = t < 0.22 ? 0.72 + (t / 0.22) * 0.34 : 1.06 - (t - 0.22) * 0.08;
-    const cy = layout.boardRect.y + layout.boardRect.h * 0.42 - t * 14;
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(layout.width * 0.5, cy);
-    ctx.scale(scale, scale);
-
-    roundRectPath(ctx, -86, -24, 172, 48, 24);
-    ctx.fillStyle = 'rgba(60, 41, 29, 0.9)';
-    ctx.fill();
-    ctx.strokeStyle = '#F5B841';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFF9EC';
-    ctx.font = '900 16px "PingFang SC", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const label =
-      celeb.fishTreatsEarned && celeb.fishTreatsEarned > 0
-        ? `封箱大吉 +${celeb.fishTreatsEarned} 小鱼干`
-        : '封箱大吉！';
-    ctx.fillText(label, 0, 1);
     ctx.restore();
   }
 }

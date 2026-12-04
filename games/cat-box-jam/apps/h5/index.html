@@ -59,7 +59,7 @@
             <span id="hud-streak-icon" class="svg-slot" aria-hidden="true"></span>
             <span id="hud-streak-count">2</span>
           </span>
-          <span id="hud-crux-badge" class="hud-crux-badge" title="加急单：零救场通关额外 +1 小鱼干" hidden>急</span>
+          <span id="hud-crux-badge" class="hud-crux-badge" hidden>急</span>
         </div>
 
         <div class="hud-actions" role="toolbar" aria-label="局内工具栏">
@@ -185,8 +185,6 @@
           ></canvas>
         </div>
 
-        <p id="hub-inline-toast" class="hub-inline-toast" role="status" aria-live="polite" hidden></p>
-
         <div class="hub-action-cluster">
           <button type="button" id="btn-hub-play" class="btn-primary hub-play-btn">
             <span class="hub-play-icon" aria-hidden="true">
@@ -281,8 +279,6 @@
         <div class="pet-room-heading">
           <h2 id="pet-room-name" class="pet-room-name">大橘</h2>
           <div id="pet-heart-row" class="pet-heart-row" aria-label="爱心进度"></div>
-          <p id="pet-affection-caption" class="pet-affection-caption">顺毛攒心 0/3 · 喂小鱼干升满心解锁印章</p>
-          <p id="pet-room-toast" class="pet-room-toast" role="status" aria-live="polite" hidden></p>
         </div>
 
         <div class="pet-canvas-stage">
@@ -351,7 +347,6 @@
           <span id="deadend-streak-text">保住连胜！</span>
         </div>
         <div id="revive-options-list" class="revive-options"></div>
-        <p id="deadend-share-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
         <div class="deadend-quiet-footer">
           <button type="button" id="btn-deadend-retry" class="btn-quiet">
             重玩本关
@@ -438,7 +433,6 @@
             height="480"
           />
         </div>
-        <p id="victory-share-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
         <div class="modal-footer-row receipt-preview-actions">
           <button type="button" id="btn-victory-challenge" class="btn-secondary">
             复制挑战
@@ -499,7 +493,6 @@
             <span class="legend-chip"><span class="legend-dot done" aria-hidden="true"></span>已通</span>
           </div>
         </div>
-        <p id="levels-inline-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
         <div id="levels-grid" class="levels-grid"></div>
       </div>
     </dialog>
@@ -566,7 +559,6 @@
       </div>
       <div class="modal-card checkin-card">
         <div id="checkin-days-grid" class="checkin-days-grid" aria-label="7 日签到奖励列表"></div>
-        <p id="checkin-toast" class="dialog-inline-toast" role="status" aria-live="polite" hidden></p>
         <button type="button" id="btn-claim-checkin" class="btn-primary full-btn">
           领取今日奖励
         </button>
@@ -595,14 +587,6 @@
             height="480"
           />
         </div>
-
-        <p
-          id="cat-poster-toast"
-          class="dialog-inline-toast"
-          role="status"
-          aria-live="polite"
-          hidden
-        ></p>
 
         <div class="modal-footer-row cat-poster-actions">
           <button type="button" id="btn-copy-cat-preview-link" class="btn-secondary">

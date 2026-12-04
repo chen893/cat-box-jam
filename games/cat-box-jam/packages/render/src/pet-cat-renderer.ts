@@ -3,7 +3,6 @@ import {
   type LoungeCatId,
   type LoungeCatSpec,
 } from '@cat-box-jam/core';
-import { roundRectPath } from './cat-art.ts';
 import type { BoardCanvasHost, CanvasLike } from './host-types.ts';
 
 export type PetStrokeZone = 'head' | 'back' | 'rump';
@@ -192,9 +191,6 @@ export class PetCatRenderer {
   private readonly hearts: HeartParticle[] = [];
   private readonly windArcs: WindArc[] = [];
   private treatFlyProgress = 1;
-  private treatBubbleTimer = 0;
-  private treatBubbleText = '';
-  private treatFeedCount = 0;
 
   constructor(
     canvas: CanvasLike,
@@ -454,10 +450,6 @@ export class PetCatRenderer {
     this.climaxTimer = 2.6;
     this.climaxCount += 1;
     this.treatFlyProgress = 0;
-    this.treatBubbleTimer = 2.0;
-    const phrases = ['咔嚓咔嚓！', '喵呜~', '呼噜呼噜~'];
-    this.treatBubbleText = phrases[this.treatFeedCount % phrases.length]!;
-    this.treatFeedCount += 1;
 
     const { cx, cy, scale } = this.computeTransform();
     for (let i = 0; i < 6; i++) {
@@ -750,9 +742,6 @@ export class PetCatRenderer {
 
     if (this.treatFlyProgress < 1) {
       this.treatFlyProgress = Math.min(1, this.treatFlyProgress + dt * 2.1);
-    }
-    if (this.treatBubbleTimer > 0) {
-      this.treatBubbleTimer = Math.max(0, this.treatBubbleTimer - dt);
     }
   }
 
@@ -1567,46 +1556,6 @@ export class PetCatRenderer {
       ctx.beginPath();
       ctx.arc(-7.5, -1.5, 1.8, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
-    }
-
-    // 2) 投喂后暖米手账风俏皮气泡台词
-    if (this.treatBubbleTimer > 0 && this.treatBubbleText) {
-      const fadeIn = clamp((2.4 - this.treatBubbleTimer) / 0.18, 0, 1);
-      const fadeOut = clamp(this.treatBubbleTimer / 0.35, 0, 1);
-      const alpha = Math.min(fadeIn, fadeOut);
-      const liftY = (1 - fadeIn) * 10;
-      const bx = cx;
-      const by = cy - 118 * scale - liftY;
-
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.font = '800 13px "PingFang SC", "Hiragino Sans GB", sans-serif';
-      const tw = ctx.measureText(this.treatBubbleText).width + 28;
-      const th = 32;
-      const rx = bx - tw * 0.5;
-      const ry = by - th * 0.5;
-
-      // 暖米磨砂气泡主体（兼容全端 Canvas 2D，不依赖原生 roundRect）
-      ctx.fillStyle = 'rgba(255, 250, 240, 0.96)';
-      ctx.strokeStyle = '#E08A3C';
-      ctx.lineWidth = 1.8;
-      roundRectPath(ctx, rx, ry, tw, th, 16);
-      ctx.fill();
-      ctx.stroke();
-
-      // 底部小尖角
-      ctx.beginPath();
-      ctx.moveTo(bx - 6, ry + th - 1);
-      ctx.lineTo(bx, ry + th + 6);
-      ctx.lineTo(bx + 6, ry + th - 1);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#5A3416';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(this.treatBubbleText, bx, by + 0.5);
       ctx.restore();
     }
   }

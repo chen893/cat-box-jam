@@ -563,7 +563,6 @@ function exportAndSharePoster(
                 resolve('failed');
                 return;
               }
-              api.showToast?.({ title: '长按图片可保存或转发', icon: 'none' });
               resolve('previewed');
             } catch {
               resolve('failed');
